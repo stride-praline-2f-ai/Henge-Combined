@@ -54,3 +54,18 @@ GPL-2.0-or-later applies to Henge. The ports retain upstream author and co-autho
 | #246 | Guest-free replay-cost microbenchmark. Needs Metal and measures submission overhead only. |
 | #206 | Experimental Rosetta changes touch atomics, memory ordering and translator flags. Keep isolated for separate guest validation. |
 | iDream v0.0.3 | GPS and Bonjour depend on host permission boundaries; mic and camera span virtio-snd and xHCI with on-demand host capture. Port as separate opt-in changes with focused lifecycle tests. |
+| #247 and #248 | New iDream-derived identity and account work. #247 moved to `136515257a05e2b61b2f35a3b148fb18d8dd88d2` during review. #248 at `45d80a4185ade8d2a1f039c33475c7a9490696f6` stacks its UI over the earlier #247 tree. BlkDev9 already carries overlapping device-tree, serial and legacy VMM work. Track the linker follow-up and compare identity code independently of the passthrough features. |
+
+The [device-tree follow-up patch](review/device-tree-bounds.mbox) ports the
+flattened device-tree bounds snapshot from #232 and keeps BlkDev9's scan
+teardown and identity rewriting. Its complete device-tree suite passed under
+AddressSanitizer and UndefinedBehaviorSanitizer on Linux after correcting an
+existing test fixture's copy length. The patch is outside the three IPA
+variants. Next, apply it to a separate candidate for macOS ARM64 tests and a
+physical guest boot check, then compare PVG fixes #241 and #242 against the
+current renderer.
+
+The selected ARM64 runner installed Xcode 27.2 (27B52) and reported iPhoneOS
+SDK 27.2. The repaired host suites and the experimental Swift profile test
+passed. Host and SDK verification do not measure OS 27.2.1 installation,
+Duo postures or sustained thermals.

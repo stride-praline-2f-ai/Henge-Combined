@@ -1,17 +1,31 @@
 # Henge Combined
 
-Development and integration workspace, not yet a merged emulator. Target devices: iPad Pro M4 13-inch (16 GB) and iPhone Duo A20 Pro. Priorities: correctness, sustained Safari performance, memory pressure, and thermal efficiency.
+Henge Combined builds the BlkDev9 engine with selected Leviidev Henge changes
+and a separate experimental variant for device-specific work. Target devices
+are the 13-inch iPad Pro M4 with 16 GB and the iPhone Duo with A20 Pro.
 
-## Pinned source snapshot (2026-12-11)
-- [BlkDev9/Henge](https://github.com/BlkDev9/Henge/tree/fcd66c6f8323c3560978818f13bfe9e699586ae5): engine baseline.
-- [Leviidev/Henge](https://github.com/Leviidev/Henge/tree/d3e365902d914135cefaf39bb7f16eb959ee7c78): upstream JIT loop improvement (#243) and surface hash fix (#244).
-- [JacobSalih/iDream](https://github.com/JacobSalih/iDream/tree/087b3a7eeed94f7ef52d355a7b073134211f8bab): integration reference, hardware and JIT setup features.
+[Development status](DEVELOPMENT_STATUS.md) records the build history, exact
+source revisions, upstream review and outstanding device work.
+[Prereleases](https://github.com/stride-praline-2f-ai/Henge-Combined/releases)
+include installation notes and links to the matching source and tests.
 
-## Stages
-1. Build and test the pinned BlkDev9 baseline in GitHub Actions.
-2. Attempt the two upstream commits on a separate candidate; conflicts stop the candidate build and are reported. Never silently choose either side.
-3. Inspect and reconcile upstream PRs #161, #187, #207, #218, #186, #188, #214, #211, #190, #241, #242, #108, #103, #192 and #246; avoid duplicating existing implementations. #193 contains Duo research. Keep #157 and #206 experimental.
-4. Port iDream changes in isolated feature patches; start with JIT attachment compatibility, then opt-in GPS, Bonjour, microphone and camera. Audit permissions, device-tree and xHCI interactions and guest agent build linkage.
-5. Compare both devices with identical guest images, browser workloads, display settings and ambient conditions; measure boot, warm launch, Speedometer, memory footprint, vCPU wakes/TLBI waits, thermal state and battery drain. Do not add microbenchmark percentages together.
+## Build variants
 
-Artifacts are ad-hoc signed and require appropriate signing/JIT support on the device. No signing credentials, guest OS images or Apple firmware should be committed. Source history and GPL v2 notices must be retained; provide corresponding source for any distributed binary. No physical-device performance or compatibility claims until tested.
+- **Baseline** builds pinned BlkDev9 source with its SwiftUI compilation fix.
+- **Upstream candidate** adds the upstream loop exit-check change and the
+  adapted IOSurface copy-hash fix, with a regression test for byte coverage.
+- **Experimental** adds optional M4 and Duo starting profiles. The switch is
+  off by default. These profiles have not been tuned against sustained Safari
+  or thermal measurements on the target devices.
+
+The Actions workflow uses a macOS ARM64 runner, reports the actual iPhoneOS SDK
+and runs host tests before compiling and validating each IPA. The packages are
+ad-hoc signed for re-signing with a compatible sideloader. A guest macOS image
+and Apple firmware are obtained separately by the app.
+
+## License
+
+Henge is GPL-2.0-or-later. Henge and HengeVM are the work of Leviidev and the
+project contributors. The engine incorporates work from BlkDev9. The patch
+series preserves upstream commit attribution, and the corresponding source
+carries the original notices and the third-party licenses.

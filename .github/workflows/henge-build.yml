@@ -1,6 +1,7 @@
 name: Henge baseline and integration
 on:
   push:
+    branches-ignore: [codex/henge-prerelease]
     paths:
       - '.github/workflows/henge-build.yml'
       - 'patches/**'
