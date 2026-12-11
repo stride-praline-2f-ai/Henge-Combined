@@ -82,3 +82,12 @@ All three jobs passed bundle validation. Downloaded IPA SHA-256 values matched
 the reports. Matching source and full test output are in each run's reports
 artifact. The publication step checks the artifact hashes and provenance again
 before creating the prerelease.
+
+## Published prerelease
+
+[Henge Combined build preview 1](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/tag/henge-combined-2026.12.11-preview.1)
+contains all three IPAs, an archive per variant with full build logs, tests and
+matching source, and the revision and checksum manifests. The release was
+published by [Actions run 48898049237](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/48898049237)
+after rechecking all three IPA hashes. The installation instructions and
+known issues are in the release notes.
