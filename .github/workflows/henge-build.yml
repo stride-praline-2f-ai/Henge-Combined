@@ -1,0 +1,155 @@
+name: Henge baseline and integration
+on:
+  push:
+    paths:
+      - '.github/workflows/henge-build.yml'
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: macOS runner label
+        default: xcode-27
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: henge-build-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  HUSK: ${{ github.workspace }}/Husk
+  IOS_DEPS: ${{ github.workspace }}/Husk/build/ios-arm64/sysroot
+jobs:
+  build:
+    name: ${{ matrix.variant }}
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [baseline, upstream-candidate]
+    runs-on: ${{ inputs.runner || 'xcode-27' }}
+    timeout-minutes: 120
+    steps:
+      - name: Toolchain
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          xcodebuild -showsdks
+      - name: Checkout pinned BlkDev9 engine
+        uses: actions/checkout@v4
+        with:
+          repository: BlkDev9/Henge
+          ref: fcd66c6f8323c3560978818f13bfe9e699586ae5
+          fetch-depth: 0
+          submodules: recursive
+          persist-credentials: false
+          path: Henge
+      - name: Apply upstream correctness and JIT changes
+        if: matrix.variant == 'upstream-candidate'
+        working-directory: Henge
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/reports"
+          git config user.name 'Henge Combined CI'
+          git config user.email 'henge-combined@users.noreply.github.com'
+          git remote add upstream https://github.com/Leviidev/Henge.git
+          git fetch upstream d3e365902d914135cefaf39bb7f16eb959ee7c78
+          for commit in aabd75fa9e21835d1131b6b113f32fcaac9a9abb d3e365902d914135cefaf39bb7f16eb959ee7c78; do
+            if ! git cherry-pick -x "$commit"; then
+              git status --short > "$GITHUB_WORKSPACE/reports/conflicts.txt"
+              git diff --cc > "$GITHUB_WORKSPACE/reports/conflicts.diff"
+              git cherry-pick --abort
+              exit 1
+            fi
+          done
+      - name: Record exact source and check duplicate definitions
+        working-directory: Henge
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/reports"
+          git log -3 --format=fuller > "$GITHUB_WORKSPACE/reports/source.txt"
+          git rev-parse HEAD >> "$GITHUB_WORKSPACE/reports/source.txt"
+          python3 tools/check_merge_duplicates.py
+      - name: Checkout Husk dependency
+        uses: actions/checkout@v4
+        with:
+          repository: Leviidev/Husk
+          path: Husk
+          persist-credentials: false
+      - name: Install dependencies
+        run: |
+          brew install xcodegen meson ninja pkg-config libslirp
+          rustup target add aarch64-apple-ios
+          git -C Husk rev-parse HEAD >> "$GITHUB_WORKSPACE/reports/source.txt"
+      - name: Run host regression tests
+        working-directory: Henge
+        run: |
+          set -o pipefail
+          make -j4 test 2>&1 | tee "$GITHUB_WORKSPACE/reports/tests.log"
+      - name: Fetch dependency sources
+        working-directory: Husk
+        run: bash scripts/fetch_sources.sh
+      - name: Build required iOS libraries
+        working-directory: Husk
+        run: bash scripts/build_ios.sh libffi glib libslirp
+      - name: Build pairing library
+        working-directory: Husk
+        run: bash scripts/build_rppairing_ios.sh
+      - name: Copy dependencies
+        working-directory: Henge
+        run: zsh ios/scripts/fetch_deps.sh
+      - name: Build restore stack
+        working-directory: Henge
+        run: zsh tools/build_ios_restore.sh
+      - name: Build iOS engine
+        working-directory: Henge
+        run: make ios-lib
+      - name: Package ad-hoc IPA
+        working-directory: Henge
+        run: |
+          mkdir -p "$HOME/Desktop"
+          zsh ios/scripts/package_ipa.sh
+      - name: Archive corresponding Henge source
+        working-directory: Henge
+        run: |
+          git archive --format=tar.gz --prefix=Henge/ HEAD > "$GITHUB_WORKSPACE/reports/henge-source.tar.gz"
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: Henge-${{ matrix.variant }}-ipa
+          path: ~/Desktop/Henge.ipa
+          if-no-files-found: error
+      - name: Upload reports and source
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Henge-${{ matrix.variant }}-reports
+          path: |
+            reports/
+            Henge/ios/build/DerivedData.buildlog
+          if-no-files-found: warn
+  integration-inventory:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Retrieve pinned sources and PR patches for review only
+        run: |
+          set -euo pipefail
+          mkdir -p inventory
+          git clone --filter=blob:none --no-checkout https://github.com/Leviidev/Henge.git upstream
+          git -C upstream fetch origin d3e365902d914135cefaf39bb7f16eb959ee7c78
+          git -C upstream remote add idream https://github.com/JacobSalih/iDream.git
+          git -C upstream fetch idream 087b3a7eeed94f7ef52d355a7b073134211f8bab
+          git -C upstream diff --stat d3e365902d914135cefaf39bb7f16eb959ee7c78 087b3a7eeed94f7ef52d355a7b073134211f8bab > inventory/idream-stat.txt
+          git -C upstream show --format=fuller --stat 087b3a7eeed94f7ef52d355a7b073134211f8bab > inventory/idream-head.txt
+          for pr in 161 187 207 218 186 188 214 211 190 241 242 108 103 192 246 193 157 206; do
+            if git -C upstream fetch origin "refs/pull/$pr/head:refs/remotes/origin/pr/$pr"; then
+              git -C upstream rev-parse "refs/remotes/origin/pr/$pr" >> inventory/pr-$pr.txt
+              git -C upstream diff --stat "d3e365902d914135cefaf39bb7f16eb959ee7c78...refs/remotes/origin/pr/$pr" >> inventory/pr-$pr.txt || true
+              git -C upstream diff "d3e365902d914135cefaf39bb7f16eb959ee7c78...refs/remotes/origin/pr/$pr" > inventory/pr-$pr.patch || true
+            else
+              echo "Fetch failed" > inventory/pr-$pr.txt
+            fi
+          done
+      - name: Upload inventory
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: integration-inventory
+          path: inventory/
