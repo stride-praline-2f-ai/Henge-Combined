@@ -30,7 +30,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: ${{ fromJSON(inputs.variant == 'baseline' && '["baseline"]' || (inputs.variant == 'upstream-candidate' || (github.event_name == 'push' && github.ref != 'refs/heads/main')) && '["upstream-candidate"]' || '["baseline","upstream-candidate"]') }}
+        variant: ${{ fromJSON(inputs.variant == 'baseline' && '["baseline"]' || (inputs.variant == 'upstream-candidate' || (github.event_name == 'push' && github.ref == 'refs/heads/codex/henge-integration')) && '["upstream-candidate"]' || '["baseline","upstream-candidate"]') }}
     runs-on: ${{ inputs.runner || 'xcode-27' }}
     timeout-minutes: 120
     steps:
@@ -60,7 +60,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: BlkDev9/Henge
-          ref: fcd66c6f8323c3560978818f13bfe9e699586ae5
+          ref: 9bd376f843979e1857901ccf70a80773cd618078
           fetch-depth: 0
           submodules: recursive
           persist-credentials: false
@@ -94,7 +94,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: Leviidev/Husk
-          ref: afe83d45b31194c4cc9f7b3db7ec2c757db8346e
+          ref: a1c8039673101202e96566110d407ff9408cd3a1
           path: Husk
           persist-credentials: false
       - name: Install dependencies

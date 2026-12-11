@@ -4,20 +4,20 @@ Updated 2026-12-11 UTC.
 
 ## Builds
 
-[Original build #1](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/48894754385) at `b74c44756e9c799e8ef198b71f96a7f2f2188eea` used a macOS ARM64 runner with Xcode 27.1 and iPhoneOS SDK 27.1. The inventory succeeded. The original baseline passed host regression tests and advanced to iOS dependencies. The candidate failed before compilation when #244 conflicted with BlkDev9's renderer and Makefile.
+[Original build #1](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/48894754385) at `b74c44756e9c799e8ef198b71f96a7f2f2188eea` used a macOS ARM64 runner with Xcode 27.1 and iPhoneOS SDK 27.1. The inventory succeeded. The original baseline passed host regression tests, dependencies, the restore stack, and static engine compilation. It failed when Xcode compiled SettingsView.swift because EdgeInsets requires bottom before trailing. No IPA was uploaded. The candidate failed before compilation when #244 conflicted with BlkDev9's renderer and Makefile.
 
-The `codex/henge-integration` branch carries reviewed ports of #243 and #244 and validates the resulting IPA before upload. Pushes to this branch automatically request the candidate only. Workflow dispatch can select a baseline or candidate independently.
+The `codex/henge-integration` branch carries reviewed ports of #243 and #244 and validates the resulting IPA before upload. The build-repair branch requests both variants. The original candidate run at the old engine pin reproduces the known Swift compiler error. Workflow dispatch can select a baseline or candidate independently.
 
 ## Source manifest
 
 | Component | Revision |
 | --- | --- |
-| BlkDev9 engine baseline | `fcd66c6f8323c3560978818f13bfe9e699586ae5` |
+| BlkDev9 engine baseline | `9bd376f843979e1857901ccf70a80773cd618078` after the one-line Swift fix |
 | BlkDev9 main observed | `9bd376f843979e1857901ccf70a80773cd618078`, Swift EdgeInsets fix |
 | Leviidev #243 | `aabd75fa9e21835d1131b6b113f32fcaac9a9abb` |
 | Leviidev main and #244 | `d3e365902d914135cefaf39bb7f16eb959ee7c78` |
-| Candidate engine content tree | `822f5e62001ec22335e039a23790eef79483c1d8` |
-| Husk dependency | `afe83d45b31194c4cc9f7b3db7ec2c757db8346e`, from BlkDev9's Bitrise recipe |
+| Candidate engine content tree | `29e121af0fbda61f1a238e8236351acfd886d36f` |
+| Husk dependency | `a1c8039673101202e96566110d407ff9408cd3a1`, the revision that built the dependencies in the original baseline |
 | iDream main | `087b3a7eeed94f7ef52d355a7b073134211f8bab`. Latest observed release `v0.0.3` |
 
 GPL-2.0-or-later applies to Henge. The ports retain upstream author and co-author attribution. The engine source archives include license terms and third-party notices.
