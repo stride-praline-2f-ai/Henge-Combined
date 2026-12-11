@@ -1,5 +1,7 @@
 # Henge Combined
 
+See [development status](DEVELOPMENT_STATUS.md) for verified IPA artifacts, source branches and the current integration work.
+
 Development and integration workspace, not yet a merged emulator. Target devices: iPad Pro M4 13-inch (16 GB) and iPhone Duo A20 Pro. Priorities: correctness, sustained Safari performance, memory pressure, and thermal efficiency.
 
 ## Pinned source snapshot (2026-12-11)
