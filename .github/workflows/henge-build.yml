@@ -3,12 +3,19 @@ on:
   push:
     paths:
       - '.github/workflows/henge-build.yml'
+      - 'patches/**'
+      - 'ci/**'
   workflow_dispatch:
     inputs:
       runner:
         description: macOS runner label
         default: xcode-27
         type: string
+      variant:
+        description: Build variant
+        default: all
+        type: choice
+        options: [all, baseline, upstream-candidate]
 permissions:
   contents: read
 concurrency:
@@ -23,15 +30,32 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [baseline, upstream-candidate]
+        variant: ${{ fromJSON(inputs.variant == 'baseline' && '["baseline"]' || (inputs.variant == 'upstream-candidate' || (github.event_name == 'push' && github.ref != 'refs/heads/main')) && '["upstream-candidate"]' || '["baseline","upstream-candidate"]') }}
     runs-on: ${{ inputs.runner || 'xcode-27' }}
     timeout-minutes: 120
     steps:
+      - name: Checkout integration project
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: integration
       - name: Toolchain
+        shell: bash
         run: |
           set -euo pipefail
-          xcodebuild -version
-          xcodebuild -showsdks
+          mkdir -p reports
+          test "$(uname -m)" = arm64
+          latest=$(python3 integration/ci/latest_xcode.py)
+          if [[ -n "$latest" ]]; then
+            export DEVELOPER_DIR="$latest"
+            echo "DEVELOPER_DIR=$latest" >> "$GITHUB_ENV"
+          fi
+          {
+            uname -m
+            xcodebuild -version
+            xcrun --sdk iphoneos --show-sdk-version
+            xcodebuild -showsdks
+          } | tee reports/toolchain.txt
       - name: Checkout pinned BlkDev9 engine
         uses: actions/checkout@v4
         with:
@@ -41,42 +65,43 @@ jobs:
           submodules: recursive
           persist-credentials: false
           path: Henge
-      - name: Apply upstream correctness and JIT changes
+      - name: Apply reviewed upstream ports
         if: matrix.variant == 'upstream-candidate'
         working-directory: Henge
         run: |
           set -euo pipefail
-          mkdir -p "$GITHUB_WORKSPACE/reports"
           git config user.name 'Henge Combined CI'
           git config user.email 'henge-combined@users.noreply.github.com'
-          git remote add upstream https://github.com/Leviidev/Henge.git
-          git fetch upstream d3e365902d914135cefaf39bb7f16eb959ee7c78
-          for commit in aabd75fa9e21835d1131b6b113f32fcaac9a9abb d3e365902d914135cefaf39bb7f16eb959ee7c78; do
-            if ! git cherry-pick -x "$commit"; then
-              git status --short > "$GITHUB_WORKSPACE/reports/conflicts.txt"
-              git diff --cc > "$GITHUB_WORKSPACE/reports/conflicts.diff"
-              git cherry-pick --abort
-              exit 1
-            fi
-          done
+          git am "$GITHUB_WORKSPACE/integration/patches/upstream-candidate.mbox"
       - name: Record exact source and check duplicate definitions
         working-directory: Henge
         run: |
           mkdir -p "$GITHUB_WORKSPACE/reports"
-          git log -3 --format=fuller > "$GITHUB_WORKSPACE/reports/source.txt"
-          git rev-parse HEAD >> "$GITHUB_WORKSPACE/reports/source.txt"
+          set -euo pipefail
+          {
+            printf 'integration_commit=%s\n' "$GITHUB_SHA"
+            printf 'engine_commit=%s\n' "$(git rev-parse HEAD)"
+            printf 'engine_tree=%s\n' "$(git rev-parse HEAD^{tree})"
+            git submodule status --recursive
+            git log -3 --format=fuller
+          } > "$GITHUB_WORKSPACE/reports/source.txt"
+          if git grep -nE '^(<<<<<<< |>>>>>>> )' -- Makefile core devices host ios tests; then
+            echo 'Conflict markers found in build inputs' >&2
+            exit 1
+          fi
           python3 tools/check_merge_duplicates.py
       - name: Checkout Husk dependency
         uses: actions/checkout@v4
         with:
           repository: Leviidev/Husk
+          ref: afe83d45b31194c4cc9f7b3db7ec2c757db8346e
           path: Husk
           persist-credentials: false
       - name: Install dependencies
         run: |
-          brew install xcodegen meson ninja pkg-config libslirp
+          brew install xcodegen meson ninja pkg-config libslirp cmake
           rustup target add aarch64-apple-ios
-          git -C Husk rev-parse HEAD >> "$GITHUB_WORKSPACE/reports/source.txt"
+          printf 'husk_commit=%s\n' "$(git -C Husk rev-parse HEAD)" >> reports/source.txt
       - name: Run host regression tests
         working-directory: Henge
         run: |
@@ -105,10 +130,16 @@ jobs:
         run: |
           mkdir -p "$HOME/Desktop"
           zsh ios/scripts/package_ipa.sh
-      - name: Archive corresponding Henge source
+      - name: Validate packaged IPA
+        shell: bash
+        run: bash integration/ci/validate_ipa.sh "$HOME/Desktop/Henge.ipa" | tee reports/package.txt
+      - name: Archive corresponding source
         working-directory: Henge
+        shell: bash
         run: |
           git archive --format=tar.gz --prefix=Henge/ HEAD > "$GITHUB_WORKSPACE/reports/henge-source.tar.gz"
+          git -C "$GITHUB_WORKSPACE/Husk" archive --format=tar.gz --prefix=Husk/ HEAD > "$GITHUB_WORKSPACE/reports/husk-source.tar.gz"
+          git -C "$GITHUB_WORKSPACE/integration" archive --format=tar.gz --prefix=Henge-Combined/ HEAD > "$GITHUB_WORKSPACE/reports/integration-source.tar.gz"
       - name: Upload IPA
         uses: actions/upload-artifact@v4
         with:
@@ -125,6 +156,7 @@ jobs:
             Henge/ios/build/DerivedData.buildlog
           if-no-files-found: warn
   integration-inventory:
+    if: github.ref == 'refs/heads/main' && (inputs.variant == 'all' || github.event_name == 'push')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -138,7 +170,7 @@ jobs:
           git -C upstream fetch idream 087b3a7eeed94f7ef52d355a7b073134211f8bab
           git -C upstream diff --stat d3e365902d914135cefaf39bb7f16eb959ee7c78 087b3a7eeed94f7ef52d355a7b073134211f8bab > inventory/idream-stat.txt
           git -C upstream show --format=fuller --stat 087b3a7eeed94f7ef52d355a7b073134211f8bab > inventory/idream-head.txt
-          for pr in 161 187 207 218 186 188 214 211 190 241 242 108 103 192 246 193 157 206; do
+          for pr in 161 186 187 188 190 193 196 197 198 200 206 207 211 214 217 218 232 240 241 242 243 244 246; do
             if git -C upstream fetch origin "refs/pull/$pr/head:refs/remotes/origin/pr/$pr"; then
               git -C upstream rev-parse "refs/remotes/origin/pr/$pr" >> inventory/pr-$pr.txt
               git -C upstream diff --stat "d3e365902d914135cefaf39bb7f16eb959ee7c78...refs/remotes/origin/pr/$pr" >> inventory/pr-$pr.txt || true

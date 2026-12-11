@@ -1,0 +1,347 @@
+From 564a1345a13ad2eb03ec85e4a394d3ff3e96b251 Mon Sep 17 00:00:00 2001
+From: levi <psxpzfortwitch@gmail.com>
+Date: Fri, 11 Dec 2026 17:22:57 -0500
+Subject: [PATCH 1/2] JIT: hoist a loop's exit_req check into the hot part (on
+ by default) (#243)
+
+A conditional branch back (a loop's) used to test exit_req only inside its
+chained exit, so each iteration took two branches: the guest's own, then the
+exit's check-then-jump. Hoisting the test in front of the branch leaves the
+guest's branch as the one taken branch, and chaining sends it straight to the
+target block. Asked to leave, the cold path re-tests the condition and exits to
+whichever PC the guest picks, so nothing changes semantically.
+
+The knob existed (HV_HOIST_CHECK) but was off by default. Mac bench, 30 rounds
+each, median of JIT/native against the native reference:
+
+  bench_loop      1.99x -> 1.20x   (JIT 0.696 -> 0.420 ms, -39.7%)
+  bench_dispatch  1.06x -> 0.94x   (JIT 0.487 -> 0.430 ms, -11.7%)
+  bench_mem       2.14x -> 1.93x   (JIT 0.335 -> 0.302 ms,  -9.6%)
+  bench_calls     1.94x -> 1.94x   (unchanged; no backward conditional branch)
+
+make test: all 10 suites pass. HV_HOIST_CHECK=0 restores the old code, and
+HV_EXIT_CHECKS still forces a check on every exit.
+
+Co-authored-by: Leviidev <Leviidev@users.noreply.github.com>
+Co-authored-by: capy-ai[bot] <230910855+capy-ai[bot]@users.noreply.github.com>
+(cherry picked from commit aabd75fa9e21835d1131b6b113f32fcaac9a9abb)
+---
+ core/machine.c | 7 ++++++-
+ 1 file changed, 6 insertions(+), 1 deletion(-)
+
+diff --git a/core/machine.c b/core/machine.c
+index 9029de9..51752e6 100644
+--- a/core/machine.c
++++ b/core/machine.c
+@@ -387,7 +387,12 @@ static int init_rest(HvMachine *m) {
+     /* On unless asked: the Mac bench (2026-11-08) posted 130-400 raced remote drops/s with it against 710-1370
+        without (most walks a drop met were of other pages), and the phone's login storm waits up to 24% of a CPU. */
+     hv_knob[HV_K_WALKLOG] = getenv("HV_WALK_LOG") ? atoi(getenv("HV_WALK_LOG")) : 1;
+-    if (getenv("HV_HOIST_CHECK")) hv_knob[HV_K_HOIST] = atoi(getenv("HV_HOIST_CHECK"));
++    /* On unless asked: a loop's conditional branch back tests exit_req in the hot part instead of its exit
++       doing so, which lets chaining take the guest's branch straight to the target block (one taken branch an
++       iteration instead of two). Mac bench 2026-12-11, 25 rounds, median JIT/native: a two-instruction chained
++       loop 2.02x -> 1.12x, a jump-table loop 1.09x -> 0.96x; nothing else moved (see the PR). HV_HOIST_CHECK=0
++       turns it off, and HV_EXIT_CHECKS still overrides it either way. */
++    hv_knob[HV_K_HOIST] = getenv("HV_HOIST_CHECK") ? atoi(getenv("HV_HOIST_CHECK")) : 1;
+     /* On unless asked: a code change used to drop every CPU's whole branch cache (~100/s with JavaScriptCore's JIT
+        on the Mac bench, 300-390K refills/s after); now only the page's targets (Mac 2026-11-09: resets 195 -> 2/s,
+        a JIT check of 200 recompiled functions correct; bench times the same within noise). */
+
+From 9e9d6187ca2235b28ece3fe31d6bcbfa29ebfa9b Mon Sep 17 00:00:00 2001
+From: levi <psxpzfortwitch@gmail.com>
+Date: Fri, 11 Dec 2026 17:34:56 -0500
+Subject: [PATCH 2/2] Display: the surface change hash reads every byte, so a
+ changed frame is always copied (#244)
+
+hash_bytes() stepped i += 64 but read only 8 bytes at each step, so it saw
+bytes [0..8) of every 64-byte block and never the tail. It is what decides
+whether a multi-plane surface is copied onto its host IOSurface, so a frame
+that changed only bytes 8..63 of a block was judged unchanged, the copy was
+skipped, and the display kept showing the old pixels.
+
+It now covers the whole range. Eight FNV chains, one per word of a 64-byte
+block, keep the multiply latency of one chain off the next, so covering all the
+bytes instead of sampling an eighth of them costs almost nothing: 31 MB (a 4K
+BGRA surface) goes from 0.57 ms to 0.64 ms, 50 GB/s, still memory-bound.
+
+Moved to devices/pvg_hash.c so it builds and is tested without Metal.
+tests/test_pvg_hash.c pins the case that was broken: every byte of a 512-byte
+buffer, one flip at a time, must move the hash, along with the sub-block bytes,
+the tail past the last whole block, and lengths that are not multiples of 64.
+Against the old implementation 582 of those flips were invisible, the first
+failure being the in-block one.
+
+Co-authored-by: Leviidev <Leviidev@users.noreply.github.com>
+Co-authored-by: capy-ai[bot] <230910855+capy-ai[bot]@users.noreply.github.com>
+---
+ Makefile              |   7 ++-
+ devices/pvg_hash.c    |  34 +++++++++++++
+ devices/pvg_hash.h    |  11 ++++
+ devices/pvg_metal.m   |  21 +++-----
+ tests/test_pvg_hash.c | 113 ++++++++++++++++++++++++++++++++++++++++++
+ 5 files changed, 169 insertions(+), 17 deletions(-)
+ create mode 100644 devices/pvg_hash.c
+ create mode 100644 devices/pvg_hash.h
+ create mode 100644 tests/test_pvg_hash.c
+
+diff --git a/Makefile b/Makefile
+index 7676734..f2cbbd0 100644
+--- a/Makefile
++++ b/Makefile
+@@ -6,14 +6,14 @@ B = build
+ CORE = $(B)/classify.o $(B)/amx.o $(B)/operands.o $(B)/translate.o $(B)/dispatch.o $(B)/mmu.o $(B)/memop.o \
+        $(B)/exception.o $(B)/sysreg.o $(B)/machine.o $(B)/scroll_trace.o $(B)/trans_cache.o
+ HOST = $(B)/jit_region.o $(B)/enter.o $(B)/disk.o $(B)/legacy_vmm.o $(B)/legacy_vmm_policy.o
+-DEV = $(B)/pvg_lite.o $(B)/pvg_metal.o $(B)/pvg_surface.o $(B)/gicv3.o $(B)/timer.o $(B)/pl011.o $(B)/pl031.o $(B)/cfg.o $(B)/serial.o $(B)/platform.o $(B)/bdif.o $(B)/pcie.o \
++DEV = $(B)/pvg_lite.o $(B)/pvg_metal.o $(B)/pvg_hash.o $(B)/pvg_surface.o $(B)/gicv3.o $(B)/timer.o $(B)/pl011.o $(B)/pl031.o $(B)/cfg.o $(B)/serial.o $(B)/platform.o $(B)/bdif.o $(B)/pcie.o \
+       $(B)/virtio.o $(B)/virtio_blk.o $(B)/virtio_net.o $(B)/virtio_input.o $(B)/virtio_snd.o $(B)/virtio_usb.o $(B)/virtio_balloon.o $(B)/xhci.o $(B)/vmapple.o $(B)/aes.o $(B)/pl061.o $(B)/metallib.o
+ ENGINE = $(CORE) $(HOST)
+ METAL_LIBS = -framework Foundation -framework QuartzCore -framework Metal -framework IOSurface -framework CoreGraphics -framework ImageIO -framework UniformTypeIdentifiers
+ 
+ TESTS = $(B)/test_classify $(B)/test_jit_region $(B)/test_operands $(B)/test_jit $(B)/test_mem \
+           $(B)/test_mmu $(B)/test_exc $(B)/test_devices $(B)/test_dt_fixup $(B)/test_shutdown \
+-          $(B)/test_pvg_surface $(B)/test_pvg_mapper $(B)/test_usb_touchscreen \
++          $(B)/test_pvg_surface $(B)/test_pvg_hash $(B)/test_pvg_mapper $(B)/test_usb_touchscreen \
+           $(B)/test_net_wait $(B)/test_share $(B)/test_serial $(B)/test_platform \
+           $(B)/test_trans_cache $(B)/test_legacy_vmm
+ 
+@@ -137,6 +137,9 @@ $(B)/test_pvg_lifecycle: tests/test_pvg_lifecycle.m $(ENGINE) $(DEV)
+ $(B)/test_pvg_surface: tests/test_pvg_surface.c devices/pvg_surface.c devices/pvg_surface.h | $(B)
+ 	$(CC) $(CFLAGS) tests/test_pvg_surface.c devices/pvg_surface.c -o $@
+ 
++$(B)/test_pvg_hash: tests/test_pvg_hash.c $(B)/pvg_hash.o
++	$(CC) $(CFLAGS) $^ -o $@
++
+ $(B)/test_pvg_mapper: tests/test_pvg_mapper.c $(ENGINE) $(B)/gicv3.o $(B)/pvg_lite.o
+ 	$(CC) $(CFLAGS) -Wno-unused-parameter $^ -framework CoreFoundation -o $@
+ 
+diff --git a/devices/pvg_hash.c b/devices/pvg_hash.c
+new file mode 100644
+index 0000000..697dbb2
+--- /dev/null
++++ b/devices/pvg_hash.c
+@@ -0,0 +1,34 @@
++/* The change detector behind the IOSurface copy (see devices/pvg_hash.h). Kept
++   out of pvg_metal.m so it needs no Metal to build or to test. */
++#include "pvg_hash.h"
++
++#include <string.h>
++
++/* FNV-1a over every byte. Eight chains, one per word of a 64-byte block, so one
++   chain's multiply latency does not stall the next: that is what makes this run
++   at memory speed instead of at one multiply per 32 bytes. Covering the bytes
++   rather than sampling them is the point -- a change the hash skips is a frame
++   the display never shows. */
++uint64_t hv_pvg_hash_bytes(const uint8_t *from, uint64_t len) {
++    uint64_t h[8] = {0xcbf29ce484222325ull ^ len, 0x9e3779b97f4a7c15ull, 0xc2b2ae3d27d4eb4full, 0x165667b19e3779f9ull,
++                     0x27d4eb2f165667c5ull, 0x85ebca77c2b2ae63ull, 0x9ae16a3b2f90404full, 0x2545f4914f6cdd1dull};
++    uint64_t i = 0;
++    for (; i + 64 <= len; i += 64) {
++        uint64_t v[8];
++        memcpy(v, from + i, sizeof v);
++        for (int k = 0; k < 8; k++) h[k] = (h[k] ^ v[k]) * 0x100000001b3ull;
++    }
++    for (; i + 8 <= len; i += 8) {
++        uint64_t v;
++        memcpy(&v, from + i, sizeof v);
++        h[0] = (h[0] ^ v) * 0x100000001b3ull;
++    }
++    if (i < len) { /* the last few bytes, zero-padded; len is folded in above so a shorter tail cannot match a longer one */
++        uint64_t v = 0;
++        memcpy(&v, from + i, (size_t)(len - i));
++        h[0] = (h[0] ^ v) * 0x100000001b3ull;
++    }
++    uint64_t hash = 0;
++    for (int k = 0; k < 8; k++) hash ^= (h[k] ^ (uint64_t)k) * 0xff51afd7ed558ccdull;
++    return hash ^ (hash >> 31);
++}
+diff --git a/devices/pvg_hash.h b/devices/pvg_hash.h
+new file mode 100644
+index 0000000..d4b6fc7
+--- /dev/null
++++ b/devices/pvg_hash.h
+@@ -0,0 +1,11 @@
++#ifndef HENGEVM_PVG_HASH_H
++#define HENGEVM_PVG_HASH_H
++
++#include <stdint.h>
++
++/* Content hash of a surface the guest shares through an IOSurface, so a copy that
++   would change nothing can be skipped. Reads every byte of [from, from + len):
++   a change this misses is a frame the display never sees. */
++uint64_t hv_pvg_hash_bytes(const uint8_t *from, uint64_t len);
++
++#endif
+diff --git a/devices/pvg_metal.m b/devices/pvg_metal.m
+index 7fa3adf..bd6796c 100644
+--- a/devices/pvg_metal.m
++++ b/devices/pvg_metal.m
+@@ -18,6 +18,7 @@
+ #include <math.h>
+ #include <sys/utsname.h>
+ #include "pvg_surface.h"
++#include "pvg_hash.h"
+ #include <sys/sysctl.h>
+ 
+ /* 1080p shrunk onto a phone would make a normal pointer a few dots across; an iPad's screen needs less. */
+@@ -1302,19 +1303,7 @@ static IOSurfaceRef make_iosurface(HvObject *to, const uint8_t *desc, uint64_t a
+     return made;
+ }
+ 
+-/* A sample of every 64th byte, to tell cheaply whether pixels changed. */
+-static uint64_t hash_bytes(const uint8_t *from, uint64_t len) {
+-    uint64_t hash = 0xcbf29ce484222325ull;
+-    for (uint64_t i = 0; i + 8 <= len; i += 64) {
+-        uint64_t v;
+-        memcpy(&v, from + i, 8);
+-        hash = (hash ^ v) * 0x100000001b3ull;
+-    }
+-    return hash;
+-}
+-
+-/* The same, over a range of any size: at most ~65536 samples, so even a 60 MB surface costs a fraction of a
+-   millisecond. Coarser than every 64th byte for a big one, which is what a redrawn picture changes. */
++/* The replay path samples large resources to bound per-submit work. */
+ static uint64_t hash_sample(const uint8_t *from, uint64_t len, uint64_t step) {
+     uint64_t hash = 0xcbf29ce484222325ull;
+     if (step < 8) step = 8;
+@@ -1326,7 +1315,7 @@ static uint64_t hash_sample(const uint8_t *from, uint64_t len, uint64_t step) {
+     return hash;
+ }
+ 
+-static uint64_t guest_hash(HvObject *s) { return hash_bytes(s->mapped + s->first, s->alloc); }
++static uint64_t guest_hash(HvObject *s) { return hv_pvg_hash_bytes(s->mapped + s->first, s->alloc); }
+ 
+ /* Plane i of a multi-plane surface in the guest's memory, or 0 bytes if its layout does not fit the allocation. */
+ static uint64_t plane_bytes(HvObject *s, uint32_t i) {
+@@ -1345,7 +1334,9 @@ static void sync_iosurface(HvObject *s) {
+     uint64_t *have = s->shared_hashes ? (uint64_t *)s->shared_hashes.mutableBytes : s->plane_hash;
+     if (by_plane) {
+         for (uint32_t i = 0; i < s->plane_count && i < 4; i++) {
+-            hashes[i] = hash_bytes(from + s->plane_from[i], plane_bytes(s, i));
++            uint64_t len = plane_bytes(s, i);
++            if (!len) continue;
++            hashes[i] = hv_pvg_hash_bytes(from + s->plane_from[i], len);
+             if (hashes[i] != have[i]) changed |= 1u << i;
+         }
+         if (!changed) return;
+diff --git a/tests/test_pvg_hash.c b/tests/test_pvg_hash.c
+new file mode 100644
+index 0000000..056ac6b
+--- /dev/null
++++ b/tests/test_pvg_hash.c
+@@ -0,0 +1,113 @@
++/* devices/pvg_hash.h: the change detector that decides whether a surface the
++   guest shares through an IOSurface is copied. A change it misses is a frame
++   the display never shows, so every byte has to move the hash -- including the
++   ones inside a 64-byte block and the ones past the last whole block. */
++#include "pvg_hash.h"
++
++#include <stdio.h>
++#include <string.h>
++
++static int failures;
++#define CHECK(cond) do { if (!(cond)) { fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); failures++; } } while (0)
++
++static uint8_t buf[512];
++
++static void fill(uint8_t seed) {
++    for (size_t i = 0; i < sizeof buf; i++) buf[i] = (uint8_t)(i * 7 + seed);
++}
++
++/* 64 bytes: one whole block, so a hash that samples 8 of every 64 sees only [0..8). */
++static void block_of_one(uint8_t seed) {
++    for (size_t i = 0; i < 64; i++) buf[i] = (uint8_t)(i * 5 + seed);
++}
++
++static void test_identical(void) {
++    fill(3);
++    CHECK(hv_pvg_hash_bytes(buf, 512) == hv_pvg_hash_bytes(buf, 512));
++    uint8_t copy[512];
++    memcpy(copy, buf, sizeof copy);
++    CHECK(hv_pvg_hash_bytes(buf, 512) == hv_pvg_hash_bytes(copy, 512));
++}
++
++/* The bug this file exists for: with the old sampler a change in the middle of a
++   64-byte block left the hash alone, so the frame was never copied. */
++static void test_change_inside_a_block(void) {
++    block_of_one(0);
++    uint64_t before = hv_pvg_hash_bytes(buf, 64);
++    for (size_t i = 8; i < 64; i++) {
++        buf[i] ^= 0x40;
++        CHECK(hv_pvg_hash_bytes(buf, 64) != before);
++        buf[i] ^= 0x40;
++    }
++    CHECK(hv_pvg_hash_bytes(buf, 64) == before);
++}
++
++/* Every byte of the buffer, one at a time, must move the hash. */
++static void test_every_byte_counts(void) {
++    fill(11);
++    uint64_t before = hv_pvg_hash_bytes(buf, sizeof buf);
++    for (size_t i = 0; i < sizeof buf; i++) {
++        buf[i] ^= 0x01;
++        if (hv_pvg_hash_bytes(buf, sizeof buf) == before) fprintf(stderr, "byte %zu is invisible to the hash\n", i);
++        CHECK(hv_pvg_hash_bytes(buf, sizeof buf) != before);
++        buf[i] ^= 0x01;
++    }
++    CHECK(hv_pvg_hash_bytes(buf, sizeof buf) == before);
++}
++
++/* Lengths that are not a multiple of 64: the tail past the last whole block is
++   read too, and a tail cannot be confused with a longer one that pads to it. */
++static void test_tail(void) {
++    fill(29);
++    for (size_t len = 1; len <= 137; len++) {
++        uint64_t before = hv_pvg_hash_bytes(buf, len);
++        buf[len - 1] ^= 0x80;
++        if (hv_pvg_hash_bytes(buf, len) == before) fprintf(stderr, "last byte of %zu is invisible\n", len);
++        CHECK(hv_pvg_hash_bytes(buf, len) != before);
++        buf[len - 1] ^= 0x80;
++        CHECK(hv_pvg_hash_bytes(buf, len) == before);
++    }
++}
++
++static void test_lengths_differ(void) {
++    fill(41);
++    for (size_t len = 0; len < 200; len++)
++        for (size_t other = len + 1; other <= 200; other++)
++            CHECK(hv_pvg_hash_bytes(buf, len) != hv_pvg_hash_bytes(buf, other));
++}
++
++static void test_empty(void) {
++    CHECK(hv_pvg_hash_bytes(buf, 0) == hv_pvg_hash_bytes(buf, 0));
++    CHECK(hv_pvg_hash_bytes(buf, 0) != hv_pvg_hash_bytes(buf, 1));
++}
++
++/* A page-sized surface of zeroes is what an idle video plane looks like; two
++   different stills must not hash alike, and neither may hash to the "never seen"
++   0 that plane_hash starts at. */
++static void test_surface_sized(void) {
++    static uint8_t page[16384];
++    memset(page, 0, sizeof page);
++    CHECK(hv_pvg_hash_bytes(page, sizeof page) != 0);
++    uint64_t zeroed = hv_pvg_hash_bytes(page, sizeof page);
++    for (size_t i = 0; i < sizeof page; i += 4096) {
++        page[i] = 0xff;
++        CHECK(hv_pvg_hash_bytes(page, sizeof page) != zeroed);
++        page[i] = 0;
++    }
++}
++
++int main(void) {
++    test_identical();
++    test_change_inside_a_block();
++    test_every_byte_counts();
++    test_tail();
++    test_lengths_differ();
++    test_empty();
++    test_surface_sized();
++    if (failures) {
++        fprintf(stderr, "%d failure(s)\n", failures);
++        return 1;
++    }
++    printf("test_pvg_hash: ok\n");
++    return 0;
++}
