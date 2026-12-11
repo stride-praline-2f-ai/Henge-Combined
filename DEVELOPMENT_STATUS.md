@@ -34,3 +34,14 @@ GPL-2.0-or-later applies to Henge. The ports retain upstream author and co-autho
 1. Inspect both variants and fix the next blocking build error. Verify artifact contents and hashes before publishing a prerelease.
 2. Compare BlkDev9's existing persistent translation cache, segmented JIT cache, Metal, Duo layout, native touch and thermal telemetry against open PRs. Start with #161 (WindowServer timing), #207/#232 (guest address and lifetime correctness) and #218 (TLB synchronization). Compare #186/#196 with the engine, #187/#188/#241/#242/#246 with PVG, and #190/#193/#200 with presentation. Evaluate #197/#198 for lifecycle, #211/#214 for address headroom and pressure, #206 as experimental and iDream for opt-in integrations. #217 and #240 cover newer mouse and external display work.
 3. Measure cold boot, warm resume, idle CPU, sustained Safari, RAM, vCPU wakes, frame pacing and thermals on both target devices. Validate all three Duo postures, then establish the individual profiles.
+
+## Experimental profiles
+
+The opt-in device profile switch is available on the 13-inch M4 and iPhone Duo.
+The M4 preset starts at 60 Hz with the available executable cache and 2 GB of
+disk-backed translation spill. The Duo preset starts at 30 Hz with a 512 MB
+executable-cache cap and 512 MB of spill. Manual settings and the existing
+environment file overrides take priority. The presets are initial A/B
+configurations. They carry no measured throughput or thermal claims, and the
+switch defaults to off. The experimental build adds a Swift settings test as a
+gate before IPA packaging.

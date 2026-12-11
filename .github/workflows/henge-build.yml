@@ -15,7 +15,7 @@ on:
         description: Build variant
         default: all
         type: choice
-        options: [all, baseline, upstream-candidate]
+        options: [all, baseline, upstream-candidate, experimental]
 permissions:
   contents: read
 concurrency:
@@ -30,7 +30,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: ${{ fromJSON(inputs.variant == 'baseline' && '["baseline"]' || (inputs.variant == 'upstream-candidate' || (github.event_name == 'push' && github.ref != 'refs/heads/main')) && '["upstream-candidate"]' || '["baseline","upstream-candidate"]') }}
+        variant: ${{ fromJSON((inputs.variant == 'experimental' || github.ref == 'refs/heads/codex/henge-experimental') && '["experimental"]' || inputs.variant == 'baseline' && '["baseline"]' || (inputs.variant == 'upstream-candidate' || (github.event_name == 'push' && github.ref != 'refs/heads/main')) && '["upstream-candidate"]' || '["baseline","upstream-candidate"]') }}
     runs-on: ${{ inputs.runner || 'xcode-27' }}
     timeout-minutes: 120
     steps:
@@ -66,13 +66,16 @@ jobs:
           persist-credentials: false
           path: Henge
       - name: Apply reviewed upstream ports
-        if: matrix.variant == 'upstream-candidate'
+        if: matrix.variant != 'baseline'
         working-directory: Henge
         run: |
           set -euo pipefail
           git config user.name 'Henge Combined CI'
           git config user.email 'henge-combined@users.noreply.github.com'
           git am "$GITHUB_WORKSPACE/integration/patches/upstream-candidate.mbox"
+          if [[ "${{ matrix.variant }}" == experimental ]]; then
+            git am "$GITHUB_WORKSPACE/integration/patches/experimental-profiles.mbox"
+          fi
       - name: Record exact source and check duplicate definitions
         working-directory: Henge
         run: |
@@ -107,6 +110,13 @@ jobs:
         run: |
           set -o pipefail
           make -j4 test 2>&1 | tee "$GITHUB_WORKSPACE/reports/tests.log"
+      - name: Run experimental profile tests
+        if: matrix.variant == 'experimental'
+        working-directory: Henge
+        shell: bash
+        run: |
+          swiftc ios/Henge/EngineTuning.swift tests/EngineDeviceProfileTests.swift -o build/test_device_profiles
+          build/test_device_profiles | tee "$GITHUB_WORKSPACE/reports/profiles.log"
       - name: Fetch dependency sources
         working-directory: Husk
         run: bash scripts/fetch_sources.sh
