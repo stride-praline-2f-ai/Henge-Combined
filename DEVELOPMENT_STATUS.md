@@ -34,3 +34,23 @@ GPL-2.0-or-later applies to Henge. The ports retain upstream author and co-autho
 1. Inspect both variants and fix the next blocking build error. Verify artifact contents and hashes before publishing a prerelease.
 2. Compare BlkDev9's existing persistent translation cache, segmented JIT cache, Metal, Duo layout, native touch and thermal telemetry against open PRs. Start with #161 (WindowServer timing), #207/#232 (guest address and lifetime correctness) and #218 (TLB synchronization). Compare #186/#196 with the engine, #187/#188/#241/#242/#246 with PVG, and #190/#193/#200 with presentation. Evaluate #197/#198 for lifecycle, #211/#214 for address headroom and pressure, #206 as experimental and iDream for opt-in integrations. #217 and #240 cover newer mouse and external display work.
 3. Measure cold boot, warm resume, idle CPU, sustained Safari, RAM, vCPU wakes, frame pacing and thermals on both target devices. Validate all three Duo postures, then establish the individual profiles.
+
+## Build recovery and review
+
+- [Baseline and candidate rebuild](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/48896303853) at `25750e44b7ddef1ec89d5fdeef42ee9408bc628c`. Baseline tree `8dfaf3dfa808afea41781ebf3449541c30f417ac`. Candidate tree `29e121af0fbda61f1a238e8236351acfd886d36f`.
+- [Experimental profile rebuild](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/48896348793) at `4426746170e623a01947f84b62bb34ecb34cb4a8`. Experimental tree `5c7ba09bd2da4664d32fa176d9f9c48118457880`. The earlier experimental attempt at the superseded engine pin was cancelled by the replacement.
+- The 13-inch M4 and Duo presets are optional A/B configurations. The M4 starts at 60 Hz with the available executable cache and a 2 GB disk-backed spill file. Duo starts at 30 Hz with a 512 MB executable-cache cap and 512 MB of spill. Explicit settings override these defaults.
+
+| Upstream change | Review disposition |
+| --- | --- |
+| #161, #218 | BlkDev9 already records guest-clock display timing at offset 0x68 and sleeps to refresh deadlines. It already tracks unrelated in-flight indirect-branch fills to avoid unnecessary remote TLB acknowledgements, with range invalidation and an optional full TLB clear. Preserve these implementations. |
+| #186, #196 | The foundation already has a segmented ring, per-segment eviction and branch-cache invalidation. The #196 checked-reuse branch is also the base of #197/#198/#200. Evaluate isolated commits against persistent-plan replay and eviction before porting. |
+| #187, #188, #207 | The fork already parses PVG page lists, has Metal binary pipeline archives and defers mapper unmap acknowledgements until GPU work drains. Compare narrower remaining mapping and task lifetime differences, with existing mapper tests as the guard. |
+| #190, #193, #217, #240 | The fork already implements Duo edge-to-edge UI, several display sizes and native touch. Compare mode negotiation, external-display native sizing and hover/button delivery after validating guest rendering under the different Duo layouts. #193 supplies test observations. |
+| #197, #198, #200 | Stacked series includes VM lifecycle, storage, resume and native Metal presentation. These overlap existing pause, background and render machinery. Port only independently testable improvements. |
+| #211, #214 | Address reservation and memory pressure overlap the fork's high-address release and memory budgeting. Test headroom with the actual memory limit before applying new thresholds or background behavior. |
+| #232 | BlkDev9 already drains the scan thread before teardown. The separate bounds-snapshot improvement for the flattened device-tree walker remains to reconcile with the fork's identity rewriting. |
+| #241, #242 | Inspect texture copy ordering and dispatch dimensions against the existing replay renderer. Require on-device icon and shadow checks before release. |
+| #246 | Guest-free replay-cost microbenchmark. Needs Metal and measures submission overhead only. |
+| #206 | Experimental Rosetta changes touch atomics, memory ordering and translator flags. Keep isolated for separate guest validation. |
+| iDream v0.0.3 | GPS and Bonjour depend on host permission boundaries; mic and camera span virtio-snd and xHCI with on-demand host capture. Port as separate opt-in changes with focused lifecycle tests. |

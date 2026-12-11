@@ -1,0 +1,25 @@
+name: Publish Henge prerelease
+on:
+  push:
+    branches: [codex/henge-prerelease]
+    paths: [release/assets.tsv]
+permissions:
+  contents: read
+concurrency:
+  group: henge-prerelease
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: bash ci/publish_prerelease.sh
