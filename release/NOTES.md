@@ -23,6 +23,15 @@ All variants use Henge's bundle identifier. Re-signing under the same identifier
 can replace an installed variant. Back up any important VM data before switching
 builds.
 
+## Known issues
+
+- Installation and JIT pairing on 27.2.1 remain to be tested on the two target
+  devices. Both device profiles are experimental.
+- The full-range hash fixes missed changes in copied video surfaces. Its
+  bandwidth and thermal costs under sustained Safari use remain unmeasured.
+- The Duo profile trades refresh rate for less potential display work. Test
+  folded, unfolded and laptop-style use separately before comparing scores.
+
 ## Source and results
 
 Each reports-and-source archive contains the complete job log, the host tests,

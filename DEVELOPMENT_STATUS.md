@@ -69,3 +69,16 @@ The selected ARM64 runner installed Xcode 27.2 (27B52) and reported iPhoneOS
 SDK 27.2. The repaired host suites and the experimental Swift profile test
 passed. Host and SDK verification do not measure OS 27.2.1 installation,
 Duo postures or sustained thermals.
+
+## Verified build outputs
+
+| Variant | Host suites | IPA artifact | SHA-256 |
+| --- | ---: | --- | --- |
+| Baseline | 19 | [IPA](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/48896303853/artifacts/16581772819) | `0b86b9b044c6b33da10e9679853add8205a3a6f39a4a72a093daa1669dae4194` |
+| Upstream candidate | 20 | [IPA](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/48896303853/artifacts/16581511186) | `a571580b562eae75f40e06ff09c42d0ff465526339dfed8faa90fbd8c9847266` |
+| Experimental | 20 plus Swift profiles | [IPA](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/48896348793/artifacts/16581906894) | `7ae321b33762dcc2ecff5d3eb4966b775a64b58dea0b4a96646025f3863e6594` |
+
+All three jobs passed bundle validation. Downloaded IPA SHA-256 values matched
+the reports. Matching source and full test output are in each run's reports
+artifact. The publication step checks the artifact hashes and provenance again
+before creating the prerelease.
