@@ -5,8 +5,8 @@ set -euo pipefail
 tag=henge-combined-ultimate-2026.12.12
 ipa=Henge-Combined-Ultimate.ipa
 src=Henge-Combined-Ultimate-source-and-tests.tar.gz
-IFS=$'\t' read -r run commit tree expected profile pairing < release/ultimate.tsv
-[[ $pairing =~ ^[0-9]+$ && $profile =~ ^[0-9]+$ && $run =~ ^[0-9]+$ && $commit =~ ^[0-9a-f]{40}$ && $tree =~ ^[0-9a-f]{40}$ && $expected =~ ^[0-9a-f]{64}$ ]]
+IFS=$'\t' read -r run commit tree expected profile pairing windows < release/ultimate.tsv
+[[ $windows =~ ^[0-9]+$ && $pairing =~ ^[0-9]+$ && $profile =~ ^[0-9]+$ && $run =~ ^[0-9]+$ && $commit =~ ^[0-9a-f]{40}$ && $tree =~ ^[0-9a-f]{40}$ && $expected =~ ^[0-9a-f]{64}$ ]]
 [[ $(cat ci/engine-tree) == "$tree" ]]
 work=$(mktemp -d)
 mkdir "$work"/{assets,received}
@@ -32,6 +32,12 @@ gh api "repos/$GH_REPO/actions/runs/$pairing" | jq -e '
 gh run download "$pairing" --name Henge-pairing-checks --dir "$work/checks"
 grep -Fx a1c8039673101202e96566110d407ff9408cd3a1 "$work/checks/pairing.log"
 grep -F 'test result: ok. 5 passed' "$work/checks/pairing.log"
+gh api "repos/$GH_REPO/actions/runs/$windows" | jq -e '
+  .path == ".github/workflows/henge-window-tests.yml" and .head_branch == "codex/ultimate-validation" and
+  .status == "completed" and .conclusion == "success"'
+gh run download "$windows" --name Henge-window-checks --dir "$work/checks"
+grep -Fx "$tree" "$work/checks/windows.log"
+grep -Fx 'Window app checks passed' "$work/checks/windows.log"
 PYTHONDONTWRITEBYTECODE=1 python3 tests/test_thermal_compare.py | tee "$work/checks/comparison.log"
 gh run view "$run" --log > "$work/full-build.log"
 test -s "$work/full-build.log"
