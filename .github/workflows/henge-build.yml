@@ -1,22 +1,13 @@
-name: Henge baseline and integration
+name: Henge Combined Ultimate
 on:
   push:
-    branches-ignore: [codex/henge-prerelease]
+    branches: [codex/ultimate, main]
     paths:
       - '.github/workflows/henge-build.yml'
       - 'patches/**'
+      - 'review/*.mbox'
       - 'ci/**'
   workflow_dispatch:
-    inputs:
-      runner:
-        description: macOS runner label
-        default: xcode-27
-        type: string
-      variant:
-        description: Build variant
-        default: all
-        type: choice
-        options: [all, baseline, upstream-candidate, thermal, render-efficiency, sustained, cpu-thermal]
 permissions:
   contents: read
 concurrency:
@@ -27,12 +18,8 @@ env:
   IOS_DEPS: ${{ github.workspace }}/Husk/build/ios-arm64/sysroot
 jobs:
   build:
-    name: ${{ matrix.variant }}
-    strategy:
-      fail-fast: false
-      matrix:
-        variant: ${{ fromJSON((inputs.variant == 'cpu-thermal' || (github.event_name == 'push' && github.ref == 'refs/heads/codex/henge-cpu-thermal')) && '["cpu-thermal"]' || (inputs.variant == 'sustained' || (github.event_name == 'push' && github.ref == 'refs/heads/codex/henge-sustained')) && '["sustained"]' || (inputs.variant == 'render-efficiency' || (github.event_name == 'push' && github.ref == 'refs/heads/codex/henge-render-efficiency')) && '["render-efficiency"]' || (inputs.variant == 'thermal' || (github.event_name == 'push' && github.ref == 'refs/heads/codex/henge-thermal')) && '["thermal"]' || inputs.variant == 'baseline' && '["baseline"]' || (inputs.variant == 'upstream-candidate' || (github.event_name == 'push' && github.ref == 'refs/heads/codex/henge-integration')) && '["upstream-candidate"]' || '["baseline","upstream-candidate"]') }}
-    runs-on: ${{ inputs.runner || 'xcode-27' }}
+    name: Combined ARM64
+    runs-on: xcode-27
     timeout-minutes: 120
     steps:
       - name: Checkout integration project
@@ -67,30 +54,8 @@ jobs:
           persist-credentials: false
           path: Henge
       - name: Apply reviewed upstream ports
-        if: matrix.variant != 'baseline'
         working-directory: Henge
-        env:
-          VARIANT: ${{ matrix.variant }}
-        run: |
-          set -euo pipefail
-          git config user.name 'Henge Combined CI'
-          git config user.email 'henge-combined@users.noreply.github.com'
-          git am "$GITHUB_WORKSPACE/integration/patches/upstream-candidate.mbox"
-          if [[ "$VARIANT" != upstream-candidate ]]; then
-            git am "$GITHUB_WORKSPACE/integration/patches/experimental-profiles.mbox"
-            git am "$GITHUB_WORKSPACE/integration/patches/thermal-display.mbox"
-            git am "$GITHUB_WORKSPACE/integration/review/device-tree-bounds.mbox"
-          fi
-          if [[ "$VARIANT" == render-efficiency || "$VARIANT" == sustained || "$VARIANT" == cpu-thermal ]]; then
-            git am "$GITHUB_WORKSPACE/integration/patches/render-efficiency.mbox"
-          fi
-          if [[ "$VARIANT" == sustained || "$VARIANT" == cpu-thermal ]]; then
-            git am "$GITHUB_WORKSPACE/integration/patches/checked-fetch.mbox"
-          fi
-          if [[ "$VARIANT" == cpu-thermal ]]; then
-            git am "$GITHUB_WORKSPACE/integration/patches/cpu-thermal.mbox"
-            git am "$GITHUB_WORKSPACE/integration/patches/thermal-session-fix.mbox"
-          fi
+        run: bash ../integration/ci/apply.sh
       - name: Record exact source and check duplicate definitions
         working-directory: Henge
         run: |
@@ -126,7 +91,6 @@ jobs:
           set -o pipefail
           make -j4 test 2>&1 | tee "$GITHUB_WORKSPACE/reports/tests.log"
       - name: Validate thermal policy, routing and device-tree bounds
-        if: matrix.variant == 'thermal' || matrix.variant == 'render-efficiency' || matrix.variant == 'sustained' || matrix.variant == 'cpu-thermal'
         working-directory: Henge
         shell: bash
         run: |
@@ -144,12 +108,31 @@ jobs:
             UBSAN_OPTIONS=halt_on_error=1 build/test_dt_sanitized
           } 2>&1 | tee "$GITHUB_WORKSPACE/reports/thermal-tests.log"
       - name: Validate fetch under alternate TLB layout
-        if: matrix.variant == 'sustained' || matrix.variant == 'cpu-thermal'
         working-directory: Henge
         shell: bash
         run: |
           ulimit -s 65520
           HV_TLBT=0 build/test_mmu | tee "$GITHUB_WORKSPACE/reports/fetch-tests.log"
+      - name: Extended device and lifecycle regressions
+        working-directory: Henge
+        shell: bash
+        run: |
+          set -euo pipefail
+          ulimit -s 65520
+          {
+            make test-display-routing test-native-touch test-guest-connection test-scroll test-jit-advice test-identity test-hardware-shortcuts
+            make build/test_dns_lifecycle test-vm-lifecycle
+            build/test_dns_lifecycle
+            make build/test_pvg_replay_cost build/test_pvg_lifecycle
+            if swift -e 'import Metal; import Darwin; exit(MTLCreateSystemDefaultDevice() == nil ? 77 : 0)'; then
+              build/test_pvg_lifecycle
+              build/test_pvg_replay_cost
+            else
+              result=$?
+              test "$result" = 77 || exit "$result"
+              echo "Metal unavailable on host. GPU runtime tests require a GPU."
+            fi
+          } 2>&1 | tee "$GITHUB_WORKSPACE/reports/extended.log"
       - name: Fetch dependency sources
         working-directory: Husk
         run: bash scripts/fetch_sources.sh
@@ -172,10 +155,10 @@ jobs:
         working-directory: Henge
         run: |
           mkdir -p "$HOME/Desktop"
-          zsh ios/scripts/package_ipa.sh
+          HENGE_IPA_OUT="$HOME/Desktop/Henge-Combined-Ultimate.ipa" zsh ios/scripts/package_ipa.sh
       - name: Validate packaged IPA
         shell: bash
-        run: bash integration/ci/validate_ipa.sh "$HOME/Desktop/Henge.ipa" | tee reports/package.txt
+        run: bash integration/ci/validate_ipa.sh "$HOME/Desktop/Henge-Combined-Ultimate.ipa" | tee reports/package.txt
       - name: Archive corresponding source
         working-directory: Henge
         shell: bash
@@ -186,45 +169,15 @@ jobs:
       - name: Upload IPA
         uses: actions/upload-artifact@v4
         with:
-          name: Henge-${{ matrix.variant }}-ipa
-          path: ~/Desktop/Henge.ipa
+          name: Henge-Combined-Ultimate-ipa
+          path: ~/Desktop/Henge-Combined-Ultimate.ipa
           if-no-files-found: error
       - name: Upload reports and source
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Henge-${{ matrix.variant }}-reports
+          name: Henge-Combined-Ultimate-reports
           path: |
             reports/
             Henge/ios/build/DerivedData.buildlog
           if-no-files-found: warn
-  integration-inventory:
-    if: github.ref == 'refs/heads/main' && (inputs.variant == 'all' || github.event_name == 'push')
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - name: Retrieve pinned sources and PR patches for review only
-        run: |
-          set -euo pipefail
-          mkdir -p inventory
-          git clone --filter=blob:none --no-checkout https://github.com/Leviidev/Henge.git upstream
-          git -C upstream fetch origin d3e365902d914135cefaf39bb7f16eb959ee7c78
-          git -C upstream remote add idream https://github.com/JacobSalih/iDream.git
-          git -C upstream fetch idream 087b3a7eeed94f7ef52d355a7b073134211f8bab
-          git -C upstream diff --stat d3e365902d914135cefaf39bb7f16eb959ee7c78 087b3a7eeed94f7ef52d355a7b073134211f8bab > inventory/idream-stat.txt
-          git -C upstream show --format=fuller --stat 087b3a7eeed94f7ef52d355a7b073134211f8bab > inventory/idream-head.txt
-          for pr in 161 186 187 188 190 193 196 197 198 200 206 207 211 214 217 218 232 240 241 242 243 244 246; do
-            if git -C upstream fetch origin "refs/pull/$pr/head:refs/remotes/origin/pr/$pr"; then
-              git -C upstream rev-parse "refs/remotes/origin/pr/$pr" >> inventory/pr-$pr.txt
-              git -C upstream diff --stat "d3e365902d914135cefaf39bb7f16eb959ee7c78...refs/remotes/origin/pr/$pr" >> inventory/pr-$pr.txt || true
-              git -C upstream diff "d3e365902d914135cefaf39bb7f16eb959ee7c78...refs/remotes/origin/pr/$pr" > inventory/pr-$pr.patch || true
-            else
-              echo "Fetch failed" > inventory/pr-$pr.txt
-            fi
-          done
-      - name: Upload inventory
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: integration-inventory
-          path: inventory/
