@@ -1,7 +1,7 @@
 name: Henge Combined Ultimate
 on:
   push:
-    branches: [codex/ultimate, main]
+    branches: [codex/ultimate]
     paths:
       - '.github/workflows/henge-build.yml'
       - 'patches/**'
@@ -98,6 +98,10 @@ jobs:
           {
             swiftc ios/Henge/ResizeRequest.swift tests/test_resize.swift -o build/test_resize
             build/test_resize
+            swiftc ios/Henge/PhysicalMouseButtons.swift tests/test_physical_mouse_buttons.swift -o build/test_mouse
+            build/test_mouse
+            make build/test_download_storage
+            build/test_download_storage
             swiftc ios/Henge/EngineTuning.swift tests/EngineDeviceProfileTests.swift -o build/test_device_profiles
             build/test_device_profiles
             swiftc ios/Henge/ThermalRefreshPolicy.swift tests/test_thermal_refresh.swift -o build/test_thermal_refresh

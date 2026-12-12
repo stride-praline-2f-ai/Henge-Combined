@@ -1,7 +1,7 @@
 From 86c1e96918c5b45b92d1ad46fe60d145877f7509 Mon Sep 17 00:00:00 2001
 From: Issmat <beeswax_quint_5x@icloud.com>
 Date: Sat, 12 Dec 2026 01:20:19 +0000
-Subject: [PATCH 1/5] Port sundf #241 bounds and #242 compute variants to the
+Subject: [PATCH 1/7] Port sundf #241 bounds and #242 compute variants to the
  fork renderer, add Leviidev #246 benchmark
 
 ---
@@ -22,7 +22,7 @@ Subject: [PATCH 1/5] Port sundf #241 bounds and #242 compute variants to the
  create mode 100644 tests/test_pvg_replay_cost.m
 
 diff --git a/Makefile b/Makefile
-index f84e38d..ae4df0b 100644
+index f84e38dd..ae4df0b0 100644
 --- a/Makefile
 +++ b/Makefile
 @@ -17,6 +17,8 @@ TESTS = $(B)/test_classify $(B)/test_jit_region $(B)/test_operands $(B)/test_jit
@@ -49,7 +49,7 @@ index f84e38d..ae4df0b 100644
 +	$(CC) $(CFLAGS) -fobjc-arc $^ $(METAL_LIBS) -o $@
 diff --git a/devices/pvg_linear_layout.h b/devices/pvg_linear_layout.h
 new file mode 100644
-index 0000000..d5a44a7
+index 00000000..d5a44a7e
 --- /dev/null
 +++ b/devices/pvg_linear_layout.h
 @@ -0,0 +1,27 @@
@@ -81,7 +81,7 @@ index 0000000..d5a44a7
 +
 +#endif
 diff --git a/devices/pvg_metal.m b/devices/pvg_metal.m
-index 65f5903..3510965 100644
+index 65f59030..35109656 100644
 --- a/devices/pvg_metal.m
 +++ b/devices/pvg_metal.m
 @@ -20,6 +20,7 @@
@@ -320,7 +320,7 @@ index 65f5903..3510965 100644
                      (unsigned long long)surface_sync_skips);
 diff --git a/tests/pvg_linear_readback.m b/tests/pvg_linear_readback.m
 new file mode 100644
-index 0000000..a0d1665
+index 00000000..a0d16657
 --- /dev/null
 +++ b/tests/pvg_linear_readback.m
 @@ -0,0 +1,149 @@
@@ -475,7 +475,7 @@ index 0000000..a0d1665
 +}
 diff --git a/tests/test_pvg_compute_dispatch.m b/tests/test_pvg_compute_dispatch.m
 new file mode 100644
-index 0000000..0a71017
+index 00000000..0a71017a
 --- /dev/null
 +++ b/tests/test_pvg_compute_dispatch.m
 @@ -0,0 +1,99 @@
@@ -580,7 +580,7 @@ index 0000000..0a71017
 +}}
 diff --git a/tests/test_pvg_guest_shadow_blur.m b/tests/test_pvg_guest_shadow_blur.m
 new file mode 100644
-index 0000000..762482a
+index 00000000..762482a5
 --- /dev/null
 +++ b/tests/test_pvg_guest_shadow_blur.m
 @@ -0,0 +1,95 @@
@@ -681,7 +681,7 @@ index 0000000..762482a
 +}}
 diff --git a/tests/test_pvg_linear_layout.c b/tests/test_pvg_linear_layout.c
 new file mode 100644
-index 0000000..546e6a9
+index 00000000..546e6a9e
 --- /dev/null
 +++ b/tests/test_pvg_linear_layout.c
 @@ -0,0 +1,30 @@
@@ -717,7 +717,7 @@ index 0000000..546e6a9
 +}
 diff --git a/tests/test_pvg_replay_cost.m b/tests/test_pvg_replay_cost.m
 new file mode 100644
-index 0000000..08b76c1
+index 00000000..08b76c1b
 --- /dev/null
 +++ b/tests/test_pvg_replay_cost.m
 @@ -0,0 +1,89 @@
@@ -817,7 +817,7 @@ index 0000000..08b76c1
 From 934a7620116740691c5b7572527da4cfeb0ac743 Mon Sep 17 00:00:00 2001
 From: Issmat <beeswax_quint_5x@icloud.com>
 Date: Sat, 12 Dec 2026 01:23:54 +0000
-Subject: [PATCH 2/5] Integrate JacobSalih iDream 087b3a7 peripheral paths
+Subject: [PATCH 2/7] Integrate JacobSalih iDream 087b3a7 peripheral paths
  behind independent consent, isolate touch and snapshot state
 
 ---
@@ -846,7 +846,7 @@ Subject: [PATCH 2/5] Integrate JacobSalih iDream 087b3a7 peripheral paths
  22 files changed, 1228 insertions(+), 122 deletions(-)
 
 diff --git a/Makefile b/Makefile
-index ae4df0b..d8a0c31 100644
+index ae4df0b0..d8a0c311 100644
 --- a/Makefile
 +++ b/Makefile
 @@ -126,7 +126,7 @@ $(B)/test_net_wait: tests/test_net_wait.c $(B)/net_wait.o
@@ -859,7 +859,7 @@ index ae4df0b..d8a0c31 100644
  
  test-vm-lifecycle: $(B)/test_vm_lifecycle
 diff --git a/devices/virtio_snd.c b/devices/virtio_snd.c
-index a79d270..eb311d8 100644
+index a79d2702..eb311d8b 100644
 --- a/devices/virtio_snd.c
 +++ b/devices/virtio_snd.c
 @@ -59,7 +59,7 @@ static void put32(uint8_t *p, uint32_t v) {
@@ -1274,7 +1274,7 @@ index a79d270..eb311d8 100644
 +        d->rx_backend.start(d->rx_backend.opaque, d->rx_channels, d->rx_format, d->rx_rate_hz);
  }
 diff --git a/devices/virtio_snd.h b/devices/virtio_snd.h
-index 75a39fd..a5b7ae4 100644
+index 75a39fd1..a5b7ae4e 100644
 --- a/devices/virtio_snd.h
 +++ b/devices/virtio_snd.h
 @@ -6,15 +6,6 @@
@@ -1340,7 +1340,7 @@ index 75a39fd..a5b7ae4 100644
  
  #endif
 diff --git a/devices/vmapple.c b/devices/vmapple.c
-index a133789..2a677e4 100644
+index a1337893..2a677e4b 100644
 --- a/devices/vmapple.c
 +++ b/devices/vmapple.c
 @@ -379,11 +379,11 @@ void hv_vmapple_destroy(HvVmapple *b) {
@@ -1358,7 +1358,7 @@ index a133789..2a677e4 100644
      free(b->net);
      free(b->pcie);
 diff --git a/devices/xhci.c b/devices/xhci.c
-index 7e73cc1..f0caaf6 100644
+index 7e73cc13..f0caaf67 100644
 --- a/devices/xhci.c
 +++ b/devices/xhci.c
 @@ -233,18 +233,88 @@ static const uint8_t ts_config_desc[34] = {
@@ -1700,7 +1700,7 @@ index 7e73cc1..f0caaf6 100644
 +    return 1;
 +}
 diff --git a/devices/xhci.h b/devices/xhci.h
-index fa9c7a1..63f7561 100644
+index fa9c7a17..63f75617 100644
 --- a/devices/xhci.h
 +++ b/devices/xhci.h
 @@ -16,8 +16,8 @@
@@ -1739,7 +1739,7 @@ index fa9c7a1..63f7561 100644
  /* Any thread: what the guest finds on port 2. */
  void hv_xhci_set_pointer_mode(HvXhci *x, int mode);
 diff --git a/host/audio_mac.c b/host/audio_mac.c
-index 6b08439..cf57702 100644
+index 6b084390..cf577023 100644
 --- a/host/audio_mac.c
 +++ b/host/audio_mac.c
 @@ -162,10 +162,40 @@ static void stop(void *opaque) {
@@ -1790,7 +1790,7 @@ index 6b08439..cf57702 100644
 +    rx_stop(NULL);
  }
 diff --git a/host/audio_mac.h b/host/audio_mac.h
-index 6d69498..056d384 100644
+index 6d69498b..056d384a 100644
 --- a/host/audio_mac.h
 +++ b/host/audio_mac.h
 @@ -3,9 +3,12 @@
@@ -1809,7 +1809,7 @@ index 6d69498..056d384 100644
 +
  #endif
 diff --git a/host/native_touch.c b/host/native_touch.c
-index c16897c..699daf4 100644
+index c16897ca..699daf48 100644
 --- a/host/native_touch.c
 +++ b/host/native_touch.c
 @@ -118,7 +118,7 @@ void hv_native_touch_report(uint32_t generation, int value) {
@@ -1822,7 +1822,7 @@ index c16897c..699daf4 100644
          until.tv_nsec += 250000000;
          if (until.tv_nsec >= 1000000000) { until.tv_sec++; until.tv_nsec -= 1000000000; }
 diff --git a/host/net_slirp.c b/host/net_slirp.c
-index 136be42..48d84d5 100644
+index 136be420..48d84d54 100644
 --- a/host/net_slirp.c
 +++ b/host/net_slirp.c
 @@ -304,11 +304,103 @@ static void dns_send(const uint8_t *frame, uint32_t len, int guest) {
@@ -1930,7 +1930,7 @@ index 136be42..48d84d5 100644
      enqueue_to_host(frame, len);
  }
 diff --git a/host/net_slirp.h b/host/net_slirp.h
-index fd145df..100405a 100644
+index fd145dfa..100405a6 100644
 --- a/host/net_slirp.h
 +++ b/host/net_slirp.h
 @@ -15,4 +15,8 @@ void hv_net_poll(void);
@@ -1943,7 +1943,7 @@ index fd145df..100405a 100644
 +
  #endif
 diff --git a/host/share.c b/host/share.c
-index 28965c4..eb8f386 100644
+index 28965c41..eb8f386c 100644
 --- a/host/share.c
 +++ b/host/share.c
 @@ -18,6 +18,7 @@
@@ -2037,7 +2037,7 @@ index 28965c4..eb8f386 100644
      return respond_empty(c, r, 404, "Not Found");
  }
 diff --git a/host/share.h b/host/share.h
-index 5ef0cc7..eedf4f5 100644
+index 5ef0cc7c..eedf4f56 100644
 --- a/host/share.h
 +++ b/host/share.h
 @@ -35,5 +35,6 @@ void hv_share_set_status(const char *json);
@@ -2048,7 +2048,7 @@ index 5ef0cc7..eedf4f5 100644
  
  #endif
 diff --git a/host/snapshot.c b/host/snapshot.c
-index a5b59ad..e307b71 100644
+index a5b59add..e307b71e 100644
 --- a/host/snapshot.c
 +++ b/host/snapshot.c
 @@ -108,6 +108,8 @@ static uint64_t fingerprint(void) {
@@ -2100,7 +2100,7 @@ index a5b59ad..e307b71 100644
      }
      void *blob;
 diff --git a/ios/Henge/Info.plist b/ios/Henge/Info.plist
-index 185421e..81c4c70 100644
+index 185421ed..81c4c705 100644
 --- a/ios/Henge/Info.plist
 +++ b/ios/Henge/Info.plist
 @@ -19,6 +19,10 @@
@@ -2146,7 +2146,7 @@ index 185421e..81c4c70 100644
  	<dict>
  		<key>UIApplicationSupportsMultipleScenes</key>
 diff --git a/ios/Henge/Native/henge-vm.c b/ios/Henge/Native/henge-vm.c
-index 18c7d2f..429f2fe 100644
+index 18c7d2f6..429f2fe6 100644
 --- a/ios/Henge/Native/henge-vm.c
 +++ b/ios/Henge/Native/henge-vm.c
 @@ -1,6 +1,5 @@
@@ -2201,7 +2201,7 @@ index 18c7d2f..429f2fe 100644
  void henge_vm_set_display(uint32_t width, uint32_t height) { hv_pvg_lite_set_mode(width, height); }
  
 diff --git a/ios/Henge/Native/henge-vm.h b/ios/Henge/Native/henge-vm.h
-index 1096897..693753e 100644
+index 10968971..693753eb 100644
 --- a/ios/Henge/Native/henge-vm.h
 +++ b/ios/Henge/Native/henge-vm.h
 @@ -91,6 +91,20 @@ unsigned henge_share_take_requests(void);
@@ -2226,7 +2226,7 @@ index 1096897..693753e 100644
  /* The size macOS is told its screen is. Before henge_vm_boot. */
  void henge_vm_set_display(uint32_t width, uint32_t height);
 diff --git a/ios/Henge/SessionView.swift b/ios/Henge/SessionView.swift
-index 899d3cb..f3bed89 100644
+index 899d3cbe..f3bed897 100644
 --- a/ios/Henge/SessionView.swift
 +++ b/ios/Henge/SessionView.swift
 @@ -230,6 +230,7 @@ struct SessionView: View {
@@ -2271,7 +2271,7 @@ index 899d3cb..f3bed89 100644
              let heat = ProcessInfo.processInfo.thermalState
              if heat.rawValue != thermalState.rawValue {
 diff --git a/ios/Henge/SettingsView.swift b/ios/Henge/SettingsView.swift
-index 0e9c741..41efae4 100644
+index 0e9c741d..41efae4e 100644
 --- a/ios/Henge/SettingsView.swift
 +++ b/ios/Henge/SettingsView.swift
 @@ -26,6 +26,10 @@ struct SettingsView: View {
@@ -2301,7 +2301,7 @@ index 0e9c741..41efae4 100644
                          if EngineTuning.deviceProfile(for: Device.modelIdentifier, enabled: true) != nil {
                              Toggle("Use experimental device profile", isOn: $useDeviceProfile)
 diff --git a/ios/Henge/Sharing.swift b/ios/Henge/Sharing.swift
-index 6932d43..3068c88 100644
+index 6932d437..3068c888 100644
 --- a/ios/Henge/Sharing.swift
 +++ b/ios/Henge/Sharing.swift
 @@ -1,3 +1,8 @@
@@ -2788,7 +2788,7 @@ index 6932d43..3068c88 100644
 +    }
 +}
 diff --git a/ios/project.yml b/ios/project.yml
-index 1e562c1..04817a7 100644
+index 1e562c1d..04817a73 100644
 --- a/ios/project.yml
 +++ b/ios/project.yml
 @@ -104,6 +104,12 @@ targets:
@@ -2805,7 +2805,7 @@ index 1e562c1..04817a7 100644
            - "-framework"
            - "QuartzCore"
 diff --git a/tests/test_usb_touchscreen.c b/tests/test_usb_touchscreen.c
-index 1e7c80f..a733b0d 100644
+index 1e7c80fa..a733b0d2 100644
 --- a/tests/test_usb_touchscreen.c
 +++ b/tests/test_usb_touchscreen.c
 @@ -63,6 +63,7 @@ int main(void) {
@@ -2846,7 +2846,7 @@ index 1e7c80f..a733b0d 100644
 From 57ae58692c29ba2d170c912666cb86951ad368fb Mon Sep 17 00:00:00 2001
 From: Issmat <beeswax_quint_5x@icloud.com>
 Date: Sat, 12 Dec 2026 01:25:57 +0000
-Subject: [PATCH 3/5] Combine zkkzkk Duo deck #103 with #190 acknowledged
+Subject: [PATCH 3/7] Combine zkkzkk Duo deck #103 with #190 acknowledged
  display changes and bounded monitor sizing
 
 ---
@@ -2870,7 +2870,7 @@ Subject: [PATCH 3/5] Combine zkkzkk Duo deck #103 with #190 acknowledged
  create mode 100644 tests/test_resize.swift
 
 diff --git a/devices/pvg_lite.c b/devices/pvg_lite.c
-index bd2e270..095f0bf 100644
+index bd2e270a..095f0bf5 100644
 --- a/devices/pvg_lite.c
 +++ b/devices/pvg_lite.c
 @@ -68,7 +68,11 @@ struct HvPvgLite {
@@ -3047,7 +3047,7 @@ index bd2e270..095f0bf 100644
      memcpy(p->barrier_waits, s->barrier_waits, sizeof s->barrier_waits);
      memcpy(p->task_root, s->task_root, sizeof s->task_root);
 diff --git a/devices/pvg_lite.h b/devices/pvg_lite.h
-index 2341355..9708fbe 100644
+index 23413552..9708fbe1 100644
 --- a/devices/pvg_lite.h
 +++ b/devices/pvg_lite.h
 @@ -70,6 +70,7 @@ void hv_pvg_lite_complete(HvPvgLite *p, uint32_t channel, uint32_t stamp);
@@ -3059,7 +3059,7 @@ index 2341355..9708fbe 100644
  void hv_pvg_lite_mode(uint32_t *width, uint32_t *height);
  void hv_pvg_lite_set_size_mm(uint32_t width_mm, uint32_t height_mm);
 diff --git a/ios/Henge/DisplayRouter.swift b/ios/Henge/DisplayRouter.swift
-index 939fe2c..1e8f4e5 100644
+index 939fe2c3..1e8f4e52 100644
 --- a/ios/Henge/DisplayRouter.swift
 +++ b/ios/Henge/DisplayRouter.swift
 @@ -7,6 +7,7 @@ import QuartzCore
@@ -3080,7 +3080,7 @@ index 939fe2c..1e8f4e5 100644
  
 diff --git a/ios/Henge/DuoPosture.swift b/ios/Henge/DuoPosture.swift
 new file mode 100644
-index 0000000..a60c380
+index 00000000..a60c3801
 --- /dev/null
 +++ b/ios/Henge/DuoPosture.swift
 @@ -0,0 +1,96 @@
@@ -3181,7 +3181,7 @@ index 0000000..a60c380
 +    }
 +}
 diff --git a/ios/Henge/ExternalMacDisplay.swift b/ios/Henge/ExternalMacDisplay.swift
-index 3f52d1f..c1246ac 100644
+index 3f52d1fe..c1246ac1 100644
 --- a/ios/Henge/ExternalMacDisplay.swift
 +++ b/ios/Henge/ExternalMacDisplay.swift
 @@ -6,6 +6,7 @@ struct ExternalMacDisplay: View {
@@ -3204,7 +3204,7 @@ index 3f52d1f..c1246ac 100644
          .ignoresSafeArea()
 diff --git a/ios/Henge/LaptopDeck.swift b/ios/Henge/LaptopDeck.swift
 new file mode 100644
-index 0000000..4db449b
+index 00000000..4db449bc
 --- /dev/null
 +++ b/ios/Henge/LaptopDeck.swift
 @@ -0,0 +1,442 @@
@@ -3651,7 +3651,7 @@ index 0000000..4db449b
 +    }
 +}
 diff --git a/ios/Henge/Native/henge-vm.c b/ios/Henge/Native/henge-vm.c
-index 429f2fe..7529275 100644
+index 429f2fe6..75292750 100644
 --- a/ios/Henge/Native/henge-vm.c
 +++ b/ios/Henge/Native/henge-vm.c
 @@ -497,6 +497,7 @@ void henge_vm_inject_mdns_ipv4(const uint8_t *payload, uint32_t len, uint32_t sr
@@ -3663,7 +3663,7 @@ index 429f2fe..7529275 100644
  
  void henge_vm_set_display_refresh_limit(uint32_t hz) {
 diff --git a/ios/Henge/Native/henge-vm.h b/ios/Henge/Native/henge-vm.h
-index 693753e..ad45105 100644
+index 693753eb..ad451053 100644
 --- a/ios/Henge/Native/henge-vm.h
 +++ b/ios/Henge/Native/henge-vm.h
 @@ -107,6 +107,7 @@ int henge_vm_camera_push(const uint8_t *jpeg, uint32_t len);
@@ -3676,7 +3676,7 @@ index 693753e..ad45105 100644
  void henge_vm_set_cpu_thermal_limit(uint32_t level);
 diff --git a/ios/Henge/ResizeRequest.swift b/ios/Henge/ResizeRequest.swift
 new file mode 100644
-index 0000000..44006db
+index 00000000..44006dba
 --- /dev/null
 +++ b/ios/Henge/ResizeRequest.swift
 @@ -0,0 +1,35 @@
@@ -3716,7 +3716,7 @@ index 0000000..44006db
 +    }
 +}
 diff --git a/ios/Henge/SessionView.swift b/ios/Henge/SessionView.swift
-index f3bed89..0e3634d 100644
+index f3bed897..0e3634da 100644
 --- a/ios/Henge/SessionView.swift
 +++ b/ios/Henge/SessionView.swift
 @@ -2,6 +2,8 @@ import SwiftUI
@@ -3948,7 +3948,7 @@ index f3bed89..0e3634d 100644
              let heat = ProcessInfo.processInfo.thermalState
              if heat.rawValue != thermalState.rawValue {
 diff --git a/tests/test_devices.c b/tests/test_devices.c
-index 5f023a9..f986e49 100644
+index 5f023a96..f986e49f 100644
 --- a/tests/test_devices.c
 +++ b/tests/test_devices.c
 @@ -363,6 +363,37 @@ static uint16_t used_idx(uint64_t ring) {
@@ -3998,7 +3998,7 @@ index 5f023a9..f986e49 100644
      hv_disk_close(&root);
      hv_disk_close(&aux);
 diff --git a/tests/test_native_touch.c b/tests/test_native_touch.c
-index 65a5bee..c9a5942 100644
+index 65a5bee8..c9a59425 100644
 --- a/tests/test_native_touch.c
 +++ b/tests/test_native_touch.c
 @@ -190,6 +190,14 @@ int main(void) {
@@ -4018,7 +4018,7 @@ index 65a5bee..c9a5942 100644
      http("/.henge/install", NULL, response, sizeof response, socket_path);
 diff --git a/tests/test_resize.swift b/tests/test_resize.swift
 new file mode 100644
-index 0000000..52e7716
+index 00000000..52e77164
 --- /dev/null
 +++ b/tests/test_resize.swift
 @@ -0,0 +1,18 @@
@@ -4047,7 +4047,7 @@ index 0000000..52e7716
 From 67ed6c8519e6b0c8ec0fc0df0514700db2d4e1d5 Mon Sep 17 00:00:00 2001
 From: Issmat <beeswax_quint_5x@icloud.com>
 Date: Sat, 12 Dec 2026 01:27:07 +0000
-Subject: [PATCH 4/5] Isolate #206 Rosetta translations by EL0 branch table and
+Subject: [PATCH 4/7] Isolate #206 Rosetta translations by EL0 branch table and
  cover sender and helper watchdogs
 
 ---
@@ -4074,7 +4074,7 @@ Subject: [PATCH 4/5] Isolate #206 Rosetta translations by EL0 branch table and
  create mode 100644 tools/x86_rosetta_check.c
 
 diff --git a/Makefile b/Makefile
-index d8a0c31..5a47750 100644
+index d8a0c311..5a477500 100644
 --- a/Makefile
 +++ b/Makefile
 @@ -17,7 +17,7 @@ TESTS = $(B)/test_classify $(B)/test_jit_region $(B)/test_operands $(B)/test_jit
@@ -4087,7 +4087,7 @@ index d8a0c31..5a47750 100644
  all: $(TESTS) $(B)/hengevm $(B)/hengevm-ref $(B)/hvsparse
  
 diff --git a/core/classify.c b/core/classify.c
-index c478b4e..32d0ed4 100644
+index c478b4e7..32d0ed40 100644
 --- a/core/classify.c
 +++ b/core/classify.c
 @@ -39,6 +39,9 @@ static HvInsnKind classify_system(uint32_t insn) {
@@ -4101,7 +4101,7 @@ index c478b4e..32d0ed4 100644
          if (l == 0 && crn == 1 && op1 == 3 && (insn & 0x1f) == 0x1f) {
              /* WFET, WFIT (FEAT_WFxT) live in CRn=1. */
 diff --git a/core/cpu.h b/core/cpu.h
-index 6e1e86a..dd3b014 100644
+index 6e1e86a5..dd3b0149 100644
 --- a/core/cpu.h
 +++ b/core/cpu.h
 @@ -6,6 +6,26 @@
@@ -4185,7 +4185,7 @@ index 6e1e86a..dd3b014 100644
 +
  #endif
 diff --git a/core/dispatch.c b/core/dispatch.c
-index c117570..f6de022 100644
+index c1175703..f6de022b 100644
 --- a/core/dispatch.c
 +++ b/core/dispatch.c
 @@ -641,6 +641,8 @@ static uint32_t block_flags(HvCpu *cpu) {
@@ -4216,7 +4216,7 @@ index c117570..f6de022 100644
              uint64_t *ent = t + (size_t)hv_ijc_index(tag) * 2;
              if (why == 5 && (ent[0] == tag || ent[2] == tag)) {
 diff --git a/core/machine.c b/core/machine.c
-index 434afd5..ed455ec 100644
+index 434afd53..ed455ecf 100644
 --- a/core/machine.c
 +++ b/core/machine.c
 @@ -1349,6 +1349,8 @@ void hv_cpu_reset_index(HvCpu *cpu, HvMachine *m, uint32_t index) {
@@ -4229,7 +4229,7 @@ index 434afd5..ed455ec 100644
      cpu->sctlr_el1 = 0x30d00980; /* RES1 bits, and ITD and SED, which read as 1 without AArch32 at EL0 */
      cpu->nkernel_fills = HV_KERNEL_FILLS + 1; /* nothing is logged yet: make every entry invalid */
 diff --git a/core/machine.h b/core/machine.h
-index cc9312d..7fd061a 100644
+index cc9312d8..7fd061ab 100644
 --- a/core/machine.h
 +++ b/core/machine.h
 @@ -75,6 +75,13 @@ typedef struct HvBlock {
@@ -4247,7 +4247,7 @@ index cc9312d..7fd061a 100644
  #define HV_MAX_RAM 8
  #define HV_MAX_MMIO 48
 diff --git a/core/memop.c b/core/memop.c
-index 84f94f1..2b14337 100644
+index 84f94f10..2b143376 100644
 --- a/core/memop.c
 +++ b/core/memop.c
 @@ -694,7 +694,18 @@ static void pred_stat(HvCpu *cpu, const HvMemOp *op, uint64_t va, uint64_t pc, i
@@ -4270,7 +4270,7 @@ index 84f94f1..2b14337 100644
      HvMemOp op;
      if (hv_mem_decode(insn, &op) != 0) {
 diff --git a/core/mmu.c b/core/mmu.c
-index ca2f43a..8890053 100644
+index ca2f43a0..8890053b 100644
 --- a/core/mmu.c
 +++ b/core/mmu.c
 @@ -1058,13 +1058,13 @@ void hv_ijc_fill(HvCpu *cpu, HvBlock *b) {
@@ -4299,7 +4299,7 @@ index ca2f43a..8890053 100644
          uint64_t old = t[(size_t)hv_ijc_index(tag) * 2];
          int k = !old ? 0 : (old >> 48) != (tag >> 48) ? 1 : 2;
 diff --git a/core/sysreg.c b/core/sysreg.c
-index f3cd566..3f4d342 100644
+index f3cd566f..3f4d3424 100644
 --- a/core/sysreg.c
 +++ b/core/sysreg.c
 @@ -9,6 +9,7 @@
@@ -4413,7 +4413,7 @@ index f3cd566..3f4d342 100644
      if ((reg >> 14) == 3 && ((reg >> 7) & 15) == 15) {
          if (m->log) fprintf(stderr, "hengevm: write to implementation-defined S3_%u_C15_C%u_%u ignored\n", (reg >> 11) & 7,
 diff --git a/core/translate.c b/core/translate.c
-index d8624a0..11e57cc 100644
+index d8624a00..11e57cc6 100644
 --- a/core/translate.c
 +++ b/core/translate.c
 @@ -118,6 +118,9 @@ typedef struct {
@@ -4739,7 +4739,7 @@ index d8624a0..11e57cc 100644
         enter with guest x0 and x1 live. */
 diff --git a/docs/rosetta.md b/docs/rosetta.md
 new file mode 100644
-index 0000000..16c7d0a
+index 00000000..16c7d0af
 --- /dev/null
 +++ b/docs/rosetta.md
 @@ -0,0 +1,57 @@
@@ -4801,7 +4801,7 @@ index 0000000..16c7d0a
 +Run it on the Mac and in the guest and compare the output: every line but
 +the TSO one must match, and the TSO line must report 0 violations.
 diff --git a/host/snapshot.c b/host/snapshot.c
-index e307b71..74a5ce4 100644
+index e307b71e..74a5ce45 100644
 --- a/host/snapshot.c
 +++ b/host/snapshot.c
 @@ -110,6 +110,7 @@ static uint64_t fingerprint(void) {
@@ -4833,7 +4833,7 @@ index e307b71..74a5ce4 100644
      c->tpidr_el0 = s->tpidr_el0, c->tpidrro_el0 = s->tpidrro_el0, c->tpidr_el1 = s->tpidr_el1, c->elr_el1 = s->elr_el1;
 diff --git a/tests/apf_programs.S b/tests/apf_programs.S
 new file mode 100644
-index 0000000..f0280f9
+index 00000000..f0280f98
 --- /dev/null
 +++ b/tests/apf_programs.S
 @@ -0,0 +1,104 @@
@@ -4943,7 +4943,7 @@ index 0000000..f0280f9
 +_apf_programs_finish:
 diff --git a/tests/test_apf.c b/tests/test_apf.c
 new file mode 100644
-index 0000000..1e80b0c
+index 00000000..1e80b0c9
 --- /dev/null
 +++ b/tests/test_apf.c
 @@ -0,0 +1,183 @@
@@ -5131,7 +5131,7 @@ index 0000000..1e80b0c
 +    return failed != 0;
 +}
 diff --git a/tests/test_native_touch.c b/tests/test_native_touch.c
-index c9a5942..e27b390 100644
+index c9a59425..e27b3901 100644
 --- a/tests/test_native_touch.c
 +++ b/tests/test_native_touch.c
 @@ -98,7 +98,9 @@ int main(void) {
@@ -5147,7 +5147,7 @@ index c9a5942..e27b390 100644
          assert(monotonic_time() - started >= 0.2);
 diff --git a/tools/x86_rosetta_check.c b/tools/x86_rosetta_check.c
 new file mode 100644
-index 0000000..24bcf06
+index 00000000..24bcf06a
 --- /dev/null
 +++ b/tools/x86_rosetta_check.c
 @@ -0,0 +1,167 @@
@@ -5325,7 +5325,7 @@ index 0000000..24bcf06
 From 7028a26da632e29412a697797ea6eba3715a065a Mon Sep 17 00:00:00 2001
 From: Issmat <beeswax_quint_5x@icloud.com>
 Date: Sat, 12 Dec 2026 01:27:41 +0000
-Subject: [PATCH 5/5] Prevent stale ASID mappings, sleep for long TLB
+Subject: [PATCH 5/7] Prevent stale ASID mappings, sleep for long TLB
  acknowledgements and enable adaptive thermal response
 
 ---
@@ -5336,7 +5336,7 @@ Subject: [PATCH 5/5] Prevent stale ASID mappings, sleep for long TLB
  4 files changed, 24 insertions(+), 17 deletions(-)
 
 diff --git a/ios/Henge/EngineTuning.swift b/ios/Henge/EngineTuning.swift
-index 8e23181..17c10ea 100644
+index 8e231813..17c10ea2 100644
 --- a/ios/Henge/EngineTuning.swift
 +++ b/ios/Henge/EngineTuning.swift
 @@ -30,7 +30,7 @@ enum EngineTuning {
@@ -5395,7 +5395,7 @@ index 8e23181..17c10ea 100644
              setenv(k, v, 1)
              HengeLog.log("tuning", "\(k)=\(v)")
 diff --git a/ios/Henge/SessionView.swift b/ios/Henge/SessionView.swift
-index 0e3634d..f313140 100644
+index 0e3634da..f3131408 100644
 --- a/ios/Henge/SessionView.swift
 +++ b/ios/Henge/SessionView.swift
 @@ -23,8 +23,8 @@ struct SessionView: View {
@@ -5410,7 +5410,7 @@ index 0e3634d..f313140 100644
      @State private var bootRAM: UInt64 = 0 /* what the Mac was started with, which a save is for */
      @AppStorage("henge.cpus") private var cpus = 3 // see MacSettingsView: 3 keeps the host a core
 diff --git a/ios/Henge/SettingsView.swift b/ios/Henge/SettingsView.swift
-index 41efae4..e12af91 100644
+index 41efae4e..e12af91e 100644
 --- a/ios/Henge/SettingsView.swift
 +++ b/ios/Henge/SettingsView.swift
 @@ -31,10 +31,10 @@ struct SettingsView: View {
@@ -5452,7 +5452,7 @@ index 41efae4..e12af91 100644
                              Text("Lowers the guest CPU threads’ host scheduling priority at serious or critical thermal state. Guest tasks can take longer.")
                                  .font(.footnote).foregroundStyle(.secondary)
 diff --git a/tests/EngineDeviceProfileTests.swift b/tests/EngineDeviceProfileTests.swift
-index cb95be7..83ee5e5 100644
+index cb95be73..83ee5e58 100644
 --- a/tests/EngineDeviceProfileTests.swift
 +++ b/tests/EngineDeviceProfileTests.swift
 @@ -32,6 +32,11 @@ struct EngineDeviceProfileTests {
@@ -5467,6 +5467,1101 @@ index cb95be7..83ee5e5 100644
          defaults.set(true, forKey: EngineTuning.deviceProfileKey)
          defaults.removeObject(forKey: cap.key)
          defaults.removeObject(forKey: spill.key)
+-- 
+2.56.1
+
+
+From e908138f33af3bd75336b12c8492b0d7268a6bf8 Mon Sep 17 00:00:00 2001
+From: Issmat <beeswax_quint_5x@icloud.com>
+Date: Sat, 12 Dec 2026 01:29:32 +0000
+Subject: [PATCH 6/7] Port #115 external restore downloads and opt-in #126
+ guest GL personality with bounds tests
+
+---
+ Makefile                          |   8 +-
+ core/machine.h                    |   2 +
+ core/sysreg.c                     |   3 +
+ devices/gl_personality.h          |  61 ++++++++
+ devices/vmapple.c                 |  14 ++
+ host/snapshot.c                   |   1 +
+ ios/Henge/DownloadStorage.swift   | 249 ++++++++++++++++++++++++++++++
+ ios/Henge/EngineTuning.swift      |   3 +
+ ios/Henge/InstallView.swift       |  64 +++++++-
+ ios/Henge/Installer.swift         |  74 +++++++--
+ tests/test_download_storage.swift | 170 ++++++++++++++++++++
+ tests/test_gl_personality.c       |  21 +++
+ 12 files changed, 648 insertions(+), 22 deletions(-)
+ create mode 100644 devices/gl_personality.h
+ create mode 100644 ios/Henge/DownloadStorage.swift
+ create mode 100644 tests/test_download_storage.swift
+ create mode 100644 tests/test_gl_personality.c
+
+diff --git a/Makefile b/Makefile
+index 5a477500..084b2d8c 100644
+--- a/Makefile
++++ b/Makefile
+@@ -17,7 +17,7 @@ TESTS = $(B)/test_classify $(B)/test_jit_region $(B)/test_operands $(B)/test_jit
+           $(B)/test_net_wait $(B)/test_share $(B)/test_serial $(B)/test_platform \
+           $(B)/test_trans_cache $(B)/test_legacy_vmm
+ 
+-TESTS += $(B)/test_apf $(B)/test_pvg_compute_dispatch $(B)/test_pvg_linear_layout
++TESTS += $(B)/test_gl_personality $(B)/test_apf $(B)/test_pvg_compute_dispatch $(B)/test_pvg_linear_layout
+ 
+ all: $(TESTS) $(B)/hengevm $(B)/hengevm-ref $(B)/hvsparse
+ 
+@@ -437,3 +437,9 @@ $(B)/test_pvg_compute_dispatch: tests/test_pvg_compute_dispatch.m devices/pvg_me
+ 
+ $(B)/test_pvg_replay_cost: tests/test_pvg_replay_cost.m $(ENGINE) $(DEV)
+ 	$(CC) $(CFLAGS) -fobjc-arc $^ $(METAL_LIBS) -o $@
++
++$(B)/test_gl_personality: tests/test_gl_personality.c devices/gl_personality.h | $(B)
++	$(CC) $(CFLAGS) $< -o $@
++
++$(B)/test_download_storage: ios/Henge/DownloadStorage.swift tests/test_download_storage.swift | $(B)
++	xcrun --sdk macosx swiftc $^ -o $@
+diff --git a/core/machine.h b/core/machine.h
+index 7fd061ab..f0de9bee 100644
+--- a/core/machine.h
++++ b/core/machine.h
+@@ -398,6 +398,8 @@ typedef struct HvMachine {
+ 
+     uint64_t stop_pc;    /* tests: leave the dispatcher when pc reaches this */
+     void (*stop_hook)(HvCpu *cpu); /* debugging: call this there instead of leaving */
++    unsigned gl_scans, gl_finished;
++    void (*ttbr1_hook)(struct HvMachine *m); /* TTBR1_EL1 changed with the MMU off: the kernel is starting its own mappings */
+     uint64_t stop_pc2;   /* debugging: a second such place */
+     uint32_t jit_gen;    /* full flushes so far, as blocks see them (HV_JIT_POISON checks) */
+     int gen_checks;
+diff --git a/core/sysreg.c b/core/sysreg.c
+index 3f4d3424..15631614 100644
+--- a/core/sysreg.c
++++ b/core/sysreg.c
+@@ -245,6 +245,9 @@ static int write_reg(HvCpu *cpu, uint32_t reg, uint64_t v) {
+         uint64_t changed = (cpu->ttbr1_el1 ^ v) & ((cpu->tcr_el1 >> 22) & 1 ? ~0ull : 0x0000ffffffffffffull);
+         cpu->ttbr1_el1 = v;
+         if (changed) cpu->m->stats.flush_why[3]++, hv_tlb_flush(cpu);
++        /* Only with the MMU off, as XNU's start sets it: macOS 27's microkernel
++           iBoot rewrites it on every system call with the MMU on. */
++        if (changed && !cpu->index && !(cpu->sctlr_el1 & 1) && cpu->m->ttbr1_hook) cpu->m->ttbr1_hook(cpu->m);
+         return 0;
+     }
+     case R(3, 0, 2, 0, 2):
+diff --git a/devices/gl_personality.h b/devices/gl_personality.h
+new file mode 100644
+index 00000000..0978ff00
+--- /dev/null
++++ b/devices/gl_personality.h
+@@ -0,0 +1,61 @@
++#pragma once
++/* macOS's OpenGL finds its renderer by reading IOGLBundleName from the GPU driver object, which takes it from
++   the driver's IOKit personality. AppleParavirtGPU's personality has none, so OpenGL apps fall back to software.
++   This adds the key to that personality in the kernelcache's prelink XML while it sits in guest RAM, before
++   the kernel reads it. The XML keeps its exact length: the personality's indentation makes room. */
++#include <stddef.h>
++#include <stdint.h>
++#include <string.h>
++
++enum { HV_GL_PATCHED = 1, HV_GL_PRESENT = 0, HV_GL_NOT_FOUND = -1, HV_GL_NO_ROOM = -2 };
++
++static const char hv_gl_match[] = "<string>paravirtualizedgraphics,gpu</string>";
++static const char hv_gl_entry[] = "<key>IOGLBundleName</key><string>AppleMetalOpenGLRenderer</string>";
++
++static int hv_gl_space(uint8_t c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r'; }
++
++/* buf/len: the personality dict, from its "<dict>" through its "</dict>". */
++static int hv_gl_patch_dict(uint8_t *buf, size_t len) {
++    if (memmem(buf, len, "IOGLBundleName", 14)) return HV_GL_PRESENT;
++    uint8_t out[4096];
++    size_t entry = sizeof hv_gl_entry - 1, n = 0;
++    if (len > sizeof out || len < 6) return HV_GL_NO_ROOM;
++    memcpy(out, buf, 6); /* "<dict>" */
++    n = 6;
++    if (n + entry > len) return HV_GL_NO_ROOM;
++    memcpy(out + n, hv_gl_entry, entry);
++    n += entry;
++    for (size_t i = 6; i < len; i++) {
++        /* Whitespace between a tag's '>' and the next '<' carries no meaning in a plist. */
++        if (hv_gl_space(buf[i])) {
++            size_t j = i;
++            while (j < len && hv_gl_space(buf[j])) j++;
++            if (buf[i - 1] == '>' && j < len && buf[j] == '<') { i = j - 1; continue; }
++        }
++        if (n >= len) return HV_GL_NO_ROOM;
++        out[n++] = buf[i];
++    }
++    /* Pad before the closing "</dict>" to the original length. */
++    size_t close = 7, pad = len - n;
++    memmove(out + n - close + pad, out + n - close, close);
++    memset(out + n - close, '\n', pad);
++    memcpy(buf, out, len);
++    return HV_GL_PATCHED;
++}
++
++/* Searches all of buf for the AppleParavirtGPU personality and patches it. */
++static int hv_gl_personality_patch(uint8_t *buf, size_t len) {
++    uint8_t *m = memmem(buf, len, hv_gl_match, sizeof hv_gl_match - 1);
++    if (!m) return HV_GL_NOT_FOUND;
++    /* The personality's own <dict> is the last one opened before the match, and holds no nested dict. */
++    uint8_t *open = NULL;
++    for (uint8_t *p = m; m - p < 4096; p--) {
++        if (!memcmp(p, "<dict>", 6)) { open = p; break; }
++        if (p == buf) break;
++    }
++    if (!open) return HV_GL_NOT_FOUND;
++    uint8_t *close = memmem(m, (size_t)(buf + len - m), "</dict>", 7);
++    if (!close || close - open > 4000) return HV_GL_NOT_FOUND;
++    if (!memmem(open, (size_t)(close - open), "<string>AppleParavirtGPU</string>", 33)) return HV_GL_NOT_FOUND;
++    return hv_gl_patch_dict(open, (size_t)(close + 7 - open));
++}
+diff --git a/devices/vmapple.c b/devices/vmapple.c
+index 2a677e4b..722a31f7 100644
+--- a/devices/vmapple.c
++++ b/devices/vmapple.c
+@@ -1,5 +1,6 @@
+ #include "vmapple.h"
+ #include "pvg_lite.h"
++#include "gl_personality.h"
+ #include "sysreg.h"
+ 
+ #include <errno.h>
+@@ -251,11 +252,24 @@ static uint64_t timer_tick(HvMachine *m, HvCpu *cpu) {
+     return hv_timer_update(((HvVmapple *)m->tick_opaque)->gic, cpu);
+ }
+ 
++/* Gives OpenGL apps the paravirtual GPU's renderer (gl_personality.h). The kernel's first TTBR1_EL1
++   write comes after iBoot has placed the kernelcache in RAM and before it reads its prelink XML.
++   HV_GL_PERSONALITY=0 leaves the kernelcache untouched. */
++static void gl_personality_hook(HvMachine *m) {
++    if (!m->main_ram || m->gl_finished || m->gl_scans >= 8) return;
++    m->gl_scans++;
++    int r = hv_gl_personality_patch(m->main_ram->host, m->main_ram->size);
++    fprintf(stderr, "hengevm: OpenGL renderer personality: %s\n",
++            r == HV_GL_PATCHED ? "added" : r == HV_GL_PRESENT ? "already present" : r == HV_GL_NO_ROOM ? "no room, left unchanged" : "not in RAM yet");
++    if (r != HV_GL_NOT_FOUND) m->gl_finished = 1;
++}
++
+ int hv_vmapple_create(HvVmapple *b, HvMachine *m, HvCpu *cpu, uint64_t ram_size, HvDisk *root, HvDisk *aux,
+                       const HvCfgParams *cfg, const uint8_t mac[6]) {
+     memset(b, 0, sizeof *b);
+     b->ram_fd = -1;
+     b->m = m;
++    m->ttbr1_hook = getenv("HV_GL_PERSONALITY") && !strcmp(getenv("HV_GL_PERSONALITY"), "1") ? gl_personality_hook : NULL;
+     b->cpu = cpu;
+     b->ncpus = cfg->nr_cpus ? (int)cfg->nr_cpus : 1;
+     if (b->ncpus > HV_MAX_CPUS) b->ncpus = HV_MAX_CPUS;
+diff --git a/host/snapshot.c b/host/snapshot.c
+index 74a5ce45..3049dc73 100644
+--- a/host/snapshot.c
++++ b/host/snapshot.c
+@@ -111,6 +111,7 @@ static uint64_t fingerprint(void) {
+     MIX(getenv("HV_CAMERA") && !strcmp(getenv("HV_CAMERA"), "1"));
+     MIX(getenv("HV_MIC") && !strcmp(getenv("HV_MIC"), "1"));
+     MIX(getenv("HV_ROSETTA") && !strcmp(getenv("HV_ROSETTA"), "1"));
++    MIX(getenv("HV_GL_PERSONALITY") && !strcmp(getenv("HV_GL_PERSONALITY"), "1"));
+ #undef MIX
+     return f;
+ }
+diff --git a/ios/Henge/DownloadStorage.swift b/ios/Henge/DownloadStorage.swift
+new file mode 100644
+index 00000000..608d37b7
+--- /dev/null
++++ b/ios/Henge/DownloadStorage.swift
+@@ -0,0 +1,249 @@
++import Foundation
++import Combine
++import UniformTypeIdentifiers
++
++private final class StorageState: @unchecked Sendable {
++    let lock = NSLock()
++    var activeDirectory: URL?
++    var activeIPSW: URL?
++    var isExternal: Bool = false
++}
++
++private let storageState = StorageState()
++
++/// Manages the download and storage location for macOS restore images (.ipsw),
++/// allowing users to download to and install from external drives (USB-C flash drives, SSDs, SD cards).
++@MainActor
++final class DownloadStorage: ObservableObject {
++    static let shared = DownloadStorage()
++
++    private let bookmarkKey = "henge.downloadStorageBookmark"
++    private let nameKey = "henge.downloadStorageName"
++
++    @Published private(set) var customDirectoryURL: URL?
++    @Published private(set) var customDirectoryName: String?
++    @Published private(set) var isExternal: Bool = false
++    @Published private(set) var isReachable: Bool = true
++
++    @Published private(set) var customIPSWURL: URL?
++    @Published private(set) var customIPSWName: String?
++
++    private var accessingCustomFolder = false
++    private var accessingCustomIPSW = false
++
++    private init() {
++        restoreBookmark()
++    }
++
++    // MARK: Directories
++
++    nonisolated static var defaultDirectory: URL {
++        Machines.root.appendingPathComponent("Restore images", isDirectory: true)
++    }
++
++    nonisolated static var isExternal: Bool {
++        storageState.lock.lock()
++        defer { storageState.lock.unlock() }
++        return storageState.isExternal
++    }
++
++    nonisolated static var currentDirectory: URL {
++        storageState.lock.lock()
++        defer { storageState.lock.unlock() }
++        return storageState.activeDirectory ?? defaultDirectory
++    }
++
++    nonisolated static var currentIPSW: URL? {
++        storageState.lock.lock()
++        defer { storageState.lock.unlock() }
++        return storageState.activeIPSW
++    }
++
++    var locationDisplayName: String {
++        if isExternal {
++            let name = customDirectoryName ?? "External Storage"
++            return "External: \(name)"
++        }
++        return "Internal Storage"
++    }
++
++    // MARK: Free Space
++
++    nonisolated static func availableSpace(at url: URL) -> Int64? {
++        let values = try? url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey])
++        if let important = values?.volumeAvailableCapacityForImportantUsage, important > 0 {
++            return important
++        }
++        if let available = values?.volumeAvailableCapacity, available > 0 {
++            return Int64(available)
++        }
++        return nil
++    }
++
++    var internalAvailableSpace: Int64? {
++        Self.availableSpace(at: URL(fileURLWithPath: NSHomeDirectory()))
++    }
++
++    var externalAvailableSpace: Int64? {
++        guard isExternal, let url = customDirectoryURL, isReachable else { return nil }
++        return Self.availableSpace(at: url)
++    }
++
++    var availableSpace: Int64? {
++        isExternal ? externalAvailableSpace : internalAvailableSpace
++    }
++
++    // MARK: Directory Configuration
++
++    func setCustomDirectory(_ url: URL) -> Bool {
++        let scoped = url.startAccessingSecurityScopedResource()
++        guard scoped || FileManager.default.isWritableFile(atPath: url.path) else {
++            HengeLog.log("storage", "Cannot access external folder: \(url.path)")
++            return false
++        }
++        do {
++            let bookmark = try url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
++            stopAccessingCustomFolder()
++            accessingCustomFolder = scoped
++            UserDefaults.standard.set(bookmark, forKey: bookmarkKey)
++            let displayName = url.lastPathComponent.isEmpty ? "External Storage" : url.lastPathComponent
++            UserDefaults.standard.set(displayName, forKey: nameKey)
++
++            storageState.lock.lock()
++            storageState.activeDirectory = url
++            storageState.isExternal = true
++            storageState.lock.unlock()
++
++            customDirectoryURL = url
++            customDirectoryName = displayName
++            isExternal = true
++            isReachable = true
++
++            HengeLog.log("storage", "External download directory set to: \(displayName) (\(url.path))")
++            return true
++        } catch {
++            HengeLog.log("storage", "Failed to create security-scoped bookmark: \(error.localizedDescription)")
++            if scoped { url.stopAccessingSecurityScopedResource() }
++            return false
++        }
++    }
++
++    func resetToDefault() {
++        stopAccessingCustomFolder()
++        UserDefaults.standard.removeObject(forKey: bookmarkKey)
++        UserDefaults.standard.removeObject(forKey: nameKey)
++
++        storageState.lock.lock()
++        storageState.activeDirectory = nil
++        storageState.isExternal = false
++        storageState.lock.unlock()
++
++        customDirectoryURL = nil
++        customDirectoryName = nil
++        isExternal = false
++        isReachable = true
++
++        HengeLog.log("storage", "Download storage reset to internal storage")
++    }
++
++    // MARK: Custom IPSW Configuration
++
++    func setCustomIPSW(_ url: URL) -> Bool {
++        stopAccessingCustomIPSW()
++
++        let scoped = url.startAccessingSecurityScopedResource()
++        guard scoped || FileManager.default.isReadableFile(atPath: url.path) else {
++            HengeLog.log("storage", "Cannot access IPSW file: \(url.path)")
++            return false
++        }
++        accessingCustomIPSW = scoped
++
++        storageState.lock.lock()
++        storageState.activeIPSW = url
++        storageState.lock.unlock()
++
++        customIPSWURL = url
++        customIPSWName = url.lastPathComponent
++        HengeLog.log("storage", "Custom IPSW selected: \(url.lastPathComponent)")
++        return true
++    }
++
++    func clearCustomIPSW() {
++        stopAccessingCustomIPSW()
++
++        storageState.lock.lock()
++        storageState.activeIPSW = nil
++        storageState.lock.unlock()
++
++        customIPSWURL = nil
++        customIPSWName = nil
++    }
++
++    // MARK: Security-Scoped Lifecycles
++
++    private func restoreBookmark() {
++        guard let bookmark = UserDefaults.standard.data(forKey: bookmarkKey) else { return }
++        var isStale = false
++        do {
++            let url = try URL(resolvingBookmarkData: bookmark, options: [], relativeTo: nil, bookmarkDataIsStale: &isStale)
++            guard url.startAccessingSecurityScopedResource() else {
++                HengeLog.log("storage", "Could not access restored bookmark: \(url.path)")
++                isExternal = true
++                isReachable = false
++                customDirectoryName = UserDefaults.standard.string(forKey: nameKey) ?? "External Storage"
++                return
++            }
++            accessingCustomFolder = true
++
++            let name = UserDefaults.standard.string(forKey: nameKey) ?? (url.lastPathComponent.isEmpty ? "External Storage" : url.lastPathComponent)
++            var isDir: ObjCBool = false
++            let reachable = FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir) && isDir.boolValue
++
++            storageState.lock.lock()
++            storageState.activeDirectory = url
++            storageState.isExternal = true
++            storageState.lock.unlock()
++
++            customDirectoryURL = url
++            customDirectoryName = name
++            isExternal = true
++            isReachable = reachable
++
++            if isStale {
++                if let refreshed = try? url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil) {
++                    UserDefaults.standard.set(refreshed, forKey: bookmarkKey)
++                }
++            }
++            HengeLog.log("storage", "Restored external download directory: \(name) (\(url.path)), reachable: \(reachable)")
++        } catch {
++            HengeLog.log("storage", "Failed to resolve external download directory bookmark: \(error.localizedDescription)")
++            resetToDefault()
++        }
++    }
++
++    func checkReachability() {
++        guard isExternal, let url = customDirectoryURL else { return }
++        var isDir: ObjCBool = false
++        let reachable = FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir) && isDir.boolValue
++        if reachable != isReachable {
++            isReachable = reachable
++            storageState.lock.lock()
++            storageState.activeDirectory = url
++            storageState.lock.unlock()
++        }
++    }
++
++    private func stopAccessingCustomFolder() {
++        if accessingCustomFolder, let url = customDirectoryURL {
++            url.stopAccessingSecurityScopedResource()
++            accessingCustomFolder = false
++        }
++    }
++
++    private func stopAccessingCustomIPSW() {
++        if accessingCustomIPSW, let url = customIPSWURL {
++            url.stopAccessingSecurityScopedResource()
++            accessingCustomIPSW = false
++        }
++    }
++}
+diff --git a/ios/Henge/EngineTuning.swift b/ios/Henge/EngineTuning.swift
+index 17c10ea2..2092eba6 100644
+--- a/ios/Henge/EngineTuning.swift
++++ b/ios/Henge/EngineTuning.swift
+@@ -127,6 +127,9 @@ enum EngineTuning {
+             Knob(name: "HV_IJC_PAGES", title: "Keep branch-cache entries other pages use",
+                  detail: "A code change drops only the written page's targets, not every CPU's cache.",
+                  on: "1", off: "0", defaultOn: true),
++            Knob(name: "HV_GL_PERSONALITY", title: "Guest OpenGL renderer (experimental)",
++                 detail: "Adds the Metal OpenGL renderer name to a matching in-memory guest driver description at boot. Requires a compatible guest.",
++                 on: "1", off: "0", defaultOn: false),
+             Knob(name: "HV_ROSETTA", title: "Intel apps via Rosetta (experimental)",
+                  detail: "Enables x86 flags and stronger memory ordering on supported hosts. Requires Apple Rosetta in the guest. Shut down the Mac before changing.",
+                  on: "1", off: "0", defaultOn: false),
+diff --git a/ios/Henge/InstallView.swift b/ios/Henge/InstallView.swift
+index 57d9ee2d..145c36a7 100644
+--- a/ios/Henge/InstallView.swift
++++ b/ios/Henge/InstallView.swift
+@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
+ struct InstallView: View {
+     @ObservedObject private var installer = Installer.shared
+     @ObservedObject private var jit = JITCoordinator.shared
++    @ObservedObject private var storage = DownloadStorage.shared
+     @State private var jitReady = JITBootstrap.ready
+     @StateObject private var display = DisplayRouter()
+     @State private var release = MacOSRelease.all.first(where: Installer.haveImage) ?? MacOSRelease.recommended
+@@ -12,7 +13,7 @@ struct InstallView: View {
+     @State private var ramGB = Device.suggestedRAMGB
+     @State private var diskGiB = Installer.defaultDiskGiB
+     @State private var deleteAfter = false
+-    @State private var refresh = 0 // redraws the list when a download is deleted
++    @State private var refresh = 0 // redraws the list when a download is deleted or storage changes
+     @State private var details = false
+     @State private var stageStarted = Date()
+     @State private var stageSeen = -1
+@@ -22,6 +23,7 @@ struct InstallView: View {
+     @State private var importedRelease: MacOSRelease?
+     @AppStorage("henge.imported.ipsw.name") private var importedName: String = ""
+     @AppStorage("henge.cpus") private var cpus = 3 // see MacSettingsView: 3 keeps the host a core
++    @State private var pickingFolder = false
+ 
+     var body: some View {
+         NavigationStack {
+@@ -50,7 +52,16 @@ struct InstallView: View {
+             // every page's title at the same height below the tab pill.
+             .navigationBarTitleDisplayMode(.inline)
+             .navigationTitle("")
+-            .onAppear { loadImported() }
++            .onAppear { storage.checkReachability(); loadImported() }
++            .fileImporter(isPresented: $pickingFolder, allowedContentTypes: [.folder]) { result in
++                if case let .success(url) = result {
++                    if storage.setCustomDirectory(url) {
++                        refresh += 1
++                    } else {
++                        importError = "Cannot open that folder. Choose a writable folder in Files."
++                    }
++                }
++            }
+             .task {
+                 while !Task.isCancelled { // the region may be claimed after a hand-off to StikDebug
+                     jitReady = JITBootstrap.ready
+@@ -85,7 +96,7 @@ struct InstallView: View {
+ 
+     private func loadImported() {
+         guard !importedName.isEmpty else { return }
+-        let url = Installer.imageDirectory.appendingPathComponent("imported.ipsw")
++        let url = DownloadStorage.defaultDirectory.appendingPathComponent("imported.ipsw")
+         guard FileManager.default.fileExists(atPath: url.path) else { return }
+         let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+         let r = MacOSRelease(id: "imported", name: importedName, url: url, bytes: Int64(size),
+@@ -149,7 +160,28 @@ struct InstallView: View {
+             .foregroundStyle(Desk.accentLight)
+             .padding(.top, 8)
+             .padding(.bottom, 4)
+-
++        DeskHeading("Download storage")
++        HStack {
++            Image(systemName: storage.isExternal ? "externaldrive" : "internaldrive")
++            VStack(alignment: .leading) {
++                Text(storage.locationDisplayName)
++                if storage.isExternal && !storage.isReachable {
++                    Text("Drive unavailable. Reconnect or select another folder.").foregroundStyle(Desk.bad)
++                } else {
++                    Text("Only restore downloads move. Virtual disks remain on this device.").foregroundStyle(Desk.dim)
++                }
++            }.font(.footnote)
++            Spacer()
++            Menu("Change") {
++                Button("Choose folder…") { pickingFolder = true }
++                if storage.isExternal {
++                    Button("Use internal storage") { storage.resetToDefault(); refresh += 1 }
++                    Button("Check connection") { storage.checkReachability(); refresh += 1 }
++                }
++            }
++        }
++        .padding(16)
++        .deskCard()
+         DeskHeading("New Mac")
+         VStack(spacing: 0) {
+             TextField("Name", text: $name)
+@@ -198,13 +230,14 @@ struct InstallView: View {
+         }
+         .deskCard()
+ 
++        let isReadyToInstall = jitReady && !Device.chipTooOld && (!storage.isExternal || storage.isReachable)
+         Button(Installer.haveImage(release) ? "Install" : "Download and Install") {
+             installer.start(release, name: name.isEmpty ? "Mac" : name, ramMB: ramGB * 1024, cpus: cpus, keepImage: !deleteAfter, diskGiB: diskGiB)
+         }
+-        .buttonStyle(DeskButtonStyle(enabled: jitReady && !Device.chipTooOld))
+-        .disabled(!jitReady || Device.chipTooOld)
++        .buttonStyle(DeskButtonStyle(enabled: isReadyToInstall))
++        .disabled(!isReadyToInstall)
+         .padding(.top, 20)
+-        Text(startHint)
++        Text(storage.isExternal ? statusNotice : startHint)
+             .font(.system(size: 13))
+             .foregroundStyle(Desk.dim)
+             .multilineTextAlignment(.center)
+@@ -217,6 +250,23 @@ struct InstallView: View {
+         }
+     }
+ 
++    private var statusNotice: String {
++        if Device.chipTooOld { return Device.chipTooOldText }
++        if !jitReady { return JITBootstrap.lastFailure ?? "Turn on JIT first. \(jit.automaticDescription)" }
++        if storage.isExternal && !storage.isReachable {
++            return "External storage is disconnected. Connect it to continue."
++        }
++        let dl = Installer.downloadNeeded(release)
++        if storage.isExternal {
++            if dl > 0 {
++                return "Keep Henge open and the \(Device.name) plugged in. Needs about \(ByteText.string(UInt64(release.macBytes))) free on this \(Device.name), and \(ByteText.string(UInt64(dl))) on external storage."
++            } else {
++                return "Keep Henge open and the \(Device.name) plugged in. Needs about \(ByteText.string(UInt64(release.macBytes))) free on this \(Device.name)."
++            }
++        }
++        return "Keep Henge open and the \(Device.name) plugged in. Needs about \(ByteText.string(UInt64(Installer.internalSpaceNeeded(release)))) free."
++    }
++
+     private func versionRow(_ r: MacOSRelease) -> some View {
+         HStack {
+             VStack(alignment: .leading, spacing: 2) {
+diff --git a/ios/Henge/Installer.swift b/ios/Henge/Installer.swift
+index 66f9a280..430afd43 100644
+--- a/ios/Henge/Installer.swift
++++ b/ios/Henge/Installer.swift
+@@ -29,9 +29,9 @@ extension MacOSRelease {
+             }
+         }
+         let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+-        try fm.createDirectory(at: Installer.imageDirectory, withIntermediateDirectories: true)
+-        Machines.excludeFromBackup(Installer.imageDirectory)
+-        let dest = Installer.imageDirectory.appendingPathComponent("imported.ipsw")
++        try fm.createDirectory(at: DownloadStorage.defaultDirectory, withIntermediateDirectories: true)
++        Machines.excludeFromBackup(DownloadStorage.defaultDirectory)
++        let dest = DownloadStorage.defaultDirectory.appendingPathComponent("imported.ipsw")
+         let part = dest.appendingPathExtension("part")
+         try? fm.removeItem(at: part)
+         do {
+@@ -245,8 +245,14 @@ final class Installer: NSObject, ObservableObject {
+         }
+     }
+ 
+-    nonisolated static var imageDirectory: URL { Machines.root.appendingPathComponent("Restore images", isDirectory: true) }
+-    nonisolated static func imagePath(_ r: MacOSRelease) -> URL { imageDirectory.appendingPathComponent("\(r.id).ipsw") }
++    // Keep user imports separate from managed downloads. Never name a file
++    // already in the picked folder as a deletable restore image.
++    nonisolated static var imageDirectory: URL {
++        DownloadStorage.isExternal ? DownloadStorage.currentDirectory.appendingPathComponent("Henge Restore Images", isDirectory: true) : DownloadStorage.defaultDirectory
++    }
++    nonisolated static func imagePath(_ r: MacOSRelease) -> URL {
++        (r.id == "imported" ? DownloadStorage.defaultDirectory : imageDirectory).appendingPathComponent("\(r.id).ipsw")
++    }
+ 
+     /// The size of the image on this iPhone, if a whole one is there (the listed sizes are rounded).
+     static func imageSize(_ r: MacOSRelease) -> Int64? {
+@@ -269,8 +275,25 @@ final class Installer: NSObject, ObservableObject {
+         return n > 0 ? n : nil
+     }
+ 
+-    /// Free space an install takes: the new Mac's disk, and the download if it is not here yet.
+-    static func spaceNeeded(_ r: MacOSRelease) -> Int64 { (haveImage(r) ? 0 : max(r.bytes - (partSize(r) ?? 0), 0)) + r.macBytes }
++    /// Space needed for the download itself (0 if already downloaded or using a custom IPSW).
++    static func downloadNeeded(_ r: MacOSRelease) -> Int64 {
++        haveImage(r) ? 0 : max(r.bytes - (partSize(r) ?? 0), 0)
++    }
++
++    /// Internal storage space needed for this install:
++    /// When external storage is used for download, only the new Mac's disk is on internal storage.
++    /// When internal storage is used, both the download and the new Mac's disk are on internal storage.
++    static func internalSpaceNeeded(_ r: MacOSRelease) -> Int64 {
++        if DownloadStorage.isExternal {
++            return r.macBytes
++        }
++        return downloadNeeded(r) + r.macBytes
++    }
++
++    /// Free space an install takes in total across all storage: the new Mac's disk, and the download if it is not here yet.
++    static func spaceNeeded(_ r: MacOSRelease) -> Int64 {
++        downloadNeeded(r) + r.macBytes
++    }
+ 
+     func reset() { if !busy { phase = .idle } }
+ 
+@@ -330,20 +353,43 @@ final class Installer: NSObject, ObservableObject {
+     }
+ 
+     private func checkSpace(_ r: MacOSRelease) throws {
+-        let free = (try? URL(fileURLWithPath: NSHomeDirectory()).resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?
+-            .volumeAvailableCapacityForImportantUsage ?? 0
+-        let needed = Self.spaceNeeded(r)
+-        if free > 0 && free < needed {
+-            throw message("This install needs about \(ByteText.string(UInt64(needed))) free; this \(Device.name) has \(ByteText.string(UInt64(free))).")
++        let storage = DownloadStorage.shared
++        let internalFree = storage.internalAvailableSpace ?? 0
++        let download = Self.downloadNeeded(r)
++
++        if storage.isExternal {
++            storage.checkReachability()
++            guard storage.isReachable else {
++                throw message("External storage '\(storage.customDirectoryName ?? "drive")' is disconnected. Reconnect it or choose internal storage.")
++            }
++            let externalFree = storage.externalAvailableSpace ?? 0
++            if download > 0 && externalFree > 0 && externalFree < download {
++                throw message("The external storage needs about \(ByteText.string(UInt64(download))) free for the download; it has \(ByteText.string(UInt64(externalFree))).")
++            }
++            if internalFree > 0 && internalFree < r.macBytes {
++                throw message("This install needs about \(ByteText.string(UInt64(r.macBytes))) free on this \(Device.name) for macOS; this \(Device.name) has \(ByteText.string(UInt64(internalFree))).")
++            }
++        } else {
++            let totalNeeded = download + r.macBytes
++            if internalFree > 0 && internalFree < totalNeeded {
++                throw message("This install needs about \(ByteText.string(UInt64(totalNeeded))) free; this \(Device.name) has \(ByteText.string(UInt64(internalFree))). Connect external storage to download macOS there instead.")
++            }
+         }
+     }
+ 
+     // MARK: Download
+ 
+     private func download(_ r: MacOSRelease) async throws -> URL {
++        if r.id == "imported" {
++            guard Self.haveImage(r) else { throw message("Import the restore image again.") }
++            return Self.imagePath(r)
++        }
++        let storage = DownloadStorage.shared
+         let dest = Self.imagePath(r)
+         try FileManager.default.createDirectory(at: Self.imageDirectory, withIntermediateDirectories: true)
+-        Machines.excludeFromBackup(Self.imageDirectory)
++        if !storage.isExternal {
++            Machines.excludeFromBackup(Self.imageDirectory)
++        }
+         if Self.haveImage(r) {
+             HengeLog.log("install", "using the downloaded \(r.name)")
+             return dest
+@@ -355,7 +401,7 @@ final class Installer: NSObject, ObservableObject {
+         received = RangedDownload.size(of: part)
+         expected = r.bytes
+         if received > 0 { HengeLog.log("install", "going on with \(r.name)'s download from \(ByteText.string(UInt64(received)))") }
+-        HengeLog.log("install", "downloading \(r.url.absoluteString)")
++        HengeLog.log("install", "downloading \(r.url.absoluteString) to \(part.path)")
+         for attempt in 1...20 {
+             let d = RangedDownload(url: r.url, part: part) { have, total in
+                 Task { @MainActor in
+diff --git a/tests/test_download_storage.swift b/tests/test_download_storage.swift
+new file mode 100644
+index 00000000..748d4fef
+--- /dev/null
++++ b/tests/test_download_storage.swift
+@@ -0,0 +1,170 @@
++import Foundation
++
++enum HengeLog {
++    static func log(_ category: String, _ message: String) {}
++}
++
++enum Machines {
++    static var root: URL {
++        FileManager.default.temporaryDirectory.appendingPathComponent("HengeTestRoot", isDirectory: true)
++    }
++}
++
++struct MacOSRelease: Identifiable, Hashable {
++    let id: String
++    let name: String
++    let url: URL
++    let bytes: Int64
++    let note: String
++    var macBytes: Int64 = 24 << 30
++
++    static let all: [MacOSRelease] = [
++        MacOSRelease(id: "22G120", name: "macOS Ventura 13.6",
++                     url: URL(string: "https://updates.cdn-apple.com/2023FallFCS/fullrestores/042-55833/C0830847-A2F8-458F-B680-967991820931/UniversalMac_13.6_22G120_Restore.ipsw")!,
++                     bytes: 12_297 << 20, note: "Ventura", macBytes: 23 << 30),
++        MacOSRelease(id: "23G93", name: "macOS Sonoma 14.6.1",
++                     url: URL(string: "https://updates.cdn-apple.com/2024SummerFCS/fullrestores/062-52859/932E0A8F-6644-4759-82DA-F8FA8DEA806A/UniversalMac_14.6.1_23G93_Restore.ipsw")!,
++                     bytes: 14_106 << 20, note: "Sonoma", macBytes: 26 << 30),
++        MacOSRelease(id: "24G90", name: "macOS Sequoia 15.6.1",
++                     url: URL(string: "https://updates.cdn-apple.com/2025SummerFCS/fullrestores/093-10809/CFD6DD38-DAF0-40DA-854F-31AAD1294C6F/UniversalMac_15.6.1_24G90_Restore.ipsw")!,
++                     bytes: 16_035 << 20, note: "Sequoia"),
++    ]
++
++    static let recommended = all.first { $0.id == "24G90" } ?? all[0]
++}
++
++enum TestInstaller {
++    static var imageDirectory: URL { DownloadStorage.currentDirectory }
++
++    static func imagePath(_ r: MacOSRelease) -> URL {
++        if let custom = DownloadStorage.currentIPSW, isMatchingIPSW(custom, release: r) {
++            return custom
++        }
++        let dir = imageDirectory
++        let standard = dir.appendingPathComponent("\(r.id).ipsw")
++        if FileManager.default.fileExists(atPath: standard.path) {
++            return standard
++        }
++        let appleFile = dir.appendingPathComponent(r.url.lastPathComponent)
++        if FileManager.default.fileExists(atPath: appleFile.path) {
++            return appleFile
++        }
++        return standard
++    }
++
++    static func isMatchingIPSW(_ file: URL, release r: MacOSRelease) -> Bool {
++        let name = file.lastPathComponent.lowercased()
++        for other in MacOSRelease.all where other.id != r.id {
++            if name.contains(other.id.lowercased()) { return false }
++        }
++        if name.contains(r.id.lowercased()) { return true }
++        if r.id == "24G90" && (name.contains("15.6") || name.contains("sequoia")) { return true }
++        if r.id == "23G93" && (name.contains("14.6") || name.contains("sonoma")) { return true }
++        if r.id == "22G120" && (name.contains("13.6") || name.contains("ventura")) { return true }
++        return r == MacOSRelease.recommended
++    }
++
++    static func imageSize(_ r: MacOSRelease) -> Int64? {
++        let values = try? imagePath(r).resourceValues(forKeys: [.fileSizeKey])
++        guard let size = values?.fileSize, Int64(size) > r.bytes / 2 else { return nil }
++        return Int64(size)
++    }
++
++    static func haveImage(_ r: MacOSRelease) -> Bool { imageSize(r) != nil }
++
++    static func downloadNeeded(_ r: MacOSRelease) -> Int64 {
++        haveImage(r) ? 0 : r.bytes
++    }
++
++    static func internalSpaceNeeded(_ r: MacOSRelease) -> Int64 {
++        if DownloadStorage.isExternal {
++            return r.macBytes
++        }
++        return downloadNeeded(r) + r.macBytes
++    }
++}
++
++@main
++struct DownloadStorageTests {
++    @MainActor
++    static func main() {
++        let storage = DownloadStorage.shared
++        storage.resetToDefault()
++
++        // 1. Initial State
++        precondition(!storage.isExternal, "storage should initially be internal")
++        precondition(DownloadStorage.currentDirectory == DownloadStorage.defaultDirectory, "default directory should be used")
++        precondition(storage.locationDisplayName == "Internal Storage", "display name should be Internal Storage")
++
++        // 2. Set Custom External Directory
++        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("HengeTest-\(UUID().uuidString)")
++        try! FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
++        defer { try? FileManager.default.removeItem(at: tempDir) }
++
++        let success = storage.setCustomDirectory(tempDir)
++        precondition(success, "setting custom directory should succeed")
++        precondition(storage.isExternal, "storage should now be external")
++        precondition(DownloadStorage.currentDirectory == tempDir, "current directory should match custom directory")
++        precondition(storage.isReachable, "custom directory should be reachable")
++        precondition(storage.locationDisplayName.contains(tempDir.lastPathComponent), "display name should reflect folder")
++
++        // 3. IPSW Matching
++        let sequoia = MacOSRelease.all.first { $0.id == "24G90" }!
++        let sonoma = MacOSRelease.all.first { $0.id == "23G93" }!
++
++        let sequoiaFile = URL(fileURLWithPath: "/tmp/UniversalMac_15.6.1_24G90_Restore.ipsw")
++        let sonomaFile = URL(fileURLWithPath: "/tmp/UniversalMac_14.6.1_23G93_Restore.ipsw")
++
++        precondition(TestInstaller.isMatchingIPSW(sequoiaFile, release: sequoia), "sequoia IPSW should match sequoia release")
++        precondition(!TestInstaller.isMatchingIPSW(sequoiaFile, release: sonoma), "sequoia IPSW should not match sonoma release")
++        precondition(TestInstaller.isMatchingIPSW(sonomaFile, release: sonoma), "sonoma IPSW should match sonoma release")
++
++        // 4. Image Path & Download Needed
++        let emptyPath = TestInstaller.imagePath(sequoia)
++        precondition(emptyPath == tempDir.appendingPathComponent("\(sequoia.id).ipsw"), "empty path should default to id.ipsw")
++        precondition(!TestInstaller.haveImage(sequoia), "should not have image before writing")
++        precondition(TestInstaller.downloadNeeded(sequoia) == sequoia.bytes, "download needed should equal image bytes")
++
++        // Simulate an Apple CDN IPSW on external storage (sparse file so no disk space allocated)
++        let mockIPSW = tempDir.appendingPathComponent(sequoia.url.lastPathComponent)
++        FileManager.default.createFile(atPath: mockIPSW.path, contents: nil)
++        let fh = try! FileHandle(forWritingTo: mockIPSW)
++        try! fh.truncate(atOffset: UInt64(sequoia.bytes / 2 + 1024))
++        try! fh.close()
++
++        let foundPath = TestInstaller.imagePath(sequoia)
++        precondition(foundPath == mockIPSW, "should detect Apple CDN filename in external directory")
++        precondition(TestInstaller.haveImage(sequoia), "haveImage should be true when IPSW is present")
++        precondition(TestInstaller.downloadNeeded(sequoia) == 0, "download needed should be 0 when image is present")
++
++        // 5. Space Calculation (External vs Internal)
++        // With external storage active, internal space needed is only macBytes (24 GB)
++        precondition(TestInstaller.internalSpaceNeeded(sequoia) == sequoia.macBytes, "internal space needed when external should only be macBytes")
++
++        // Remove mock IPSW to test when download is still needed
++        try? FileManager.default.removeItem(at: mockIPSW)
++        precondition(TestInstaller.downloadNeeded(sequoia) == sequoia.bytes)
++        precondition(TestInstaller.internalSpaceNeeded(sequoia) == sequoia.macBytes, "when external, internal space is STILL only macBytes even if download needed")
++
++        // Switch to internal storage
++        storage.resetToDefault()
++        precondition(!storage.isExternal)
++        precondition(TestInstaller.internalSpaceNeeded(sequoia) == sequoia.macBytes + sequoia.bytes, "when internal, internal space must include download + macBytes")
++
++        // 6. Custom IPSW Selection
++        let customFile = tempDir.appendingPathComponent("Custom_Restore.ipsw")
++        FileManager.default.createFile(atPath: customFile.path, contents: nil)
++        let fh2 = try! FileHandle(forWritingTo: customFile)
++        try! fh2.truncate(atOffset: UInt64(sequoia.bytes / 2 + 1024))
++        try! fh2.close()
++        let ipswSuccess = storage.setCustomIPSW(customFile)
++        precondition(ipswSuccess, "setting custom IPSW should succeed")
++        precondition(DownloadStorage.currentIPSW == customFile, "current IPSW should match custom file")
++        precondition(TestInstaller.imagePath(MacOSRelease.recommended) == customFile, "imagePath should return custom IPSW")
++
++        storage.clearCustomIPSW()
++        precondition(DownloadStorage.currentIPSW == nil, "current IPSW should be cleared")
++
++        print("Download storage: all checks passed")
++    }
++}
+diff --git a/tests/test_gl_personality.c b/tests/test_gl_personality.c
+new file mode 100644
+index 00000000..b109935c
+--- /dev/null
++++ b/tests/test_gl_personality.c
+@@ -0,0 +1,21 @@
++#include "gl_personality.h"
++#include <assert.h>
++#include <stdio.h>
++
++int main(void) {
++    char xml[] = "<dict>\n                                                                                  \n"
++        "<string>AppleParavirtGPU</string>\n<string>paravirtualizedgraphics,gpu</string></dict>";
++    char saved[sizeof xml];
++    memcpy(saved, xml, sizeof xml);
++    for (size_t n = 0; n < strlen(xml); ++n) {
++        assert(hv_gl_personality_patch((uint8_t *)xml, n) == HV_GL_NOT_FOUND);
++        assert(!memcmp(xml, saved, sizeof xml));
++    }
++    assert(hv_gl_personality_patch((uint8_t *)xml, strlen(xml)) == HV_GL_PATCHED);
++    assert(strlen(xml) == sizeof xml - 1 && strstr(xml, hv_gl_entry));
++    assert(hv_gl_personality_patch((uint8_t *)xml, strlen(xml)) == HV_GL_PRESENT);
++    char tight[] = "<dict><string>AppleParavirtGPU</string><string>paravirtualizedgraphics,gpu</string></dict>";
++    assert(hv_gl_personality_patch((uint8_t *)tight, strlen(tight)) == HV_GL_NO_ROOM);
++    assert(!strstr(tight, hv_gl_entry));
++    puts("GL descriptor bounds and idempotence passed");
++}
+-- 
+2.56.1
+
+
+From 4d6a913d9aa79f1d9d6f17c4b30116fe8b397cbd Mon Sep 17 00:00:00 2001
+From: Issmat <beeswax_quint_5x@icloud.com>
+Date: Sat, 12 Dec 2026 01:32:18 +0000
+Subject: [PATCH 7/7] Unify tested and live Metal page walks, reject list flags
+ in leaves and check scanout bounds
+
+---
+ devices/pvg_lite.c            |  8 +++++--
+ devices/pvg_metal.m           | 45 ++++++++++++-----------------------
+ devices/pvg_surface.c         | 11 +++++++--
+ ios/Henge/ResizeRequest.swift |  1 +
+ tests/test_resize.swift       |  1 +
+ 5 files changed, 32 insertions(+), 34 deletions(-)
+
+diff --git a/devices/pvg_lite.c b/devices/pvg_lite.c
+index 095f0bf5..46492410 100644
+--- a/devices/pvg_lite.c
++++ b/devices/pvg_lite.c
+@@ -358,7 +358,7 @@ static void display_swap(HvPvgLite *p, uint64_t mapping, const uint32_t *args) {
+                 for (int i = 0; i < 64; i++) fprintf(stderr, "%s%02x", i % 4 ? "" : " ", g[i]);
+                 fprintf(stderr, "\n");
+             }
+-            if (off && off + 64 <= 0x4000) {
++            if (off && off <= 0x4000 - 64) {
+                 fprintf(stderr, "hvgamma: page@off");
+                 for (int i = 0; i < 64; i++) fprintf(stderr, "%s%02x", i % 4 ? "" : " ", d[off + i]);
+                 fprintf(stderr, "\n");
+@@ -725,7 +725,11 @@ void hv_pvg_lite_command(HvPvgLite *p, const uint32_t *cmd, uint32_t len) {
+     const uint32_t *args = (const uint32_t *)((const uint8_t *)cmd + 12 + skip);
+     if (op == 1 && n >= 8) display_set_page(p, (uint64_t)args[1] << 14);
+     else if (op == 2 && n >= 8) display_ack(p, args[1]);
+-    else if (op == 8 && n >= 40) display_swap(p, (uint64_t)args[3] << 32 | args[2], args);
++    else if (op == 8 && n >= 16) {
++        uint32_t swap[10] = {0};
++        memcpy(swap, args, n < sizeof swap ? n : sizeof swap);
++        display_swap(p, (uint64_t)swap[3] << 32 | swap[2], swap);
++    }
+ }
+ 
+ /* The Metal side, made the first time the guest's GPU work needs it. */
+diff --git a/devices/pvg_metal.m b/devices/pvg_metal.m
+index 35109656..82ad5ce0 100644
+--- a/devices/pvg_metal.m
++++ b/devices/pvg_metal.m
+@@ -1479,34 +1479,8 @@ static BOOL sync_iosurface(HvObject *s) {
+    directory whose entries (bits 0 and 1 set) name list pages of 4096 entries each, the rest of it zero. Read as one
+    flat list, everything past the directory's first 16 KB is whatever memory follows it, and those words, taken
+    for page numbers, put random guest pages (kernel code among them) under a surface the GPU draws over. */
+-static uint32_t *surface_pages(HvPvgLite *lite, uint32_t list, uint64_t n) {
+-    if (!(list & 1) || !n) return NULL;
+-    uint32_t *out = calloc(n, 4);
+-    if (!out) return NULL;
+-    uint64_t at = (uint64_t)(list & ~1u) << 12;
+-    if (n <= 4096) {
+-        const uint32_t *p = hv_pvg_lite_phys(lite, at, n * 4);
+-        if (!p) {
+-            free(out);
+-            return NULL;
+-        }
+-        memcpy(out, p, n * 4);
+-        return out;
+-    }
+-    uint64_t lists = (n + 4095) / 4096;
+-    const uint32_t *dir = hv_pvg_lite_phys(lite, at, lists * 4);
+-    if (!dir) {
+-        free(out);
+-        return NULL;
+-    }
+-    for (uint64_t k = 0; k < lists; k++) {
+-        uint32_t d = dir[k];
+-        if ((d & 3) != 3) continue; /* none (or not a list page): those pages stay absent */
+-        uint64_t count = n - k * 4096 < 4096 ? n - k * 4096 : 4096;
+-        const uint32_t *p = hv_pvg_lite_phys(lite, (uint64_t)(d & ~3u) << 12, count * 4);
+-        if (p) memcpy(out + k * 4096, p, count * 4);
+-    }
+-    return out;
++static const void *surface_read(void *lite, uint64_t pa, uint64_t len) {
++    return hv_pvg_lite_phys(lite, pa, len);
+ }
+ 
+ /* A guest surface (IOSurface) from its description: its pages in one host buffer (or a real IOSurface for planes). */
+@@ -1556,7 +1530,7 @@ static uint32_t *surface_pages(HvPvgLite *lite, uint32_t list, uint64_t n) {
+     surface->surface_w = (uint32_t)sw, surface->surface_h = (uint32_t)sh;
+     uint64_t n = surface->length >> 14;
+     vm_address_t base = 0;
+-    uint32_t *pages = surface_pages(lite, list, n);
++    uint32_t *pages = hv_pvg_surface_pages(lite, surface_read, list, n);
+     if (!pages || vm_allocate(mach_task_self(), &base, surface->length, VM_FLAGS_ANYWHERE) != KERN_SUCCESS) {
+         free(pages);
+         [self complain:[NSString stringWithFormat:@"surface %llu has no pages", mapping]];
+@@ -1571,7 +1545,11 @@ static uint32_t *surface_pages(HvPvgLite *lite, uint32_t list, uint64_t n) {
+        (physical >> 12, bit 0 present), which is why this is map_surface_pages and not map_guest_pages. */
+     uint32_t first_page = pages[0] & ~1u; /* planar_want names it, so read it before anything touches the list */
+     uint64_t remaps_made = 0;
+-    map_surface_pages(lite, base, pages, n, &remaps_made);
++    if (map_surface_pages(lite, base, pages, n, &remaps_made) != KERN_SUCCESS) {
++        free(pages);
++        [self complain:@"surface remap failed"];
++        return nil;
++    }
+     surface_remaps += remaps_made;
+     surface->object = [device newBufferWithBytesNoCopy:surface->mapped length:surface->length options:MTLResourceStorageModeShared
+                                            deallocator:^(void *at, NSUInteger size) { vm_deallocate(mach_task_self(), (vm_address_t)at, size); }];
+@@ -3642,6 +3620,12 @@ static NSString *const screen_shaders = @"#include <metal_stdlib>\n"
+     [last_cb waitUntilCompleted]; /* the CPU copies the pixels here, so the GPU must be done with them */
+     NSUInteger bpp = surface->fourcc == 'RGhA' ? 8 : 4, row = surface->row;
+     uint32_t w = surface->surface_w, h = surface->surface_h;
++    uint64_t avail = surface->length - surface->first;
++    if (!w || !h || w > 16384 || h > 16384 || row < w * bpp || avail < w * bpp ||
++        h - 1 > (avail - w * bpp) / row || (bpp == 8 && ((surface->first | row) & 1))) {
++        [self complain:@"invalid readback geometry"];
++        return;
++    }
+     if (!frame || !base || frame_w != w || frame_h != h) {
+         free(base);
+         base = malloc((size_t)w * h * 4);
+@@ -3654,6 +3638,7 @@ static NSString *const screen_shaders = @"#include <metal_stdlib>\n"
+         frame_w = w, frame_h = h;
+         drawn_w = drawn_h = 0;
+     }
++    if (!frame || !base) return;
+     uint8_t *out = base;
+     const uint8_t *src = surface->mapped + surface->first;
+     const uint8_t *lut = half_to_byte();
+diff --git a/devices/pvg_surface.c b/devices/pvg_surface.c
+index df17197d..84047741 100644
+--- a/devices/pvg_surface.c
++++ b/devices/pvg_surface.c
+@@ -7,6 +7,13 @@
+    a directory of list pages. Reading that directory as a flat list maps the
+    tables themselves and unrelated memory as pixels, allowing GPU writes to
+    overwrite guest code. See upstream Henge #207 / #187. */
++/* A table flag on a pixel page would otherwise map an unaligned 8 KiB
++   offset or the adjacent table. Only a present, aligned leaf is usable. */
++static uint32_t *checked_leaves(uint32_t *out, uint64_t count) {
++    for (uint64_t i = 0; i < count; i++) if ((out[i] & 3) != 1) out[i] = 0;
++    return out;
++}
++
+ uint32_t *hv_pvg_surface_pages(void *opaque, HvPvgSurfaceRead read, uint32_t list, uint64_t count) {
+     const uint64_t per = 4096;
+     if (!read || !(list & 1) || !count || count > per * per) return NULL;
+@@ -17,7 +24,7 @@ uint32_t *hv_pvg_surface_pages(void *opaque, HvPvgSurfaceRead read, uint32_t lis
+         const void *p = read(opaque, at, count * sizeof *out);
+         if (!p) { free(out); return NULL; }
+         memcpy(out, p, (size_t)count * sizeof *out);
+-        return out;
++        return checked_leaves(out, count);
+     }
+     uint64_t lists = (count + per - 1) / per;
+     const uint8_t *dir = read(opaque, at, lists * sizeof *out);
+@@ -31,5 +38,5 @@ uint32_t *hv_pvg_surface_pages(void *opaque, HvPvgSurfaceRead read, uint32_t lis
+         const void *p = read(opaque, (uint64_t)(entry & ~3u) << 12, n * sizeof *out);
+         if (p) memcpy(out + k * per, p, (size_t)n * sizeof *out);
+     }
+-    return out;
++    return checked_leaves(out, count);
+ }
+diff --git a/ios/Henge/ResizeRequest.swift b/ios/Henge/ResizeRequest.swift
+index 44006dba..3478c6bd 100644
+--- a/ios/Henge/ResizeRequest.swift
++++ b/ios/Henge/ResizeRequest.swift
+@@ -1,3 +1,4 @@
++import CoreGraphics
+ import Foundation
+ 
+ /// The task identity coalesces window drags and short-lived intermediate hinge positions.
+diff --git a/tests/test_resize.swift b/tests/test_resize.swift
+index 52e77164..8d324423 100644
+--- a/tests/test_resize.swift
++++ b/tests/test_resize.swift
+@@ -1,3 +1,4 @@
++import CoreGraphics
+ import Foundation
+ 
+ @main struct ResizeTests {
 -- 
 2.56.1
 

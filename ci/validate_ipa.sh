@@ -24,3 +24,18 @@ if [[ -n "$firmware" ]]; then
     printf 'Found Apple restore or installation assets in IPA\n%s\n' "$firmware" >&2
     exit 1
 fi
+codesign -d --entitlements - "$app" > "$staging/embedded.plist"
+python3 - "$staging/embedded.plist" Henge/ios/Henge/Henge.entitlements "$app" <<'PY'
+from pathlib import Path
+import sys, plistlib
+actual, expected, app = map(Path, sys.argv[1:])
+ent = plistlib.loads(actual.read_bytes())
+if ent != plistlib.loads(expected.read_bytes()):
+    raise SystemExit('Signature entitlement values differ from reviewed source')
+print('Verified entitlements', sorted(ent))
+for p in app.rglob('*'):
+    if p.suffix.lower() in {'.p12','.p8','.pem','.key','.mobileprovision'}:
+        raise SystemExit(f'Unexpected signing material {p.name}')
+print('Application metadata', {k:v for k,v in plistlib.loads((app/'Info.plist').read_bytes()).items()
+       if k in {'CFBundleIdentifier','MinimumOSVersion','DTSDKName','HengeBuildCommit'}})
+PY
