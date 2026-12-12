@@ -1,0 +1,289 @@
+From 8d99880e4d9d0eacf0bb50e791defaf96dd43621 Mon Sep 17 00:00:00 2001
+From: Henge Combined <henge-combined@users.noreply.github.com>
+Date: Sat, 12 Dec 2026 00:56:10 +0000
+Subject: [PATCH] Reuse checked instruction backing through JIT dispatch
+
+Port Build 129 fetch and lookup reuse while retaining the current translation-plan cache and indexed eviction. Bound every fetch to the original RAM region and keep the ordered fallback for overlaps.
+---
+ core/dispatch.c  | 11 ++++++----
+ core/machine.c   | 13 +++++++++++
+ core/machine.h   |  1 +
+ core/mmu.c       | 57 +++++++++++++++++++++++++++++-------------------
+ core/mmu.h       |  2 +-
+ tests/test_mmu.c | 29 ++++++++++++++++++++++++
+ 6 files changed, 85 insertions(+), 28 deletions(-)
+
+diff --git a/core/dispatch.c b/core/dispatch.c
+index 54a651a..4ae1813 100644
+--- a/core/dispatch.c
++++ b/core/dispatch.c
+@@ -737,7 +737,8 @@ static HvBlock *find_stale(HvMachine *m, uint32_t h, uint64_t va, uint64_t pa, u
+     return NULL;
+ }
+ 
+-static HvBlock *lookup(HvCpu *cpu, uint64_t va, uint64_t pa, uint32_t flags, const uint32_t *code, uint32_t avail) {
++static HvBlock *lookup(HvCpu *cpu, uint64_t va, uint64_t pa, uint32_t flags,
++                       const uint32_t *code, uint32_t avail, HvRam *ram) {
+     HvMachine *m = cpu->m;
+     int failed = 0;
+     uint32_t j = (uint32_t)((va >> 2) ^ (va >> 18) ^ ((uint64_t)flags << 13)) & ((1u << HV_JC_BITS) - 1);
+@@ -745,7 +746,7 @@ static HvBlock *lookup(HvCpu *cpu, uint64_t va, uint64_t pa, uint32_t flags, con
+     HvBlock *c = jc[j].va == va ? jc[j].b : NULL;
+     if (c && c->pa == pa && c->flags == flags && c->ram->page_gen[c->pg] == c->gen) return c;
+     uint32_t h = hash_of(va, pa, flags);
+-    HvRam *ram = hv_ram_lookup(m, pa);
++    if (!ram) ram = hv_ram_lookup(m, pa);
+     uint64_t pg = (pa - ram->pa) >> HV_TLB_PAGE_BITS;
+     uint32_t gen = __atomic_load_n(&ram->page_gen[pg], __ATOMIC_ACQUIRE);
+     HvBlock *b = find(m, h, va, pa, flags, gen);
+@@ -891,6 +892,7 @@ static HvBlock *lookup(HvCpu *cpu, uint64_t va, uint64_t pa, uint32_t flags, con
+     __atomic_store_n(&m->hash[h], b, __ATOMIC_RELEASE);
+     /* Its plan was kept by placement (record_plan), which is the only place that has the words. */
+     pthread_mutex_unlock(&m->tr_mu);
++    jc[j].va = va, jc[j].b = b;
+     return b;
+ evict:
+     __atomic_store_n(&m->evict_hurry, 1, __ATOMIC_RELAXED); /* no room: nothing for a gap to let run */
+@@ -1984,7 +1986,8 @@ static int run_loop(HvCpu *cpu, int one) {
+         }
+         uint64_t pa;
+         uint32_t avail;
+-        const uint32_t *code = hv_mmu_fetch(cpu, cpu->pc, &pa, &avail);
++        HvRam *ram;
++        const uint32_t *code = hv_mmu_fetch(cpu, cpu->pc, &pa, &avail, &ram);
+         if (!code) { /* the instruction abort was taken */
+             /* The pc is the vector now, not the branch target: the exit that got
+                here must not be chained to whatever runs next (that put EL0 code
+@@ -1996,7 +1999,7 @@ static int run_loop(HvCpu *cpu, int one) {
+         }
+         last_fault = ~0ull;
+         uint64_t flushes = m->stats.block_flushes + m->stats.evictions;
+-        HvBlock *b = lookup(cpu, cpu->pc, pa, block_flags(cpu), code, avail);
++        HvBlock *b = lookup(cpu, cpu->pc, pa, block_flags(cpu), code, avail, ram);
+         /* A flush or eviction while translating may have freed the slot the last exit came
+            through, and new blocks may have it now: chaining it would rewrite one of theirs. */
+         if (m->stats.block_flushes + m->stats.evictions != flushes) pending_chain = NULL;
+diff --git a/core/machine.c b/core/machine.c
+index 51752e6..c7dfcc7 100644
+--- a/core/machine.c
++++ b/core/machine.c
+@@ -946,6 +946,19 @@ int hv_machine_add_ram(HvMachine *m, uint64_t pa, uint64_t size, void *host, int
+     /* A power of two, so translated code bounds-checks a page index with one shift (IC IVAU). */
+     r->code_pages = calloc((size_t)1 << r->pages_log2, 1);
+     if (!m->main_ram || size > m->main_ram->size) m->main_ram = r;
++    HvRam *main = m->main_ram;
++    uint64_t base_pa = main->pa;
++    uintptr_t base_host = (uintptr_t)main->host;
++    m->main_ram_pa_disjoint = m->main_ram_host_disjoint = 1;
++    for (int i = 0; i < m->nram; ++i) {
++        HvRam *other = &m->ram[i];
++        if (other == main || !other->size || !main->size) continue;
++        uintptr_t other_host = (uintptr_t)other->host;
++        if (other->pa - base_pa < main->size || base_pa - other->pa < other->size)
++            m->main_ram_pa_disjoint = 0;
++        if (other_host - base_host < main->size || base_host - other_host < other->size)
++            m->main_ram_host_disjoint = 0;
++    }
+     r->page_gen = calloc(pages, sizeof *r->page_gen);
+     r->npages = pages;
+     r->whint = calloc(pages * HV_MAX_CPUS, sizeof *r->whint);
+diff --git a/core/machine.h b/core/machine.h
+index a0129a1..9f88f99 100644
+--- a/core/machine.h
++++ b/core/machine.h
+@@ -354,6 +354,7 @@ typedef struct HvMachine {
+     HvRam ram[HV_MAX_RAM];
+     int nram;
+     HvRam *main_ram;     /* the largest region: guest RAM */
++    int main_ram_pa_disjoint, main_ram_host_disjoint;
+     HvMmio mmio[HV_MAX_MMIO];
+     int nmmio;
+     HvMmioHit mmio_hits[HV_MMIO_SKETCH];
+diff --git a/core/mmu.c b/core/mmu.c
+index 3a4276d..ca2f43a 100644
+--- a/core/mmu.c
++++ b/core/mmu.c
+@@ -23,6 +23,8 @@ static int granule_bits(uint32_t tg, int ttbr1) {
+    call nothing in libc: hv_tlb_refill runs them from translated code without
+    saving the guest's SIMD registers, which libc's memory routines would use. */
+ static HvRam *ram_of(HvMachine *m, uint64_t pa) {
++    HvRam *main = m->main_ram;
++    if (m->main_ram_pa_disjoint && pa - main->pa < main->size) return main;
+     for (int i = 0; i < m->nram; i++)
+         if (pa - m->ram[i].pa < m->ram[i].size) return &m->ram[i];
+     return NULL;
+@@ -775,10 +777,10 @@ void hv_kw_tlbi(uint32_t op1, uint32_t crn, uint32_t crm, uint32_t op2, uint64_t
+ 
+ uint64_t hv_kw_live(void) { return __atomic_load_n(&kw_live, __ATOMIC_RELAXED); }
+ 
+-static void tlb_fill(HvCpu *cpu, uint64_t va, int el, const HvWalk *w) {
++static void tlb_fill(HvCpu *cpu, uint64_t va, int el, const HvWalk *w, HvRam *ram) {
+     if ((va >> 55) & 1) kva_note(va & ~(uint64_t)PAGE_MASK), kw_fill(va & ~(uint64_t)PAGE_MASK);
+     if (w->block_size < (1ull << HV_TLB_PAGE_BITS)) return; /* smaller guest pages: slow path only */
+-    HvRam *ram = ram_of(cpu->m, w->pa);
++    if (!ram) ram = ram_of(cpu->m, w->pa);
+     if (!ram) return;
+     uint64_t page_pa = w->pa & ~PAGE_MASK;
+     if (page_pa < ram->pa || page_pa + PAGE_MASK + 1 - ram->pa > ram->size) return;
+@@ -849,7 +851,7 @@ uint32_t hv_mmu_access(HvCpu *cpu, uint64_t va, HvAccess acc, int el, uint64_t *
+     HvWalk w;
+     walk_begin(cpu, va);
+     hv_mmu_walk(cpu, va, acc, el, &w);
+-    if (!w.fsc) tlb_fill(cpu, va, el, &w);
++    if (!w.fsc) tlb_fill(cpu, va, el, &w, NULL);
+     walk_end(cpu);
+     if (w.fsc) return w.fsc;
+     *pa = w.pa;
+@@ -975,19 +977,25 @@ int hv_tlbi_drop_remote_range(HvCpu *target, uint64_t va, uint64_t npages, int a
+     return ok;
+ }
+ 
+-const uint32_t *hv_mmu_fetch(HvCpu *cpu, uint64_t va, uint64_t *pa, uint32_t *avail) {
++const uint32_t *hv_mmu_fetch(HvCpu *cpu, uint64_t va, uint64_t *pa, uint32_t *avail, HvRam **backing) {
+     if (va & 3) {
+         hv_raise_sync(cpu, HV_EC_PC_ALIGN, 0, va, va);
+         return NULL;
+     }
++    HvMachine *m = cpu->m;
+     HvTlbEntry *t = hv_tlb_ent(cpu, (va >> HV_TLB_PAGE_BITS) & (HV_TLB_SIZE - 1), hv_tlb_table(cpu, cpu->el));
+     if (t->exec_tag == hv_exec_key(va & ~PAGE_MASK, t->addend)) {
+-        uint8_t *host = (uint8_t *)(uintptr_t)(va + t->addend);
+-        for (int i = 0; i < cpu->m->nram; i++) {
+-            HvRam *r = &cpu->m->ram[i];
+-            if ((uint64_t)(host - r->host) < r->size) {
+-                *pa = r->pa + (uint64_t)(host - r->host);
+-                *avail = (uint32_t)(((1ull << HV_TLB_PAGE_BITS) - (va & PAGE_MASK)) / 4);
++        const uint8_t *host = (const uint8_t *)(uintptr_t)(va + t->addend);
++        HvRam *ram = ram_of_host(m, host);
++        if (ram) {
++            uint64_t offset = (uintptr_t)host - (uintptr_t)ram->host;
++            uint64_t left = (1ull << HV_TLB_PAGE_BITS) - (va & PAGE_MASK);
++            if (left > ram->size - offset) left = ram->size - offset;
++            if (left >= sizeof(uint32_t)) {
++                *pa = ram->pa + offset;
++                *avail = (uint32_t)(left / sizeof(uint32_t));
++                /* In an aliased PA range the dispatcher must apply physical registration order. */
++                *backing = ram == m->main_ram && m->main_ram_pa_disjoint ? ram : NULL;
+                 return (const uint32_t *)host;
+             }
+         }
+@@ -996,25 +1004,25 @@ const uint32_t *hv_mmu_fetch(HvCpu *cpu, uint64_t va, uint64_t *pa, uint32_t *av
+     hv_cpu_stats(cpu)->fetch_walks++;
+     walk_begin(cpu, va);
+     hv_mmu_walk(cpu, va, HV_ACC_EXEC, cpu->el, &w);
+-    if (!w.fsc) tlb_fill(cpu, va, cpu->el, &w);
++    HvRam *ram = w.fsc ? NULL : ram_of(m, w.pa);
++    if (ram) tlb_fill(cpu, va, cpu->el, &w, ram);
+     walk_end(cpu);
+     if (w.fsc) {
+         hv_raise_abort(cpu, 1, va, w.fsc, 0, w.s1ptw, va);
+         return NULL;
+     }
+-    uint64_t chunk = w.block_size < (1ull << HV_TLB_PAGE_BITS) ? w.block_size : 1ull << HV_TLB_PAGE_BITS;
+-    uint64_t left = chunk - (va & (chunk - 1));
+-    const uint32_t *p = hv_phys_ptr(cpu->m, w.pa, 4);
+-    if (!p) {
++    if (!ram || ram->size - (w.pa - ram->pa) < sizeof(uint32_t)) {
+         hv_raise_abort(cpu, 1, va, HV_FSC_EXTERNAL, 0, 0, va);
+         return NULL;
+     }
+-    HvRam *ram = hv_ram_lookup(cpu->m, w.pa);
+-    uint64_t ram_left = ram->size - (w.pa - ram->pa);
+-    if (left > ram_left) left = ram_left;
++    uint64_t offset = w.pa - ram->pa;
++    uint64_t chunk = w.block_size < (1ull << HV_TLB_PAGE_BITS) ? w.block_size : 1ull << HV_TLB_PAGE_BITS;
++    uint64_t left = chunk - (va & (chunk - 1));
++    if (left > ram->size - offset) left = ram->size - offset;
+     *pa = w.pa;
+-    *avail = (uint32_t)(left / 4);
+-    return p;
++    *avail = (uint32_t)(left / sizeof(uint32_t));
++    *backing = ram;
++    return (const uint32_t *)(ram->host + offset);
+ }
+ 
+ /* A TLB miss in translated code, before the full helper: walk and fill, and
+@@ -1035,7 +1043,7 @@ int hv_tlb_refill(HvCpu *cpu, uint64_t va, uint32_t flags) {
+     HvWalk w;
+     walk_begin(cpu, va);
+     hv_mmu_walk(cpu, va, write ? HV_ACC_WRITE : HV_ACC_READ, el, &w);
+-    if (!w.fsc) tlb_fill(cpu, va, el, &w);
++    if (!w.fsc) tlb_fill(cpu, va, el, &w, NULL);
+     walk_end(cpu);
+     if (w.fsc) return 1;
+     HvTlbEntry *e = hv_tlb_ent(cpu, (va >> HV_TLB_PAGE_BITS) & (HV_TLB_SIZE - 1), table);
+@@ -1187,7 +1195,7 @@ static void *ijc_resolve(HvCpu *cpu, uint64_t va, uint32_t flags) {
+         HvWalk w;
+         walk_begin(cpu, va);
+         hv_mmu_walk(cpu, va, HV_ACC_EXEC, kernel ? 1 : 0, &w);
+-        if (!w.fsc) tlb_fill(cpu, va, kernel ? 1 : 0, &w);
++        if (!w.fsc) tlb_fill(cpu, va, kernel ? 1 : 0, &w, NULL);
+         walk_end(cpu);
+         if (w.fsc || e->exec_tag != hv_exec_key(va & ~(uint64_t)PAGE_MASK, e->addend)) FAIL(2);
+         if (m->stats_interval) hv_cpu_stats(cpu)->light_walks++;
+@@ -1292,8 +1300,11 @@ void hv_tlb_stash_drop(HvCpu *cpu, int asid) {
+ }
+ 
+ static HvRam *ram_of_host(HvMachine *m, const uint8_t *host) {
++    uintptr_t address = (uintptr_t)host;
++    HvRam *main = m->main_ram;
++    if (m->main_ram_host_disjoint && address - (uintptr_t)main->host < main->size) return main;
+     for (int i = 0; i < m->nram; i++)
+-        if ((uint64_t)(host - m->ram[i].host) < m->ram[i].size) return &m->ram[i];
++        if (address - (uintptr_t)m->ram[i].host < m->ram[i].size) return &m->ram[i];
+     return NULL;
+ }
+ 
+diff --git a/core/mmu.h b/core/mmu.h
+index 41c6a7a..7042d7d 100644
+--- a/core/mmu.h
++++ b/core/mmu.h
+@@ -86,7 +86,7 @@ uint32_t hv_mmu_access(HvCpu *cpu, uint64_t va, HvAccess acc, int el, uint64_t *
+ /* For the dispatcher: host pointer to the guest instructions at va and how many
+    can be read before the page ends. On a fault, the instruction abort is taken
+    and NULL is returned. */
+-const uint32_t *hv_mmu_fetch(HvCpu *cpu, uint64_t va, uint64_t *pa, uint32_t *avail);
++const uint32_t *hv_mmu_fetch(HvCpu *cpu, uint64_t va, uint64_t *pa, uint32_t *avail, struct HvRam **backing);
+ 
+ /* Measuring a kernel window (issue #2; HV_KWINDOW_SIM=1): pages it would map in and give back, and why. */
+ enum { HV_KW_MAPS, HV_KW_UNMAPS, HV_KW_VA_OPS, HV_KW_RANGE_OPS, HV_KW_ALL_OPS, HV_KW_ALL_LOCAL, HV_KW_ALL_PAGES, HV_KW_STATS };
+diff --git a/tests/test_mmu.c b/tests/test_mmu.c
+index 0c616e2..7623211 100644
+--- a/tests/test_mmu.c
++++ b/tests/test_mmu.c
+@@ -572,6 +572,35 @@ int main(void) {
+         }
+     }
+ 
++    /* A real cold fetch, then the cached fetch of the same last instruction in a page. */
++    hv_cpu_reset(&cpu, &m);
++    cpu.sctlr_el1 &= ~1ull;
++    hv_tlb_flush(&cpu);
++    uint64_t fetch = PT_PA + (1u << HV_TLB_PAGE_BITS) - 4;
++    const uint32_t *expected = (const uint32_t *)(pt + fetch - PT_PA);
++    HvRam *ram = NULL;
++    uint32_t avail = 0;
++    for (int i = 0; i < 2; ++i) {
++        const uint32_t *code = hv_mmu_fetch(&cpu, fetch, &pa, &avail, &ram);
++        checks++;
++        if (code != expected || pa != fetch || avail != 1 || ram != &m.ram[0]) {
++            printf("  FAIL resolved fetch backing or span in pass %d\n", i), failures++;
++        }
++    }
++
++    /* The physical mapping keeps registration order even if a later region overlaps it. */
++    static _Alignas(16384) uint8_t alias[16384];
++    if (hv_machine_add_ram(&m, PT_PA, sizeof alias, alias, 0) != 0) return 1;
++    hv_tlb_flush(&cpu);
++    const uint32_t *code = hv_mmu_fetch(&cpu, fetch, &pa, &avail, &ram);
++    checks++;
++    if (code != expected || ram != &m.ram[0] || hv_ram_lookup(&m, fetch) != ram)
++        printf("  FAIL physical overlap changed the first matching region\n"), failures++;
++    code = hv_mmu_fetch(&cpu, fetch, &pa, &avail, &ram);
++    checks++;
++    if (code != expected || ram != NULL)
++        printf("  FAIL cached overlap did not defer to physical registration order\n"), failures++;
++
+     printf("%d checks, %d failures\n", checks, failures);
+     return failures != 0;
+ }

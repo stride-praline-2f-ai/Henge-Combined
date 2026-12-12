@@ -119,3 +119,11 @@ between submissions, and lock failures leave the copy eligible for retry.
 Patch commit `36d5724159e438271f55a49b809afd49a9dea4f6` yields engine tree
 `089c54fab3739dbdff9004dd965b130f11b6678a`. This branch requires real Safari
 and video checks before recommending the new batching switch.
+
+The sustained branch adds the checked instruction backing port from Build
+129. The MMU hands a resolved RAM region to the JIT on the cold path and
+for cached fetches where it can prove physical lookup order is unchanged.
+Fetches are bounded by both the mapping and backing, and new blocks seed the
+publishing vCPU's local cache. Ordered RAM lookup remains in effect on
+overlap. Commit `8d99880e4d9d0eacf0bb50e791defaf96dd43621` yields tree
+`86a1a43088dfc8e26b8281f684412deb06fe14b2`.

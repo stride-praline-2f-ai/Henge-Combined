@@ -16,7 +16,7 @@ on:
         description: Build variant
         default: all
         type: choice
-        options: [all, baseline, upstream-candidate, thermal, render-efficiency]
+        options: [all, baseline, upstream-candidate, thermal, render-efficiency, sustained]
 permissions:
   contents: read
 concurrency:
@@ -31,7 +31,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: ${{ fromJSON((inputs.variant == 'render-efficiency' || (github.event_name == 'push' && github.ref == 'refs/heads/codex/henge-render-efficiency')) && '["render-efficiency"]' || (inputs.variant == 'thermal' || (github.event_name == 'push' && github.ref == 'refs/heads/codex/henge-thermal')) && '["thermal"]' || inputs.variant == 'baseline' && '["baseline"]' || (inputs.variant == 'upstream-candidate' || (github.event_name == 'push' && github.ref == 'refs/heads/codex/henge-integration')) && '["upstream-candidate"]' || '["baseline","upstream-candidate"]') }}
+        variant: ${{ fromJSON((inputs.variant == 'sustained' || (github.event_name == 'push' && github.ref == 'refs/heads/codex/henge-sustained')) && '["sustained"]' || (inputs.variant == 'render-efficiency' || (github.event_name == 'push' && github.ref == 'refs/heads/codex/henge-render-efficiency')) && '["render-efficiency"]' || (inputs.variant == 'thermal' || (github.event_name == 'push' && github.ref == 'refs/heads/codex/henge-thermal')) && '["thermal"]' || inputs.variant == 'baseline' && '["baseline"]' || (inputs.variant == 'upstream-candidate' || (github.event_name == 'push' && github.ref == 'refs/heads/codex/henge-integration')) && '["upstream-candidate"]' || '["baseline","upstream-candidate"]') }}
     runs-on: ${{ inputs.runner || 'xcode-27' }}
     timeout-minutes: 120
     steps:
@@ -76,13 +76,16 @@ jobs:
           git config user.name 'Henge Combined CI'
           git config user.email 'henge-combined@users.noreply.github.com'
           git am "$GITHUB_WORKSPACE/integration/patches/upstream-candidate.mbox"
-          if [[ "$VARIANT" == thermal || "$VARIANT" == render-efficiency ]]; then
+          if [[ "$VARIANT" == thermal || "$VARIANT" == render-efficiency || "$VARIANT" == sustained ]]; then
             git am "$GITHUB_WORKSPACE/integration/patches/experimental-profiles.mbox"
             git am "$GITHUB_WORKSPACE/integration/patches/thermal-display.mbox"
             git am "$GITHUB_WORKSPACE/integration/review/device-tree-bounds.mbox"
           fi
-          if [[ "$VARIANT" == render-efficiency ]]; then
+          if [[ "$VARIANT" == render-efficiency || "$VARIANT" == sustained ]]; then
             git am "$GITHUB_WORKSPACE/integration/patches/render-efficiency.mbox"
+          fi
+          if [[ "$VARIANT" == sustained ]]; then
+            git am "$GITHUB_WORKSPACE/integration/patches/checked-fetch.mbox"
           fi
       - name: Record exact source and check duplicate definitions
         working-directory: Henge
@@ -119,7 +122,7 @@ jobs:
           set -o pipefail
           make -j4 test 2>&1 | tee "$GITHUB_WORKSPACE/reports/tests.log"
       - name: Validate thermal policy, routing and device-tree bounds
-        if: matrix.variant == 'thermal' || matrix.variant == 'render-efficiency'
+        if: matrix.variant == 'thermal' || matrix.variant == 'render-efficiency' || matrix.variant == 'sustained'
         working-directory: Henge
         shell: bash
         run: |
@@ -136,6 +139,13 @@ jobs:
                 -o build/test_dt_sanitized
             UBSAN_OPTIONS=halt_on_error=1 build/test_dt_sanitized
           } 2>&1 | tee "$GITHUB_WORKSPACE/reports/thermal-tests.log"
+      - name: Validate fetch under alternate TLB layout
+        if: matrix.variant == 'sustained'
+        working-directory: Henge
+        shell: bash
+        run: |
+          ulimit -s 65520
+          HV_TLBT=0 build/test_mmu | tee "$GITHUB_WORKSPACE/reports/fetch-tests.log"
       - name: Fetch dependency sources
         working-directory: Husk
         run: bash scripts/fetch_sources.sh
