@@ -1,8 +1,8 @@
 From 86c1e96918c5b45b92d1ad46fe60d145877f7509 Mon Sep 17 00:00:00 2001
 From: Issmat <beeswax_quint_5x@icloud.com>
 Date: Sat, 12 Dec 2026 01:20:19 +0000
-Subject: [PATCH] Port sundf #241 bounds and #242 compute variants to the fork
- renderer, add Leviidev #246 benchmark
+Subject: [PATCH 1/2] Port sundf #241 bounds and #242 compute variants to the
+ fork renderer, add Leviidev #246 benchmark
 
 ---
  Makefile                           |  11 +++
@@ -810,6 +810,2035 @@ index 0000000..08b76c1
 +    }
 +    return 0;
 +}
+-- 
+2.56.1
+
+
+From 934a7620116740691c5b7572527da4cfeb0ac743 Mon Sep 17 00:00:00 2001
+From: Issmat <beeswax_quint_5x@icloud.com>
+Date: Sat, 12 Dec 2026 01:23:54 +0000
+Subject: [PATCH 2/2] Integrate JacobSalih iDream 087b3a7 peripheral paths
+ behind independent consent, isolate touch and snapshot state
+
+---
+ Makefile                     |   2 +-
+ devices/virtio_snd.c         | 297 ++++++++++++++++------
+ devices/virtio_snd.h         |  35 +--
+ devices/vmapple.c            |   4 +-
+ devices/xhci.c               | 204 +++++++++++++--
+ devices/xhci.h               |  19 +-
+ host/audio_mac.c             |  31 +++
+ host/audio_mac.h             |   7 +-
+ host/native_touch.c          |   2 +-
+ host/net_slirp.c             |  92 +++++++
+ host/net_slirp.h             |   4 +
+ host/share.c                 |  62 +++++
+ host/share.h                 |   1 +
+ host/snapshot.c              |  13 +-
+ ios/Henge/Info.plist         |  16 +-
+ ios/Henge/Native/henge-vm.c  |  31 ++-
+ ios/Henge/Native/henge-vm.h  |  14 ++
+ ios/Henge/SessionView.swift  |   6 +
+ ios/Henge/SettingsView.swift |  12 +
+ ios/Henge/Sharing.swift      | 475 +++++++++++++++++++++++++++++++++++
+ ios/project.yml              |   6 +
+ tests/test_usb_touchscreen.c |  17 ++
+ 22 files changed, 1228 insertions(+), 122 deletions(-)
+
+diff --git a/Makefile b/Makefile
+index ae4df0b..d8a0c31 100644
+--- a/Makefile
++++ b/Makefile
+@@ -126,7 +126,7 @@ $(B)/test_net_wait: tests/test_net_wait.c $(B)/net_wait.o
+ $(B)/test_share: tests/test_share.c $(B)/share.o $(B)/native_touch.o
+ 	$(CC) $(CFLAGS) $^ -o $@
+ 
+-$(B)/test_vm_lifecycle: tests/test_vm_lifecycle.c ios/Henge/Native/henge-vm.c $(ENGINE) $(DEV) $(B)/vm.o $(B)/dt_fixup.o $(B)/snapshot.o $(B)/audio_mac.o $(B)/net_slirp.o $(B)/net_wait.o $(B)/dns_proxy.o $(B)/share.o $(B)/usb_host.o
++$(B)/test_vm_lifecycle: tests/test_vm_lifecycle.c ios/Henge/Native/henge-vm.c $(ENGINE) $(DEV) $(B)/vm.o $(B)/dt_fixup.o $(B)/snapshot.o $(B)/audio_mac.o $(B)/net_slirp.o $(B)/net_wait.o $(B)/dns_proxy.o $(B)/share.o $(B)/native_touch.o $(B)/usb_host.o $(B)/kwindow_probe.o
+ 	$(CC) $(CFLAGS) -Iios/Henge/Native $^ $(SLIRP_LIBS) $(METAL_LIBS) -framework AudioToolbox -lcompression -o $@
+ 
+ test-vm-lifecycle: $(B)/test_vm_lifecycle
+diff --git a/devices/virtio_snd.c b/devices/virtio_snd.c
+index a79d270..eb311d8 100644
+--- a/devices/virtio_snd.c
++++ b/devices/virtio_snd.c
+@@ -59,7 +59,7 @@ static void put32(uint8_t *p, uint32_t v) {
+ 
+ static uint32_t control(HvVirtioSnd *d, const HvVirtqElem *e) {
+     HvVirtio *v = &d->vio;
+-    uint8_t req[32] = {0}, resp[4 + 32];
++    uint8_t req[32] = {0}, resp[4 + 64];
+     uint32_t got = hv_virtq_read(v, e, 0, req, sizeof req);
+     uint32_t code, status = S_OK, rlen = 4;
+     memcpy(&code, req, 4);
+@@ -68,40 +68,58 @@ static uint32_t control(HvVirtioSnd *d, const HvVirtqElem *e) {
+     memcpy(&start, req + 4, 4);
+     memcpy(&count, req + 8, 4);
+     memcpy(&size, req + 12, 4);
+-    stream = start; /* virtio_snd_pcm_hdr: stream_id at the same place */
++    stream = start;
+     if (got < 4) code = 0;
++    const uint32_t streams = d->rx_ring ? 2 : 1;
++    if ((code >= R_PCM_SET_PARAMS && code <= R_PCM_STOP) && (got < 8 || stream >= streams)) {
++        put32(resp, S_BAD_MSG);
++        return hv_virtq_write(v, e, 0, resp, 4);
++    }
+     switch (code) {
+     case R_PCM_INFO:
+     case R_CHMAP_INFO:
+-        if (start != 0 || count != 1 || size == 0 || size > 32) {
++        if (start >= streams || count > streams - start || count == 0 || size == 0 || size > 32) {
+             status = S_BAD_MSG;
+             break;
+         }
+-        if (code == R_PCM_INFO) {
+-            uint64_t formats = 1ull << HV_VSND_FMT_S16 | 1ull << HV_VSND_FMT_S32 | 1ull << HV_VSND_FMT_FLOAT;
+-            uint64_t rates = 1ull << HV_VSND_RATE_44100 | 1ull << HV_VSND_RATE_48000;
+-            memcpy(resp + 4 + 8, &formats, 8);
+-            memcpy(resp + 4 + 16, &rates, 8);
+-            resp[4 + 24] = 0; /* output */
+-            resp[4 + 25] = 1; /* channels min */
+-            resp[4 + 26] = 2; /* channels max */
+-        } else {
+-            resp[4 + 4] = 0; /* output */
+-            resp[4 + 5] = 2;
+-            resp[4 + 6] = CHMAP_FL;
+-            resp[4 + 7] = CHMAP_FR;
++        for (uint32_t idx = 0; idx < count; idx++) {
++            uint32_t sid = start + idx;
++            uint8_t *item = resp + 4 + idx * size;
++            if (code == R_PCM_INFO) {
++                uint64_t formats = 1ull << HV_VSND_FMT_S16 | 1ull << HV_VSND_FMT_S32 | 1ull << HV_VSND_FMT_FLOAT;
++                uint64_t rates = 1ull << HV_VSND_RATE_44100 | 1ull << HV_VSND_RATE_48000;
++                memcpy(item + 8, &formats, 8);
++                memcpy(item + 16, &rates, 8);
++                item[24] = (uint8_t)sid; /* 0 = output, 1 = input */
++                item[25] = 1;            /* channels min */
++                item[26] = 2;            /* channels max */
++            } else {
++                item[4] = (uint8_t)sid;  /* 0 = output, 1 = input */
++                item[5] = 2;
++                item[6] = CHMAP_FL;
++                item[7] = CHMAP_FR;
++            }
+         }
+-        rlen = 4 + size;
++        rlen = 4 + count * size;
+         break;
+-    case R_JACK_INFO: /* one line-out jack, always connected */
+-        if (start != 0 || count != 1 || size == 0 || size > 32) {
++    case R_JACK_INFO:
++        if (start >= streams || count > streams - start || count == 0 || size == 0 || size > 32) {
+             status = S_BAD_MSG;
+             break;
+         }
+-        put32(resp + 4 + 8, 0x01014010); /* HDA pin default config: line out, rear, green jack */
+-        put32(resp + 4 + 12, 0x10);      /* pin capabilities: output */
+-        resp[4 + 16] = 1;                /* connected */
+-        rlen = 4 + size;
++        for (uint32_t idx = 0; idx < count; idx++) {
++            uint32_t jid = start + idx;
++            uint8_t *item = resp + 4 + idx * size;
++            if (jid == 0) {
++                put32(item + 8, 0x01014010); /* line out */
++                put32(item + 12, 0x10);
++            } else {
++                put32(item + 8, 0x01a19020); /* built-in mic in */
++                put32(item + 12, 0x20);
++            }
++            item[16] = 1; /* connected */
++        }
++        rlen = 4 + count * size;
+         break;
+     case R_JACK_REMAP:
+         break;
+@@ -110,65 +128,112 @@ static uint32_t control(HvVirtioSnd *d, const HvVirtqElem *e) {
+         memcpy(&buffer_bytes, req + 8, 4);
+         memcpy(&period_bytes, req + 12, 4);
+         unsigned ch = req[20], fmt = req[21], rate = req[22];
+-        if (stream != 0 || ch < 1 || ch > 2 || (fmt != HV_VSND_FMT_S16 && fmt != HV_VSND_FMT_S32 && fmt != HV_VSND_FMT_FLOAT) ||
+-            (rate != HV_VSND_RATE_44100 && rate != HV_VSND_RATE_48000) || d->running) {
++        if (stream > 1 || ch < 1 || ch > 2 ||
++            (fmt != HV_VSND_FMT_S16 && fmt != HV_VSND_FMT_S32 && fmt != HV_VSND_FMT_FLOAT) ||
++            (rate != HV_VSND_RATE_44100 && rate != HV_VSND_RATE_48000)) {
+             status = S_NOT_SUPP;
+             break;
+         }
+-        d->channels = ch;
+-        d->format = fmt;
+-        d->rate = rate;
+-        d->rate_hz = rate == HV_VSND_RATE_44100 ? 44100 : 48000;
+-        d->frame_bytes = ch * format_bytes(fmt);
+-        d->buffer_bytes = buffer_bytes;
+-        d->period_bytes = period_bytes;
++        if (stream == 0) {
++            if (d->running) { status = S_NOT_SUPP; break; }
++            d->channels = ch;
++            d->format = fmt;
++            d->rate = rate;
++            d->rate_hz = rate == HV_VSND_RATE_44100 ? 44100 : 48000;
++            d->frame_bytes = ch * format_bytes(fmt);
++            d->buffer_bytes = buffer_bytes;
++            d->period_bytes = period_bytes;
++        } else {
++            if (d->rx_running) { status = S_NOT_SUPP; break; }
++            d->rx_channels = ch;
++            d->rx_format = fmt;
++            d->rx_rate = rate;
++            d->rx_rate_hz = rate == HV_VSND_RATE_44100 ? 44100 : 48000;
++            d->rx_frame_bytes = ch * format_bytes(fmt);
++            d->rx_buffer_bytes = buffer_bytes;
++            d->rx_period_bytes = period_bytes;
++        }
+         break;
+     }
+     case R_PCM_PREPARE:
+-        if (stream != 0 || !d->frame_bytes) status = S_BAD_MSG;
+-        else d->prepared = 1;
++        if (stream == 0) {
++            if (!d->frame_bytes) status = S_BAD_MSG;
++            else d->prepared = 1;
++        } else if (stream == 1) {
++            if (!d->rx_frame_bytes) status = S_BAD_MSG;
++            else d->rx_prepared = 1;
++        } else {
++            status = S_BAD_MSG;
++        }
+         break;
+     case R_PCM_START:
+-        if (stream != 0 || !d->prepared) {
++        if (stream == 0) {
++            if (!d->prepared) { status = S_BAD_MSG; break; }
++            if (!d->running) {
++                d->running = 1;
++                d->clock_start_ns = now_ns();
++                d->clock_start_consumed = atomic_load(&d->consumed);
++                int (*fn)(void *, unsigned, unsigned, unsigned) = __atomic_load_n(&d->backend.start, __ATOMIC_ACQUIRE);
++                if (fn && fn(d->backend.opaque, d->channels, d->format, d->rate_hz) != 0)
++                    __atomic_store_n(&d->backend.start, NULL, __ATOMIC_RELEASE);
++            }
++        } else if (stream == 1) {
++            if (!d->rx_prepared) { status = S_BAD_MSG; break; }
++            if (!d->rx_running) {
++                atomic_store(&d->rx_consumed, atomic_load(&d->rx_written));
++                d->rx_running = 1;
++                d->rx_clock_start_ns = now_ns();
++                d->rx_clock_start_written = atomic_load(&d->rx_written);
++                if (d->rx_backend.start)
++                    d->rx_backend.start(d->rx_backend.opaque, d->rx_channels, d->rx_format, d->rx_rate_hz);
++            }
++        } else {
+             status = S_BAD_MSG;
+-            break;
+-        }
+-        if (!d->running) {
+-            d->running = 1;
+-            d->clock_start_ns = now_ns();
+-            d->clock_start_consumed = atomic_load(&d->consumed);
+-            int (*start_fn)(void *, unsigned, unsigned, unsigned) = __atomic_load_n(&d->backend.start, __ATOMIC_ACQUIRE);
+-            if (start_fn && start_fn(d->backend.opaque, d->channels, d->format, d->rate_hz) != 0)
+-                __atomic_store_n(&d->backend.start, NULL, __ATOMIC_RELEASE); /* the host cannot play it: drain by the clock instead */
+         }
+         break;
+     case R_PCM_STOP:
+-        if (stream != 0) {
++        if (stream == 0) {
++            if (d->running && d->backend.stop) d->backend.stop(d->backend.opaque);
++            d->running = 0;
++        } else if (stream == 1) {
++            if (d->rx_running && d->rx_backend.stop) d->rx_backend.stop(d->rx_backend.opaque);
++            d->rx_running = 0;
++        } else {
+             status = S_BAD_MSG;
+-            break;
+         }
+-        if (d->running && d->backend.stop) d->backend.stop(d->backend.opaque);
+-        d->running = 0;
+         break;
+     case R_PCM_RELEASE:
+-        if (stream != 0) {
++        if (stream == 0) {
++            if (d->running && d->backend.stop) d->backend.stop(d->backend.opaque);
++            d->running = 0;
++            d->prepared = 0;
++            for (; d->pcopy != d->ptail; d->pcopy++) d->pending_end[d->pcopy % HV_VSND_PENDING] = atomic_load(&d->written);
++            atomic_store(&d->consumed, atomic_load(&d->written));
++        } else if (stream == 1) {
++            if (d->rx_running && d->rx_backend.stop) d->rx_backend.stop(d->rx_backend.opaque);
++            d->rx_running = 0;
++            d->rx_prepared = 0;
++            int any_rx = 0;
++            while (d->rx_phead != d->rx_ptail) {
++                HvVirtqElem *re = &d->rx_pending[d->rx_phead % HV_VSND_PENDING];
++                uint8_t st[8] = {0};
++                put32(st, S_OK);
++                hv_virtq_write(v, re, 0, st, 8);
++                hv_virtq_push(v, RXQ, re, 8);
++                d->rx_phead++;
++                any_rx = 1;
++            }
++            if (any_rx) hv_virtio_interrupt(v);
++        } else {
+             status = S_BAD_MSG;
+-            break;
+         }
+-        if (d->running && d->backend.stop) d->backend.stop(d->backend.opaque);
+-        d->running = 0;
+-        d->prepared = 0;
+-        /* Every buffer still held goes back now (the spec requires it). */
+-        for (; d->pcopy != d->ptail; d->pcopy++) d->pending_end[d->pcopy % HV_VSND_PENDING] = atomic_load(&d->written);
+-        atomic_store(&d->consumed, atomic_load(&d->written));
+         break;
+     default:
+         status = S_NOT_SUPP;
+         break;
+     }
+     if (logging())
+-        fprintf(stderr, "virtio-snd: request %#x [%u %u %u] -> %#x (ch %u fmt %u rate %u buffer %u period %u)\n", code, start, count, size, status,
+-                d->channels, d->format, d->rate_hz, d->buffer_bytes, d->period_bytes);
++        fprintf(stderr, "virtio-snd: request %#x [%u %u %u] -> %#x\n", code, start, count, size, status);
+     put32(resp, status);
+     return hv_virtq_write(v, e, 0, resp, rlen);
+ }
+@@ -225,6 +290,56 @@ static void arm_wake(HvVirtioSnd *d, uint64_t next, uint64_t consumed) {
+     if (consumed >= next) hv_machine_wake(d->vio.m);
+ }
+ 
++/* ---- receive (capture / microphone) ---- */
++
++static void take_rx(HvVirtioSnd *d) {
++    HvVirtio *v = &d->vio;
++    if (!(v->status & 4) || !v->q[RXQ].enabled) return;
++    while (d->rx_ptail - d->rx_phead < HV_VSND_PENDING) {
++        HvVirtqElem e;
++        if (hv_virtq_pop(v, RXQ, &e) <= 0) break;
++        uint32_t wlen = hv_virtq_writable(&e);
++        if (!d->rx_ring || wlen <= 8 || wlen - 8 > HV_VSND_RING) {
++            uint8_t st[8] = {0};
++            put32(st, S_BAD_MSG);
++            hv_virtq_write(v, &e, 0, st, 8);
++            hv_virtq_push(v, RXQ, &e, 8);
++            hv_virtio_interrupt(v);
++            continue;
++        }
++        d->rx_pending[d->rx_ptail % HV_VSND_PENDING] = e;
++        d->rx_ptail++;
++    }
++}
++
++uint32_t hv_virtio_snd_push(HvVirtioSnd *d, const void *buf, uint32_t len) {
++    if (!d || !d->rx_ring || !buf || len == 0) return 0;
++    if (!d->rx_running) return 0;
++    if (len > HV_VSND_RING) {
++        buf = (const uint8_t *)buf + (len - HV_VSND_RING);
++        len = HV_VSND_RING;
++    }
++    uint64_t w = atomic_load_explicit(&d->rx_written, memory_order_relaxed);
++    uint64_t c = atomic_load_explicit(&d->rx_consumed, memory_order_acquire);
++    uint64_t used = w - c;
++    if (used + len > HV_VSND_RING) {
++        // The consumer owns its cursor and may still be reading the oldest bytes.
++        d->rx_overruns++;
++        return 0;
++    }
++    uint32_t off = 0;
++    while (off < len) {
++        uint32_t at = (uint32_t)((w + off) % HV_VSND_RING);
++        uint32_t k = len - off;
++        if (k > HV_VSND_RING - at) k = HV_VSND_RING - at;
++        memcpy(d->rx_ring + at, (const uint8_t *)buf + off, k);
++        off += k;
++    }
++    atomic_store_explicit(&d->rx_written, w + len, memory_order_release);
++    hv_machine_wake(d->vio.m);
++    return len;
++}
++
+ void hv_virtio_snd_poll(HvVirtioSnd *d) {
+     if (!d) return;
+     HvVirtio *v = &d->vio;
+@@ -234,7 +349,7 @@ void hv_virtio_snd_poll(HvVirtioSnd *d) {
+         uint64_t target = d->clock_start_consumed +
+                           (now - d->clock_start_ns) * d->rate_hz / 1000000000ull * d->frame_bytes;
+         uint64_t w = atomic_load(&d->written);
+-        if (target > w) { /* ran dry: restart the clock from here */
++        if (target > w) {
+             target = w;
+             d->clock_start_ns = now;
+             d->clock_start_consumed = w;
+@@ -251,7 +366,7 @@ void hv_virtio_snd_poll(HvVirtioSnd *d) {
+         uint8_t st[8] = {0};
+         put32(st, S_OK);
+         uint64_t queued = atomic_load(&d->written) - c;
+-        put32(st + 4, (uint32_t)queued); /* latency_bytes */
++        put32(st + 4, (uint32_t)queued);
+         hv_virtq_write(v, e, 0, st, 8);
+         hv_virtq_push(v, TXQ, e, 8);
+         d->phead++;
+@@ -261,6 +376,42 @@ void hv_virtio_snd_poll(HvVirtioSnd *d) {
+         hv_virtio_interrupt(v);
+         refill_at = take_tx(d); /* room for more */
+     }
++
++    /* Input (capture) completion */
++    if (d->rx_ring) take_rx(d);
++    if (d->rx_running && d->rx_phead != d->rx_ptail) {
++        int any_rx = 0;
++        while (d->rx_phead != d->rx_ptail) {
++            HvVirtqElem *re = &d->rx_pending[d->rx_phead % HV_VSND_PENDING];
++            uint32_t wlen = hv_virtq_writable(re);
++            uint32_t cap = wlen > 8 ? wlen - 8 : 0;
++            uint64_t rc = atomic_load_explicit(&d->rx_consumed, memory_order_relaxed);
++            uint64_t rw = atomic_load_explicit(&d->rx_written, memory_order_acquire);
++            if (rw - rc < cap) break;
++            uint32_t off = 0;
++            while (off < cap) {
++                uint32_t at = (uint32_t)((rc + off) % HV_VSND_RING);
++                uint32_t k = cap - off;
++                if (k > HV_VSND_RING - at) k = HV_VSND_RING - at;
++                hv_virtq_write(v, re, off, d->rx_ring + at, k);
++                off += k;
++            }
++            atomic_store_explicit(&d->rx_consumed, rc + cap, memory_order_release);
++            uint8_t st[8] = {0};
++            put32(st, S_OK);
++            uint64_t rem = rw - (rc + cap);
++            put32(st + 4, (uint32_t)rem);
++            hv_virtq_write(v, re, cap, st, 8);
++            hv_virtq_push(v, RXQ, re, cap + 8);
++            d->rx_phead++;
++            d->rx_xfers++;
++            any_rx = 1;
++        }
++        if (any_rx) {
++            hv_virtio_interrupt(v);
++            take_rx(d);
++        }
++    }
+     arm_wake(d, refill_at, c);
+ }
+ 
+@@ -295,30 +446,24 @@ static void notify(HvVirtio *v, int q) {
+             any = 1;
+         }
+         if (any) hv_virtio_interrupt(v);
+-        hv_virtio_snd_poll(d); /* a release may have freed buffers */
++        hv_virtio_snd_poll(d);
+     } else if (q == TXQ) {
+         uint64_t refill_at = take_tx(d);
+         arm_wake(d, refill_at, atomic_load(&d->consumed));
+-    } else if (q == RXQ) { /* no input stream: hand capture buffers straight back */
+-        int any = 0;
+-        while (hv_virtq_pop(v, q, &e) > 0) {
+-            uint8_t st[8] = {0};
+-            put32(st, S_BAD_MSG);
+-            hv_virtq_write(v, &e, 0, st, 8);
+-            hv_virtq_push(v, q, &e, 8);
+-            any = 1;
+-        }
+-        if (any) hv_virtio_interrupt(v);
+-    } /* event queue: kept for events we never send */
++    } else if (q == RXQ) {
++        take_rx(d);
++        hv_virtio_snd_poll(d);
++    }
+ }
+ 
+ HvVirtioSnd *hv_virtio_snd_create(HvMachine *m, HvPcie *bus) {
+     HvVirtioSnd *d = calloc(1, sizeof *d);
+     HvVirtio *v = &d->vio;
+-    hv_virtio_init(v, m, 25, 0x040100, 4, 0); /* sound device, multimedia audio */
++    hv_virtio_init(v, m, 25, 0x040100, 4, 0);
+     v->dev = d;
+     v->notify = notify;
+-    uint32_t jacks = 1, streams = 1, chmaps = 1;
++    if (getenv("HV_MIC") && !strcmp(getenv("HV_MIC"), "1")) d->rx_ring = calloc(1, HV_VSND_RING);
++    uint32_t jacks = d->rx_ring ? 2 : 1, streams = jacks, chmaps = jacks;
+     memcpy(v->config, &jacks, 4);
+     memcpy(v->config + 4, &streams, 4);
+     memcpy(v->config + 8, &chmaps, 4);
+@@ -329,8 +474,6 @@ HvVirtioSnd *hv_virtio_snd_create(HvMachine *m, HvPcie *bus) {
+     return d;
+ }
+ 
+-/* After a pause or a restore: the host's player again for a stream that was playing, and the clock that drains it
+-   without one starts from now (host times from before mean nothing). */
+ void hv_virtio_snd_resume(HvVirtioSnd *d) {
+     if (!d) return;
+     atomic_store(&d->wake_at, 0); /* the first pull can wake the CPU before its first poll */
+@@ -339,4 +482,6 @@ void hv_virtio_snd_resume(HvVirtioSnd *d) {
+     int (*start_fn)(void *, unsigned, unsigned, unsigned) = __atomic_load_n(&d->backend.start, __ATOMIC_ACQUIRE);
+     if (d->running && start_fn && start_fn(d->backend.opaque, d->channels, d->format, d->rate_hz) != 0)
+         __atomic_store_n(&d->backend.start, NULL, __ATOMIC_RELEASE);
++    if (d->rx_running && d->rx_backend.start)
++        d->rx_backend.start(d->rx_backend.opaque, d->rx_channels, d->rx_format, d->rx_rate_hz);
+ }
+diff --git a/devices/virtio_snd.h b/devices/virtio_snd.h
+index 75a39fd..a5b7ae4 100644
+--- a/devices/virtio_snd.h
++++ b/devices/virtio_snd.h
+@@ -6,15 +6,6 @@
+ 
+ #include "virtio.h"
+ 
+-/* virtio-snd (virtio 1.2, section 5.14) with one output stream: what
+-   Virtualization.framework's VZVirtioSoundDeviceConfiguration gives a macOS
+-   guest, which AppleVirtIOSound drives.
+-
+-   The guest's PCM goes into a ring here; a host backend (CoreAudio on the Mac)
+-   pulls it out on its own thread with hv_virtio_snd_pull. A transmit buffer goes
+-   back to the guest only once its audio has been pulled, which is what paces the
+-   guest's audio clock. Without a backend the ring drains at the stream's rate by
+-   the wall clock, so the guest still runs at the right speed. */
+ #define HV_VSND_RING (1u << 18)   /* bytes: over a second of 48 kHz stereo 16-bit */
+ #define HV_VSND_PENDING 64
+ 
+@@ -37,27 +28,37 @@ typedef struct HvVirtioSndBackend {
+ typedef struct HvVirtioSnd {
+     HvVirtio vio;
+     HvVirtioSndBackend backend;
+-    /* the output stream's parameters (set by PCM_SET_PARAMS) */
++    HvVirtioSndBackend rx_backend;
++    /* stream 0: output (playback) */
+     unsigned channels, format, rate, frame_bytes, rate_hz;
+     uint32_t buffer_bytes, period_bytes;
+     int prepared, running;
+-    /* ring: written by the CPU thread, read by the backend */
+     uint8_t *ring;
+     _Atomic uint64_t written, consumed;
+-    uint64_t clock_start_ns, clock_start_consumed; /* no backend: wall-clock drain */
+-    /* transmit buffers waiting for their audio to be played, in order */
++    uint64_t clock_start_ns, clock_start_consumed;
+     HvVirtqElem pending[HV_VSND_PENDING];
+-    uint64_t pending_end[HV_VSND_PENDING]; /* `written` after this buffer's data */
+-    uint32_t phead, pcopy, ptail; /* pcopy: next one whose audio is not yet in the ring */
++    uint64_t pending_end[HV_VSND_PENDING];
++    uint32_t phead, pcopy, ptail;
+     uint64_t underruns, xfers;
+     _Atomic uint64_t wake_at; /* consumed position for the next completion or ring refill */
++
++    /* stream 1: input (capture / microphone) */
++    unsigned rx_channels, rx_format, rx_rate, rx_frame_bytes, rx_rate_hz;
++    uint32_t rx_buffer_bytes, rx_period_bytes;
++    int rx_prepared;
++    _Atomic int rx_running;
++    uint8_t *rx_ring;
++    _Atomic uint64_t rx_written, rx_consumed;
++    uint64_t rx_clock_start_ns, rx_clock_start_written;
++    HvVirtqElem rx_pending[HV_VSND_PENDING];
++    uint32_t rx_phead, rx_ptail;
++    uint64_t rx_overruns, rx_xfers;
+ } HvVirtioSnd;
+ 
+ HvVirtioSnd *hv_virtio_snd_create(HvMachine *m, HvPcie *bus);
+-/* CPU thread, each tick: return played buffers to the guest. */
+ void hv_virtio_snd_poll(HvVirtioSnd *d);
+ void hv_virtio_snd_resume(HvVirtioSnd *d);
+-/* Backend thread: take up to `len` bytes of PCM; the rest of `buf` is silence. Returns bytes taken. */
+ uint32_t hv_virtio_snd_pull(HvVirtioSnd *d, void *buf, uint32_t len);
++uint32_t hv_virtio_snd_push(HvVirtioSnd *d, const void *buf, uint32_t len);
+ 
+ #endif
+diff --git a/devices/vmapple.c b/devices/vmapple.c
+index a133789..2a677e4 100644
+--- a/devices/vmapple.c
++++ b/devices/vmapple.c
+@@ -379,11 +379,11 @@ void hv_vmapple_destroy(HvVmapple *b) {
+         pthread_cond_destroy(&b->vusb->cv);
+         free(b->vusb);
+     }
+-    if (b->snd) { free(b->snd->ring); free(b->snd); }
++    if (b->snd) { free(b->snd->ring); free(b->snd->rx_ring); free(b->snd); }
+     free(b->balloon);
+     if (b->keyboard) { pthread_mutex_destroy(&b->keyboard->mu); free(b->keyboard); }
+     if (b->mouse) { pthread_mutex_destroy(&b->mouse->mu); free(b->mouse); }
+-    if (b->usb) { pthread_mutex_destroy(&b->usb->mu); free(b->usb); }
++    if (b->usb) { pthread_mutex_destroy(&b->usb->mu); free(b->usb->cam_buf); free(b->usb); }
+     if (b->gic) { pthread_mutex_destroy(&b->gic->mu); free(b->gic); }
+     free(b->net);
+     free(b->pcie);
+diff --git a/devices/xhci.c b/devices/xhci.c
+index 7e73cc1..f0caaf6 100644
+--- a/devices/xhci.c
++++ b/devices/xhci.c
+@@ -233,18 +233,88 @@ static const uint8_t ts_config_desc[34] = {
+ };
+ static const char *const ts_strings[] = {NULL, "Henge", "Henge touchscreen", "HengeTouch1"};
+ 
++/* Port 5: USB Video Class (UVC 1.1) Front Camera (640x480 MJPEG, Bulk IN EP1) */
++static const uint8_t cam_device_desc[18] = {
++    18, 1, 0x00, 0x02, 0xef, 0x02, 0x01, 64, /* USB 2.0, Misc/IAD, EP0 64 bytes */
++    0xac, 0x05, 0x14, 0x85,                   /* Apple FaceTime HD Camera IDs */
++    0x00, 0x01, 1, 2, 3, 1,
++};
++
++static const uint8_t cam_config_desc[143] = {
++    /* Configuration Descriptor (9) */
++    9, 2, 143, 0, 2, 1, 0, 0x80, 250,
++    /* Interface Association Descriptor (8): VideoControl (0) + VideoStreaming (1) */
++    8, 11, 0, 2, 14, 3, 0, 2,
++    /* Standard VideoControl Interface 0, Alt 0 (9) */
++    9, 4, 0, 0, 0, 14, 1, 0, 2,
++    /* Class-Specific VC Header (13) - total VC CS = 40 */
++    13, 36, 1, 0x10, 0x01, 40, 0, 0x80, 0x8d, 0x5b, 0x00, 1, 1,
++    /* Input Terminal Descriptor - Camera ID 1 (18) */
++    18, 36, 2, 1, 0x01, 0x02, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0,
++    /* Output Terminal Descriptor - USB Streaming ID 2 (9) */
++    9, 36, 3, 2, 0x01, 0x01, 0, 1, 0,
++    /* Standard VideoStreaming Interface 1, Alt 0 (9) - 1 Bulk IN EP */
++    9, 4, 1, 0, 1, 14, 2, 0, 2,
++    /* Class-Specific VS Input Header (14) - total VS CS = 61 */
++    14, 36, 1, 1, 61, 0, 0x81, 0, 2, 0, 0, 0, 1, 0,
++    /* VS MJPEG Format Descriptor (11) */
++    11, 36, 6, 1, 1, 1, 1, 0, 0, 0, 0,
++    /* VS MJPEG Frame Descriptor 640x480 @ 30fps (30) */
++    30, 36, 7, 1, 0,
++    0x80, 0x02, 0xe0, 0x01,             /* 640 x 480 */
++    0x00, 0x00, 0x94, 0x00,             /* min bit rate */
++    0x00, 0x00, 0xca, 0x08,             /* max bit rate */
++    0x00, 0x60, 0x09, 0x00,             /* max frame buffer = 614400 */
++    0x15, 0x16, 0x05, 0x00,             /* default interval = 333333 (30 fps) */
++    1,
++    0x15, 0x16, 0x05, 0x00,             /* discrete interval 30 fps */
++    /* VS Color Matching Descriptor (6) */
++    6, 36, 13, 1, 1, 4,
++    /* Standard Bulk IN Endpoint Descriptor EP1 IN 0x81 (7) */
++    7, 5, 0x81, 2, 0x00, 0x02, 0,
++};
++
++static const char *const cam_strings[] = {NULL, "Apple Inc.", "iPad Front Camera", "HengeCAM1"};
++
++static hv_xhci_cam_cb cam_state_cb;
++
++void hv_xhci_set_cam_callback(hv_xhci_cam_cb cb) {
++    __atomic_store_n(&cam_state_cb, cb, __ATOMIC_RELEASE);
++}
++
++static void cam_notify_state(int active) {
++    hv_xhci_cam_cb cb = __atomic_load_n(&cam_state_cb, __ATOMIC_ACQUIRE);
++    if (cb) cb(active);
++}
++
++static void uvc_init_probe(uint8_t p[34]) {
++    memset(p, 0, 34);
++    p[0] = 0x01; p[1] = 0x00; /* bmHint = dwFrameInterval */
++    p[2] = 1;                 /* bFormatIndex = 1 (MJPEG) */
++    p[3] = 1;                 /* bFrameIndex = 1 (640x480) */
++    /* dwFrameInterval = 333333 (0x00051615) */
++    p[4] = 0x15; p[5] = 0x16; p[6] = 0x05; p[7] = 0x00;
++    /* dwMaxVideoFrameSize = 614400 (0x00096000) */
++    p[18] = 0x00; p[19] = 0x60; p[20] = 0x09; p[21] = 0x00;
++    /* dwMaxPayloadTransferSize = 16384 (0x00004000) */
++    p[22] = 0x00; p[23] = 0x40; p[24] = 0x00; p[25] = 0x00;
++    /* dwClockFrequency = 6000000 */
++    p[26] = 0x80; p[27] = 0x8d; p[28] = 0x5b; p[29] = 0x00;
++}
++
+ struct HvXhciDev {
+     const char *const *strings;
+     const uint8_t *device_desc;
+     const uint8_t *config_desc;
++    unsigned config_desc_len;
+     const uint8_t *report_desc;
+     unsigned report_desc_len;
+ };
+-static const struct HvXhciDev kbd_dev = {kbd_strings, kbd_device_desc, kbd_config_desc, kbd_report_desc, sizeof kbd_report_desc};
+-static const struct HvXhciDev trackpad_dev = {tp_strings, tp_device_desc, tp_config_desc, tp_report_desc, sizeof tp_report_desc};
+-static const struct HvXhciDev pointer_dev = {ptr_strings, ptr_device_desc, ptr_config_desc, ptr_report_desc, sizeof ptr_report_desc};
+-static const struct HvXhciDev port4_ts_dev = {ts_strings, ts_device_desc, ts_config_desc, ts_report_desc, sizeof ts_report_desc};
+-static const struct HvXhciDev port2_ts_dev = {pt_strings, pt_device_desc, pt_config_desc, pt_report_desc, sizeof pt_report_desc};
++static const struct HvXhciDev kbd_dev = {kbd_strings, kbd_device_desc, kbd_config_desc, sizeof kbd_config_desc, kbd_report_desc, sizeof kbd_report_desc};
++static const struct HvXhciDev trackpad_dev = {tp_strings, tp_device_desc, tp_config_desc, sizeof tp_config_desc, tp_report_desc, sizeof tp_report_desc};
++static const struct HvXhciDev pointer_dev = {ptr_strings, ptr_device_desc, ptr_config_desc, sizeof ptr_config_desc, ptr_report_desc, sizeof ptr_report_desc};
++static const struct HvXhciDev port4_ts_dev = {ts_strings, ts_device_desc, ts_config_desc, sizeof ts_config_desc, ts_report_desc, sizeof ts_report_desc};
++static const struct HvXhciDev port2_ts_dev = {pt_strings, pt_device_desc, pt_config_desc, sizeof pt_config_desc, pt_report_desc, sizeof pt_report_desc};
+ /* A HID report descriptor comes back through endpoint 0 in one transfer and macOS asks
+    for all of it: the port-2 digitizer's is 675 bytes. The reply buffer used to be 512,
+    so the guest received a short packet with the descriptor cut mid-collection, and a HID
+@@ -255,6 +325,8 @@ static const struct HvXhciDev port2_ts_dev = {pt_strings, pt_device_desc, pt_con
+ _Static_assert(sizeof tp_report_desc <= HV_XHCI_REPLY_MAX && sizeof pt_report_desc <= HV_XHCI_REPLY_MAX,
+                "endpoint 0's reply must hold the longest report descriptor");
+ static const struct HvXhciDev *device(HvXhci *x, int dev) {
++    static const struct HvXhciDev camera = {cam_strings, cam_device_desc, cam_config_desc, sizeof cam_config_desc, NULL, 0};
++    if (dev == 4) return &camera;
+     if (dev == 0) return &kbd_dev;
+     if (dev == 1) return x && x->pointer_mode == HV_XHCI_POINTER_TOUCHSCREEN ? &port2_ts_dev : &trackpad_dev;
+     if (dev == 2) return &pointer_dev;
+@@ -465,7 +537,7 @@ static int control(HvXhci *x, int slot, const uint8_t setup[8], uint8_t *out, in
+     if (type == 0x80 && req == 6) { /* GET_DESCRIPTOR (device) */
+         uint8_t dt = value >> 8, idx = value & 0xff;
+         if (dt == 1) src = d->device_desc, len = 18;
+-        else if (dt == 2) src = d->config_desc, len = 34;
++        else if (dt == 2) src = d->config_desc, len = (int)d->config_desc_len;
+         else if (dt == 3) {
+             if (idx == 0) {
+                 tmp[0] = 4, tmp[1] = 3, tmp[2] = 0x09, tmp[3] = 0x04; /* English (US) */
+@@ -481,6 +553,7 @@ static int control(HvXhci *x, int slot, const uint8_t setup[8], uint8_t *out, in
+         } else
+             return -1; /* no device qualifier: full speed only */
+     } else if (type == 0x81 && req == 6) { /* GET_DESCRIPTOR (interface): HID, report */
++        if (!d->report_desc) return -1;
+         if ((value >> 8) == 0x22) src = d->report_desc, len = (int)d->report_desc_len;
+         else if ((value >> 8) == 0x21) src = d->config_desc + 18, len = 9;
+         else return -1;
+@@ -499,6 +572,26 @@ static int control(HvXhci *x, int slot, const uint8_t setup[8], uint8_t *out, in
+     } else if (type == 0x81 && req == 10) { /* GET_INTERFACE */
+         tmp[0] = 0;
+         src = tmp, len = 1;
++    } else if (x->slots[slot].dev == 4 && (type == 0xa1 || type == 0x21)) {
++        uint8_t iface = setup[4];
++        uint8_t cs = value >> 8;
++        if (type == 0x21) {
++            return 0; /* SET_CUR handled in TRB_DATA */
++        }
++        if (req == 0x86) { /* GET_INFO */
++            tmp[0] = 0x03;
++            src = tmp; len = 1;
++        } else if (req == 0x85) { /* GET_LEN */
++            tmp[0] = 26; tmp[1] = 0;
++            src = tmp; len = 2;
++        } else if (iface == 1 && (cs == 0x01 || cs == 0x02)) {
++            if (!x->uvc_probe[2]) uvc_init_probe(x->uvc_probe);
++            src = x->uvc_probe;
++            len = max >= 34 ? 34 : 26;
++        } else {
++            memset(out, 0, (size_t)max);
++            return max;
++        }
+     } else if (type == 0xa1 && req == 1) { /* GET_REPORT: wValue is (type << 8) | report ID */
+         if (x->slots[slot].dev == 0) src = x->state, len = 8;
+         else if (x->slots[slot].dev == 2) {
+@@ -590,7 +683,7 @@ static void run_ep0(HvXhci *x, int slot) {
+     HvXhciRing *r = &x->slots[slot].ep[1];
+     uint32_t trb[4];
+     uint64_t at;
+-    uint8_t setup[8], reply[HV_XHCI_REPLY_MAX];
++    uint8_t setup[8] = {0}, reply[HV_XHCI_REPLY_MAX];
+     int reply_len = 0, stalled = 0, data_off = 0;
+     while (ring_peek(x, r, trb, &at)) {
+         int type = (trb[3] >> 10) & 0x3f;
+@@ -627,6 +720,25 @@ static void run_ep0(HvXhci *x, int slot) {
+                 if (n) { wr(x, buf, reply + data_off, n); data_off += (int)n; }
+             } else {
+                 n = want; /* SET_REPORT and friends: take the data and ignore it */
++                if (x->slots[slot].dev == 4 && setup[0] == 0x21 && setup[1] == 1 && setup[4] == 1 && want >= 26) {
++                    uint8_t ubuf[34] = {0};
++                    uint32_t copy_n = want > 34 ? 34 : want;
++                    rd(x, buf, ubuf, copy_n);
++                    if (!x->uvc_probe[2]) uvc_init_probe(x->uvc_probe);
++                    memcpy(x->uvc_probe, ubuf, copy_n);
++                    /* Enforce fixed frame size & bulk payload size */
++                    x->uvc_probe[2] = 1;
++                    x->uvc_probe[3] = 1;
++                    x->uvc_probe[18] = 0x00; x->uvc_probe[19] = 0x60; x->uvc_probe[20] = 0x09; x->uvc_probe[21] = 0x00;
++                    x->uvc_probe[22] = 0x00; x->uvc_probe[23] = 0x40; x->uvc_probe[24] = 0x00; x->uvc_probe[25] = 0x00;
++                    if ((setup[3] == 0x02) && !x->uvc_streaming) {
++                        pthread_mutex_lock(&x->mu);
++                        x->cam_len = x->cam_off = 0;
++                        x->uvc_streaming = 1;
++                        pthread_mutex_unlock(&x->mu);
++                        cam_notify_state(1);
++                    }
++                }
+                 if (x->slots[slot].dev == 1 && want >= 2) {
+                     uint8_t data[2];
+                     rd(x, buf, data, 2); /* the data lives in guest memory, at the TRB's pointer */
+@@ -689,6 +801,32 @@ static void run_ep_in(HvXhci *x, int slot) {
+             x->ptr_pending = 0;
+             transfer_event(x, at, n < want ? CC_SHORT_PACKET : CC_SUCCESS, want - n, slot, dci);
+         }
++    } else if (s->dev == 4) {
++        while (x->uvc_streaming && x->cam_off < x->cam_len && ring_peek(x, r, trb, &at)) {
++            int type = (trb[3] >> 10) & 0x3f;
++            ring_advance(r);
++            if (type != TRB_NORMAL) continue;
++            uint64_t buf = (uint64_t)trb[1] << 32 | trb[0];
++            uint32_t want = trb[2] & 0x1ffff;
++            if (want <= 2) {
++                transfer_event(x, at, CC_SUCCESS, want, slot, dci);
++                continue;
++            }
++            uint32_t rem = x->cam_len - x->cam_off;
++            uint32_t chunk = want - 2;
++            if (chunk > rem) chunk = rem;
++            int eof = (x->cam_off + chunk == x->cam_len);
++            uint8_t hdr[2] = {0x02, (uint8_t)(0x80 | (eof ? 0x02 : 0x00) | (x->cam_fid & 1))};
++            wr(x, buf, hdr, 2);
++            wr(x, buf + 2, x->cam_buf + x->cam_off, chunk);
++            x->cam_off += chunk;
++            if (eof) {
++                x->cam_fid ^= 1;
++                x->cam_frames++;
++            }
++            uint32_t sent = 2 + chunk;
++            transfer_event(x, at, sent < want ? CC_SHORT_PACKET : CC_SUCCESS, want - sent, slot, dci);
++        }
+     } else if (s->dev == 1) {
+         while (x->tp_rhead != x->tp_rtail && ring_peek(x, r, trb, &at)) {
+             int type = (trb[3] >> 10) & 0x3f;
+@@ -755,7 +893,7 @@ static int address_device(HvXhci *x, int slot, uint64_t input, int bsr) {
+     rd(x, input + 64, ep0, 32);
+     int port = slot_ctx[6]; /* root hub port number, dword 1 bits 23:16 */
+     int dev = port - 1;
+-    if (dev < 0 || dev >= HV_XHCI_DEVICES || (dev == 3 && !x->ts_enabled)) return CC_TRB_ERROR;
++    if (dev < 0 || dev >= HV_XHCI_DEVICES || (dev == 3 && !x->ts_enabled) || (dev == 4 && !x->cam_enabled)) return CC_TRB_ERROR;
+     x->slots[slot].dev = dev;
+     uint32_t dw3 = (uint32_t)(bsr ? 1 : 2) << 27 | (uint32_t)(bsr ? 0 : slot); /* default or addressed; address = slot */
+     memcpy(slot_ctx + 12, &dw3, 4);
+@@ -836,6 +974,7 @@ static void run_commands(HvXhci *x) {
+         }
+         case TRB_DISABLE_SLOT:
+             if (slot >= 1 && slot <= HV_XHCI_SLOTS) {
++                if (x->slots[slot].dev == 4 && x->uvc_streaming) { x->uvc_streaming = 0; cam_notify_state(0); }
+                 x->slot_used[slot] = 0;
+                 x->slots[slot].dev = -1;
+                 memset(x->slots[slot].ep_running, 0, sizeof x->slots[slot].ep_running);
+@@ -879,6 +1018,7 @@ static void run_commands(HvXhci *x) {
+             break;
+         }
+         case TRB_RESET_DEVICE: {
++            if (x->slots[slot].dev == 4 && x->uvc_streaming) { x->uvc_streaming = 0; cam_notify_state(0); }
+             for (int dci = 2; dci < HV_XHCI_EPS; dci++) x->slots[slot].ep_running[dci] = 0;
+             uint32_t dw3 = (uint32_t)1 << 27; /* default state, address 0 */
+             wr(x, out_ctx(x, slot) + 12, &dw3, 4);
+@@ -903,8 +1043,8 @@ static void run_commands(HvXhci *x) {
+    high-speed touchscreen. */
+ static void port_connect(HvXhci *x) {
+     for (int p = 0; p < HV_XHCI_PORTS; p++) {
+-        x->portsc[p] = PORT_PP | PORT_CCS | PORT_CSC | (uint32_t)(p == 1 || p == 3 ? SPEED_HIGH : SPEED_FULL) << PORT_SPEED_SHIFT | 7u << PORT_PLS_SHIFT;
+-        if (p == 3 && !x->ts_connected) x->portsc[p] = PORT_PP;
++        x->portsc[p] = PORT_PP | PORT_CCS | PORT_CSC | (uint32_t)(p == 1 || p >= 3 ? SPEED_HIGH : SPEED_FULL) << PORT_SPEED_SHIFT | 7u << PORT_PLS_SHIFT;
++        if ((p == 3 && !x->ts_connected) || (p == 4 && !x->cam_enabled)) x->portsc[p] = PORT_PP;
+         else port_event(x, p);
+     }
+ }
+@@ -961,11 +1101,17 @@ static void reset(HvXhci *x) {
+     x->tp_db = 0;
+     x->tp_multi_logs = 0;
+     x->tp_f1_len = 0;
++    if (x->uvc_streaming) { x->uvc_streaming = 0; cam_notify_state(0); }
++    pthread_mutex_lock(&x->mu);
++    x->cam_len = x->cam_off = 0;
++    x->cam_fid = 0;
++    pthread_mutex_unlock(&x->mu);
++    uvc_init_probe(x->uvc_probe);
+     x->pt_last_x = x->pt_last_y = HV_PT_UNITS / 2; /* a lift before any finger must not aim at a corner */
+     memset(x->ptr_report, 0, sizeof x->ptr_report);
+     x->ptr_pending = 0;
+     for (int p = 0; p < HV_XHCI_PORTS; p++)
+-        x->portsc[p] = PORT_PP | PORT_CCS | PORT_CSC | (uint32_t)(p == 1 || p == 3 ? SPEED_HIGH : SPEED_FULL) << PORT_SPEED_SHIFT | 7u << PORT_PLS_SHIFT;
++        x->portsc[p] = PORT_PP | PORT_CCS | PORT_CSC | (uint32_t)(p == 1 || p >= 3 ? SPEED_HIGH : SPEED_FULL) << PORT_SPEED_SHIFT | 7u << PORT_PLS_SHIFT;
+     x->ts_rhead = x->ts_rtail = x->ts_reqs = 0;
+     x->ts_delivered = 0;
+     x->ts_deadline_ns = 0;
+@@ -976,7 +1122,7 @@ static void reset(HvXhci *x) {
+     memset(x->ts_state, 0, sizeof x->ts_state); x->ts_state[0] = 1;
+     memset(x->ts_device_state, 0, sizeof x->ts_device_state); x->ts_device_state[0] = 1;
+     for (int p = 0; p < HV_XHCI_PORTS; p++)
+-        x->portsc[p] = p == 3 && !x->ts_connected ? PORT_PP :
++        x->portsc[p] = (p == 3 && !x->ts_connected) || (p == 4 && !x->cam_enabled) ? PORT_PP :
+             PORT_PP | PORT_CCS | PORT_CSC | (uint32_t)(p ? SPEED_HIGH : SPEED_FULL) << PORT_SPEED_SHIFT | 7u << PORT_PLS_SHIFT;
+     update_irq(x);
+ }
+@@ -992,7 +1138,7 @@ static uint64_t bar_read(HvPciDev *d, int bar, uint64_t off, unsigned size) {
+     if (off < CAPLENGTH) {
+         const uint32_t cap[8] = {
+             CAPLENGTH | 0x0100u << 16,                           /* CAPLENGTH, HCIVERSION 1.0 */
+-            HV_XHCI_SLOTS | (uint32_t)HV_XHCI_INTRS << 8 | (uint32_t)(x->ts_enabled ? 4 : 3) << 24, /* slots, interrupters, ports */
++            HV_XHCI_SLOTS | (uint32_t)HV_XHCI_INTRS << 8 | (uint32_t)(x->cam_enabled ? 5 : x->ts_enabled ? 4 : 3) << 24, /* slots, interrupters, ports */
+             1u << 4,                                             /* ERST max 2 segments */
+             0,
+             1u | (uint32_t)(XECP / 4) << 16,                     /* 64-bit addressing, extended caps */
+@@ -1005,7 +1151,7 @@ static uint64_t bar_read(HvPciDev *d, int bar, uint64_t off, unsigned size) {
+         if (size == 8 && i + 1 < 8) v |= (uint64_t)cap[i + 1] << 32;
+         v >>= 8 * (off & 3);
+     } else if (off >= XECP && off < XECP + 16) { /* Supported Protocol: USB 2.0 on every port */
+-        const uint32_t ext[4] = {2u | 0x0200u << 16, 0x20425355, 1u | (uint32_t)(x->ts_enabled ? 4 : 3) << 8, 0};
++        const uint32_t ext[4] = {2u | 0x0200u << 16, 0x20425355, 1u | (uint32_t)(x->cam_enabled ? 5 : x->ts_enabled ? 4 : 3) << 8, 0};
+         uint32_t i = (uint32_t)(off - XECP) / 4;
+         v = ext[i];
+         if (size == 8 && i + 1 < 4) v |= (uint64_t)ext[i + 1] << 32;
+@@ -1578,6 +1724,7 @@ HvXhci *hv_xhci_create(HvMachine *m, HvPcie *bus) {
+     HvXhci *x = calloc(1, sizeof *x);
+     x->m = m;
+     const char *touchscreen = getenv("HV_USB_TOUCHSCREEN");
++    x->cam_enabled = getenv("HV_CAMERA") && !strcmp(getenv("HV_CAMERA"), "1");
+     x->ts_enabled = !touchscreen || strcmp(touchscreen, "0");
+     /* The ordinary helper installs its UUID observer before attaching touch.
+        Research runs can still request immediate attachment explicitly. */
+@@ -1629,3 +1776,32 @@ void hv_xhci_set_native_touch(HvXhci *x, int native) {
+     }
+     pthread_mutex_unlock(&x->mu);
+ }
++
++int hv_xhci_camera_push(HvXhci *x, const uint8_t *jpeg, uint32_t len) {
++    if (!x || !x->cam_enabled || !jpeg || len == 0 || len > 500000) return 0;
++    pthread_mutex_lock(&x->mu);
++    if (!x->uvc_streaming) {
++        pthread_mutex_unlock(&x->mu);
++        return 0;
++    }
++    if (x->cam_off < x->cam_len) {
++        /* Previous frame still draining; drop to keep latency zero */
++        pthread_mutex_unlock(&x->mu);
++        return 0;
++    }
++    if (len > x->cam_cap) {
++        uint8_t *nb = realloc(x->cam_buf, len);
++        if (!nb) {
++            pthread_mutex_unlock(&x->mu);
++            return 0;
++        }
++        x->cam_buf = nb;
++        x->cam_cap = len;
++    }
++    memcpy(x->cam_buf, jpeg, len);
++    x->cam_len = len;
++    x->cam_off = 0;
++    pthread_mutex_unlock(&x->mu);
++    if (x->m) hv_machine_wake(x->m);
++    return 1;
++}
+diff --git a/devices/xhci.h b/devices/xhci.h
+index fa9c7a1..63f7561 100644
+--- a/devices/xhci.h
++++ b/devices/xhci.h
+@@ -16,8 +16,8 @@
+    hv_xhci_touchscreen_report); the CPU thread delivers them
+    (hv_xhci_poll). */
+ #define HV_XHCI_SLOTS 8
+-#define HV_XHCI_PORTS 4
+-#define HV_XHCI_DEVICES 4
++#define HV_XHCI_PORTS 5
++#define HV_XHCI_DEVICES 5
+ #define HV_XHCI_INTRS 4
+ #define HV_XHCI_EPS 32 /* device context index 1..31 */
+ #define HV_XHCI_REPORTS 256
+@@ -122,8 +122,23 @@ typedef struct HvXhci {
+        the guest has yet to be told. Only the latest place matters, so there is no queue. */
+     uint8_t ptr_report[5]; /* buttons (none: clicks go by the virtio mouse), X, Y (little-endian) */
+     int ptr_pending;
++    /* UVC 1.1 front camera (port 5, bulk IN MJPEG 640x480) */
++    uint8_t uvc_probe[34];
++    _Atomic int uvc_streaming;
++    int cam_enabled;
++    uint8_t cam_fid;
++    uint8_t *cam_buf;
++    uint32_t cam_cap;
++    uint32_t cam_len;
++    uint32_t cam_off;
++    uint64_t cam_frames;
+ } HvXhci;
+ 
++typedef void (*hv_xhci_cam_cb)(int active);
++void hv_xhci_set_cam_callback(hv_xhci_cam_cb cb);
++int hv_xhci_camera_push(HvXhci *x, const uint8_t *jpeg, uint32_t len);
++
++
+ HvXhci *hv_xhci_create(HvMachine *m, HvPcie *bus);
+ /* Any thread: what the guest finds on port 2. */
+ void hv_xhci_set_pointer_mode(HvXhci *x, int mode);
+diff --git a/host/audio_mac.c b/host/audio_mac.c
+index 6b08439..cf57702 100644
+--- a/host/audio_mac.c
++++ b/host/audio_mac.c
+@@ -162,10 +162,40 @@ static void stop(void *opaque) {
+     });
+ }
+ 
++
++
++static hv_audio_mic_start_cb mic_start_cb;
++static hv_audio_mic_stop_cb mic_stop_cb;
++
++static int rx_start(void *opaque, unsigned channels, unsigned format, unsigned rate_hz) {
++    (void)opaque;
++    hv_audio_mic_start_cb cb = __atomic_load_n(&mic_start_cb, __ATOMIC_ACQUIRE);
++    return cb ? cb(channels, format, rate_hz) : -1;
++}
++
++static void rx_stop(void *opaque) {
++    (void)opaque;
++    hv_audio_mic_stop_cb cb = __atomic_load_n(&mic_stop_cb, __ATOMIC_ACQUIRE);
++    if (cb) cb();
++}
++
++void hv_audio_set_mic_callbacks(hv_audio_mic_start_cb start_cb, hv_audio_mic_stop_cb stop_cb) {
++    __atomic_store_n(&mic_start_cb, start_cb, __ATOMIC_RELEASE);
++    __atomic_store_n(&mic_stop_cb, stop_cb, __ATOMIC_RELEASE);
++}
++
++uint32_t hv_audio_push_mic(const void *pcm, uint32_t len) {
++    if (pthread_mutex_trylock(&live_mu)) return 0;
++    uint32_t moved = hv_virtio_snd_push(atomic_load(&live), pcm, len);
++    pthread_mutex_unlock(&live_mu);
++    return moved;
++}
++
+ void hv_audio_attach(HvVirtioSnd *d) {
+     pthread_mutex_lock(&live_mu);
+     atomic_store(&gave_up, 0);
+     d->backend = (HvVirtioSndBackend){start, stop, d};
++    d->rx_backend = (HvVirtioSndBackend){rx_start, rx_stop, d};
+     atomic_store(&live, d);
+     pthread_mutex_unlock(&live_mu);
+ }
+@@ -180,4 +210,5 @@ void hv_audio_detach(void) {
+     while (atomic_load(&in_render)) sched_yield(); /* a callback that read `live` before: a few microseconds */
+     if (atomic_load(&unit_made) || atomic_load(&starts_done) != atomic_load(&starts_asked))
+         dispatch_async(audio_queue(), ^{ teardown(); });
++    rx_stop(NULL);
+ }
+diff --git a/host/audio_mac.h b/host/audio_mac.h
+index 6d69498..056d384 100644
+--- a/host/audio_mac.h
++++ b/host/audio_mac.h
+@@ -3,9 +3,12 @@
+ 
+ #include "virtio_snd.h"
+ 
+-/* Play the guest's virtio-snd output on the Mac's default output device. */
+ void hv_audio_attach(HvVirtioSnd *d);
+-/* Stops and disposes the output unit, waiting for its last render callback. */
+ void hv_audio_detach(void);
+ 
++typedef int (*hv_audio_mic_start_cb)(unsigned channels, unsigned format, unsigned rate_hz);
++typedef void (*hv_audio_mic_stop_cb)(void);
++void hv_audio_set_mic_callbacks(hv_audio_mic_start_cb start_cb, hv_audio_mic_stop_cb stop_cb);
++uint32_t hv_audio_push_mic(const void *pcm, uint32_t len);
++
+ #endif
+diff --git a/host/native_touch.c b/host/native_touch.c
+index c16897c..699daf4 100644
+--- a/host/native_touch.c
++++ b/host/native_touch.c
+@@ -118,7 +118,7 @@ void hv_native_touch_report(uint32_t generation, int value) {
+ size_t hv_native_touch_next(char *json, size_t capacity) {
+     if (capacity < 1024) return 0;
+     pthread_mutex_lock(&mutex); expire_locked();
+-    if (!queued) {
++    if (!queued && !(enabled && status == HV_TOUCH_WAITING && !taken)) {
+         struct timespec until; clock_gettime(CLOCK_REALTIME, &until);
+         until.tv_nsec += 250000000;
+         if (until.tv_nsec >= 1000000000) { until.tv_sec++; until.tv_nsec -= 1000000000; }
+diff --git a/host/net_slirp.c b/host/net_slirp.c
+index 136be42..48d84d5 100644
+--- a/host/net_slirp.c
++++ b/host/net_slirp.c
+@@ -304,11 +304,103 @@ static void dns_send(const uint8_t *frame, uint32_t len, int guest) {
+     } else enqueue_to_host(frame, len);
+ }
+ 
++/* ---- mDNS / Bonjour multicast bridge ---- */
++
++static hv_net_mdns_tx_cb mdns_tx_handler;
++static uint16_t mdns_ip_id = 1;
++
++void hv_net_set_mdns_handler(hv_net_mdns_tx_cb cb) {
++    __atomic_store_n(&mdns_tx_handler, cb, __ATOMIC_RELEASE);
++}
++
++static uint16_t inet_csum(const void *data, size_t len, uint32_t sum) {
++    const uint8_t *p = data;
++    while (len > 1) {
++        sum += ((uint32_t)p[0] << 8) | p[1];
++        p += 2;
++        len -= 2;
++    }
++    if (len == 1) sum += (uint32_t)p[0] << 8;
++    while (sum >> 16) sum = (sum & 0xFFFF) + (sum >> 16);
++    return (uint16_t)~sum;
++}
++
++static int mdns_intercept_tx(const uint8_t *frame, uint32_t len) {
++    if (len < 42) return 0;
++    uint16_t ethertype = ((uint16_t)frame[12] << 8) | frame[13];
++    if (ethertype == 0x0800) {
++        if ((frame[14] >> 4) != 4) return 0;
++        uint32_t ihl = (uint32_t)(frame[14] & 0x0F) * 4;
++        if (ihl < 20 || len < 14 + ihl + 8) return 0;
++        if (frame[23] != 17) return 0;
++        if (frame[30] != 224 || frame[31] != 0 || frame[32] != 0 || frame[33] != 251) return 0;
++        const uint8_t *udp = frame + 14 + ihl;
++        uint16_t dport = ((uint16_t)udp[2] << 8) | udp[3];
++        if (dport != 5353) return 0;
++        uint16_t ulen = ((uint16_t)udp[4] << 8) | udp[5];
++        if (ulen < 8 || 14 + ihl + ulen > len) return 0;
++        hv_net_mdns_tx_cb cb = __atomic_load_n(&mdns_tx_handler, __ATOMIC_ACQUIRE);
++        if (cb && ulen > 8) cb(udp + 8, (uint32_t)(ulen - 8));
++        return 1;
++    }
++
++    return 0;
++}
++
++void hv_net_inject_mdns_ipv4(const uint8_t *payload, uint32_t len, uint32_t src_ip_be, uint16_t src_port) {
++    if (!machine || !net || !payload || len == 0 || len > 1450) return;
++    uint32_t ip_total = 20 + 8 + len;
++    uint32_t frame_len = 14 + ip_total;
++    uint8_t frame[1514];
++    frame[0] = 0x01; frame[1] = 0x00; frame[2] = 0x5e;
++    frame[3] = 0x00; frame[4] = 0x00; frame[5] = 0xfb;
++    frame[6] = 0x02; frame[7] = 0x48; frame[8] = 0x45;
++    frame[9] = 0x4e; frame[10] = 0x47; frame[11] = 0xfb;
++    frame[12] = 0x08; frame[13] = 0x00;
++    uint8_t *ip = frame + 14;
++    memset(ip, 0, 20);
++    ip[0] = 0x45;
++    ip[2] = (uint8_t)(ip_total >> 8);
++    ip[3] = (uint8_t)(ip_total & 0xFF);
++    uint16_t id = mdns_ip_id++;
++    ip[4] = (uint8_t)(id >> 8);
++    ip[5] = (uint8_t)(id & 0xFF);
++    ip[8] = 255;
++    ip[9] = 17;
++    memcpy(ip + 12, &src_ip_be, 4);
++    ip[16] = 224; ip[17] = 0; ip[18] = 0; ip[19] = 251;
++    uint16_t ip_csum = inet_csum(ip, 20, 0);
++    ip[10] = (uint8_t)(ip_csum >> 8);
++    ip[11] = (uint8_t)(ip_csum & 0xFF);
++    uint8_t *udp = ip + 20;
++    uint16_t udp_len = (uint16_t)(8 + len);
++    udp[0] = (uint8_t)(src_port >> 8);
++    udp[1] = (uint8_t)(src_port & 0xFF);
++    udp[2] = (uint8_t)(5353 >> 8);
++    udp[3] = (uint8_t)(5353 & 0xFF);
++    udp[4] = (uint8_t)(udp_len >> 8);
++    udp[5] = (uint8_t)(udp_len & 0xFF);
++    udp[6] = 0; udp[7] = 0;
++    memcpy(udp + 8, payload, len);
++    uint32_t pseudo = 0;
++    pseudo += ((uint32_t)ip[12] << 8) | ip[13];
++    pseudo += ((uint32_t)ip[14] << 8) | ip[15];
++    pseudo += ((uint32_t)ip[16] << 8) | ip[17];
++    pseudo += ((uint32_t)ip[18] << 8) | ip[19];
++    pseudo += 17u + udp_len;
++    uint16_t ucsum = inet_csum(udp, udp_len, pseudo);
++    if (ucsum == 0) ucsum = 0xFFFF;
++    udp[6] = (uint8_t)(ucsum >> 8);
++    udp[7] = (uint8_t)(ucsum & 0xFF);
++    enqueue_to_guest(frame, frame_len);
++}
++
+ /* CPU thread: the guest sent a frame. */
+ static void transmit(void *opaque, const uint8_t *frame, uint32_t len) {
+     (void)opaque;
+     hv_net_tx_frames++;
+     log_frame("tx", frame, len);
++    if (__atomic_load_n(&mdns_tx_handler, __ATOMIC_ACQUIRE) && mdns_intercept_tx(frame, len)) return;
+     if (hv_dns_proxy_take(frame, len, dns_send)) return;
+     enqueue_to_host(frame, len);
+ }
+diff --git a/host/net_slirp.h b/host/net_slirp.h
+index fd145df..100405a 100644
+--- a/host/net_slirp.h
++++ b/host/net_slirp.h
+@@ -15,4 +15,8 @@ void hv_net_poll(void);
+ 
+ extern uint64_t hv_net_tx_frames, hv_net_rx_frames;
+ 
++typedef void (*hv_net_mdns_tx_cb)(const uint8_t *payload, uint32_t len);
++void hv_net_set_mdns_handler(hv_net_mdns_tx_cb cb);
++void hv_net_inject_mdns_ipv4(const uint8_t *payload, uint32_t len, uint32_t src_ip_be, uint16_t src_port);
++
+ #endif
+diff --git a/host/share.c b/host/share.c
+index 28965c4..eb8f386 100644
+--- a/host/share.c
++++ b/host/share.c
+@@ -18,6 +18,7 @@
+ #include <errno.h>
+ #include <fcntl.h>
+ #include <limits.h>
++#include <math.h>
+ #include <pthread.h>
+ #include <removefile.h>
+ #include <stdint.h>
+@@ -170,6 +171,38 @@ unsigned hv_share_take_requests(void) {
+     return r;
+ }
+ 
++/* ---- the location ---- */
++
++static pthread_mutex_t loc_mu = PTHREAD_MUTEX_INITIALIZER;
++static pthread_cond_t loc_cond = PTHREAD_COND_INITIALIZER;
++static double loc_lat, loc_lon, loc_alt, loc_acc, loc_ts;
++static unsigned long loc_seq;
++static int loc_valid;
++
++void hv_share_set_location(double lat, double lon, double alt, double acc, double ts) {
++    if (acc < 0) {
++        pthread_mutex_lock(&loc_mu);
++        loc_valid = 0;
++        loc_lat = loc_lon = loc_alt = loc_acc = loc_ts = 0;
++        loc_seq++;
++        pthread_cond_broadcast(&loc_cond);
++        pthread_mutex_unlock(&loc_mu);
++        return;
++    }
++    if (!isfinite(lat) || !isfinite(lon) || !isfinite(alt) || !isfinite(acc) || !isfinite(ts)) return;
++    if (lat < -90.0 || lat > 90.0 || lon < -180.0 || lon > 180.0 || acc < 0.0) return;
++    pthread_mutex_lock(&loc_mu);
++    loc_lat = lat;
++    loc_lon = lon;
++    loc_alt = alt;
++    loc_acc = acc;
++    loc_ts = ts;
++    loc_valid = 1;
++    loc_seq++;
++    pthread_cond_broadcast(&loc_cond);
++    pthread_mutex_unlock(&loc_mu);
++}
++
+ /* ---- connections ---- */
+ 
+ typedef struct Conn {
+@@ -1035,6 +1068,34 @@ static int request_post(Conn *c, Request *r, unsigned what) {
+     return respond_empty(c, r, 204, "No Content");
+ }
+ 
++static int location_get(Conn *c, Request *r) {
++    if (body_discard(c, r) != 0) return -1;
++    unsigned long since = 0;
++    const char *q = strstr(r->query, "since=");
++    if (q) since = strtoul(q + 6, NULL, 10);
++    struct timespec until;
++    struct timeval now;
++    gettimeofday(&now, NULL);
++    until.tv_sec = now.tv_sec + 25;
++    until.tv_nsec = now.tv_usec * 1000;
++    pthread_mutex_lock(&loc_mu);
++    while (loc_valid && loc_seq == since && pthread_cond_timedwait(&loc_cond, &loc_mu, &until) == 0) {}
++    unsigned long seq = loc_seq;
++    int has_new = (loc_valid && seq != since);
++    char payload[256];
++    int plen = 0;
++    if (has_new) {
++        plen = snprintf(payload, sizeof payload,
++                        "{\"latitude\":%.8f,\"longitude\":%.8f,\"altitude\":%.2f,\"horizontalAccuracy\":%.2f,\"timestamp\":%.3f}",
++                        loc_lat, loc_lon, loc_alt, loc_acc, loc_ts);
++    }
++    pthread_mutex_unlock(&loc_mu);
++    char headers[96];
++    snprintf(headers, sizeof headers, "Content-Type: application/json\r\nX-Henge-Seq: %lu\r\n", seq);
++    if (has_new && plen > 0 && (size_t)plen < sizeof payload) return respond(c, r, 200, "OK", headers, payload, (size_t)plen);
++    return respond(c, r, 204, "No Content", headers, NULL, 0);
++}
++
+ static int serve_henge(Conn *c, Request *r) {
+     const char *what = r->path + strlen("/.henge/");
+     if (!strcmp(what, "install") && !strcmp(r->method, "GET")) {
+@@ -1147,6 +1208,7 @@ static int serve_henge(Conn *c, Request *r) {
+     }
+     if (!strcmp(what, "clipboard") && !strcmp(r->method, "GET")) return clipboard_get(c, r);
+     if (!strcmp(what, "clipboard") && !strcmp(r->method, "PUT")) return clipboard_put(c, r);
++    if (!strcmp(what, "location") && !strcmp(r->method, "GET")) return location_get(c, r);
+     if (body_discard(c, r) != 0) return -1;
+     return respond_empty(c, r, 404, "Not Found");
+ }
+diff --git a/host/share.h b/host/share.h
+index 5ef0cc7..eedf4f5 100644
+--- a/host/share.h
++++ b/host/share.h
+@@ -35,5 +35,6 @@ void hv_share_set_status(const char *json);
+ #define HV_SHARE_AUTOHIDE_ON 8u
+ #define HV_SHARE_AUTOHIDE_OFF 16u
+ unsigned hv_share_take_requests(void);
++void hv_share_set_location(double lat, double lon, double alt, double acc, double ts);
+ 
+ #endif
+diff --git a/host/snapshot.c b/host/snapshot.c
+index a5b59ad..e307b71 100644
+--- a/host/snapshot.c
++++ b/host/snapshot.c
+@@ -108,6 +108,8 @@ static uint64_t fingerprint(void) {
+     MIX(sizeof(HvVirtioBalloon)), MIX(sizeof(HvPciDev)), MIX(sizeof(HvPcie)), MIX(sizeof(HvAes)), MIX(sizeof(HvBdif));
+     MIX(sizeof(HvPl011)), MIX(sizeof(HvPl031)), MIX(sizeof(HvPl061)), MIX(sizeof(HvVmapple));
+     MIX(hv_pvg_lite_state(NULL, NULL, 0)), MIX(CHUNK_PAGES), MIX(PAGE);
++    MIX(getenv("HV_CAMERA") && !strcmp(getenv("HV_CAMERA"), "1"));
++    MIX(getenv("HV_MIC") && !strcmp(getenv("HV_MIC"), "1"));
+ #undef MIX
+     return f;
+ }
+@@ -542,6 +544,11 @@ static void save_devices(W *w, HvVmapple *b) {
+         uint64_t wc[4] = {atomic_load(&d->written), atomic_load(&d->consumed), d->underruns, d->xfers};
+         w_section(w, VSND, wc, sizeof wc);
+         w_section(w, VSND, RANGE(d, pending, ptail));
++        // Resume capture descriptors without persisting captured audio or host pointers.
++        if (d->rx_ring) {
++            w_section(w, VSND, RANGE(d, rx_channels, rx_running));
++            w_section(w, VSND, RANGE(d, rx_pending, rx_ptail));
++        }
+     }
+     if (b->balloon) {
+         save_virtio(w, VBAL, &b->balloon->vio);
+@@ -560,7 +567,7 @@ static void save_devices(W *w, HvVmapple *b) {
+         save_pci(w, XHCI, &x->pci);
+         pthread_mutex_lock(&x->mu);
+         w_section(w, XHCI, (const uint8_t *)x + offsetof(HvXhci, usbcmd), offsetof(HvXhci, mu) - offsetof(HvXhci, usbcmd));
+-        w_section(w, XHCI, (const uint8_t *)x + offsetof(HvXhci, reports), sizeof(HvXhci) - offsetof(HvXhci, reports));
++        w_section(w, XHCI, (const uint8_t *)x + offsetof(HvXhci, reports), offsetof(HvXhci, uvc_probe) - offsetof(HvXhci, reports));
+         pthread_mutex_unlock(&x->mu);
+     }
+     size_t pn = hv_pvg_lite_state(b->pvg, NULL, 0);
+@@ -601,6 +608,8 @@ static int load_devices(R *r, HvVmapple *b, void **display, uint64_t *display_le
+             r_section(r, VSND, wc, sizeof wc) || R_RANGE(r, VSND, d, pending, ptail))
+             return -1;
+         atomic_store(&d->written, wc[0]), atomic_store(&d->consumed, wc[1]);
++        if (d->rx_ring && (R_RANGE(r, VSND, d, rx_channels, rx_running) ||
++                           R_RANGE(r, VSND, d, rx_pending, rx_ptail))) return -1;
+         d->underruns = wc[2], d->xfers = wc[3];
+     }
+     if (b->balloon && (load_virtio(r, VBAL, &b->balloon->vio) || R_RANGE(r, VBAL, b->balloon, target, told_pattern))) return -1;
+@@ -611,7 +620,7 @@ static int load_devices(R *r, HvVmapple *b, void **display, uint64_t *display_le
+         HvXhci *x = b->usb;
+         if (load_pci(r, XHCI, &x->pci) ||
+             r_section(r, XHCI, (uint8_t *)x + offsetof(HvXhci, usbcmd), offsetof(HvXhci, mu) - offsetof(HvXhci, usbcmd)) ||
+-            r_section(r, XHCI, (uint8_t *)x + offsetof(HvXhci, reports), sizeof(HvXhci) - offsetof(HvXhci, reports)))
++            r_section(r, XHCI, (uint8_t *)x + offsetof(HvXhci, reports), offsetof(HvXhci, uvc_probe) - offsetof(HvXhci, reports)))
+             return -1;
+     }
+     void *blob;
+diff --git a/ios/Henge/Info.plist b/ios/Henge/Info.plist
+index 185421e..81c4c70 100644
+--- a/ios/Henge/Info.plist
++++ b/ios/Henge/Info.plist
+@@ -19,6 +19,10 @@
+ 	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+ 	<key>CFBundleInfoDictionaryVersion</key>
+ 	<string>6.0</string>
++	<key>CFBundleLocalizations</key>
++	<array>
++		<string>en</string>
++	</array>
+ 	<key>CFBundleName</key>
+ 	<string>$(PRODUCT_NAME)</string>
+ 	<key>CFBundlePackageType</key>
+@@ -48,12 +52,12 @@
+ 	</array>
+ 	<key>LSApplicationCategoryType</key>
+ 	<string>public.app-category.games</string>
++	<key>GCSupportsGameMode</key>
++	<true/>
+ 	<key>LSRequiresIPhoneOS</key>
+ 	<true/>
+ 	<key>LSSupportsGameMode</key>
+ 	<true/>
+-	<key>GCSupportsGameMode</key>
+-	<true/>
+ 	<key>LSSupportsOpeningDocumentsInPlace</key>
+ 	<true/>
+ 	<key>NSBonjourServices</key>
+@@ -62,9 +66,13 @@
+ 		<string>_remotepairing._tcp</string>
+ 	</array>
+ 	<key>NSCameraUsageDescription</key>
+-	<string>Henge can use the volume buttons as the trackpad's mouse buttons. Receiving those presses needs the camera active; no video is recorded, saved or shown.</string>
++	<string>Henge uses the front camera to forward video into your virtual Mac and can also intercept volume buttons as mouse clicks.</string>
+ 	<key>NSLocalNetworkUsageDescription</key>
+-	<string>Henge uses the local network to pair with this iPhone for JIT, without a computer.</string>
++	<string>Henge needs Local Network access to pair with this device and optionally share Bonjour with your virtual Mac.</string>
++	<key>NSLocationWhenInUseUsageDescription</key>
++	<string>Henge needs Location access to forward your iPad GPS coordinates to apps in your virtual Mac when you enable sharing.</string>
++	<key>NSMicrophoneUsageDescription</key>
++	<string>Henge needs Microphone access to pass live audio input into your virtual Mac.</string>
+ 	<key>UIApplicationSceneManifest</key>
+ 	<dict>
+ 		<key>UIApplicationSupportsMultipleScenes</key>
+diff --git a/ios/Henge/Native/henge-vm.c b/ios/Henge/Native/henge-vm.c
+index 18c7d2f..429f2fe 100644
+--- a/ios/Henge/Native/henge-vm.c
++++ b/ios/Henge/Native/henge-vm.c
+@@ -1,6 +1,5 @@
+ #include "pvg_lite.h"
+ #include "share.h"
+-#include "net_slirp.h"
+ #include <sys/mman.h>
+ #include "henge-vm.h"
+ 
+@@ -20,6 +19,8 @@
+ #include "install.h"
+ #include "snapshot.h"
+ #include "scroll_trace.h"
++#include "audio_mac.h"
++#include "xhci.h"
+ 
+ #include <fcntl.h>
+ #include <unistd.h>
+@@ -467,6 +468,34 @@ int henge_vm_cpu_class(void) {
+     pthread_rwlock_unlock(&api_lock);
+     return c;
+ }
++void henge_vm_set_location(double lat, double lon, double alt, double acc, double ts) { hv_share_set_location(lat, lon, alt, acc, ts); }
++void henge_vm_set_mdns_handler(henge_mdns_tx_cb cb) {
++    hv_net_set_mdns_handler(cb);
++}
++void henge_vm_set_mic_callbacks(henge_mic_start_cb start_cb, henge_mic_stop_cb stop_cb) {
++    hv_audio_set_mic_callbacks(start_cb, stop_cb);
++}
++void henge_vm_set_camera_callback(henge_cam_state_cb cb) {
++    hv_xhci_set_cam_callback(cb);
++}
++int henge_vm_camera_push(const uint8_t *jpeg, uint32_t len) {
++    if (!lock_running()) return 0;
++    HvVmapple *b = hv_vm_board();
++    int r = (b && b->usb) ? hv_xhci_camera_push(b->usb, jpeg, len) : 0;
++    pthread_rwlock_unlock(&api_lock);
++    return r;
++}
++
++uint32_t henge_vm_mic_push(const void *pcm, uint32_t len) {
++    return hv_audio_push_mic(pcm, len);
++}
++
++void henge_vm_inject_mdns_ipv4(const uint8_t *payload, uint32_t len, uint32_t src_ip_be, uint16_t src_port) {
++    if (!lock_running()) return;
++    hv_net_inject_mdns_ipv4(payload, len, src_ip_be, src_port);
++    pthread_rwlock_unlock(&api_lock);
++}
++
+ 
+ void henge_vm_set_display(uint32_t width, uint32_t height) { hv_pvg_lite_set_mode(width, height); }
+ 
+diff --git a/ios/Henge/Native/henge-vm.h b/ios/Henge/Native/henge-vm.h
+index 1096897..693753e 100644
+--- a/ios/Henge/Native/henge-vm.h
++++ b/ios/Henge/Native/henge-vm.h
+@@ -91,6 +91,20 @@ unsigned henge_share_take_requests(void);
+ void henge_share_set_clipboard_items(const void *items, size_t n);
+ void *henge_share_take_clipboard_items(size_t *n);
+ int henge_vm_cpu_class(void); /* 0 fast, 1 efficiency cores, 2 pointer class, -1 off */
++void henge_vm_set_location(double lat, double lon, double alt, double acc, double ts);
++typedef void (*henge_mdns_tx_cb)(const uint8_t *payload, uint32_t len);
++void henge_vm_set_mdns_handler(henge_mdns_tx_cb cb);
++void henge_vm_inject_mdns_ipv4(const uint8_t *payload, uint32_t len, uint32_t src_ip_be, uint16_t src_port);
++typedef int (*henge_mic_start_cb)(unsigned channels, unsigned format, unsigned rate_hz);
++typedef void (*henge_mic_stop_cb)(void);
++void henge_vm_set_mic_callbacks(henge_mic_start_cb start_cb, henge_mic_stop_cb stop_cb);
++uint32_t henge_vm_mic_push(const void *pcm, uint32_t len);
++typedef void (*henge_cam_state_cb)(int active);
++void henge_vm_set_camera_callback(henge_cam_state_cb cb);
++int henge_vm_camera_push(const uint8_t *jpeg, uint32_t len);
++
++
++
+ 
+ /* The size macOS is told its screen is. Before henge_vm_boot. */
+ void henge_vm_set_display(uint32_t width, uint32_t height);
+diff --git a/ios/Henge/SessionView.swift b/ios/Henge/SessionView.swift
+index 899d3cb..f3bed89 100644
+--- a/ios/Henge/SessionView.swift
++++ b/ios/Henge/SessionView.swift
+@@ -230,6 +230,7 @@ struct SessionView: View {
+             HardwareMouse.shared.releaseButtons()
+             VolumeClicks.shared.releaseButtons()
+             if phase == .inactive && !pausing { InstantResume.pause() }
++            if phase == .background { GuestForwarding.stop() }
+             if phase == .background && bootRAM > 0 && !pausing { InstantResume.suspend(mac, ramMB: bootRAM, cpus: bootCPUs, sound: bootSound) }
+         }
+         .onChange(of: showDetails) { showing in
+@@ -251,6 +252,7 @@ struct SessionView: View {
+             HardwareKeys.releaseAll()
+             HardwareMouse.shared.stop()
+             VolumeClicks.shared.stop()
++            GuestForwarding.stop()
+         }
+         .modifier(ExternalMacDisplayModifier(presentation: MacPresentation(display: display, aspect: mac.aspect)))
+         .task(id: bootAttempt) { await run() }
+@@ -724,6 +726,8 @@ struct SessionView: View {
+         Sharing.prepare()
+         MacPointer.apply()
+         EngineTuning.apply()
++        GuestForwarding.prepare()
++        defer { GuestForwarding.stop() }
+         henge_vm_set_display(UInt32(mac.screen.width), UInt32(mac.screen.height))
+         let mm = mac.displayMM
+         henge_vm_set_display_mm(UInt32(mm.width), UInt32(mm.height))
+@@ -794,6 +798,7 @@ struct SessionView: View {
+         }
+         HengeLog.log("session", "virtual sound device \(bootSound ? "on" : "off")")
+         bootRAM = ram
++        if scenePhase == .active { GuestForwarding.start() }
+         QuickActions.offerPause(for: mac)
+         started = Date()
+         var used = mac
+@@ -822,6 +827,7 @@ struct SessionView: View {
+             blocksPerSecond = Double(blocks &- lastBlocks) / max(now.timeIntervalSince(lastTime), 0.001)
+             lastBlocks = blocks
+             lastTime = now
++            if state == 1 && scenePhase == .active { GuestForwarding.start() }
+             if showDetails { refreshDetails() }
+             let heat = ProcessInfo.processInfo.thermalState
+             if heat.rawValue != thermalState.rawValue {
+diff --git a/ios/Henge/SettingsView.swift b/ios/Henge/SettingsView.swift
+index 0e9c741..41efae4 100644
+--- a/ios/Henge/SettingsView.swift
++++ b/ios/Henge/SettingsView.swift
+@@ -26,6 +26,10 @@ struct SettingsView: View {
+     @AppStorage(VolumeClicks.modeKey) private var volumeMode = VolumeClicks.Mode.delayHold
+     @AppStorage(VolumeClicks.swapKey) private var swapButtons = false
+     @AppStorage(PhysicalMouseButtons.swapKey) private var swapMouseButtons = false
++    @AppStorage("forward.gps") private var forwardGPS = false
++    @AppStorage("forward.bonjour") private var forwardBonjour = false
++    @AppStorage("forward.mic") private var forwardMic = false
++    @AppStorage("forward.camera") private var forwardCamera = false
+     @AppStorage(EngineTuning.refreshKey) private var refreshRate = 0
+     @AppStorage(EngineTuning.deviceProfileKey) private var useDeviceProfile = false
+     @AppStorage(EngineTuning.batchSurfacesKey) private var batchSurfaces = false
+@@ -173,6 +177,14 @@ struct SettingsView: View {
+                         }
+                         .listRowBackground(Desk.card)
+                     }
++                    Section("Guest sharing (experimental)") {
++                        Toggle("Location", isOn: $forwardGPS)
++                        Toggle("Bonjour on local network", isOn: $forwardBonjour)
++                        Toggle("Microphone", isOn: $forwardMic)
++                        Toggle("Front camera", isOn: $forwardCamera)
++                        Text("Applies to all Macs on next start. Any guest app can read shared location or request live audio or video. Bonjour exposes discovery traffic to the LAN. Microphone needs guest sound. Shut down before changing devices. A saved session may require a cold start.")
++                            .font(.footnote).foregroundStyle(.secondary)
++                    }
+                     Section("Performance") {
+                         if EngineTuning.deviceProfile(for: Device.modelIdentifier, enabled: true) != nil {
+                             Toggle("Use experimental device profile", isOn: $useDeviceProfile)
+diff --git a/ios/Henge/Sharing.swift b/ios/Henge/Sharing.swift
+index 6932d43..3068c88 100644
+--- a/ios/Henge/Sharing.swift
++++ b/ios/Henge/Sharing.swift
+@@ -1,3 +1,8 @@
++import CoreImage
++import AVFoundation
++import AVFAudio
++import Darwin
++import CoreLocation
+ import SwiftUI
+ import UIKit
+ import UniformTypeIdentifiers
+@@ -258,3 +263,473 @@ enum Battery {
+         return nil
+     }
+ }
++
++
++// iDream forwarding, explicitly scoped to the foreground VM. Permissions stay opt-in.
++@MainActor
++enum GuestForwarding {
++    private static var running = false
++    private static var enabled = Set<String>()
++    static func prepare() {
++        stop()
++        enabled = Set(["gps", "bonjour", "mic", "camera"].filter { UserDefaults.standard.bool(forKey: "forward." + $0) })
++        setenv("HV_CAMERA", enabled.contains("camera") ? "1" : "0", 1)
++        setenv("HV_MIC", enabled.contains("mic") ? "1" : "0", 1)
++    }
++    static func start() {
++        guard !running else { return }
++        running = true
++        if enabled.contains("gps") { LocationForwarder.shared.start() }
++        if enabled.contains("bonjour") { MdnsBridge.shared.start() }
++        if enabled.contains("mic") { MicForwarder.shared.register() }
++        if enabled.contains("camera") { CameraForwarder.shared.register() }
++    }
++    static func stop() {
++        guard running else { return }
++        running = false
++        if enabled.contains("gps") { LocationForwarder.shared.stop() }
++        if enabled.contains("bonjour") { MdnsBridge.shared.stop() }
++        if enabled.contains("mic") { MicForwarder.shared.unregister() }
++        if enabled.contains("camera") { CameraForwarder.shared.unregister() }
++    }
++}
++
++/// Expose location through the guest-only sharing connection.
++
++final class LocationForwarder: NSObject, CLLocationManagerDelegate {
++    static let shared = LocationForwarder()
++    private let manager = CLLocationManager()
++    private var active = false
++
++    private override init() {
++        super.init()
++        manager.delegate = self
++        manager.desiredAccuracy = kCLLocationAccuracyHundredMeters
++        manager.distanceFilter = 25
++    }
++
++    func start() {
++        do {
++            self.active = true
++            switch self.manager.authorizationStatus {
++            case .notDetermined:
++                self.manager.requestWhenInUseAuthorization()
++            case .authorizedWhenInUse, .authorizedAlways:
++                self.manager.startUpdatingLocation()
++                if let loc = self.manager.location { self.push(loc) }
++            default:
++                break
++            }
++        }
++    }
++
++    func stop() {
++        active = false
++        manager.stopUpdatingLocation()
++        henge_vm_set_location(0, 0, 0, -1, 0)
++    }
++
++    func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
++        guard active else { return }
++        if manager.authorizationStatus == .authorizedWhenInUse || manager.authorizationStatus == .authorizedAlways {
++            manager.startUpdatingLocation()
++            if let loc = manager.location { push(loc) }
++        } else { henge_vm_set_location(0, 0, 0, -1, 0) }
++    }
++
++    func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
++        guard active, let loc = locations.last else { return }
++        push(loc)
++    }
++
++    private func push(_ loc: CLLocation) {
++        guard active, abs(loc.timestamp.timeIntervalSinceNow) <= 60, loc.horizontalAccuracy >= 0 else { return }
++        henge_vm_set_location(
++            loc.coordinate.latitude,
++            loc.coordinate.longitude,
++            loc.altitude,
++            loc.horizontalAccuracy,
++            loc.timestamp.timeIntervalSince1970
++        )
++    }
++}
++
++
++/// Bridges mDNS / Bonjour UDP multicast (224.0.0.251:5353) between iPadOS LAN and the guest VM.
++final class MdnsBridge {
++    static let shared = MdnsBridge()
++    private let queue = DispatchQueue(label: "com.henge.mdns", qos: .utility)
++    private var fd: Int32 = -1
++    private var readSource: DispatchSourceRead?
++    private var recentHashes: [(hash: UInt64, time: UInt64)] = []
++    private let hashLock = NSLock()
++
++    private init() {}
++
++    private func fnv1a(_ data: Data) -> UInt64 {
++        var h: UInt64 = 14695981039346656037
++        for b in data {
++            h ^= UInt64(b)
++            h &*= 1099511628211
++        }
++        return h
++    }
++
++    private func rememberOutgoing(_ data: Data) {
++        let h = fnv1a(data)
++        let now = DispatchTime.now().uptimeNanoseconds
++        hashLock.lock()
++        recentHashes.append((h, now))
++        if recentHashes.count > 32 { recentHashes.removeFirst(recentHashes.count - 32) }
++        hashLock.unlock()
++    }
++
++    private func isRecentEcho(_ data: Data) -> Bool {
++        let h = fnv1a(data)
++        let now = DispatchTime.now().uptimeNanoseconds
++        hashLock.lock()
++        defer { hashLock.unlock() }
++        recentHashes.removeAll { now &- $0.time > 300_000_000 }
++        return recentHashes.contains { $0.hash == h }
++    }
++
++    func start() {
++        queue.async {
++            if self.fd >= 0 { return }
++            let sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
++            guard sock >= 0 else { return }
++
++            var yes: Int32 = 1
++            setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, &yes, socklen_t(MemoryLayout<Int32>.size))
++            setsockopt(sock, SOL_SOCKET, SO_REUSEPORT, &yes, socklen_t(MemoryLayout<Int32>.size))
++
++            var loop: UInt8 = 0
++            setsockopt(sock, IPPROTO_IP, IP_MULTICAST_LOOP, &loop, socklen_t(MemoryLayout<UInt8>.size))
++
++            var addr = sockaddr_in()
++            addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
++            addr.sin_family = sa_family_t(AF_INET)
++            addr.sin_port = UInt16(5353).bigEndian
++            addr.sin_addr = in_addr(s_addr: INADDR_ANY.bigEndian)
++
++            let bindRes = withUnsafePointer(to: &addr) {
++                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
++                    bind(sock, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
++                }
++            }
++            guard bindRes == 0 else {
++                close(sock)
++                return
++            }
++
++            var mreq = ip_mreq(
++                imr_multiaddr: in_addr(s_addr: inet_addr("224.0.0.251")),
++                imr_interface: in_addr(s_addr: INADDR_ANY.bigEndian)
++            )
++            guard setsockopt(sock, IPPROTO_IP, IP_ADD_MEMBERSHIP, &mreq, socklen_t(MemoryLayout<ip_mreq>.size)) == 0 else {
++                close(sock)
++                HengeLog.log("bonjour", "Multicast unavailable. Check local network access and signing.")
++                return
++            }
++
++            let flags = fcntl(sock, F_GETFL, 0)
++            guard flags >= 0, fcntl(sock, F_SETFL, flags | O_NONBLOCK) == 0 else { close(sock); return }
++
++            self.fd = sock
++            let src = DispatchSource.makeReadSource(fileDescriptor: sock, queue: self.queue)
++            src.setEventHandler { [weak self] in
++                self?.drainIncoming()
++            }
++            src.setCancelHandler {
++                close(sock)
++            }
++            self.readSource = src
++            src.resume()
++
++            henge_vm_set_mdns_handler { ptr, len in
++                guard let ptr = ptr, len > 0 else { return }
++                let data = Data(bytes: ptr, count: Int(len))
++                MdnsBridge.shared.sendToNetwork(data)
++            }
++        }
++    }
++
++    func stop() {
++        queue.sync {
++            henge_vm_set_mdns_handler(nil)
++            self.readSource?.cancel()
++            self.readSource = nil
++            self.fd = -1
++        }
++    }
++
++    func sendToNetwork(_ data: Data) {
++        rememberOutgoing(data)
++        queue.async {
++            guard self.fd >= 0 else { return }
++            var dst = sockaddr_in()
++            dst.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
++            dst.sin_family = sa_family_t(AF_INET)
++            dst.sin_port = UInt16(5353).bigEndian
++            dst.sin_addr = in_addr(s_addr: inet_addr("224.0.0.251"))
++            data.withUnsafeBytes { raw in
++                guard let base = raw.baseAddress else { return }
++                withUnsafePointer(to: &dst) {
++                    $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
++                        _ = sendto(self.fd, base, data.count, 0, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
++                    }
++                }
++            }
++        }
++    }
++
++    private func drainIncoming() {
++        guard fd >= 0 else { return }
++        var buf = [UInt8](repeating: 0, count: 1500)
++        var srcAddr = sockaddr_in()
++        var addrLen = socklen_t(MemoryLayout<sockaddr_in>.size)
++        for _ in 0..<32 {
++            let n = withUnsafeMutablePointer(to: &srcAddr) {
++                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
++                    recvfrom(fd, &buf, buf.count, 0, $0, &addrLen)
++                }
++            }
++            if n <= 0 { break }
++            let data = Data(buf[0..<n])
++            if isRecentEcho(data) { continue }
++            let srcIP = srcAddr.sin_addr.s_addr
++            let srcPort = UInt16(bigEndian: srcAddr.sin_port)
++            data.withUnsafeBytes { raw in
++                guard let base = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
++                henge_vm_inject_mdns_ipv4(base, UInt32(data.count), srcIP, srcPort)
++            }
++        }
++    }
++}
++
++
++/// Captures live iPad microphone PCM when the macOS guest starts stream 1 on virtio-snd.
++final class MicForwarder {
++    static let shared = MicForwarder()
++    private let queue = DispatchQueue(label: "com.henge.mic", qos: .userInteractive)
++    private var engine: AVAudioEngine?
++    private var request = UInt64(0)
++    private var enabled = false
++
++    private init() {}
++
++    func register() {
++        queue.sync { enabled = true }
++        henge_vm_set_mic_callbacks(
++            { channels, format, rateHz in
++                MicForwarder.shared.start(channels: channels, format: format, rateHz: rateHz)
++                return 0
++            },
++            {
++                MicForwarder.shared.stop()
++            }
++        )
++    }
++
++    func unregister() {
++        henge_vm_set_mic_callbacks(nil, nil)
++        queue.async { self.enabled = false; self.stopLocked() }
++    }
++
++    func start(channels: UInt32, format: UInt32, rateHz: UInt32) {
++        queue.async {
++            guard self.enabled else { return }
++            self.stopLocked()
++            let ticket = self.request
++            AVAudioSession.sharedInstance().requestRecordPermission { granted in
++                guard granted else { return }
++                self.queue.async {
++                    guard self.enabled, self.request == ticket else { return }
++                    self.startLocked(channels: channels, format: format, rateHz: rateHz)
++                }
++            }
++        }
++    }
++
++    func stop() {
++        queue.async {
++            self.stopLocked()
++        }
++    }
++
++    private func startLocked(channels: UInt32, format: UInt32, rateHz: UInt32) {
++        stopLocked()
++        let session = AVAudioSession.sharedInstance()
++        try? session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
++        try? session.setActive(true)
++
++        let eng = AVAudioEngine()
++        let input = eng.inputNode
++        let hwFormat = input.outputFormat(forBus: 0)
++        guard hwFormat.sampleRate > 0, hwFormat.channelCount > 0 else { return }
++
++        let commonFormat: AVAudioCommonFormat
++        switch format {
++        case 5: commonFormat = .pcmFormatInt16
++        case 17: commonFormat = .pcmFormatInt32
++        default: commonFormat = .pcmFormatFloat32
++        }
++        guard let dstFormat = AVAudioFormat(
++            commonFormat: commonFormat,
++            sampleRate: Double(rateHz),
++            channels: AVAudioChannelCount(max(1, min(2, channels))),
++            interleaved: true
++        ) else { return }
++
++        guard let conv = AVAudioConverter(from: hwFormat, to: dstFormat) else { return }
++        self.engine = eng
++
++        input.installTap(onBus: 0, bufferSize: 1024, format: hwFormat) { buffer, _ in
++            let ratio = dstFormat.sampleRate / hwFormat.sampleRate
++            let outFrames = AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 32
++            guard let outBuf = AVAudioPCMBuffer(pcmFormat: dstFormat, frameCapacity: outFrames) else { return }
++            var error: NSError?
++            var consumed = false
++            conv.convert(to: outBuf, error: &error) { _, outStatus in
++                if consumed {
++                    outStatus.pointee = .noDataNow
++                    return nil
++                }
++                consumed = true
++                outStatus.pointee = .haveData
++                return buffer
++            }
++            guard error == nil, outBuf.frameLength > 0 else { return }
++            let byteCount = Int(outBuf.frameLength) * Int(dstFormat.streamDescription.pointee.mBytesPerFrame)
++            if let int16Ptr = outBuf.int16ChannelData?[0] {
++                _ = henge_vm_mic_push(int16Ptr, UInt32(byteCount))
++            } else if let int32Ptr = outBuf.int32ChannelData?[0] {
++                _ = henge_vm_mic_push(int32Ptr, UInt32(byteCount))
++            } else if let floatPtr = outBuf.floatChannelData?[0] {
++                _ = henge_vm_mic_push(floatPtr, UInt32(byteCount))
++            }
++        }
++
++        do {
++            try eng.start()
++        } catch {
++            stopLocked()
++        }
++    }
++
++    private func stopLocked() {
++        request &+= 1
++        if let eng = engine {
++            eng.inputNode.removeTap(onBus: 0)
++            eng.stop()
++        }
++        engine = nil
++    }
++}
++
++
++/// Captures iPad front camera frames as MJPEG when macOS opens the UVC webcam.
++final class CameraForwarder: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
++    static let shared = CameraForwarder()
++    private let queue = DispatchQueue(label: "com.henge.camera", qos: .userInitiated)
++    private var session: AVCaptureSession?
++    private let ciContext = CIContext(options: [.useSoftwareRenderer: false])
++    private var request = UInt64(0)
++    private var enabled = false
++    private var lastFrameNs: UInt64 = 0
++
++    private override init() {
++        super.init()
++    }
++
++    func register() {
++        queue.sync { enabled = true }
++        henge_vm_set_camera_callback { active in
++            if active != 0 {
++                CameraForwarder.shared.start()
++            } else {
++                CameraForwarder.shared.stop()
++            }
++        }
++    }
++
++    func unregister() {
++        henge_vm_set_camera_callback(nil)
++        queue.async { self.enabled = false; self.stopLocked() }
++    }
++
++    func start() {
++        queue.async {
++            guard self.enabled, self.session == nil else { return }
++            self.request &+= 1
++            let ticket = self.request
++            let status = AVCaptureDevice.authorizationStatus(for: .video)
++            if status == .notDetermined {
++                AVCaptureDevice.requestAccess(for: .video) { granted in
++                    if granted {
++                        self.queue.async { if self.enabled && self.request == ticket { self.startLocked() } }
++                    }
++                }
++            } else if status == .authorized {
++                self.startLocked()
++            }
++        }
++    }
++
++    func stop() {
++        queue.async {
++            self.stopLocked()
++        }
++    }
++
++    private func startLocked() {
++        guard session == nil else { return }
++        guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .front) else { return }
++        guard let input = try? AVCaptureDeviceInput(device: device) else { return }
++
++        let cap = AVCaptureSession()
++        cap.beginConfiguration()
++        if cap.canSetSessionPreset(.vga640x480) {
++            cap.sessionPreset = .vga640x480
++        }
++        if cap.canAddInput(input) {
++            cap.addInput(input)
++        }
++        let out = AVCaptureVideoDataOutput()
++        out.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
++        out.alwaysDiscardsLateVideoFrames = true
++        out.setSampleBufferDelegate(self, queue: queue)
++        if cap.canAddOutput(out) {
++            cap.addOutput(out)
++        }
++        if let conn = out.connection(with: .video), conn.isVideoOrientationSupported {
++            conn.videoOrientation = .landscapeRight
++        }
++        cap.commitConfiguration()
++        self.session = cap
++        cap.startRunning()
++    }
++
++    private func stopLocked() {
++        request &+= 1
++        session?.stopRunning()
++        session = nil
++    }
++
++    func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
++        guard enabled, session?.isRunning == true else { return }
++        let now = DispatchTime.now().uptimeNanoseconds
++        let hot = ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue
++        if now &- lastFrameNs < (hot ? 125_000_000 : 40_000_000) { return }
++        lastFrameNs = now
++
++        guard let pb = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
++        let ciImage = CIImage(cvPixelBuffer: pb)
++        let cs = CGColorSpaceCreateDeviceRGB()
++        guard let jpeg = ciContext.jpegRepresentation(of: ciImage, colorSpace: cs, options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: 0.65]) else { return }
++        jpeg.withUnsafeBytes { raw in
++            guard let base = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
++            _ = henge_vm_camera_push(base, UInt32(jpeg.count))
++        }
++    }
++}
+diff --git a/ios/project.yml b/ios/project.yml
+index 1e562c1..04817a7 100644
+--- a/ios/project.yml
++++ b/ios/project.yml
+@@ -104,6 +104,12 @@ targets:
+           - "-framework"
+           - "AVFAudio"
+           - "-framework"
++          - "AVFoundation"
++          - "-framework"
++          - "CoreLocation"
++          - "-framework"
++          - "CoreImage"
++          - "-framework"
+           - "CoreFoundation"
+           - "-framework"
+           - "QuartzCore"
+diff --git a/tests/test_usb_touchscreen.c b/tests/test_usb_touchscreen.c
+index 1e7c80f..a733b0d 100644
+--- a/tests/test_usb_touchscreen.c
++++ b/tests/test_usb_touchscreen.c
+@@ -63,6 +63,7 @@ int main(void) {
+     assert(hv_machine_init(&machine, 1 << 20) == 0);
+     assert(hv_machine_add_ram(&machine, BASE, sizeof memory, memory, 0) == 0);
+     bus.m = &machine;
++    unsetenv("HV_CAMERA");
+     setenv("HV_USB_TOUCHSCREEN", "0", 1);
+     HvXhci *off = hv_xhci_create(&machine, &bus);
+     assert(off && !off->ts_enabled);
+@@ -81,6 +82,22 @@ int main(void) {
+     assert(((x->pci.bar_read(&x->pci, 0, 0x808, 4) >> 8) & 255) == 4);
+     assert(x->pci.bar_read(&x->pci, 0, 0x470, 4) & 1);
+ 
++    assert(!hv_xhci_camera_push(x, up, sizeof up));
++    setenv("HV_CAMERA", "1", 1);
++    HvXhci *camera = hv_xhci_create(&machine, &bus);
++    unsetenv("HV_CAMERA");
++    assert(camera && camera->ts_enabled && camera->cam_enabled);
++    assert((camera->pci.bar_read(&camera->pci, 0, 4, 4) >> 24) == 5);
++    assert(!hv_xhci_camera_push(camera, up, sizeof up));
++    control_as(camera, 4, 0x80, 6, 0x0200, 143);
++    assert(memory[0x5002] == 143);
++    unsigned pos = 0;
++    while (pos < 143) {
++        unsigned len = memory[0x5000 + pos];
++        assert(len >= 2 && pos + len <= 143);
++        pos += len;
++    }
++    assert(pos == 143);
+     control(x, 0x80, 6, 0x0100, 18);
+     assert(memory[0x5000] == 18 && memory[0x5001] == 1);
+     assert(memory[0x5008] == 9 && memory[0x5009] == 0x12);
 -- 
 2.56.1
 
