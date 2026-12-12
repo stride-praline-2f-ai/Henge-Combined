@@ -110,3 +110,8 @@ contains the pinned build manifest, patches and performance notes. The local
 display patch ports drawable detachment and avoids preview work when hot or
 screen-off. The candidate keeps the Combined renderer and external-monitor
 routing, and uses a host vblank ceiling in addition to presentation control.
+
+The first thermal run passed native and focused tests, then Xcode caught
+the policy update in the pointer loop instead of the per-session loop.
+The follow-up patch moves it to the session loop. The corrected engine
+tree is `746709f66e8450860a5cc8a2ac02278fd11e08c2`.

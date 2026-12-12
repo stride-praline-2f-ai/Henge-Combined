@@ -78,6 +78,7 @@ jobs:
             git am "$GITHUB_WORKSPACE/integration/patches/experimental-profiles.mbox"
             git am "$GITHUB_WORKSPACE/integration/patches/thermal-display.mbox"
             git am "$GITHUB_WORKSPACE/integration/review/device-tree-bounds.mbox"
+            git am "$GITHUB_WORKSPACE/integration/patches/thermal-session-fix.mbox"
           fi
       - name: Record exact source and check duplicate definitions
         working-directory: Henge
