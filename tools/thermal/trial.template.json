@@ -1,0 +1,26 @@
+{
+  "log": "trial.log",
+  "conditions": {
+    "device": null,
+    "os": null,
+    "guest_os": null,
+    "workload": null,
+    "scene": null,
+    "game_settings": null,
+    "resolution": null,
+    "hidpi": null,
+    "refresh_hz": null,
+    "cpus": null,
+    "guest_ram_mb": null,
+    "jit_mb": null,
+    "brightness": null,
+    "charging": null,
+    "case": null,
+    "orientation": null,
+    "ambient_c": null,
+    "start_thermal": null,
+    "warmup_seconds": null,
+    "measurement_seconds": null,
+    "instrumentation": null
+  }
+}

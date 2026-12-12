@@ -5,8 +5,8 @@ set -euo pipefail
 tag=henge-combined-ultimate-2026.12.12
 ipa=Henge-Combined-Ultimate.ipa
 src=Henge-Combined-Ultimate-source-and-tests.tar.gz
-IFS=$'\t' read -r run commit tree expected profile < release/ultimate.tsv
-[[ $profile =~ ^[0-9]+$ && $run =~ ^[0-9]+$ && $commit =~ ^[0-9a-f]{40}$ && $tree =~ ^[0-9a-f]{40}$ && $expected =~ ^[0-9a-f]{64}$ ]]
+IFS=$'\t' read -r run commit tree expected profile pairing < release/ultimate.tsv
+[[ $pairing =~ ^[0-9]+$ && $profile =~ ^[0-9]+$ && $run =~ ^[0-9]+$ && $commit =~ ^[0-9a-f]{40}$ && $tree =~ ^[0-9a-f]{40}$ && $expected =~ ^[0-9a-f]{64}$ ]]
 [[ $(cat ci/engine-tree) == "$tree" ]]
 work=$(mktemp -d)
 mkdir "$work"/{assets,received}
@@ -26,6 +26,13 @@ gh run download "$profile" --name Henge-production-checks --dir "$work/checks"
 grep -Fx "$tree" "$work/checks/production.log"
 grep -F 'mixed eviction, 128 foreign exits and 512 owned slots: ok' "$work/checks/production.log"
 grep -F 'Same engine with superblocks and grouping off' "$work/checks/production.log"
+gh api "repos/$GH_REPO/actions/runs/$pairing" | jq -e '
+  .path == ".github/workflows/henge-pairing-tests.yml" and .head_branch == "codex/ultimate-validation" and
+  .status == "completed" and .conclusion == "success"'
+gh run download "$pairing" --name Henge-pairing-checks --dir "$work/checks"
+grep -Fx a1c8039673101202e96566110d407ff9408cd3a1 "$work/checks/pairing.log"
+grep -F 'test result: ok. 5 passed' "$work/checks/pairing.log"
+PYTHONDONTWRITEBYTECODE=1 python3 tests/test_thermal_compare.py | tee "$work/checks/comparison.log"
 gh run view "$run" --log > "$work/full-build.log"
 test -s "$work/full-build.log"
 test "$(find "$work/assets" -type f | wc -l)" -eq 1
@@ -38,14 +45,19 @@ for log in extended.log loader.log translation.log; do test -s "$work/checks/$lo
 grep -F 'Metal lifecycle: 6 cycles' "$work/checks/extended.log"
 grep -F 'drained end to end' "$work/checks/extended.log"
 grep -F '0 failures' "$work/checks/extended.log" | tail -5
+# Husk embeds StikJIT 1.9.0 unmodified. Include its published source tree as well.
+stik=32287268fa5824f9edce4cb359f5833ce0cf7b00
+git clone --quiet --no-checkout --depth 1 --branch 1.9.0 https://github.com/StikDebug/StikJIT.git "$work/stik"
+test "$(git -C "$work/stik" rev-parse HEAD)" = "$stik"
+git -C "$work/stik" archive --format=tar.gz --prefix=StikJIT/ HEAD > "$rep/dependencies/stikjit-source.tar.gz"
 for source in "$rep"/*-source.tar.gz "$rep"/dependencies/*.tar.gz; do gzip -t "$source"; done
 for source in henge husk integration; do test -s "$rep/$source-source.tar.gz"; done
 test -s "$rep/dependencies/network-sources.tar.gz"
 test -s "$rep/dependencies/rust-sources.tar.gz"
 test "$(head -1 "$rep/package.txt"|awk '{print $1}')" = "$expected"
 cp "$rep/source.txt" "$work/assets/SOURCE.txt"
-cp -r review README.md ENGINEERING.md DEVELOPMENT_STATUS.md LICENSE "$work/"
-tar -C "$work" -czf "$work/assets/$src" build checks full-build.log review README.md ENGINEERING.md DEVELOPMENT_STATUS.md LICENSE
+cp -r tools tests ci release .github review README.md ENGINEERING.md DEVELOPMENT_STATUS.md LICENSE "$work/"
+tar -C "$work" -czf "$work/assets/$src" build checks full-build.log tools tests ci release .github review README.md ENGINEERING.md DEVELOPMENT_STATUS.md LICENSE
 cp release/NOTES.md "$work/notes.md"
 cd "$work/assets"
 printf '%s  %s\n' "$expected" "$ipa" | sha256sum -c -
