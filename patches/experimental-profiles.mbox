@@ -1,0 +1,159 @@
+From b7b593183af4378c63d56bdf6e3eafb390eefc7b Mon Sep 17 00:00:00 2001
+From: Henge Combined <henge-combined@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 23:13:45 +0000
+Subject: [PATCH] Add opt-in M4 and A20 Pro starting profiles
+
+---
+ ios/Henge/EngineTuning.swift         | 35 ++++++++++++++++++++--
+ ios/Henge/SettingsView.swift         | 11 ++++++-
+ tests/EngineDeviceProfileTests.swift | 44 ++++++++++++++++++++++++++++
+ 3 files changed, 86 insertions(+), 4 deletions(-)
+ create mode 100644 tests/EngineDeviceProfileTests.swift
+
+diff --git a/ios/Henge/EngineTuning.swift b/ios/Henge/EngineTuning.swift
+index 0755bbb..798f146 100644
+--- a/ios/Henge/EngineTuning.swift
++++ b/ios/Henge/EngineTuning.swift
+@@ -8,6 +8,33 @@ import Foundation
+ /// Applied at launch and again before each Mac starts, so changes need no relaunch.
+ enum EngineTuning {
+     static let refreshKey = "henge.perf.hz"
++    static let deviceProfileKey = "henge.perf.deviceProfile"
++
++    struct DeviceProfile {
++        let refreshRate: Int
++        let capCodeCache: Bool
++        let spillMB: String
++    }
++
++    static func deviceProfile(for model: String, enabled: Bool) -> DeviceProfile? {
++        guard enabled else { return nil }
++        switch model {
++        case "iPad16,5", "iPad16,6":
++            return DeviceProfile(refreshRate: 60, capCodeCache: false, spillMB: "2048")
++        case "iPhone19,4":
++            return DeviceProfile(refreshRate: 30, capCodeCache: true, spillMB: "512")
++        default:
++            return nil
++        }
++    }
++
++    private static var activeDeviceProfile: DeviceProfile? {
++        deviceProfile(for: HengeLog.deviceModel, enabled: UserDefaults.standard.bool(forKey: deviceProfileKey))
++    }
++
++    static func refreshRate(_ stored: Int, profile: DeviceProfile?) -> Int {
++        [30, 60, 120].contains(stored) ? stored : (profile?.refreshRate ?? 60)
++    }
+     static let superblocksKey = "henge.perf.superblocks"
+     static let wfiSpinKey = "henge.perf.wfiSpin"
+     static let fastFlushKey = "henge.perf.fastFlush"
+@@ -151,7 +178,8 @@ enum EngineTuning {
+ 
+     /// What a switch shows: the choice made, or the engine's default before one is made.
+     static func knobState(_ knob: Knob) -> Bool {
+-        UserDefaults.standard.object(forKey: knob.key) as? Bool ?? knob.defaultOn
++        let fallback = knob.name == "HV_JIT_CAP" ? activeDeviceProfile?.capCodeCache : nil
++        return UserDefaults.standard.object(forKey: knob.key) as? Bool ?? fallback ?? knob.defaultOn
+     }
+ 
+     /// Records a switch and applies it at once, as the Performance toggles do: `apply` unsets and
+@@ -170,7 +198,8 @@ enum EngineTuning {
+ 
+     /// What a size shows: the choice made, or the engine's default before one is made.
+     static func choiceState(_ choice: Choice) -> String {
+-        UserDefaults.standard.string(forKey: choice.key) ?? choice.defaultValue
++        let fallback = choice.name == "HV_TRANS_CACHE_SPILL_MB" ? activeDeviceProfile?.spillMB : nil
++        return UserDefaults.standard.string(forKey: choice.key) ?? fallback ?? choice.defaultValue
+     }
+ 
+     /// Records a size and applies it at once, as the switches do.
+@@ -195,7 +224,7 @@ enum EngineTuning {
+     static func apply() {
+         var env = defaults
+         let d = UserDefaults.standard
+-        if [30, 120].contains(d.integer(forKey: refreshKey)) { env["HV_HZ"] = String(d.integer(forKey: refreshKey)) }
++        env["HV_HZ"] = String(refreshRate(d.integer(forKey: refreshKey), profile: activeDeviceProfile))
+         // Superblocks default ON (ship posture): only an explicit stored off turns it off.
+         if d.object(forKey: superblocksKey) == nil || d.bool(forKey: superblocksKey) { env["HV_SUPERBLOCKS"] = "1" } else { unsetenv("HV_SUPERBLOCKS") }
+         if d.object(forKey: groupsKey) as? Bool == false { env["HV_GROUPS"] = "0" }
+diff --git a/ios/Henge/SettingsView.swift b/ios/Henge/SettingsView.swift
+index 56a1979..606690d 100644
+--- a/ios/Henge/SettingsView.swift
++++ b/ios/Henge/SettingsView.swift
+@@ -26,7 +26,8 @@ struct SettingsView: View {
+     @AppStorage(VolumeClicks.modeKey) private var volumeMode = VolumeClicks.Mode.delayHold
+     @AppStorage(VolumeClicks.swapKey) private var swapButtons = false
+     @AppStorage(PhysicalMouseButtons.swapKey) private var swapMouseButtons = false
+-    @AppStorage(EngineTuning.refreshKey) private var refreshRate = 60
++    @AppStorage(EngineTuning.refreshKey) private var refreshRate = 0
++    @AppStorage(EngineTuning.deviceProfileKey) private var useDeviceProfile = false
+     @AppStorage(EngineTuning.fastFlushKey) private var fastFlush = true
+     @AppStorage(EngineTuning.wfiSpinKey) private var wfiSpin = false
+     @AppStorage(EngineTuning.superblocksKey) private var superblocks = true
+@@ -170,7 +171,15 @@ struct SettingsView: View {
+                         .listRowBackground(Desk.card)
+                     }
+                     Section("Performance") {
++                        if EngineTuning.deviceProfile(for: Device.modelIdentifier, enabled: true) != nil {
++                            Toggle("Use experimental device profile", isOn: $useDeviceProfile)
++                            if useDeviceProfile {
++                                Text("Sets refresh and cache defaults for this device. Manual settings take priority. Applies when a Mac next starts.")
++                                    .font(.footnote).foregroundStyle(.secondary)
++                            }
++                        }
+                         Picker("Mac refresh rate", selection: $refreshRate) {
++                            Text("Default").tag(0)
+                             Text("30 Hz").tag(30)
+                             Text("60 Hz").tag(60)
+                             Text("120 Hz").tag(120)
+diff --git a/tests/EngineDeviceProfileTests.swift b/tests/EngineDeviceProfileTests.swift
+new file mode 100644
+index 0000000..cb95be7
+--- /dev/null
++++ b/tests/EngineDeviceProfileTests.swift
+@@ -0,0 +1,44 @@
++import Foundation
++
++// EngineTuning only needs logging and the hardware identifier from the app.
++enum HengeLog {
++    static var deviceModel = "iPhone19,4"
++    static func log(_ category: String, _ message: String) {}
++}
++
++@main
++struct EngineDeviceProfileTests {
++    static func main() {
++        let m4 = EngineTuning.deviceProfile(for: "iPad16,5", enabled: true)
++        let duo = EngineTuning.deviceProfile(for: "iPhone19,4", enabled: true)
++        precondition(m4?.refreshRate == 60 && m4?.spillMB == "2048" && m4?.capCodeCache == false)
++        precondition(duo?.refreshRate == 30 && duo?.spillMB == "512" && duo?.capCodeCache == true)
++        precondition(EngineTuning.deviceProfile(for: "iPad16,6", enabled: true)?.refreshRate == 60)
++        precondition(EngineTuning.deviceProfile(for: "iPhone19,4", enabled: false) == nil)
++        precondition(EngineTuning.deviceProfile(for: "iPhone19,2", enabled: true) == nil)
++        precondition(EngineTuning.refreshRate(0, profile: nil) == 60)
++        precondition(EngineTuning.refreshRate(0, profile: duo) == 30)
++        precondition(EngineTuning.refreshRate(60, profile: duo) == 60)
++        precondition(EngineTuning.refreshRate(120, profile: duo) == 120)
++
++        let defaults = UserDefaults.standard
++        let cap = EngineTuning.knobs.first { $0.name == "HV_JIT_CAP" }!
++        let spill = EngineTuning.choices.first { $0.name == "HV_TRANS_CACHE_SPILL_MB" }!
++        let previousProfile = defaults.object(forKey: EngineTuning.deviceProfileKey)
++        let previousCap = defaults.object(forKey: cap.key)
++        let previousSpill = defaults.object(forKey: spill.key)
++        defer {
++            defaults.set(previousProfile, forKey: EngineTuning.deviceProfileKey)
++            defaults.set(previousCap, forKey: cap.key)
++            defaults.set(previousSpill, forKey: spill.key)
++        }
++        defaults.set(true, forKey: EngineTuning.deviceProfileKey)
++        defaults.removeObject(forKey: cap.key)
++        defaults.removeObject(forKey: spill.key)
++        precondition(EngineTuning.knobState(cap) && EngineTuning.choiceState(spill) == "512")
++        defaults.set(false, forKey: cap.key)
++        defaults.set("1024", forKey: spill.key)
++        precondition(!EngineTuning.knobState(cap) && EngineTuning.choiceState(spill) == "1024")
++        print("Engine device profiles: passed")
++    }
++}

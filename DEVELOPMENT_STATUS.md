@@ -91,3 +91,22 @@ matching source, and the revision and checksum manifests. The release was
 published by [Actions run 48898049237](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/48898049237)
 after rechecking all three IPA hashes. The installation instructions and
 known issues are in the release notes.
+
+## Thermal follow-up
+
+The thermal branch uses the same 9bd376f BlkDev9 source and the verified
+preview patches, including the opt-in device profiles. Its new display patch
+is `d86ebae8028b02512fa03729b4b79ae983b019b0` and the expected final engine
+tree, including the device-tree fix, is `bcc92e50484fec96a0145bbc97cc2ec264c2b51b`.
+The native vblank ceiling is opt-in, preserves the guest's advertised display
+mode, and uses a cooling interval. Details also offers local screen-off with
+tap to wake. No throughput or temperature change is established on hardware.
+
+Original build 129 was recovered from `stride-praline-2f-ai/henge-`
+commit `99de47243c6caed1dac14c784b71ce935429571c`. Its [successful run](https://github.com/stride-praline-2f-ai/henge-/actions/runs/45369396041)
+lists packaging and verification steps. The Actions artifact endpoint
+currently lists no downloadable artifacts for that run. Its source still
+contains the pinned build manifest, patches and performance notes. The local
+display patch ports drawable detachment and avoids preview work when hot or
+screen-off. The candidate keeps the Combined renderer and external-monitor
+routing, and uses a host vblank ceiling in addition to presentation control.

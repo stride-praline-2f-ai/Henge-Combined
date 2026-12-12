@@ -1,0 +1,545 @@
+From d86ebae8028b02512fa03729b4b79ae983b019b0 Mon Sep 17 00:00:00 2001
+From: Henge Combined <henge-combined@users.noreply.github.com>
+Date: Sat, 12 Dec 2026 00:50:23 +0000
+Subject: [PATCH] Reduce display work with heat-aware vblank pacing and local
+ screen off
+
+Port the local display detachment and preview gating behavior from stride-praline-2f-ai/henge- build 129 (99de47243c6caed1dac14c784b71ce935429571c). Keep the current guest display protocol and external screen lifetime.
+---
+ devices/pvg_lite.c                     | 28 +++++++-----
+ devices/pvg_lite.h                     |  3 ++
+ host/vm.c                              |  7 +++
+ host/vm.h                              |  1 +
+ ios/Henge/DisplayRouter.swift          | 12 ++++-
+ ios/Henge/DisplayTargetSelection.swift |  5 +++
+ ios/Henge/Native/henge-vm.c            |  6 +++
+ ios/Henge/Native/henge-vm.h            |  1 +
+ ios/Henge/SessionView.swift            | 62 ++++++++++++++++++++++++--
+ ios/Henge/SettingsView.swift           |  6 +++
+ ios/Henge/ThermalRefreshPolicy.swift   | 38 ++++++++++++++++
+ tests/test_display_targets.swift       |  5 +++
+ tests/test_pvg_mapper.c                | 25 +++++++++++
+ tests/test_thermal_refresh.swift       | 22 +++++++++
+ 14 files changed, 203 insertions(+), 18 deletions(-)
+ create mode 100644 ios/Henge/ThermalRefreshPolicy.swift
+ create mode 100644 tests/test_thermal_refresh.swift
+
+diff --git a/devices/pvg_lite.c b/devices/pvg_lite.c
+index 1ed945d..bd2e270 100644
+--- a/devices/pvg_lite.c
++++ b/devices/pvg_lite.c
+@@ -90,6 +90,7 @@ struct HvPvgLite {
+     int metal_tried;
+     uint32_t stamps_pending; /* channels Metal finished, for the next poll */
+     int vblank_enabled;
++    _Atomic uint32_t refresh_limit; /* host thermal policy, zero keeps the guest mode rate */
+     uint64_t next_vblank;
+     uint64_t vblanks;        /* refresh events sent (HV_PVG_VBLANK) */
+     uint64_t mapper_seen;    /* mapper entries handed over already (their unmaps given to Metal) */
+@@ -829,9 +830,8 @@ void hv_pvg_lite_mapper_done(HvPvgLite *p, uint64_t index) {
+ /* Returns when the next refresh is due on the host's clock (mach ticks), 0 when this device has no
+    refresh to keep time for. host/vm.c's thread sleeps until then: the refresh used to be a poll
+    twice a period, which is 2,000 wakeups a second doing nothing on a phone. */
+-static uint64_t vblank(HvPvgLite *p) {
+-    if (!p->vblank_enabled || !p->display_pa) return 0;
+-    uint64_t now = mach_absolute_time();
++uint64_t hv_pvg_lite_refresh_at(HvPvgLite *p, uint64_t now) {
++    if (!p || !p->vblank_enabled || !p->display_pa) return 0;
+     if (now < p->next_vblank) return p->next_vblank;
+     uint8_t *d = hv_phys_ptr(p->m, p->display_pa, 0x4000);
+     if (!d) return 0;
+@@ -849,7 +849,10 @@ static uint64_t vblank(HvPvgLite *p) {
+        95 s -- and the Mac presents 48-271 and 72-587 swaps per 10 s, 15 and 25 a second. WindowServer times its
+        frames from +68, so the refresh's time is the one thing it can act on, and it presented more when that time
+        was the moment of the event rather than a due time behind it. Simple on purpose: no series is tracked. */
+-    p->next_vblank = now + 24000000ull / (hz ? hz : 60);
++    if (!hz) hz = 60;
++    uint32_t limit = atomic_load_explicit(&p->refresh_limit, memory_order_relaxed);
++    if (limit && limit < hz) hz = limit;
++    p->next_vblank = now + 24000000ull / hz;
+     /* The time on the guest's own clock (its virtual counter, as mach_absolute_time reads it there), at this refresh. */
+     __atomic_store_n((uint64_t *)(d + 0x68), now - p->m->cntvoff, __ATOMIC_RELEASE);
+     if (!(__atomic_load_n((uint32_t *)(d + 0x104), __ATOMIC_ACQUIRE) & 8)) return p->next_vblank;
+@@ -859,14 +862,14 @@ static uint64_t vblank(HvPvgLite *p) {
+     return p->next_vblank;
+ }
+ 
+-/* The display's refresh, on its own beat: host/vm.c's kicker thread calls this every millisecond,
+-   whatever the guest's CPUs are doing. It used to run only from hv_pvg_lite_poll, i.e. from CPU 0's
+-   tick -- which arrives when CPU 0 comes back to the dispatcher. A CPU translating through a burst of
+-   new code is away for milliseconds at a time, so the refreshes bunched and drifted by exactly as
+-   much as translation took, and WindowServer, which times its frames from the time this writes at
+-   +68, presented 15-25 frames a second where the mode asked for 60 or 120. The refresh is a clock,
+-   not device work: it belongs to the thread that is not translating. */
+-uint64_t hv_pvg_lite_refresh(HvPvgLite *p) { return p ? vblank(p) : 0; }
++/* Run outside the guest scheduler so translation bursts cannot bunch refreshes. */
++uint64_t hv_pvg_lite_refresh(HvPvgLite *p) {
++    return hv_pvg_lite_refresh_at(p, mach_absolute_time());
++}
++
++void hv_pvg_lite_set_refresh_limit(HvPvgLite *p, uint32_t hz) {
++    atomic_store_explicit(&p->refresh_limit, hz, memory_order_relaxed);
++}
+ 
+ void hv_pvg_lite_poll(HvPvgLite *p) {
+     if (!p) return;
+@@ -947,6 +950,7 @@ HvPvgLite *hv_pvg_lite_create(HvMachine *m, HvGic *gic, uint64_t gfx_pa, uint64_
+     p->iosfc_irq = iosfc_irq;
+     const char *vblank = getenv("HV_PVG_VBLANK");
+     p->vblank_enabled = !vblank || atoi(vblank);
++    atomic_init(&p->refresh_limit, 0);
+     p->log = getenv("HV_PVG_LITE_LOG") != NULL;
+     p->tally = getenv("HV_PVG_TALLY") != NULL;
+     hv_machine_add_mmio(m, gfx_pa, 0x10000, p, gfx_read, gfx_write, "gfx");
+diff --git a/devices/pvg_lite.h b/devices/pvg_lite.h
+index 2469d2c..2341355 100644
+--- a/devices/pvg_lite.h
++++ b/devices/pvg_lite.h
+@@ -21,6 +21,9 @@ void hv_pvg_lite_poll(HvPvgLite *p);
+    for -- no display page, the guest has not asked for the interrupt, or the mode is not set. The
+    caller sleeps until then rather than polling. */
+ uint64_t hv_pvg_lite_refresh(HvPvgLite *p);
++uint64_t hv_pvg_lite_refresh_at(HvPvgLite *p, uint64_t host_ticks);
++/* Change the host vblank ceiling without editing the mode list. Zero removes the ceiling. */
++void hv_pvg_lite_set_refresh_limit(HvPvgLite *p, uint32_t hz);
+ /* The newest frame, BGRA, width * 4 bytes per row, if drawing has produced one. Returns 0 if so. */
+ int hv_pvg_lite_frame(HvPvgLite *p, const uint8_t **pixels, uint32_t *width, uint32_t *height);
+ 
+diff --git a/host/vm.c b/host/vm.c
+index 371573c..1016c1b 100644
+--- a/host/vm.c
++++ b/host/vm.c
+@@ -72,6 +72,13 @@ static int64_t paused_wall_ns;  /* and the wall clock then */
+ static _Atomic int nudge_after_start; /* resumed: tell the guest someone is here as soon as it runs */
+ 
+ HvMachine *hv_vm_machine(void) { return &m; }
++
++void hv_vm_set_display_refresh_limit(uint32_t hz) {
++    os_unfair_lock_lock(&display_lock);
++    HvPvgLite *pvg = atomic_load_explicit(&display_pvg, memory_order_acquire);
++    if (pvg) hv_pvg_lite_set_refresh_limit(pvg, hz);
++    os_unfair_lock_unlock(&display_lock);
++}
+ HvVmapple *hv_vm_board(void) { return &board; }
+ HvCpu *hv_vm_cpu(int index) { return index >= 0 && index < ncpus ? &cpus[index] : NULL; }
+ int hv_vm_ncpus(void) { return ncpus; }
+diff --git a/host/vm.h b/host/vm.h
+index 9a0b4a3..56aa105 100644
+--- a/host/vm.h
++++ b/host/vm.h
+@@ -38,6 +38,7 @@ int hv_vm_create(const HvVmConfig *cfg, char *err, size_t errlen);
+    JIT memory stays owned by the app and can be attached to the next machine. */
+ void hv_vm_destroy(void);
+ HvMachine *hv_vm_machine(void);
++void hv_vm_set_display_refresh_limit(uint32_t hz);
+ HvVmapple *hv_vm_board(void);
+ HvCpu *hv_vm_cpu(int index);
+ extern void (*hv_prof_register)(void); /* debugging: each thread that will run guest code calls this */
+diff --git a/ios/Henge/DisplayRouter.swift b/ios/Henge/DisplayRouter.swift
+index 47b0ced..939fe2c 100644
+--- a/ios/Henge/DisplayRouter.swift
++++ b/ios/Henge/DisplayRouter.swift
+@@ -23,11 +23,19 @@ final class DisplayRouter: ObservableObject {
+         layers.removeValue(forKey: id)
+     }
+ 
++    /// Detach the local drawable while keeping the guest and any monitor running.
++    func setDeviceBlanked(_ blanked: Bool) {
++        guard targets.deviceBlanked != blanked else { return }
++        let previous = targets.presentation
++        targets.deviceBlanked = blanked
++        if targets.presentation != previous { sendTarget() }
++    }
++
+     /// Re-present the latest frame after layout or a return from the background,
+     /// even when macOS is idle and isn't submitting another frame.
+     func refresh(_ id: UUID? = nil) {
+         guard id == nil || id == selected else { return }
+-        sendTarget()
++        if targets.presentation != nil { sendTarget() }
+     }
+ 
+     private func updateTarget() {
+@@ -40,7 +48,7 @@ final class DisplayRouter: ObservableObject {
+     }
+ 
+     private func sendTarget() {
+-        let layer = selected.flatMap { layers[$0] }
++        let layer = targets.presentation.flatMap { layers[$0] }
+         henge_vm_set_display_layer(layer.map { Unmanaged.passUnretained($0).toOpaque() })
+     }
+ }
+diff --git a/ios/Henge/DisplayTargetSelection.swift b/ios/Henge/DisplayTargetSelection.swift
+index ffd7684..2ce72fc 100644
+--- a/ios/Henge/DisplayTargetSelection.swift
++++ b/ios/Henge/DisplayTargetSelection.swift
+@@ -11,12 +11,17 @@ struct DisplayTargetSelection {
+     }
+ 
+     private var targets: [Target] = []
++    var deviceBlanked = false
+ 
+     var selected: UUID? {
+         guard let device = targets.last(where: { $0.role == .device }) else { return nil }
+         return targets.last(where: { $0.role == .external })?.id ?? device.id
+     }
+ 
++    var presentation: UUID? {
++        deviceBlanked && !isExternal ? nil : selected
++    }
++
+     var isExternal: Bool {
+         guard let selected else { return false }
+         return targets.first(where: { $0.id == selected })?.role == .external
+diff --git a/ios/Henge/Native/henge-vm.c b/ios/Henge/Native/henge-vm.c
+index af11663..5865b7d 100644
+--- a/ios/Henge/Native/henge-vm.c
++++ b/ios/Henge/Native/henge-vm.c
+@@ -469,6 +469,12 @@ int henge_vm_cpu_class(void) {
+ }
+ 
+ void henge_vm_set_display(uint32_t width, uint32_t height) { hv_pvg_lite_set_mode(width, height); }
++
++void henge_vm_set_display_refresh_limit(uint32_t hz) {
++    if (!lock_running()) return;
++    hv_vm_set_display_refresh_limit(hz);
++    pthread_rwlock_unlock(&api_lock);
++}
+ void henge_vm_display_size(uint32_t *width, uint32_t *height) { hv_pvg_lite_mode(width, height); }
+ void henge_vm_set_display_mm(uint32_t width_mm, uint32_t height_mm) { hv_pvg_lite_set_size_mm(width_mm, height_mm); }
+ 
+diff --git a/ios/Henge/Native/henge-vm.h b/ios/Henge/Native/henge-vm.h
+index a839961..20e25e8 100644
+--- a/ios/Henge/Native/henge-vm.h
++++ b/ios/Henge/Native/henge-vm.h
+@@ -94,6 +94,7 @@ int henge_vm_cpu_class(void); /* 0 fast, 1 efficiency cores, 2 pointer class, -1
+ 
+ /* The size macOS is told its screen is. Before henge_vm_boot. */
+ void henge_vm_set_display(uint32_t width, uint32_t height);
++void henge_vm_set_display_refresh_limit(uint32_t hz);
+ void henge_vm_display_size(uint32_t *width, uint32_t *height);
+ /* Attach the virtual sound card on the next boot or resume. Enabled by default. */
+ void henge_vm_set_sound_device(int enabled);
+diff --git a/ios/Henge/SessionView.swift b/ios/Henge/SessionView.swift
+index ee96644..78e0030 100644
+--- a/ios/Henge/SessionView.swift
++++ b/ios/Henge/SessionView.swift
+@@ -19,6 +19,9 @@ struct SessionView: View {
+     @State private var log: [String] = []
+     @State private var started = Date()
+     @State private var thermalState = ProcessInfo.processInfo.thermalState
++    @State private var thermalRefreshLimit: UInt32 = 0
++    @State private var localDisplayBlanked = false
++    @AppStorage(ThermalRefreshPolicy.preferenceKey) private var thermalRefresh = false
+     @State private var bootSound = true
+     @State private var bootRAM: UInt64 = 0 /* what the Mac was started with, which a save is for */
+     @AppStorage("henge.cpus") private var cpus = 3 // see MacSettingsView: 3 keeps the host a core
+@@ -144,7 +147,7 @@ struct SessionView: View {
+             }
+             .onChange(of: controlsHidden) { Sharing.controlsHidden = $0 }
+             .onContinuousHover(coordinateSpace: .local) { phase in
+-                if case .active(let p) = phase { AbsolutePointer.move(to: p) }
++                if !localDisplayBlanked, case .active(let p) = phase { AbsolutePointer.move(to: p) }
+             }
+             .onAppear {
+                 shown = layout.shown
+@@ -156,7 +159,27 @@ struct SessionView: View {
+             .onChange(of: display.isExternal) { AbsolutePointer.screen = $0 ? nil : layout.screen }
+             .onDisappear { AbsolutePointer.screen = nil }
+         }
+-        .statusBarHidden(zoomed || Device.isPad)
++        .overlay {
++            if localDisplayBlanked {
++                Button {
++                    localDisplayBlanked = false
++                } label: {
++                    Color.black.ignoresSafeArea()
++                }
++                .buttonStyle(.plain)
++                .accessibilityLabel("Wake local display")
++            }
++        }
++        .onChange(of: localDisplayBlanked) { _, blanked in
++            if blanked {
++                typing = false
++                nativeTouch.stop()
++                HardwareKeys.releaseAll()
++                StickyKeys.shared.releaseAll()
++            }
++            display.setDeviceBlanked(blanked)
++        }
++        .statusBarHidden(localDisplayBlanked || zoomed || Device.isPad)
+         .persistentSystemOverlays(.hidden)
+         .sheet(isPresented: $showDetails) { details.onAppear(perform: refreshDetails) }
+         .confirmationDialog("Shut down \(mac.name)?", isPresented: $confirmStop, titleVisibility: .visible) {
+@@ -291,7 +314,7 @@ struct SessionView: View {
+     }
+ 
+     /// When there is something of the app's to point at, iPadOS gets its own pointer back.
+-    private var pointerNeeded: Bool { state == 2 || showDetails || confirmStop || error != nil || pausing || pauseError != nil }
++    private var pointerNeeded: Bool { localDisplayBlanked || state == 2 || showDetails || confirmStop || error != nil || pausing || pauseError != nil }
+ 
+     /// The session's chrome flags as one tag, so the panels' shared spring has one value to watch.
+     /// (The body's modifier chain is at the edge of what the type checker solves; one trigger keeps it under.)
+@@ -503,6 +526,13 @@ struct SessionView: View {
+                 moveZoom(toward: CGPoint(x: CGFloat(x) / CGFloat(mac.screen.width), y: CGFloat(y) / CGFloat(mac.screen.height)))
+             }
+             if tick % 60 == 0, let image = MacPreview.capture(width: 224, height: Int(224 / mac.aspect)) { map = UIImage(cgImage: image) }
++            let uptime = ProcessInfo.processInfo.systemUptime
++            let refreshLimit = thermalPolicy.update(enabled: thermalRefresh, state: heat, now: uptime)
++            if refreshLimit != thermalRefreshLimit {
++                thermalRefreshLimit = refreshLimit
++                henge_vm_set_display_refresh_limit(refreshLimit)
++                HengeLog.log("thermal", refreshLimit == 0 ? "refresh ceiling cleared" : "refresh ceiling \(refreshLimit) Hz")
++            }
+             tick += 1
+             try? await Task.sleep(nanoseconds: 33_000_000)
+         }
+@@ -574,11 +604,19 @@ struct SessionView: View {
+                 Section(phase) {
+                     LabeledContent("CPUs on", value: cpusOnText)
+                     LabeledContent("Temperature", value: Self.thermalLabel(thermalState))
++                    if thermalRefreshLimit != 0 {
++                        LabeledContent("Thermal refresh ceiling", value: "\(thermalRefreshLimit) Hz")
++                    }
+                     LabeledContent("Translated blocks", value: blocksText)
+                     LabeledContent("Network frames", value: "\(framesOut) out, \(framesIn) in")
+                     LabeledContent("Up", value: upText)
+                 }
+                 Section("Display") {
++                    Button("Turn Off Local Display") {
++                        showDetails = false
++                        localDisplayBlanked = true
++                    }
++                    .disabled(state != 1)
+                     Toggle("Color matching", isOn: $matchScreenColors)
+                     LabeledContent("Brightness", value: brightnessText)
+                     Slider(value: $screenBrightness, in: 0.4...1)
+@@ -668,6 +706,7 @@ struct SessionView: View {
+         framesIn = 0
+         zoomed = false
+         controlsHidden = false
++        localDisplayBlanked = false
+         showRevealHint = false
+         zoomCentre = CGPoint(x: 0.5, y: 0.5)
+         map = nil
+@@ -771,6 +810,10 @@ struct SessionView: View {
+         var lastGPUFrames = henge_vm_gpu_frames()
+         var lastSwaps = henge_vm_display_swaps()
+         var lastRefreshes = henge_vm_display_refreshes()
++        var lastPerfTime = ProcessInfo.processInfo.systemUptime
++        var lastCPUMilliseconds = clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID) / 1_000_000
++        var thermalPolicy = ThermalRefreshPolicy()
++        thermalRefreshLimit = 0
+         var tick = 0
+         while !Task.isCancelled {
+             state = henge_vm_state()
+@@ -791,6 +834,7 @@ struct SessionView: View {
+             }
+             if state == 2 && pausing { break } /* paused and released: the session closes */
+             if state == 2 {
++                localDisplayBlanked = false
+                 QuickActions.clear()
+                 typing = false
+                 showDetails = false
+@@ -819,6 +863,11 @@ struct SessionView: View {
+                 var slowMs: UInt64 = 0, inputMs: UInt64 = 0, loadMs: UInt64 = 0, pointerMs: UInt64 = 0, qosSwitches: UInt64 = 0
+                 henge_vm_efficiency(&slowMs, &inputMs, &loadMs, &pointerMs, &qosSwitches)
+                 let cpuMilliseconds = clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID) / 1_000_000
++                let elapsed = max(uptime - lastPerfTime, 0.001)
++                let frameRate = Double(gpuFrames &- lastGPUFrames) / elapsed
++                let swapRate = Double(swaps &- lastSwaps) / elapsed
++                let refreshRate = Double(refreshes &- lastRefreshes) / elapsed
++                let cpuPercent = Double(cpuMilliseconds &- lastCPUMilliseconds) / (10 * elapsed)
+                 var mouseQueued: UInt64 = 0, mouseDelivered: UInt64 = 0, mouseDropped: UInt64 = 0
+                 var mouseWaiting: UInt32 = 0, mouseBuffers: UInt32 = 0
+                 henge_vm_mouse_counts(&mouseQueued, &mouseDelivered, &mouseDropped, &mouseWaiting, &mouseBuffers)
+@@ -827,12 +876,15 @@ struct SessionView: View {
+                              + "network tx \(sent), rx \(received), dns \(henge_vm_dns(0)) answered \(henge_vm_dns(2)) unanswered, "
+                              + "thermal \(Self.thermalLabel(heat)), network bytes tx \(sentBytes), rx \(receivedBytes), sends checksummed here \(sendsChecksummed), of many segments \(sendsWhole), guest receive buffers \(receiveBuffers), process CPU ms \(cpuMilliseconds), "
+                              + "Mac CPUs ms on efficiency cores \(slowMs) fast for input \(inputMs) fast for load \(loadMs) pointer class \(pointerMs) switches \(qosSwitches), "
++                             + "sample seconds \(String(format: "%.1f", elapsed)), process CPU % \(String(format: "%.1f", cpuPercent)), GPU frames/s \(String(format: "%.1f", frameRate)), display swaps/s \(String(format: "%.1f", swapRate)), refreshes/s \(String(format: "%.1f", refreshRate)), thermal ceiling Hz \(thermalRefreshLimit), "
+                              + HengeLog.processPowerCounters()
+                              + ", mouse moves in \(mouse.movesIn) out \(mouse.stepsOut) buttons \(mouse.buttonsIn) locked \(PointerLock.isLocked ? 1 : 0)"
+                              + ", mouse events queued \(mouseQueued) delivered \(mouseDelivered) dropped \(mouseDropped) waiting \(mouseWaiting) guest buffers \(mouseBuffers)")
+                 lastGPUFrames = gpuFrames
+                 lastSwaps = swaps
+                 lastRefreshes = refreshes
++                lastPerfTime = uptime
++                lastCPUMilliseconds = cpuMilliseconds
+                 JITBootstrap.releaseLingeringDebugger()
+             }
+             if tick == 60 && !stillWallpaperTipShown { // about when the desktop is up after a login
+@@ -841,7 +893,9 @@ struct SessionView: View {
+                 DispatchQueue.main.asyncAfter(deadline: .now() + 10) { showWallpaperTip = false }
+             }
+             if tick % 30 == 0 { HengeLog.logFootprint("session") } // how close to the limit, for a memory kill leaves no crash report
+-            if tick % 60 == 0 { MacPreview.save(for: mac) }
++            if tick % 60 == 0 && !localDisplayBlanked && scenePhase == .active && heat == .nominal {
++                MacPreview.save(for: mac)
++            }
+             try? await Task.sleep(nanoseconds: 1_000_000_000)
+         }
+     }
+diff --git a/ios/Henge/SettingsView.swift b/ios/Henge/SettingsView.swift
+index b38398d..a54b71d 100644
+--- a/ios/Henge/SettingsView.swift
++++ b/ios/Henge/SettingsView.swift
+@@ -28,6 +28,7 @@ struct SettingsView: View {
+     @AppStorage(PhysicalMouseButtons.swapKey) private var swapMouseButtons = false
+     @AppStorage(EngineTuning.refreshKey) private var refreshRate = 0
+     @AppStorage(EngineTuning.deviceProfileKey) private var useDeviceProfile = false
++    @AppStorage(ThermalRefreshPolicy.preferenceKey) private var thermalRefresh = false
+     @AppStorage(EngineTuning.fastFlushKey) private var fastFlush = true
+     @AppStorage(EngineTuning.wfiSpinKey) private var wfiSpin = false
+     @AppStorage(EngineTuning.superblocksKey) private var superblocks = true
+@@ -185,6 +186,11 @@ struct SettingsView: View {
+                             Text("120 Hz").tag(120)
+                         }
+                         .pickerStyle(.segmented)
++                        Toggle("Reduce refresh when hot (experimental)", isOn: $thermalRefresh)
++                        if thermalRefresh {
++                            Text("Limits guest display updates when iPadOS or iOS reports serious or critical heat. The cap lifts after the device cools.")
++                                .font(.footnote).foregroundStyle(.secondary)
++                        }
+                         Toggle("Faster disk writes", isOn: $fastFlush)
+                         Toggle("Quicker wake from idle", isOn: $wfiSpin)
+                         Toggle("Grouped memory accesses", isOn: $groups)
+diff --git a/ios/Henge/ThermalRefreshPolicy.swift b/ios/Henge/ThermalRefreshPolicy.swift
+new file mode 100644
+index 0000000..133f6cd
+--- /dev/null
++++ b/ios/Henge/ThermalRefreshPolicy.swift
+@@ -0,0 +1,38 @@
++import Foundation
++
++struct ThermalRefreshPolicy {
++    static let preferenceKey = "henge.perf.thermalRefresh"
++    private static let recoverySeconds: TimeInterval = 45
++
++    private var currentLimit: UInt32 = 0
++    private var coolSince: TimeInterval?
++
++    mutating func update(enabled: Bool, state: ProcessInfo.ThermalState, now: TimeInterval) -> UInt32 {
++        guard enabled else {
++            currentLimit = 0
++            coolSince = nil
++            return 0
++        }
++        let requested: UInt32
++        switch state {
++        case .nominal, .fair: requested = 0
++        case .serious: requested = 30
++        case .critical: requested = 20
++        @unknown default: requested = 30
++        }
++        if requested != 0 && (currentLimit == 0 || requested < currentLimit) {
++            currentLimit = requested
++            coolSince = nil
++        } else if requested == currentLimit {
++            coolSince = nil
++        } else {
++            let started = coolSince ?? now
++            coolSince = started
++            if now - started >= Self.recoverySeconds {
++                currentLimit = requested
++                coolSince = nil
++            }
++        }
++        return currentLimit
++    }
++}
+diff --git a/tests/test_display_targets.swift b/tests/test_display_targets.swift
+index 2f0a444..ed3090b 100644
+--- a/tests/test_display_targets.swift
++++ b/tests/test_display_targets.swift
+@@ -13,6 +13,8 @@ struct DisplayTargetTests {
+         route.connect(phone, role: .device)
+         precondition(route.selected == monitor && route.isExternal)
+ 
++        route.deviceBlanked = true
++        precondition(route.presentation == monitor)
+         // A monitor swap can attach the new view before detaching the old one.
+         route.connect(replacement, role: .external)
+         route.connect(monitor, role: .external) // late layout of the old surface
+@@ -22,6 +24,9 @@ struct DisplayTargetTests {
+         // Unplugging restores the very same phone surface, without a VM restart.
+         route.disconnect(replacement)
+         precondition(route.selected == phone && !route.isExternal)
++        precondition(route.presentation == nil)
++        route.deviceBlanked = false
++        precondition(route.presentation == phone)
+         route.disconnect(replacement) // duplicate disconnect is harmless
+         precondition(route.selected == phone)
+ 
+diff --git a/tests/test_pvg_mapper.c b/tests/test_pvg_mapper.c
+index 6464abe..6028307 100644
+--- a/tests/test_pvg_mapper.c
++++ b/tests/test_pvg_mapper.c
+@@ -63,6 +63,8 @@ static void submit(uint64_t index, uint32_t op) {
+ 
+ int main(void) {
+     unsetenv("HV_PVG_NO_METAL");
++    setenv("HV_HZ", "60", 1);
++    setenv("HV_PVG_VBLANK", "1", 1);
+     if (hv_machine_init(&machine, 4 << 20)) return 1;
+     ram = aligned_alloc(0x4000, 0x4000);
+     if (!ram || hv_machine_add_ram(&machine, RAM_PA, 0x4000, ram, 0)) return 1;
+@@ -117,6 +119,29 @@ int main(void) {
+     hv_pvg_lite_command(lite, dcmd, sizeof dcmd);
+     hv_phys_read(&machine, DPAGE_PA + 0x208, &v, 4);
+     check("without the legacy name the ladder is back", v == 5);
++    /* Exercise the renderer's real vblank path without sleeping. */
++    *(uint32_t *)(dpage + 0x104) = 8;
++    machine.cntvoff = 1000;
++    uint64_t now = 24000000;
++    uint64_t due = hv_pvg_lite_refresh_at(lite, now);
++    check("normal cadence is 60 Hz", due == now + 400000 && hv_pvg_lite_vblanks(lite) == 1);
++    hv_pvg_lite_set_refresh_limit(lite, 30);
++    check("no early interrupt after changing the ceiling",
++          hv_pvg_lite_refresh_at(lite, due - 1) == due && hv_pvg_lite_vblanks(lite) == 1);
++    now = due;
++    due = hv_pvg_lite_refresh_at(lite, now);
++    check("thermal ceiling paces vblanks at 30 Hz", due == now + 800000 && hv_pvg_lite_vblanks(lite) == 2);
++    check("thermal pacing keeps the real guest timestamp", *(uint64_t *)(dpage + 0x68) == now - 1000);
++    check("thermal pacing leaves the guest mode alone", (*(uint32_t *)(dpage + 0x214) >> 16) == 60);
++    *(uint32_t *)(dpage + 0x214) = 20u << 16;
++    now = due;
++    due = hv_pvg_lite_refresh_at(lite, now);
++    check("a ceiling cannot speed up a slower guest mode", due == now + 1200000);
++    *(uint32_t *)(dpage + 0x214) = 60u << 16;
++    hv_pvg_lite_set_refresh_limit(lite, 0);
++    now = due;
++    due = hv_pvg_lite_refresh_at(lite, now);
++    check("disabling the ceiling restores guest cadence", due == now + 400000);
+     wr(0x1000, RAM_PA);
+     wr(0x1008, RING_SIZE);
+     submit(1, 2);
+diff --git a/tests/test_thermal_refresh.swift b/tests/test_thermal_refresh.swift
+new file mode 100644
+index 0000000..bb537b5
+--- /dev/null
++++ b/tests/test_thermal_refresh.swift
+@@ -0,0 +1,22 @@
++import Foundation
++
++@main
++struct ThermalRefreshTests {
++    static func main() {
++        var policy = ThermalRefreshPolicy()
++        precondition(policy.update(enabled: false, state: .critical, now: 0) == 0)
++        precondition(policy.update(enabled: true, state: .nominal, now: 0) == 0)
++        precondition(policy.update(enabled: true, state: .serious, now: 1) == 30)
++        precondition(policy.update(enabled: true, state: .critical, now: 2) == 20)
++        precondition(policy.update(enabled: true, state: .fair, now: 10) == 20)
++        precondition(policy.update(enabled: true, state: .critical, now: 50) == 20)
++        precondition(policy.update(enabled: true, state: .serious, now: 60) == 20)
++        precondition(policy.update(enabled: true, state: .serious, now: 104) == 20)
++        precondition(policy.update(enabled: true, state: .serious, now: 105) == 30)
++        precondition(policy.update(enabled: true, state: .fair, now: 106) == 30)
++        precondition(policy.update(enabled: true, state: .nominal, now: 151) == 0)
++        precondition(policy.update(enabled: true, state: .serious, now: 152) == 30)
++        precondition(policy.update(enabled: false, state: .serious, now: 153) == 0)
++        print("Thermal refresh policy: passed")
++    }
++}

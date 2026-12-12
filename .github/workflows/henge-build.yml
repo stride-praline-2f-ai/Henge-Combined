@@ -16,7 +16,7 @@ on:
         description: Build variant
         default: all
         type: choice
-        options: [all, baseline, upstream-candidate]
+        options: [all, baseline, upstream-candidate, thermal]
 permissions:
   contents: read
 concurrency:
@@ -31,7 +31,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: ${{ fromJSON(inputs.variant == 'baseline' && '["baseline"]' || (inputs.variant == 'upstream-candidate' || (github.event_name == 'push' && github.ref == 'refs/heads/codex/henge-integration')) && '["upstream-candidate"]' || '["baseline","upstream-candidate"]') }}
+        variant: ${{ fromJSON((inputs.variant == 'thermal' || (github.event_name == 'push' && github.ref == 'refs/heads/codex/henge-thermal')) && '["thermal"]' || inputs.variant == 'baseline' && '["baseline"]' || (inputs.variant == 'upstream-candidate' || (github.event_name == 'push' && github.ref == 'refs/heads/codex/henge-integration')) && '["upstream-candidate"]' || '["baseline","upstream-candidate"]') }}
     runs-on: ${{ inputs.runner || 'xcode-27' }}
     timeout-minutes: 120
     steps:
@@ -67,13 +67,18 @@ jobs:
           persist-credentials: false
           path: Henge
       - name: Apply reviewed upstream ports
-        if: matrix.variant == 'upstream-candidate'
+        if: matrix.variant != 'baseline'
         working-directory: Henge
         run: |
           set -euo pipefail
           git config user.name 'Henge Combined CI'
           git config user.email 'henge-combined@users.noreply.github.com'
           git am "$GITHUB_WORKSPACE/integration/patches/upstream-candidate.mbox"
+          if [[ "${{ matrix.variant }}" == thermal ]]; then
+            git am "$GITHUB_WORKSPACE/integration/patches/experimental-profiles.mbox"
+            git am "$GITHUB_WORKSPACE/integration/patches/thermal-display.mbox"
+            git am "$GITHUB_WORKSPACE/integration/review/device-tree-bounds.mbox"
+          fi
       - name: Record exact source and check duplicate definitions
         working-directory: Henge
         run: |
@@ -108,6 +113,24 @@ jobs:
         run: |
           set -o pipefail
           make -j4 test 2>&1 | tee "$GITHUB_WORKSPACE/reports/tests.log"
+      - name: Validate thermal policy, routing and device-tree bounds
+        if: matrix.variant == 'thermal'
+        working-directory: Henge
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            swiftc ios/Henge/EngineTuning.swift tests/EngineDeviceProfileTests.swift -o build/test_device_profiles
+            build/test_device_profiles
+            swiftc ios/Henge/ThermalRefreshPolicy.swift tests/test_thermal_refresh.swift -o build/test_thermal_refresh
+            build/test_thermal_refresh
+            swiftc ios/Henge/DisplayTargetSelection.swift tests/test_display_targets.swift -o build/test_display_targets
+            build/test_display_targets
+            clang -std=c11 -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined \
+                -Icore -Ihost -Idevices tests/test_dt_fixup.c host/dt_fixup.c devices/platform.c devices/serial.c \
+                -o build/test_dt_sanitized
+            UBSAN_OPTIONS=halt_on_error=1 build/test_dt_sanitized
+          } 2>&1 | tee "$GITHUB_WORKSPACE/reports/thermal-tests.log"
       - name: Fetch dependency sources
         working-directory: Husk
         run: bash scripts/fetch_sources.sh
