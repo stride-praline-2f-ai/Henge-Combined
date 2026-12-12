@@ -15,6 +15,12 @@ The selected [build](https://github.com/stride-praline-2f-ai/Henge-Combined/acti
 | Toolchain | ARM64 GitHub runner, Xcode 27.2 (27B52), iPhoneOS SDK 27.2 |
 | Package | `com.henge.app`, iOS deployment target 17.0, ad-hoc signing |
 
+## Publication verified
+
+[Publication run 48917060559](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/48917060559) checked the draft assets and published one [IPA](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/download/henge-combined-ultimate-2026.12.12/Henge-Combined-Ultimate.ipa). The tag resolves to the integration commit above. A separate public download of all four release assets matched the GitHub asset digests and checksum file. The IPA was 9,041,266 bytes. The [source and reports](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/download/henge-combined-ultimate-2026.12.12/Henge-Combined-Ultimate-source-and-tests.tar.gz) were 83,685,241 bytes with SHA-256 `4ec82487cb6d4a88c3c1770e1b12939f250e886d075b631c59a48a0cf6aef240`.
+
+The independent check verified all 32 ZIP entries, arm64 binaries, resource integrity, build stamp and embedded entitlements. Seven private-key markers in the app are empty paired format strings matching the vendored Mbed TLS PEM definitions. None contained key data. The Henge, integration, Husk and StikJIT source archive entries were compared with Git archives for their exact commits, including file bytes, executable flags and links. No public download or source mismatch was found.
+
 ## Verification record
 
 * All 26 native regression executables passed. These included 227 MMU, 100 exception, 493 device, 166 legacy VMM, 27 surface-page and 36 GPU mapper checks. Auxiliary flag tests covered 40 seeds and three programs in two modes. The alternate fetch layout also passed.
@@ -30,7 +36,9 @@ The selected [build](https://github.com/stride-praline-2f-ai/Henge-Combined/acti
 
 `release/ultimate.tsv` pins the build run, integration commit, engine tree, IPA hash and three supplementary runs. Publication checks the run identities and report files and downloads the draft assets for verification. The tag points to the compiled integration revision. Main also includes release checks and documentation. For future changes, reconstruct the engine as in the README, refresh the review and tree pin, run the workflows on the new revision and select a fresh tag. Preserve these release assets.
 
-Integration history for 12 December 2026 UTC. The build branch is `codex/ultimate`. Earlier variants and investigations are archived in [previous status](review/previous-status.md). The current workflow builds one ARM64 application.
+## Integration history for 12 December 2026 UTC
+
+The build branch is `codex/ultimate`. Earlier variants and investigations are archived in [previous status](review/previous-status.md). The current workflow builds one ARM64 application.
 
 Use `ci/apply.sh` from a clean checkout of BlkDev9/Henge at `9bd376f843979e1857901ccf70a80773cd618078`. It verifies the reconstructed engine tree against `ci/engine-tree`. Husk is pinned in the workflow. The Ultimate patch series includes Metal, Duo, live display, touch, iDream peripherals, thermal scheduling, optional Rosetta and GL and external restore storage changes.
 
