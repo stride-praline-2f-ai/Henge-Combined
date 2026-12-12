@@ -110,3 +110,12 @@ contains the pinned build manifest, patches and performance notes. The local
 display patch ports drawable detachment and avoids preview work when hot or
 screen-off. The candidate keeps the Combined renderer and external-monitor
 routing, and uses a host vblank ceiling in addition to presentation control.
+
+The render efficiency branch adds two adaptations from the Build 129
+performance work. Metal pipeline archive saves have one outstanding callback
+and a bounded deadline. An optional screen setting skips repeated full hashes
+of the same IOSurface in an unsubmitted GPU batch. The full hash remains
+between submissions, and lock failures leave the copy eligible for retry.
+Patch commit `36d5724159e438271f55a49b809afd49a9dea4f6` yields engine tree
+`089c54fab3739dbdff9004dd965b130f11b6678a`. This branch requires real Safari
+and video checks before recommending the new batching switch.
