@@ -1,7 +1,7 @@
 From 86c1e96918c5b45b92d1ad46fe60d145877f7509 Mon Sep 17 00:00:00 2001
 From: Issmat <beeswax_quint_5x@icloud.com>
 Date: Sat, 12 Dec 2026 01:20:19 +0000
-Subject: [PATCH 01/19] Port sundf #241 bounds and #242 compute variants to the
+Subject: [PATCH 01/20] Port sundf #241 bounds and #242 compute variants to the
  fork renderer, add Leviidev #246 benchmark
 
 ---
@@ -817,7 +817,7 @@ index 00000000..08b76c1b
 From 934a7620116740691c5b7572527da4cfeb0ac743 Mon Sep 17 00:00:00 2001
 From: Issmat <beeswax_quint_5x@icloud.com>
 Date: Sat, 12 Dec 2026 01:23:54 +0000
-Subject: [PATCH 02/19] Integrate JacobSalih iDream 087b3a7 peripheral paths
+Subject: [PATCH 02/20] Integrate JacobSalih iDream 087b3a7 peripheral paths
  behind independent consent, isolate touch and snapshot state
 
 ---
@@ -2846,7 +2846,7 @@ index 1e7c80fa..a733b0d2 100644
 From 57ae58692c29ba2d170c912666cb86951ad368fb Mon Sep 17 00:00:00 2001
 From: Issmat <beeswax_quint_5x@icloud.com>
 Date: Sat, 12 Dec 2026 01:25:57 +0000
-Subject: [PATCH 03/19] Combine zkkzkk Duo deck #103 with #190 acknowledged
+Subject: [PATCH 03/20] Combine zkkzkk Duo deck #103 with #190 acknowledged
  display changes and bounded monitor sizing
 
 ---
@@ -4047,7 +4047,7 @@ index 00000000..52e77164
 From 67ed6c8519e6b0c8ec0fc0df0514700db2d4e1d5 Mon Sep 17 00:00:00 2001
 From: Issmat <beeswax_quint_5x@icloud.com>
 Date: Sat, 12 Dec 2026 01:27:07 +0000
-Subject: [PATCH 04/19] Isolate #206 Rosetta translations by EL0 branch table
+Subject: [PATCH 04/20] Isolate #206 Rosetta translations by EL0 branch table
  and cover sender and helper watchdogs
 
 ---
@@ -5325,7 +5325,7 @@ index 00000000..24bcf06a
 From 7028a26da632e29412a697797ea6eba3715a065a Mon Sep 17 00:00:00 2001
 From: Issmat <beeswax_quint_5x@icloud.com>
 Date: Sat, 12 Dec 2026 01:27:41 +0000
-Subject: [PATCH 05/19] Prevent stale ASID mappings, sleep for long TLB
+Subject: [PATCH 05/20] Prevent stale ASID mappings, sleep for long TLB
  acknowledgements and enable adaptive thermal response
 
 ---
@@ -5474,7 +5474,7 @@ index cb95be73..83ee5e58 100644
 From e908138f33af3bd75336b12c8492b0d7268a6bf8 Mon Sep 17 00:00:00 2001
 From: Issmat <beeswax_quint_5x@icloud.com>
 Date: Sat, 12 Dec 2026 01:29:32 +0000
-Subject: [PATCH 06/19] Port #115 external restore downloads and opt-in #126
+Subject: [PATCH 06/20] Port #115 external restore downloads and opt-in #126
  guest GL personality with bounds tests
 
 ---
@@ -6389,7 +6389,7 @@ index 00000000..b109935c
 From 4d6a913d9aa79f1d9d6f17c4b30116fe8b397cbd Mon Sep 17 00:00:00 2001
 From: Issmat <beeswax_quint_5x@icloud.com>
 Date: Sat, 12 Dec 2026 01:32:18 +0000
-Subject: [PATCH 07/19] Unify tested and live Metal page walks, reject list
+Subject: [PATCH 07/20] Unify tested and live Metal page walks, reject list
  flags in leaves and check scanout bounds
 
 ---
@@ -6569,7 +6569,7 @@ index 52e77164..8d324423 100644
 From 977bdc4436040810123bc99ea155fb19cd4fab28 Mon Sep 17 00:00:00 2001
 From: Issmat <beeswax_quint_5x@icloud.com>
 Date: Sat, 12 Dec 2026 01:33:42 +0000
-Subject: [PATCH 08/19] Port graceful power-down from BlkDev9 9ed1393, scope
+Subject: [PATCH 08/20] Port graceful power-down from BlkDev9 9ed1393, scope
  key release and debugger trap counts to the VM
 
 ---
@@ -7018,7 +7018,7 @@ index f3131408..4377f32d 100644
 From 6c0c90df1c372ea3efc3002d9a3bd5b1e19df39d Mon Sep 17 00:00:00 2001
 From: Issmat <beeswax_quint_5x@icloud.com>
 Date: Sat, 12 Dec 2026 01:33:42 +0000
-Subject: [PATCH 09/19] Adapt muns5965/Henge 9d3be6d0 JIT tail reuse to both
+Subject: [PATCH 09/20] Adapt muns5965/Henge 9d3be6d0 JIT tail reuse to both
  allocators, check concurrent ranges
 
 ---
@@ -7171,7 +7171,7 @@ index 00000000..d12d3c3c
 From 0b21bd0a46415ddc627cf26ba53e45ab4709a9c1 Mon Sep 17 00:00:00 2001
 From: Issmat <beeswax_quint_5x@icloud.com>
 Date: Sat, 12 Dec 2026 01:34:21 +0000
-Subject: [PATCH 10/19] Respond to iOS memory pressure with bounded guest
+Subject: [PATCH 10/20] Respond to iOS memory pressure with bounded guest
  reclaim, require complete host pages and preserve adaptive JIT sizing
 
 ---
@@ -7448,7 +7448,7 @@ index 00000000..21a25de7
 From 33bee4ef7c6e6d37bb4153806cd7580a6e8a7817 Mon Sep 17 00:00:00 2001
 From: Issmat <beeswax_quint_5x@icloud.com>
 Date: Sat, 12 Dec 2026 01:35:00 +0000
-Subject: [PATCH 11/19] Exercise power presses around VM teardown
+Subject: [PATCH 11/20] Exercise power presses around VM teardown
 
 ---
  tests/test_vm_lifecycle.c | 2 ++
@@ -7481,7 +7481,7 @@ index b7801498..91acc214 100644
 From 1894b8d0d901b389f4b68f7f21c5aa9c9a753429 Mon Sep 17 00:00:00 2001
 From: Oliver Ames <oliver@amesvt.com>
 Date: Fri, 13 Nov 2026 16:48:10 -0500
-Subject: [PATCH 12/19] TL: link tl_bundle.m in map_names, guard
+Subject: [PATCH 12/20] TL: link tl_bundle.m in map_names, guard
  tl_cf_main_bundle, and test CFBundleGetMainBundle
 
 ---
@@ -7549,7 +7549,7 @@ index 1c39c34c..14e60c8d 100644
 From 96b5e3687fb20a106a1a47b0221df53fde4907d1 Mon Sep 17 00:00:00 2001
 From: Issmat <beeswax_quint_5x@icloud.com>
 Date: Sat, 12 Dec 2026 01:37:04 +0000
-Subject: [PATCH 13/19] Require clipboard consent in each direction, preserve
+Subject: [PATCH 13/20] Require clipboard consent in each direction, preserve
  virtualization status and resume opted-in streams safely
 
 ---
@@ -7707,7 +7707,7 @@ index 53a4b4e3..77820fcf 100644
 From 074cf69f793832b97a80eafc52cd214e4348ae98 Mon Sep 17 00:00:00 2001
 From: Issmat <beeswax_quint_5x@icloud.com>
 Date: Sat, 12 Dec 2026 01:38:59 +0000
-Subject: [PATCH 14/19] Integrate BlkDev9 6b81b7d shutdown card and trap
+Subject: [PATCH 14/20] Integrate BlkDev9 6b81b7d shutdown card and trap
  recovery, exercise same guest PC across boots
 
 ---
@@ -7928,7 +7928,7 @@ index 3af49331..39346328 100644
 From eacf6a82b3d0b6e772158a38f224612a0401fe9c Mon Sep 17 00:00:00 2001
 From: Issmat <beeswax_quint_5x@icloud.com>
 Date: Sat, 12 Dec 2026 01:40:06 +0000
-Subject: [PATCH 15/19] Combine upstream 86c81d0 joinable tree scanner and race
+Subject: [PATCH 15/20] Combine upstream 86c81d0 joinable tree scanner and race
  tests with stricter Combined bounds
 
 ---
@@ -8237,7 +8237,7 @@ index 775a5a1e..82f76e52 100644
 From b6024b2aced0f9f5cd6f455c6ac470346fe62ec6 Mon Sep 17 00:00:00 2001
 From: Issmat <beeswax_quint_5x@icloud.com>
 Date: Sat, 12 Dec 2026 01:40:06 +0000
-Subject: [PATCH 16/19] Resolve analyzer findings in GPU task comparison and
+Subject: [PATCH 16/20] Resolve analyzer findings in GPU task comparison and
  option reads, refresh disk fixture for Retina modes
 
 ---
@@ -8434,7 +8434,7 @@ index 77820fcf..5213ccbc 100644
 From 31408b0a9905fd1cedd7ee9b837cb1af2c318eae Mon Sep 17 00:00:00 2001
 From: BlkDev9 <86930621+BlkDev9@users.noreply.github.com>
 Date: Sat, 12 Dec 2026 02:40:24 +0100
-Subject: [PATCH 17/19] The wheel rides the cursor's own device in touch screen
+Subject: [PATCH 17/20] The wheel rides the cursor's own device in touch screen
  mode, so mouse scrolling stays in place
 
 ---
@@ -8649,7 +8649,7 @@ index a733b0d2..327cec47 100644
 From a28194d4ad2f830875826f2e2d71e715b167551b Mon Sep 17 00:00:00 2001
 From: Issmat <beeswax_quint_5x@icloud.com>
 Date: Sat, 12 Dec 2026 01:45:49 +0000
-Subject: [PATCH 18/19] Synchronize pointer mode with wheel routing and
+Subject: [PATCH 18/20] Synchronize pointer mode with wheel routing and
  preserve deltas until guest polling
 
 ---
@@ -8750,7 +8750,7 @@ index 327cec47..58e9218a 100644
 From 40a11b254ca55c7cd1a0237c1c07ab0e5ffbcb54 Mon Sep 17 00:00:00 2001
 From: Issmat <beeswax_quint_5x@icloud.com>
 Date: Sat, 12 Dec 2026 01:46:40 +0000
-Subject: [PATCH 19/19] Use the acknowledged display for zoom tracking, stop
+Subject: [PATCH 19/20] Use the acknowledged display for zoom tracking, stop
  hidden pointer polling and recheck location authorization
 
 ---
@@ -8871,6 +8871,94 @@ index 8d324423..7d58de6d 100644
          print("Window, monitor and Duo deck resolution bounds passed")
      }
  }
+-- 
+2.56.1
+
+
+From a3b4908391917b762ecc145d80dad70920e064de Mon Sep 17 00:00:00 2001
+From: Issmat <beeswax_quint_5x@icloud.com>
+Date: Sat, 12 Dec 2026 01:53:02 +0000
+Subject: [PATCH 20/20] Unchain site-less JIT exits even on segment zero and
+ verify mixed ownership
+
+---
+ core/dispatch.c  |  3 ++-
+ tests/test_jit.c | 33 +++++++++++++++++++++++++++++----
+ 2 files changed, 31 insertions(+), 5 deletions(-)
+
+diff --git a/core/dispatch.c b/core/dispatch.c
+index f6de022b..a86f0d46 100644
+--- a/core/dispatch.c
++++ b/core/dispatch.c
+@@ -284,7 +284,8 @@ static void evict_scan(HvMachine *m, uint64_t deadline, uint32_t gap) {
+             uint32_t *site = hv_slot_dec(m, m->slot_site[idx]);
+             uint32_t seg = site ? hv_jit_seg_of(m, site) : 0u;
+             /* Its site is in the segment going away: evict_drain frees that one in memory order, nothing here. */
+-            if (hv_knob[HV_K_EVICTOWN] && seg == m->evict_seg) {
++            /* An absent site has no known owner. Segment zero above is only a sorting key. */
++            if (site && hv_knob[HV_K_EVICTOWN] && seg == m->evict_seg) {
+                 m->stats.evict_own++;
+                 continue;
+             }
+diff --git a/tests/test_jit.c b/tests/test_jit.c
+index 0b2676ec..0f02f551 100644
+--- a/tests/test_jit.c
++++ b/tests/test_jit.c
+@@ -217,6 +217,28 @@ static int evict_same(HvMachine *a, HvMachine *b) {
+     return bad;
+ }
+ 
++/* Every foreign exit must be unchained even when the drain owns local ones. */
++static int test_mixed_owners(void) {
++    static HvMachine m;
++    if (evict_setup(&m)) return 1;
++    m.evict_slice_us = m.evict_slice_slots = 0;
++    hv_slot_target_remove(&m, 0);
++    hv_slot_target_insert(&m, 0, 0, 0);
++    hv_evict_blocks(&m);
++    unsigned own = hv_knob[HV_K_EVICTOWN] != 0;
++    int bad = m.stats.evict_unchained != 129u - own || m.stats.evict_own != own ||
++              m.nslot_free != 512 || m.evict_state || m.seg_slots_len[0];
++    for (unsigned i = 0; i < 640; ++i) bad |= m.slots[i] != 0 || m.slot_tseg[i] != 0;
++    unsigned char seen[512] = {0};
++    for (unsigned i = 0; i < m.nslot_free; ++i) {
++        uint32_t idx = m.slot_free[i];
++        bad |= idx >= 512 || seen[idx]++;
++    }
++    hv_machine_free(&m);
++    printf("mixed eviction, 128 foreign exits and 512 owned slots: %s\n", bad ? "FAIL" : "ok");
++    return bad;
++}
++
+ static int test_evict_slices(void) {
+     static HvMachine a, b;
+     int bad = evict_setup(&a) | evict_setup(&b);
+@@ -332,7 +354,7 @@ int main(void) {
+     uint64_t sp = (uint64_t)(uintptr_t)stack + 32768;
+ 
+     m.trace = getenv("HV_TRACE") != NULL;
+-    int failed = test_eviction_branch_range() + test_incoming_slots() + test_evict_slices() + test_evict_slack();
++    int failed = test_eviction_branch_range() + test_incoming_slots() + test_mixed_owners() + test_evict_slices() + test_evict_slack();
+     size_t count = sizeof programs / sizeof programs[0];
+     for (size_t i = 0; i < count; i++) {
+         const TestProgram *p = &programs[i];
+@@ -417,10 +439,13 @@ int main(void) {
+             uint64_t from = (uint64_t)(uintptr_t)jit_programs_begin & ~16383ull, to = (uint64_t)(uintptr_t)jit_programs_finish;
+             for (uint64_t pa = from; pa < to; pa += 16384) hv_invalidate_code(&ring, pa < (uint64_t)(uintptr_t)jit_programs_begin ? (uint64_t)(uintptr_t)jit_programs_begin : pa);
+         }
+-        printf("with a 64 KB ring of %u segments: %llu evictions (%llu blocks dropped, %llu exits unchained), %llu full flushes\n",
++        printf("with a 64 KB ring of %u segments: %llu evictions (%llu blocks dropped, %llu exits unchained, %llu reclaimed locally), %llu full flushes\n",
+                ring.jit.nseg, (unsigned long long)ring.stats.evictions, (unsigned long long)ring.stats.evict_blocks,
+-               (unsigned long long)ring.stats.evict_unchained, (unsigned long long)ring.stats.block_flushes);
+-        if (!ring.stats.evictions || !ring.stats.evict_unchained || ring.stats.block_flushes) {
++               (unsigned long long)ring.stats.evict_unchained, (unsigned long long)ring.stats.evict_own,
++               (unsigned long long)ring.stats.block_flushes);
++        /* The small ring exercises local exits. Under EVICT_OWN the drain must reclaim them. */
++        if (!ring.stats.evictions || !(hv_knob[HV_K_EVICTOWN] ? ring.stats.evict_own : ring.stats.evict_unchained) ||
++            ring.stats.block_flushes) {
+             printf("ring: expected evictions that undo chained exits, and no full flush: FAIL\n");
+             bad_rounds++;
+         }
 -- 
 2.56.1
 
