@@ -25,7 +25,7 @@ for app, runner in [
         contents = Path("build/SwiftUIHost.app/Contents").resolve()
         executable = contents / "MacOS" / "tlrun"
         executable.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(runner, executable)
+        shutil.copy2("tl/build/tlrun-window", executable)
         info = plistlib.loads((Path(exe).parents[1] / "Info.plist").read_bytes())
         info["CFBundleExecutable"] = "tlrun"
         info["CFBundlePackageType"] = "APPL"
@@ -54,6 +54,8 @@ for app, runner in [
         expected = ["PASS " + app]
         if app == 'HelloAppKit':
             expected.extend(['Tapped 2 times', 'dev.henge.tl.appkit'])
+        if app == "HelloSwiftUI":
+            expected.extend(["1 visible", "dev.henge.tl.swiftui"])
         if runner.endswith('-mini'):
             expected.append('was never loaded')
         if result.returncode or any(s not in output for s in expected):

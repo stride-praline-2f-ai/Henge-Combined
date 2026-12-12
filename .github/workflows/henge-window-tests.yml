@@ -2,7 +2,7 @@ name: Standalone application checks
 on:
   push:
     branches: [codex/ultimate-validation]
-    paths: ['.github/workflows/henge-window-tests.yml', 'ci/window-tests.py', 'ci/mac-window-host.patch', 'ci/engine-tree']
+    paths: ['.github/workflows/henge-window-tests.yml', 'ci/window-tests.py', 'ci/mac-window-host.patch', 'ci/window-activate.m', 'ci/engine-tree']
   workflow_dispatch:
 permissions:
   contents: read
@@ -36,6 +36,7 @@ jobs:
             xcodebuild -version
             git apply ../integration/ci/mac-window-host.patch
             make -C tl -j4 all apps
+            xcrun clang -O2 -fblocks -fobjc-arc -DTL_WINDOW_HOST tl/tools/tlrun.c tl/loader/tl_loader.c tl/loader/tl_tlv.S tl/loader/tl_bundle.m tl/loader/tl_stubs.m ../integration/ci/window-activate.m -framework Foundation -framework AppKit -o tl/build/tlrun-window
             make build/test_tl_app
             python3 ../integration/ci/window-tests.py
           } 2>&1 | tee windows.log
