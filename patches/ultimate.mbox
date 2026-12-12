@@ -1,7 +1,7 @@
 From 86c1e96918c5b45b92d1ad46fe60d145877f7509 Mon Sep 17 00:00:00 2001
 From: Issmat <beeswax_quint_5x@icloud.com>
 Date: Sat, 12 Dec 2026 01:20:19 +0000
-Subject: [PATCH 1/2] Port sundf #241 bounds and #242 compute variants to the
+Subject: [PATCH 1/5] Port sundf #241 bounds and #242 compute variants to the
  fork renderer, add Leviidev #246 benchmark
 
 ---
@@ -817,7 +817,7 @@ index 0000000..08b76c1
 From 934a7620116740691c5b7572527da4cfeb0ac743 Mon Sep 17 00:00:00 2001
 From: Issmat <beeswax_quint_5x@icloud.com>
 Date: Sat, 12 Dec 2026 01:23:54 +0000
-Subject: [PATCH 2/2] Integrate JacobSalih iDream 087b3a7 peripheral paths
+Subject: [PATCH 2/5] Integrate JacobSalih iDream 087b3a7 peripheral paths
  behind independent consent, isolate touch and snapshot state
 
 ---
@@ -2839,6 +2839,2634 @@ index 1e7c80f..a733b0d 100644
      control(x, 0x80, 6, 0x0100, 18);
      assert(memory[0x5000] == 18 && memory[0x5001] == 1);
      assert(memory[0x5008] == 9 && memory[0x5009] == 0x12);
+-- 
+2.56.1
+
+
+From 57ae58692c29ba2d170c912666cb86951ad368fb Mon Sep 17 00:00:00 2001
+From: Issmat <beeswax_quint_5x@icloud.com>
+Date: Sat, 12 Dec 2026 01:25:57 +0000
+Subject: [PATCH 3/5] Combine zkkzkk Duo deck #103 with #190 acknowledged
+ display changes and bounded monitor sizing
+
+---
+ devices/pvg_lite.c                 |  90 +++++-
+ devices/pvg_lite.h                 |   1 +
+ ios/Henge/DisplayRouter.swift      |   2 +
+ ios/Henge/DuoPosture.swift         |  96 +++++++
+ ios/Henge/ExternalMacDisplay.swift |   4 +
+ ios/Henge/LaptopDeck.swift         | 442 +++++++++++++++++++++++++++++
+ ios/Henge/Native/henge-vm.c        |   1 +
+ ios/Henge/Native/henge-vm.h        |   1 +
+ ios/Henge/ResizeRequest.swift      |  35 +++
+ ios/Henge/SessionView.swift        | 119 +++++++-
+ tests/test_devices.c               |  32 +++
+ tests/test_native_touch.c          |   8 +
+ tests/test_resize.swift            |  18 ++
+ 13 files changed, 830 insertions(+), 19 deletions(-)
+ create mode 100644 ios/Henge/DuoPosture.swift
+ create mode 100644 ios/Henge/LaptopDeck.swift
+ create mode 100644 ios/Henge/ResizeRequest.swift
+ create mode 100644 tests/test_resize.swift
+
+diff --git a/devices/pvg_lite.c b/devices/pvg_lite.c
+index bd2e270..095f0bf 100644
+--- a/devices/pvg_lite.c
++++ b/devices/pvg_lite.c
+@@ -68,7 +68,11 @@ struct HvPvgLite {
+     uint64_t io_regs[0x40 / 8];
+     uint32_t root_rp, status, chan_pending;
+     int root_pending, iosfc_pending;
+-    uint64_t display_pa;
++    _Atomic uint64_t display_pa;
++    os_unfair_lock mode_lock;
++    _Atomic uint32_t display_bits;
++    _Atomic uint64_t announced;
++    uint32_t sequence;
+     uint64_t swaps;
+     /* The last stamp handed to the worker per channel, and who is being drained. */
+     uint32_t submitted[MAX_CHANNELS];
+@@ -163,6 +167,11 @@ static void ring_read(HvPvgLite *p, const uint32_t *table, uint32_t size, uint32
+ 
+ /* The one mode the display offers. macOS takes the size it is given at boot. */
+ static uint32_t display_w = 1920, display_h = 1080;
++static _Atomic uint64_t requested, accepted;
++void hv_pvg_lite_request_mode(uint32_t width, uint32_t height) {
++    if (width >= 640 && height >= 480 && width <= 7680 && height <= 4320)
++        atomic_store(&requested, (uint64_t)width << 32 | height);
++}
+ /* The panel's real size, when known: macOS works out the pixel density from it and
+    picks HiDPI (2x) for a Retina-dense panel, as on a real Mac. 0 = the old 400 mm. */
+ static uint32_t display_mm_w, display_mm_h;
+@@ -198,6 +207,9 @@ void hv_pvg_lite_set_size_mm(uint32_t width_mm, uint32_t height_mm) {
+ }
+ 
+ void hv_pvg_lite_set_mode(uint32_t width, uint32_t height) {
++    if (!width || !height || width > 8192 || height > 8192) return;
++    atomic_store(&accepted, (uint64_t)width << 32 | height);
++    atomic_store(&requested, atomic_load(&accepted));
+     display_w = width;
+     display_h = height;
+ }
+@@ -205,14 +217,18 @@ void hv_pvg_lite_set_mode(uint32_t width, uint32_t height) {
+ /* The display mode's size: what the pointer's position (+0xe00) and its picture are measured in, whatever the size
+    of the surface macOS scans out (a scaled resolution chosen in its Displays settings draws a bigger or smaller one). */
+ void hv_pvg_lite_mode(uint32_t *width, uint32_t *height) {
+-    *width = display_w;
+-    *height = display_h;
++    uint64_t mode = atomic_load(&accepted);
++    *width = mode ? mode >> 32 : display_w;
++    *height = mode ? (uint32_t)mode : display_h;
+ }
+ 
+ static void display_set_page(HvPvgLite *p, uint64_t pa) {
+     uint8_t *d = hv_phys_ptr(p->m, pa, 0x4000);
+     if (!d) return;
++    os_unfair_lock_lock(&p->mode_lock);
+     p->display_pa = pa;
++    p->sequence = 1;
++    p->announced = (uint64_t)display_w << 32 | display_h;
+ #define PUT32(off, v) (*(uint32_t *)(d + (off)) = (uint32_t)(v))
+ #define PUTF(off, v) (*(float *)(d + (off)) = (v))
+     PUT32(0x00, 1);
+@@ -268,14 +284,56 @@ static void display_set_page(HvPvgLite *p, uint64_t pa) {
+     __atomic_store_n((uint32_t *)(d + 0x100), 4, __ATOMIC_RELEASE); /* mode change: read when the guest sets its mask */
+ #undef PUT32
+ #undef PUTF
++    os_unfair_lock_unlock(&p->mode_lock);
+ }
+ 
++// #190: publish only on the device poll, never directly from a UIKit callback.
++// The Metal worker can acknowledge concurrently. A queued resize replaces the
++// previous request but cannot overwrite a list the guest is still reading.
+ static void display_ack(HvPvgLite *p, uint32_t seq) {
+-    uint8_t *d = p->display_pa ? hv_phys_ptr(p->m, p->display_pa, 0x4000) : NULL;
+-    if (!d) return;
+-    *(uint32_t *)(d + 0xfbc) = seq;
+-    d[0xfa9] = 0;
+-    *(uint32_t *)(d + 0xfc0) = 2;
++    os_unfair_lock_lock(&p->mode_lock);
++    uint8_t *d = hv_pvg_lite_display_page(p);
++    if (d && d[0xfa9] && seq == p->sequence) {
++        *(uint32_t *)(d + 0xfbc) = seq;
++        d[0xfa9] = 0;
++        __atomic_store_n((uint32_t *)(d + 0xfc0), 2, __ATOMIC_RELEASE);
++        atomic_store(&accepted, atomic_load(&p->announced));
++    }
++    os_unfair_lock_unlock(&p->mode_lock);
++}
++
++static void display_follow(HvPvgLite *p) {
++    uint64_t size = atomic_load_explicit(&requested, memory_order_acquire);
++    if (!size || size == p->announced || !p->display_pa || legacy_display(p)) return;
++    os_unfair_lock_lock(&p->mode_lock);
++    uint8_t *d = hv_pvg_lite_display_page(p);
++    int notify = 0;
++    if (d && !d[0xfa9] && size != p->announced && __atomic_load_n((uint32_t *)(d + 0xfc0), __ATOMIC_ACQUIRE) == 2) {
++        uint32_t width = size >> 32, height = (uint32_t)size;
++        uint32_t mm = display_mm_w ? display_mm_w : 400;
++        uint32_t mw = (uint64_t)mm * width / display_w, mh = (uint64_t)mm * height / display_w;
++        *(uint32_t *)(d + 0x14) = mh << 16 | mw;
++        *(float *)(d + 0x24) = (float)mw;
++        *(float *)(d + 0x28) = (float)mh;
++        static const int scales[][2] = {{1, 1}, {6, 5}, {3, 2}, {2, 3}, {1, 2}};
++        for (unsigned k = 0; k < sizeof scales / sizeof scales[0]; k++) {
++            uint32_t num = scales[k][0], den = scales[k][1];
++            uint32_t w = ((width * num + den / 2) / den) & ~1u;
++            uint32_t h = ((height * num + den / 2) / den) & ~1u;
++            *(uint32_t *)(d + 0x210 + 16 * k) = w | h << 16;
++        }
++        p->announced = size;
++        *(uint32_t *)(d + 0x200) = ++p->sequence;
++        d[0xfa9] = 1;
++        __atomic_fetch_or((uint32_t *)(d + 0x100), 4, __ATOMIC_ACQ_REL);
++        __atomic_store_n((uint32_t *)(d + 0xfc0), 1, __ATOMIC_RELEASE);
++        if (__atomic_load_n((uint32_t *)(d + 0x104), __ATOMIC_ACQUIRE) & 4) {
++            atomic_store(&p->display_bits, 1);
++            notify = 1;
++        }
++    }
++    os_unfair_lock_unlock(&p->mode_lock);
++    if (notify) hv_gicv3_pend(p->gic, p->gfx_irq);
+ }
+ 
+ static int task_read(HvPvgLite *p, uint32_t task, uint64_t off, void *to, uint32_t n);
+@@ -660,12 +718,14 @@ uint8_t *hv_pvg_lite_display_page(HvPvgLite *p) {
+ }
+ 
+ void hv_pvg_lite_command(HvPvgLite *p, const uint32_t *cmd, uint32_t len) {
++    if (len < 12) return;
+     uint32_t op = cmd[0] & 0xffff, skip = (cmd[0] >> 16) * 8;
+-    uint32_t n = len > 12 + skip ? len - 12 - skip : 0;
++    if (skip > len - 12) return;
++    uint32_t n = len - 12 - skip;
+     const uint32_t *args = (const uint32_t *)((const uint8_t *)cmd + 12 + skip);
+     if (op == 1 && n >= 8) display_set_page(p, (uint64_t)args[1] << 14);
+     else if (op == 2 && n >= 8) display_ack(p, args[1]);
+-    else if (op == 8 && n >= 16) display_swap(p, (uint64_t)args[3] << 32 | args[2], args);
++    else if (op == 8 && n >= 40) display_swap(p, (uint64_t)args[3] << 32 | args[2], args);
+ }
+ 
+ /* The Metal side, made the first time the guest's GPU work needs it. */
+@@ -873,6 +933,7 @@ void hv_pvg_lite_set_refresh_limit(HvPvgLite *p, uint32_t hz) {
+ 
+ void hv_pvg_lite_poll(HvPvgLite *p) {
+     if (!p) return;
++    display_follow(p);
+     uint32_t chans = p->chan_pending;
+     if (chans) {
+         p->chan_pending = 0;
+@@ -890,6 +951,7 @@ static uint64_t gfx_read(void *opaque, uint64_t off, unsigned size) {
+         do_root(p); /* the driver spins on this waiting for ring space */
+         v = p->root_rp;
+         break;
++    case 0x1014: v = atomic_exchange(&p->display_bits, 0); break;
+     case 0x1018:
+         v = __atomic_exchange_n(&p->status, 0, __ATOMIC_ACQ_REL);
+         break;
+@@ -942,6 +1004,7 @@ static void iosfc_write(void *opaque, uint64_t off, uint64_t v, unsigned size) {
+ 
+ HvPvgLite *hv_pvg_lite_create(HvMachine *m, HvGic *gic, uint64_t gfx_pa, uint64_t iosfc_pa, int gfx_irq, int iosfc_irq) {
+     HvPvgLite *p = calloc(1, sizeof *p);
++    p->mode_lock = OS_UNFAIR_LOCK_INIT;
+     p->layer_lock = OS_UNFAIR_LOCK_INIT;
+     atomic_init(&p->metal, NULL);
+     p->m = m;
+@@ -1008,6 +1071,13 @@ int hv_pvg_lite_set_state(HvPvgLite *p, const void *in, size_t len) {
+     p->draining = s->draining, p->stamps_pending = s->stamps_pending;
+     p->root_pending = s->root_pending, p->iosfc_pending = s->iosfc_pending, p->old_driver = s->old_driver;
+     p->display_pa = s->display_pa, p->swaps = s->swaps;
++    uint8_t *page = hv_pvg_lite_display_page(p);
++    if (page) {
++        p->sequence = *(uint32_t *)(page + 0x200);
++        uint32_t dims = *(uint32_t *)(page + 0x210);
++        p->announced = (uint64_t)(dims & 0xffff) << 32 | (dims >> 16);
++        if (!page[0xfa9] && (dims & 0xffff) && (dims >> 16)) accepted = p->announced;
++    }
+     memcpy(p->submitted, s->submitted, sizeof s->submitted);
+     memcpy(p->barrier_waits, s->barrier_waits, sizeof s->barrier_waits);
+     memcpy(p->task_root, s->task_root, sizeof s->task_root);
+diff --git a/devices/pvg_lite.h b/devices/pvg_lite.h
+index 2341355..9708fbe 100644
+--- a/devices/pvg_lite.h
++++ b/devices/pvg_lite.h
+@@ -70,6 +70,7 @@ void hv_pvg_lite_complete(HvPvgLite *p, uint32_t channel, uint32_t stamp);
+ int hv_pvg_trace_on(void);
+ 
+ /* The size macOS is told its screen is. Set before the machine starts; default 1920 x 1080. */
++void hv_pvg_lite_request_mode(uint32_t width, uint32_t height);
+ void hv_pvg_lite_set_mode(uint32_t width, uint32_t height);
+ void hv_pvg_lite_mode(uint32_t *width, uint32_t *height);
+ void hv_pvg_lite_set_size_mm(uint32_t width_mm, uint32_t height_mm);
+diff --git a/ios/Henge/DisplayRouter.swift b/ios/Henge/DisplayRouter.swift
+index 939fe2c..1e8f4e5 100644
+--- a/ios/Henge/DisplayRouter.swift
++++ b/ios/Henge/DisplayRouter.swift
+@@ -7,6 +7,7 @@ import QuartzCore
+ final class DisplayRouter: ObservableObject {
+     @Published private(set) var isExternal = false
+ 
++    @Published var externalPixels: CGSize?
+     private var targets = DisplayTargetSelection()
+     private var layers: [UUID: CAMetalLayer] = [:]
+     private var selected: UUID?
+@@ -44,6 +45,7 @@ final class DisplayRouter: ObservableObject {
+             selected = next
+             sendTarget()
+         }
++        if !targets.isExternal && externalPixels != nil { externalPixels = nil }
+         if isExternal != targets.isExternal { isExternal = targets.isExternal }
+     }
+ 
+diff --git a/ios/Henge/DuoPosture.swift b/ios/Henge/DuoPosture.swift
+new file mode 100644
+index 0000000..a60c380
+--- /dev/null
++++ b/ios/Henge/DuoPosture.swift
+@@ -0,0 +1,96 @@
++import SwiftUI
++
++/// iPhone Duo (iOS 27.1): the hinge and the fold, for the session's laptop layout. With the inner
++/// display upright, half folded or open flat, the Mac sits above the fold and the half below it is a
++/// keyboard and trackpad, as on a laptop; closed (the cover display) or on its side, the session is
++/// laid out as before. Open flat it is the same shape as Henge's own upright layout, whose keyboard
++/// button brought up the system keyboard over the trackpad: the deck's keyboard does better there too,
++/// and the layout needs no angle, which the phone reported only as 180° when first tried.
++///
++/// - The hinge comes from `onHingeChange` (`readsDuoHinge()`, on the session), its status and angle.
++/// - The fold is the `.division` reserved region, read from the session's GeometryReader: 40 pt across
++///   the inner display (a zero-width crease with 20 pt each side), at y 455.5 upright. It is active only
++///   while the hinge is partly open; open flat it is there but inactive; the cover display has none.
++/// - Before iOS 27.1, on a device without a hinge, and in an app linked against an older SDK (which
++///   runs in a compatibility window on the Duo), none of this is there and nothing changes.
++struct DuoHinge: Equatable {
++    enum Status: Equatable { case unknown, closed, partiallyOpen, fullyOpen }
++    var status: Status = .unknown
++    /// Degrees, 0 closed to 180 flat; nil when iOS gives none.
++    var degrees: Double?
++}
++
++enum DuoLaptop {
++    static let enabledKey = "henge.duo.laptop"
++
++    /// Whether the session takes the laptop layout: a band across an upright screen (the inner
++    /// display's fold, `fold` in the session's space), with the hinge anything but closed.
++    static func applies(hinge: DuoHinge, fold: CGRect?, upright: Bool) -> Bool {
++        guard upright, let fold, fold.width > fold.height else { return false }
++        return hinge.status != .closed
++    }
++}
++
++/// The fold across the session, in its space (from the device's corner, not the safe area's).
++struct DuoFold: Equatable {
++    var frame: CGRect
++    var isActive: Bool
++    /// From the display's size alone: iOS gave no reserved region.
++    var inferred = false
++
++    /// The inner display upright, as iOS 27.1 measures it: 669×951 pt,
++    /// the crease at half the height and 20 pt each side of it.
++    private static let inner = CGSize(width: 669, height: 951)
++
++    /// `full` is the session's size, `insets` where the GeometryReader starts inside it.
++    static func read(_ geo: GeometryProxy, full: CGSize, insets: EdgeInsets) -> DuoFold? {
++        if #available(iOS 27.1, *),
++           let region = geo.reservedRegions(kind: .division, options: .includeInactive).first {
++            // A reader's regions are in its own space and not clipped to it.
++            let rect = region.frame.offsetBy(dx: insets.leading, dy: insets.top)
++            guard rect.intersects(CGRect(origin: .zero, size: full)) else { return nil }
++            if rect.width > rect.height && (rect.minY < 140 || full.height - rect.maxY < 180) { return nil }
++            return DuoFold(frame: rect, isActive: region.isActive)
++        }
++        guard !Device.isPad, abs(full.width - inner.width) < 1, abs(full.height - inner.height) < 1 else { return nil }
++        return DuoFold(frame: CGRect(x: 0, y: full.height / 2 - 20, width: full.width, height: 40), isActive: false, inferred: true)
++    }
++}
++
++extension View {
++    /// The hinge into `hinge`; nothing at all before iOS 27.1.
++    func readsDuoHinge(_ hinge: Binding<DuoHinge>) -> some View { modifier(DuoHingeReader(hinge: hinge)) }
++}
++
++private struct DuoHingeReader: ViewModifier {
++    @Binding var hinge: DuoHinge
++
++    func body(content: Content) -> some View {
++        if #available(iOS 27.1, *) {
++            content.onHingeChange { _, new in
++                let now = DuoHinge(new)
++                guard now != hinge else { return } // it repeats itself while it settles
++                // Every 10°, to learn what a real hinge reports.
++                if now.status != hinge.status || now.degrees.map({ Int($0 / 10) }) != hinge.degrees.map({ Int($0 / 10) }) {
++                    HengeLog.log("duo", "hinge \(now.status)" + (now.degrees.map { String(format: " %.1f°", $0) } ?? ""))
++                }
++                hinge = now
++            }
++        } else {
++            content
++        }
++    }
++}
++
++@available(iOS 27.1, *)
++private extension DuoHinge {
++    init(_ context: DeviceHingeContext) {
++        guard let hinge = context.hinge else { self.init(); return }
++        let status: Status
++        // A struct of statics, not an enum: anything it may say later counts as partly open.
++        if hinge.status == .closed { status = .closed }
++        else if hinge.status == .fullyOpen { status = .fullyOpen }
++        else { status = .partiallyOpen }
++        self.init(status: status, degrees: hinge.angle.degrees)
++    }
++}
+diff --git a/ios/Henge/ExternalMacDisplay.swift b/ios/Henge/ExternalMacDisplay.swift
+index 3f52d1f..c1246ac 100644
+--- a/ios/Henge/ExternalMacDisplay.swift
++++ b/ios/Henge/ExternalMacDisplay.swift
+@@ -6,6 +6,7 @@ struct ExternalMacDisplay: View {
+     let presentation: MacPresentation
+     /// The id this display's view connects to the router under; a display scene passes its own.
+     var surface = UUID()
++    @Environment(\.displayScale) private var scale
+ 
+     var body: some View {
+         GeometryReader { geometry in
+@@ -14,6 +15,9 @@ struct ExternalMacDisplay: View {
+             BootDisplay(display: presentation.display, role: .external, surface: surface)
+                 .frame(width: width, height: width / aspect)
+                 .frame(maxWidth: .infinity, maxHeight: .infinity)
++                .task(id: geometry.size) {
++                    presentation.display.externalPixels = CGSize(width: geometry.size.width * scale, height: geometry.size.height * scale)
++                }
+         }
+         .background(.black)
+         .ignoresSafeArea()
+diff --git a/ios/Henge/LaptopDeck.swift b/ios/Henge/LaptopDeck.swift
+new file mode 100644
+index 0000000..4db449b
+--- /dev/null
++++ b/ios/Henge/LaptopDeck.swift
+@@ -0,0 +1,442 @@
++import SwiftUI
++
++/// The half below the fold in the laptop layout (DuoPosture.swift): a bar, then either one big
++/// trackpad under a row of the Mac's keys, or a full Mac keyboard over a small trackpad. Keys go to
++/// the Mac's USB keyboard by HID usage, as a hardware keyboard's do (HardwareKeys); ⌃ ⌥ ⌘ ⇧ latch
++/// until the next key or click (StickyKeys). Keycaps are verbatim, as on a Mac's keyboard.
++struct LaptopDeck: View {
++    enum Mode: String { case trackpad, keyboard }
++
++    @AppStorage("henge.duo.deck") private var mode = Mode.trackpad
++    @AppStorage("henge.duo.fnRow") private var fnRow = true
++    let zoomed: Bool
++    /// Hidden controls: the whole half is a trackpad, and four fingers bring the rest back.
++    let hidden: Bool
++    let toggleZoom: () -> Void
++    let showDetails: () -> Void
++    let hideControls: () -> Void
++    let shutDown: () -> Void
++
++    var body: some View {
++        if hidden {
++            pad(hint: "Tap with four fingers to show the controls")
++        } else {
++            VStack(spacing: 7) {
++                bar
++                switch mode {
++                case .trackpad:
++                    KeyStrip(showKeyboard: { mode = .keyboard })
++                    pad(hint: "Drag to point · tap to click · hold, then drag\nTwo fingers scroll · three swipe between Spaces")
++                    HStack(spacing: 6) {
++                        DeckMouseButton(title: "Click", button: 0)
++                        DeckMouseButton(title: "Right-click", button: 1)
++                    }
++                    .frame(height: 46)
++                case .keyboard:
++                    FullKeyboard(fnRow: fnRow)
++                    HStack(spacing: 0) {
++                        Spacer(minLength: 0)
++                        pad(hint: "Drag · tap · two fingers").frame(maxWidth: 380)
++                        Spacer(minLength: 0)
++                    }
++                }
++            }
++        }
++    }
++
++    private var bar: some View {
++        HStack(spacing: 6) {
++            HStack(spacing: 2) {
++                segment(.trackpad, "rectangle.split.1x2", "Trackpad")
++                segment(.keyboard, "keyboard", "Keyboard")
++            }
++            .padding(3)
++            .background(Deck.control, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
++            Spacer(minLength: 0)
++            PasteButton(payloadType: String.self) { texts in
++                if let text = texts.first { Sharing.paste(text) }
++            }
++            .labelStyle(.iconOnly)
++            .buttonBorderShape(.roundedRectangle(radius: 13))
++            .tint(Deck.control)
++            barButton(zoomed ? "minus.magnifyingglass" : "plus.magnifyingglass", zoomed ? "Zoom out" : "Zoom in",
++                      tint: zoomed ? Deck.accent : Deck.text, action: toggleZoom)
++            barButton("info.circle", "Details", action: showDetails)
++            barButton("eye.slash", "Hide controls", action: hideControls)
++            barButton("power", "Shut down", tint: Desk.bad, action: shutDown)
++        }
++        .frame(height: 44)
++    }
++
++    private func segment(_ which: Mode, _ symbol: String, _ title: LocalizedStringKey) -> some View {
++        let on = mode == which
++        return Button { mode = which } label: {
++            Label(title, systemImage: symbol)
++                .font(.system(size: 13, weight: .medium))
++                .foregroundStyle(on ? Deck.accent : Deck.label)
++                .padding(.horizontal, 11)
++                .frame(maxHeight: .infinity)
++                .background(on ? Deck.controlOpen : Color.clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
++        }
++        .buttonStyle(.plain)
++    }
++
++    private func barButton(_ symbol: String, _ label: LocalizedStringKey, tint: Color = Deck.text, action: @escaping () -> Void) -> some View {
++        Button(action: action) {
++            Image(systemName: symbol)
++                .font(.system(size: 18, weight: .medium))
++                .foregroundStyle(tint)
++                .frame(width: 50, height: 44)
++                .background(Deck.control, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
++        }
++        .buttonStyle(.plain)
++        .accessibilityLabel(label)
++    }
++
++    private func pad(hint: String) -> some View {
++        ZStack {
++            Deck.well
++            Text(hint)
++                .font(.system(size: 14))
++                .foregroundStyle(Deck.muted)
++                .multilineTextAlignment(.center)
++                .lineSpacing(4)
++                .allowsHitTesting(false)
++            Trackpad()
++        }
++        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
++        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(Color.white.opacity(0.04), lineWidth: 1))
++    }
++}
++
++/// The deck's colours: dark, like the session around it.
++enum Deck {
++    static let control = Color(red: 0x23 / 255, green: 0x26 / 255, blue: 0x2C / 255)
++    static let controlOpen = Color(red: 0x2C / 255, green: 0x35 / 255, blue: 0x50 / 255)
++    static let pressed = Color(red: 0x3A / 255, green: 0x3F / 255, blue: 0x4A / 255)
++    static let accent = Color(red: 0x9B / 255, green: 0xB7 / 255, blue: 0xFF / 255)
++    static let text = Color(red: 0xEE / 255, green: 0xF0 / 255, blue: 0xF3 / 255)
++    static let label = Color(red: 0xC4 / 255, green: 0xC9 / 255, blue: 0xD1 / 255)
++    static let muted = Color(red: 0xA4 / 255, green: 0xAB / 255, blue: 0xB5 / 255)
++    static let well = Color(red: 0x10 / 255, green: 0x12 / 255, blue: 0x15 / 255)
++}
++
++// MARK: - Keys
++
++/// One key of the deck, as data: what it shows and what it sends.
++struct DeckKey {
++    enum Kind: Equatable {
++        /// Down while touched, by HID usage. `fn` is what it sends with fn latched, if anything else.
++        case key(usage: UInt8, fn: UInt8? = nil)
++        /// Latched until the next key or click (StickyKeys, by Linux key code).
++        case modifier(linux: UInt16)
++        case capsLock
++        case fn
++        /// ⌘Space, whatever is latched.
++        case spotlight
++        /// Shows the full keyboard (the trackpad's key strip).
++        case showKeyboard
++    }
++
++    var label: String
++    var shifted: String? = nil
++    var symbol: String? = nil
++    var kind: Kind
++    /// Width in keys.
++    var width: CGFloat = 1
++    var align: Alignment = .center
++    var small = false
++}
++
++/// Usages for the keys the deck names (USB HID keyboard page; host/xhci.c takes them as they are).
++enum HID {
++    static let escape: UInt8 = 0x29, tab: UInt8 = 0x2B, backspace: UInt8 = 0x2A, returnKey: UInt8 = 0x28
++    static let space: UInt8 = 0x2C, capsLock: UInt8 = 0x39, forwardDelete: UInt8 = 0x4C
++    static let right: UInt8 = 0x4F, left: UInt8 = 0x50, down: UInt8 = 0x51, up: UInt8 = 0x52
++    static let home: UInt8 = 0x4A, pageUp: UInt8 = 0x4B, end: UInt8 = 0x4D, pageDown: UInt8 = 0x4E
++    static let command: UInt8 = 0xE3
++    static func f(_ n: Int) -> UInt8 { UInt8(0x3A + n - 1) }
++    static func letter(_ c: Character) -> UInt8 { UInt8(0x04 + Int(c.asciiValue! - 0x61)) }
++}
++
++/// What the deck's keys share: fn and caps lock (the Mac keeps its own caps lock; this only lights the key).
++final class DeckKeys: ObservableObject {
++    static let shared = DeckKeys()
++    @Published var fn = false
++    @Published var capsLock = false
++    private let buzz = UIImpactFeedbackGenerator(style: .light)
++
++    func down(_ key: DeckKey) -> UInt8? {
++        buzz.impactOccurred()
++        switch key.kind {
++        case .key(let usage, let alternate):
++            let sent = fn ? (alternate ?? usage) : usage
++            henge_vm_key_hid(sent, 1)
++            return sent
++        case .modifier(let code):
++            StickyKeys.shared.toggle(code)
++        case .capsLock:
++            henge_vm_key_hid(HID.capsLock, 1)
++            henge_vm_key_hid(HID.capsLock, 0)
++            capsLock.toggle()
++        case .fn:
++            fn.toggle()
++        case .spotlight:
++            henge_vm_key_hid(HID.command, 1)
++            henge_vm_key_hid(HID.space, 1)
++            henge_vm_key_hid(HID.space, 0)
++            henge_vm_key_hid(HID.command, 0)
++            spend()
++        case .showKeyboard:
++            break
++        }
++        return nil
++    }
++
++    /// The key a touch put down comes up, and what was latched for it is spent.
++    func up(_ sent: UInt8) {
++        henge_vm_key_hid(sent, 0)
++        spend()
++    }
++
++    func spend() {
++        StickyKeys.shared.releaseAll()
++        fn = false
++    }
++}
++
++/// A keycap: goes down when touched and up when let go, so the Mac repeats a held key itself.
++private struct Keycap: View {
++    let key: DeckKey
++    var radius: CGFloat = 10
++    var action: (() -> Void)? = nil
++    @ObservedObject private var sticky = StickyKeys.shared
++    @ObservedObject private var keys = DeckKeys.shared
++    @State private var sent: UInt8?
++    @State private var touching = false
++
++    var body: some View {
++        content
++            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: key.align)
++            .padding(.horizontal, key.align == .center ? 0 : 9)
++            .background(fill, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
++            .contentShape(Rectangle())
++            .gesture(
++                DragGesture(minimumDistance: 0)
++                    .onChanged { _ in
++                        guard !touching else { return }
++                        touching = true
++                        if let action { action(); return }
++                        sent = keys.down(key)
++                    }
++                    .onEnded { _ in
++                        touching = false
++                        if let sent { keys.up(sent) }
++                        sent = nil
++                    }
++            )
++            .onDisappear { // gone with a finger still on it: no release comes
++                if let sent { keys.up(sent) }
++                sent = nil
++                touching = false
++            }
++            .accessibilityElement()
++            .accessibilityLabel(Text(verbatim: key.label))
++            .accessibilityAddTraits(.isButton)
++    }
++
++    private var lit: Bool {
++        switch key.kind {
++        case .modifier(let code): return sticky.down.contains(code)
++        case .fn: return keys.fn
++        default: return false
++        }
++    }
++
++    private var fill: Color { touching ? Deck.pressed : lit ? Deck.controlOpen : Deck.control }
++    private var ink: Color { lit ? Deck.accent : Deck.text }
++
++    @ViewBuilder private var content: some View {
++        if let symbol = key.symbol {
++            Image(systemName: symbol).font(.system(size: key.small ? 12 : 15, weight: .medium)).foregroundStyle(ink)
++        } else if case .capsLock = key.kind {
++            HStack(spacing: 6) {
++                Circle().fill(keys.capsLock ? Desk.good : Color.white.opacity(0.2)).frame(width: 5, height: 5)
++                Text(verbatim: key.label).font(.system(size: 11, weight: .medium)).foregroundStyle(ink)
++                    .lineLimit(1).minimumScaleFactor(0.7)
++            }
++        } else if let shifted = key.shifted {
++            VStack(spacing: 1) {
++                Text(verbatim: shifted).font(.system(size: 10)).foregroundStyle(Deck.muted)
++                Text(verbatim: key.label).font(.system(size: 14, weight: .medium)).foregroundStyle(ink)
++            }
++        } else {
++            Text(verbatim: key.label)
++                .font(.system(size: key.small ? 11 : 15, weight: key.small ? .medium : .regular))
++                .foregroundStyle(key.small ? (lit ? Deck.accent : Deck.label) : ink)
++                .lineLimit(1)
++                .minimumScaleFactor(0.7)
++        }
++    }
++}
++
++/// Keys in a row, each as wide as its share of the row (a 1.5 key half again a 1), as on a keyboard.
++private struct KeyRowLayout: Layout {
++    let widths: [CGFloat]
++    let gap: CGFloat
++
++    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
++        proposal.replacingUnspecifiedDimensions()
++    }
++
++    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
++        let total = widths.reduce(0, +)
++        let unit = (bounds.width - gap * CGFloat(max(subviews.count - 1, 0))) / max(total, 1)
++        var x = bounds.minX
++        for (subview, width) in zip(subviews, widths) {
++            let w = unit * width
++            subview.place(at: CGPoint(x: x, y: bounds.minY), proposal: ProposedViewSize(width: w, height: bounds.height))
++            x += w + gap
++        }
++    }
++}
++
++/// The key row over the big trackpad: escape, tab, the four modifiers, the arrows, the keyboard
++/// and Spotlight.
++private struct KeyStrip: View {
++    let showKeyboard: () -> Void
++
++    var body: some View {
++        let keys: [DeckKey] = [
++            DeckKey(label: "esc", kind: .key(usage: HID.escape), small: true),
++            DeckKey(label: "tab", kind: .key(usage: HID.tab), small: true),
++            DeckKey(label: "ctrl", kind: .modifier(linux: Keys.control), small: true),
++            DeckKey(label: "opt", kind: .modifier(linux: Keys.option), small: true),
++            DeckKey(label: "cmd", kind: .modifier(linux: Keys.command), small: true),
++            DeckKey(label: "shift", kind: .modifier(linux: Keys.shift), small: true),
++            DeckKey(label: "←", symbol: "chevron.left", kind: .key(usage: HID.left)),
++            DeckKey(label: "↓", symbol: "chevron.down", kind: .key(usage: HID.down)),
++            DeckKey(label: "↑", symbol: "chevron.up", kind: .key(usage: HID.up)),
++            DeckKey(label: "→", symbol: "chevron.right", kind: .key(usage: HID.right)),
++            DeckKey(label: "keyboard", symbol: "keyboard", kind: .showKeyboard),
++            DeckKey(label: "Spotlight", symbol: "magnifyingglass", kind: .spotlight),
++        ]
++        KeyRowLayout(widths: keys.map(\.width), gap: 6) {
++            ForEach(keys.indices, id: \.self) { i in
++                Keycap(key: keys[i], radius: 11, action: keys[i].kind == .showKeyboard ? showKeyboard : nil)
++            }
++        }
++        .frame(height: 44)
++    }
++}
++
++/// A Mac's ANSI keyboard: the optional escape and function row, five rows, and the arrows in an
++/// inverted T. Holding fn makes the digits F1–F12, the arrows Home, End, Page Up and Page Down, and
++/// delete forward delete (the Mac's USB keyboard has no fn key of its own).
++private struct FullKeyboard: View {
++    let fnRow: Bool
++
++    private static func letters(_ s: String) -> [DeckKey] {
++        s.map { DeckKey(label: String($0).uppercased(), kind: .key(usage: HID.letter($0))) }
++    }
++
++    private static func symbol(_ plain: String, _ shifted: String, _ usage: UInt8, fn: UInt8? = nil) -> DeckKey {
++        DeckKey(label: plain, shifted: shifted, kind: .key(usage: usage, fn: fn))
++    }
++
++    private static let functionRow: [DeckKey] =
++        [DeckKey(label: "esc", kind: .key(usage: HID.escape), width: 1.5, align: .leading, small: true)]
++        + (1...12).map { DeckKey(label: "F\($0)", kind: .key(usage: HID.f($0)), small: true) }
++        + [DeckKey(label: "Spotlight", symbol: "magnifyingglass", kind: .spotlight, small: true)]
++
++    private static let rows: [[DeckKey]] = [
++        [symbol("`", "~", 0x35)]
++            + zip("1234567890", "!@#$%^&*()").enumerated().map { i, pair in
++                symbol(String(pair.0), String(pair.1), i == 9 ? 0x27 : UInt8(0x1E + i), fn: HID.f(i + 1))
++            }
++            + [symbol("-", "_", 0x2D, fn: HID.f(11)), symbol("=", "+", 0x2E, fn: HID.f(12)),
++               DeckKey(label: "delete", kind: .key(usage: HID.backspace, fn: HID.forwardDelete), width: 1.5, align: .trailing, small: true)],
++        [DeckKey(label: "tab", kind: .key(usage: HID.tab), width: 1.5, align: .leading, small: true)]
++            + letters("qwertyuiop")
++            + [symbol("[", "{", 0x2F), symbol("]", "}", 0x30), symbol("\\", "|", 0x31)],
++        [DeckKey(label: "caps lock", kind: .capsLock, width: 1.75, align: .leading, small: true)]
++            + letters("asdfghjkl")
++            + [symbol(";", ":", 0x33), symbol("'", "\"", 0x34),
++               DeckKey(label: "return", kind: .key(usage: HID.returnKey), width: 1.75, align: .trailing, small: true)],
++        [DeckKey(label: "shift", kind: .modifier(linux: Keys.shift), width: 2.25, align: .leading, small: true)]
++            + letters("zxcvbnm")
++            + [symbol(",", "<", 0x36), symbol(".", ">", 0x37), symbol("/", "?", 0x38),
++               DeckKey(label: "shift", kind: .modifier(linux: Keys.shift), width: 2.25, align: .trailing, small: true)],
++    ]
++
++    private static let bottomRow: [DeckKey] = [
++        DeckKey(label: "fn", kind: .fn, align: .leading, small: true),
++        DeckKey(label: "⌃ control", symbol: "control", kind: .modifier(linux: Keys.control), small: true),
++        DeckKey(label: "⌥ option", symbol: "option", kind: .modifier(linux: Keys.option), small: true),
++        DeckKey(label: "⌘ command", symbol: "command", kind: .modifier(linux: Keys.command), width: 1.25, small: true),
++        DeckKey(label: "space", kind: .key(usage: HID.space), width: 5),
++        DeckKey(label: "⌘ command", symbol: "command", kind: .modifier(linux: Keys.command), width: 1.25, small: true),
++        DeckKey(label: "⌥ option", symbol: "option", kind: .modifier(linux: Keys.option), small: true),
++    ]
++
++    var body: some View {
++        VStack(spacing: 7) {
++            if fnRow { row(Self.functionRow).frame(height: 27) }
++            ForEach(Self.rows.indices, id: \.self) { i in row(Self.rows[i]).frame(height: 37) }
++            KeyRowLayout(widths: Self.bottomRow.map(\.width) + [3], gap: 6) {
++                ForEach(Self.bottomRow.indices, id: \.self) { i in Keycap(key: Self.bottomRow[i]) }
++                arrows
++            }
++            .frame(height: 37)
++        }
++    }
++
++    private func row(_ keys: [DeckKey]) -> some View {
++        KeyRowLayout(widths: keys.map(\.width), gap: 6) {
++            ForEach(keys.indices, id: \.self) { i in Keycap(key: keys[i]) }
++        }
++    }
++
++    /// ← and →, with ↑ over ↓ between them, half height.
++    private var arrows: some View {
++        HStack(spacing: 6) {
++            Keycap(key: DeckKey(label: "←", symbol: "arrowtriangle.left.fill", kind: .key(usage: HID.left, fn: HID.home), small: true), radius: 7)
++            VStack(spacing: 3) {
++                Keycap(key: DeckKey(label: "↑", symbol: "arrowtriangle.up.fill", kind: .key(usage: HID.up, fn: HID.pageUp), small: true), radius: 7)
++                Keycap(key: DeckKey(label: "↓", symbol: "arrowtriangle.down.fill", kind: .key(usage: HID.down, fn: HID.pageDown), small: true), radius: 7)
++            }
++            Keycap(key: DeckKey(label: "→", symbol: "arrowtriangle.right.fill", kind: .key(usage: HID.right, fn: HID.end), small: true), radius: 7)
++        }
++    }
++}
++
++/// A mouse button as a cap: down when touched, up when let go.
++private struct DeckMouseButton: View {
++    let title: LocalizedStringKey
++    let button: Int32
++    @State private var down = false
++
++    var body: some View {
++        Text(title)
++            .font(.system(size: 14, weight: .medium))
++            .foregroundStyle(Deck.label)
++            .frame(maxWidth: .infinity, maxHeight: .infinity)
++            .background(down ? Deck.pressed : Deck.control, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
++            .contentShape(Rectangle())
++            .gesture(
++                DragGesture(minimumDistance: 0)
++                    .onChanged { _ in
++                        guard !down else { return }
++                        down = true
++                        henge_vm_mouse_button(button, 1)
++                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
++                    }
++                    .onEnded { _ in
++                        down = false
++                        henge_vm_mouse_button(button, 0)
++                        DeckKeys.shared.spend()
++                    }
++            )
++            .accessibilityAddTraits(.isButton)
++    }
++}
+diff --git a/ios/Henge/Native/henge-vm.c b/ios/Henge/Native/henge-vm.c
+index 429f2fe..7529275 100644
+--- a/ios/Henge/Native/henge-vm.c
++++ b/ios/Henge/Native/henge-vm.c
+@@ -497,6 +497,7 @@ void henge_vm_inject_mdns_ipv4(const uint8_t *payload, uint32_t len, uint32_t sr
+ }
+ 
+ 
++void henge_vm_request_mode(uint32_t width, uint32_t height) { hv_pvg_lite_request_mode(width, height); }
+ void henge_vm_set_display(uint32_t width, uint32_t height) { hv_pvg_lite_set_mode(width, height); }
+ 
+ void henge_vm_set_display_refresh_limit(uint32_t hz) {
+diff --git a/ios/Henge/Native/henge-vm.h b/ios/Henge/Native/henge-vm.h
+index 693753e..ad45105 100644
+--- a/ios/Henge/Native/henge-vm.h
++++ b/ios/Henge/Native/henge-vm.h
+@@ -107,6 +107,7 @@ int henge_vm_camera_push(const uint8_t *jpeg, uint32_t len);
+ 
+ 
+ /* The size macOS is told its screen is. Before henge_vm_boot. */
++void henge_vm_request_mode(uint32_t width, uint32_t height);
+ void henge_vm_set_display(uint32_t width, uint32_t height);
+ void henge_vm_set_display_refresh_limit(uint32_t hz);
+ void henge_vm_set_cpu_thermal_limit(uint32_t level);
+diff --git a/ios/Henge/ResizeRequest.swift b/ios/Henge/ResizeRequest.swift
+new file mode 100644
+index 0000000..44006db
+--- /dev/null
++++ b/ios/Henge/ResizeRequest.swift
+@@ -0,0 +1,35 @@
++import Foundation
++
++/// The task identity coalesces window drags and short-lived intermediate hinge positions.
++struct ResizeRequest: Equatable {
++    let size: CGSize
++    let deck: CGRect?
++    let enabled: Bool
++    let external: CGSize?
++    let running: Bool
++
++    static func target(full: CGSize, fold: CGRect?, scale: CGFloat, external: CGSize?,
++                       base: (width: Int, height: Int), enabled: Bool) -> CGSize {
++        let fallback = CGSize(width: base.width, height: base.height)
++        guard enabled, scale.isFinite, scale > 0 else { return fallback }
++        let viewport: CGSize
++        if let external {
++            viewport = external
++        } else if let fold {
++            viewport = CGSize(width: full.width - 16, height: fold.minY - 12)
++        } else if full.width >= full.height {
++            viewport = full
++        } else {
++            // The portrait trackpad uses the area below the guest.
++            return fallback
++        }
++        guard viewport.width.isFinite, viewport.height.isFinite,
++              viewport.width > 0, viewport.height > 0 else { return fallback }
++        let factor = min(external == nil ? scale : 1, CGFloat(base.width) / viewport.width,
++                         CGFloat(base.height) / viewport.height)
++        let w = floor(viewport.width * factor / 2) * 2
++        let h = floor(viewport.height * factor / 2) * 2
++        guard w >= 1024, h >= 640, w <= 7680, h <= 4320 else { return fallback }
++        return CGSize(width: w, height: h)
++    }
++}
+diff --git a/ios/Henge/SessionView.swift b/ios/Henge/SessionView.swift
+index f3bed89..0e3634d 100644
+--- a/ios/Henge/SessionView.swift
++++ b/ios/Henge/SessionView.swift
+@@ -2,6 +2,8 @@ import SwiftUI
+ 
+ /// A running Mac. Upright, its screen sits above a trackpad; on its side the screen fills the device
+ /// and is its own trackpad. Zoomed in, the screen fills the device either way and follows the pointer.
++/// On an iPhone Duo's inner display held upright, half folded or flat, the screen sits above the fold
++/// and a keyboard and trackpad below it, like a laptop (DuoPosture.swift, LaptopDeck.swift).
+ /// A keyboard, trackpad or mouse attached to an iPad works throughout.
+ struct SessionView: View {
+     let mac: VirtualMac
+@@ -57,6 +59,14 @@ struct SessionView: View {
+     @State private var helperRunning = false
+     @AppStorage(Sharing.sendCopiesKey) private var sendCopies = true
+     @State private var shown = CGSize(width: 0.5, height: 0.5) // how much of the Mac's screen the zoomed view shows
++    @State private var hinge = DuoHinge()
++    @AppStorage("henge.liveSize") private var liveSize = false
++    @State private var liveAspect: CGFloat?
++    @Environment(\.displayScale) private var displayScale
++    @State private var laptop = false       // the laptop layout (DuoPosture.swift)
++    @State private var innerDisplay = false // on the Duo's inner display, which keeps no status bar
++    @AppStorage(DuoLaptop.enabledKey) private var laptopEnabled = true
++    @AppStorage("henge.duo.fnRow") private var deckFnRow = true
+     @Environment(\.scenePhase) private var scenePhase
+     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+ 
+@@ -67,9 +77,12 @@ struct SessionView: View {
+             let full = CGSize(width: geo.size.width + insets.leading + insets.trailing,
+                               height: geo.size.height + insets.top + insets.bottom)
+             let landscape = full.width > full.height
+-            let layout = Layout(full: full, insets: insets, landscape: landscape, zoomed: zoomed, typing: typing, centre: zoomCentre, aspect: mac.aspect)
++            let fold = DuoFold.read(geo, full: full, insets: insets)
++            let wantsLaptop = !display.isExternal && laptopEnabled && DuoLaptop.applies(hinge: hinge, fold: fold?.frame, upright: !landscape)
++            let layout = Layout(full: full, insets: insets, landscape: landscape, zoomed: zoomed, typing: typing, centre: zoomCentre, aspect: liveAspect ?? mac.aspect,
++                                fold: wantsLaptop ? fold?.frame : nil)
+             ZStack(alignment: .topLeading) {
+-                (landscape || zoomed ? Color.black : Desk.page)
++                (landscape || zoomed || layout.laptop ? Color.black : Desk.page)
+                 // One view in every layout: it holds the layer the engine draws into.
+                 BootDisplay(display: display, role: .device)
+                     .opacity(display.isExternal ? 0 : 1)
+@@ -113,7 +126,9 @@ struct SessionView: View {
+                             .frame(maxWidth: .infinity, maxHeight: .infinity)
+                             .allowsHitTesting(false)
+                     }
+-                    if !layout.fillsPhone {
++                    if layout.laptop {
++                        laptopControls(layout)
++                    } else if !layout.fillsPhone {
+                         uprightControls(layout)
+                     } else {
+                         floatingControls(layout)
+@@ -151,9 +166,22 @@ struct SessionView: View {
+                 if !localDisplayBlanked, case .active(let p) = phase { AbsolutePointer.move(to: p) }
+             }
+             .onAppear {
++                innerDisplay = fold != nil
++                laptop = wantsLaptop
+                 shown = layout.shown
+                 AbsolutePointer.screen = display.isExternal ? nil : layout.screen
+             }
++            .onChange(of: fold != nil) { innerDisplay = $0 }
++            .onChange(of: wantsLaptop) { laptop = $0 }
++            .task(id: ResizeRequest(size: full, deck: wantsLaptop ? fold?.frame : nil,
++                                    enabled: liveSize, external: display.externalPixels, running: state == 1)) {
++                guard state == 1 else { return }
++                try? await Task.sleep(for: .milliseconds(400))
++                guard !Task.isCancelled else { return }
++                let size = ResizeRequest.target(full: full, fold: wantsLaptop ? fold?.frame : nil,
++                    scale: displayScale, external: display.externalPixels, base: mac.screen, enabled: liveSize)
++                henge_vm_request_mode(UInt32(size.width), UInt32(size.height))
++            }
+             .onChange(of: layout.shown) { shown = $0 }
+             .onChange(of: layout.screen) { AbsolutePointer.screen = display.isExternal ? nil : $0 }
+             .onChange(of: full) { _ in PointerLock.set(!pointerNeeded) } // a window filling the screen, or no longer
+@@ -180,7 +208,8 @@ struct SessionView: View {
+             }
+             display.setDeviceBlanked(blanked)
+         }
+-        .statusBarHidden(localDisplayBlanked || zoomed || Device.isPad)
++        .readsDuoHinge($hinge)
++        .statusBarHidden(localDisplayBlanked || zoomed || Device.isPad || innerDisplay)
+         .persistentSystemOverlays(.hidden)
+         .sheet(isPresented: $showDetails) { details.onAppear(perform: refreshDetails) }
+         .confirmationDialog("Shut down \(mac.name)?", isPresented: $confirmStop, titleVisibility: .visible) {
+@@ -210,6 +239,14 @@ struct SessionView: View {
+             PointerLock.set(!needed)
+             if needed { nativeTouch.stop() }
+         }
++        .onChange(of: laptop) { on in
++            HengeLog.log("duo", "laptop layout \(on ? "on" : "off")")
++            // The keys under a finger may be gone: nothing stays down on the Mac.
++            typing = false
++            DeckKeys.shared.spend()
++            HardwareKeys.releaseAll()
++            HardwareMouse.shared.releaseButtons()
++        }
+         .onChange(of: scenePhase) { phase in
+             guard phase != .active else {
+                 display.refresh()
+@@ -254,7 +291,7 @@ struct SessionView: View {
+             VolumeClicks.shared.stop()
+             GuestForwarding.stop()
+         }
+-        .modifier(ExternalMacDisplayModifier(presentation: MacPresentation(display: display, aspect: mac.aspect)))
++        .modifier(ExternalMacDisplayModifier(presentation: MacPresentation(display: display, aspect: liveAspect ?? mac.aspect)))
+         .task(id: bootAttempt) { await run() }
+         .task { await Sharing.bridge() }
+         .task {
+@@ -346,15 +383,40 @@ struct SessionView: View {
+         let pad: CGRect
+         let insets: EdgeInsets
+         var barY: CGFloat?    // where the controls go in the space beside the screen, if it has room for them
++        var laptop = false    // the Mac above the Duo's fold, the deck (pad) below it
++        var below: CGRect = .zero // from the fold down, which a zoomed Mac must not show through
+ 
+         var shown: CGSize {
+             CGSize(width: min(touch.width / max(screen.width, 1), 1), height: min(touch.height / max(screen.height, 1), 1))
+         }
+ 
+-        init(full: CGSize, insets: EdgeInsets, landscape: Bool, zoomed: Bool, typing: Bool, centre: CGPoint, aspect: CGFloat) {
++        init(full: CGSize, insets: EdgeInsets, landscape: Bool, zoomed: Bool, typing: Bool, centre: CGPoint, aspect: CGFloat, fold: CGRect? = nil) {
+             self.insets = insets
+             let big = full.height >= 600 // an iPad on its side, or a window on one
+-            if zoomed {
++            if let fold {
++                // Folded like a laptop: the Mac above the fold (with the status bar gone it is as wide as the
++                // display, the Duo's 669×455.5 being about the Mac's 1920×1320), the deck below it.
++                let above = CGRect(x: 0, y: 0, width: full.width, height: fold.minY)
++                if zoomed {
++                    let height = above.height * 2, width = height * aspect
++                    let x = min(0, max(above.width - width, above.width / 2 - centre.x * width))
++                    let y = min(0, max(above.height - height, above.height / 2 - centre.y * height))
++                    screen = CGRect(x: x, y: y, width: width, height: height)
++                    touch = above
++                    fillsPhone = true
++                } else {
++                    let margin: CGFloat = 6
++                    let width = min(full.width - 16, (above.height - 2 * margin) * aspect), height = width / aspect
++                    screen = CGRect(x: (full.width - width) / 2, y: (above.height - height) / 2, width: width, height: height)
++                    touch = screen
++                    fillsPhone = false
++                }
++                toolsY = 0
++                let top = fold.maxY + 4
++                pad = CGRect(x: 8, y: top, width: full.width - 16, height: max(full.height - insets.bottom - top, 60))
++                laptop = true
++                below = CGRect(x: 0, y: fold.minY, width: full.width, height: full.height - fold.minY)
++            } else if zoomed {
+                 // Upright, as tall as the device. On its side, bigger than it fits: a big screen needs less.
+                 let height = landscape ? full.height * (big ? 1.5 : 2) : max(full.height - insets.bottom, full.width / aspect)
+                 let width = height * aspect
+@@ -404,6 +466,22 @@ struct SessionView: View {
+         }
+     }
+ 
++    // MARK: Folded like a laptop
++
++    @ViewBuilder private func laptopControls(_ layout: Layout) -> some View {
++        Color.black
++            .frame(width: layout.below.width, height: layout.below.height)
++            .position(x: layout.below.midX, y: layout.below.midY)
++        LaptopDeck(zoomed: zoomed, hidden: controlsHidden,
++                   toggleZoom: { zoomed.toggle() },
++                   showDetails: { showDetails = true },
++                   hideControls: { hideControls() },
++                   shutDown: { stopTapped() })
++            .frame(width: layout.pad.width, height: layout.pad.height)
++            .position(x: layout.pad.midX, y: layout.pad.midY)
++        if zoomed { zoomMap(layout) }
++    }
++
+     // MARK: Upright
+ 
+     @ViewBuilder private func uprightControls(_ layout: Layout) -> some View {
+@@ -528,7 +606,7 @@ struct SessionView: View {
+             if henge_vm_pointer(&x, &y) == 0 {
+                 moveZoom(toward: CGPoint(x: CGFloat(x) / CGFloat(mac.screen.width), y: CGFloat(y) / CGFloat(mac.screen.height)))
+             }
+-            if tick % 60 == 0, let image = MacPreview.capture(width: 224, height: Int(224 / mac.aspect)) { map = UIImage(cgImage: image) }
++            if !localDisplayBlanked && thermalState == .nominal && tick % 60 == 0, let image = MacPreview.capture(width: 224, height: Int(224 / mac.aspect)) { map = UIImage(cgImage: image) }
+             tick += 1
+             try? await Task.sleep(nanoseconds: 33_000_000)
+         }
+@@ -633,6 +711,20 @@ struct SessionView: View {
+                     Text("The Mac supplies a small pointer image. Enlarging it can look blurry; 1× is the sharpest on an iPad. Scroll speed changes apply immediately.")
+                         .font(.footnote).foregroundStyle(.secondary)
+                 }
++                Section("Display size") {
++                    Toggle("Follow window and monitor (experimental)", isOn: $liveSize)
++                    Text("Requests a new mode after resizing, folding or docking. The desktop changes size after macOS acknowledges it. Turn off to return to the configured resolution.")
++                        .font(.footnote).foregroundStyle(.secondary)
++                }
++                if innerDisplay {
++                    Section("Fold") {
++                        Toggle("Laptop layout when upright", isOn: $laptopEnabled)
++                        Toggle("Escape and F1–F12 on the keyboard", isOn: $deckFnRow)
++                        Text("With the inner display upright, half folded or flat, the Mac sits above the fold and a keyboard and trackpad below it. Closed or on its side, the layout is as before."
++                             + (hinge.degrees.map { String(format: " The hinge is at %.0f°.", $0) } ?? ""))
++                            .font(.footnote).foregroundStyle(.secondary)
++                    }
++                }
+                 Section("Sharing") {
+                     LabeledContent("Clipboard and folder", value: helperRunning ? "On" : "Not set up")
+                     if !helperRunning {
+@@ -695,6 +787,7 @@ struct SessionView: View {
+     private func run() async {
+         error = nil
+         state = 0
++        liveAspect = nil
+         userCode = false
+         cpusOn = 0
+         blocksPerSecond = 0
+@@ -827,7 +920,15 @@ struct SessionView: View {
+             blocksPerSecond = Double(blocks &- lastBlocks) / max(now.timeIntervalSince(lastTime), 0.001)
+             lastBlocks = blocks
+             lastTime = now
+-            if state == 1 && scenePhase == .active { GuestForwarding.start() }
++            if state == 1 && scenePhase == .active {
++                GuestForwarding.start()
++                var width: UInt32 = 0, height: UInt32 = 0
++                henge_vm_display_size(&width, &height)
++                if width > 0 && height > 0 {
++                    let aspect = CGFloat(width) / CGFloat(height)
++                    if liveAspect != aspect { liveAspect = aspect }
++                }
++            }
+             if showDetails { refreshDetails() }
+             let heat = ProcessInfo.processInfo.thermalState
+             if heat.rawValue != thermalState.rawValue {
+diff --git a/tests/test_devices.c b/tests/test_devices.c
+index 5f023a9..f986e49 100644
+--- a/tests/test_devices.c
++++ b/tests/test_devices.c
+@@ -363,6 +363,37 @@ static uint16_t used_idx(uint64_t ring) {
+     return ((uint16_t *)ram(ring + 0x2000))[1];
+ }
+ 
++static void test_reconfigure(void) {
++    uint64_t pa = VMAPPLE_MEM + 0x1c00000;
++    uint8_t *page = hv_phys_ptr(&m, pa, 0x4000);
++    memset(page, 0, 0x4000);
++    uint32_t setup[] = {1, 20, 0, 0, (uint32_t)(pa >> 14)};
++    uint32_t ack[] = {2, 20, 0, 0, 1};
++    hv_pvg_lite_set_mode(1920, 1080);
++    hv_pvg_lite_command(board.pvg, setup, sizeof setup);
++    hv_pvg_lite_request_mode(1600, 900);
++    hv_pvg_lite_poll(board.pvg);
++    check("pending mode stays intact", *(uint32_t *)(page + 0x210), 1920 | 1080u << 16);
++    hv_pvg_lite_request_mode(1440, 960);
++    hv_pvg_lite_command(board.pvg, ack, sizeof ack);
++    hv_pvg_lite_poll(board.pvg);
++    check("newest resize wins", *(uint32_t *)(page + 0x210), 1440 | 960u << 16);
++    check("guest resize sequence", *(uint32_t *)(page + 0x200), 2);
++    hv_pvg_lite_command(board.pvg, ack, sizeof ack);
++    check("late ack cannot commit", page[0xfa9], 1);
++    uint32_t w, h;
++    hv_pvg_lite_mode(&w, &h);
++    check("pointer stays at old width", w, 1920);
++    ack[4] = 2;
++    hv_pvg_lite_command(board.pvg, ack, sizeof ack);
++    hv_pvg_lite_mode(&w, &h);
++    check("confirmed width", w, 1440);
++    check("confirmed height", h, 960);
++    hv_pvg_lite_request_mode(0, 0);
++    hv_pvg_lite_poll(board.pvg);
++    check("invalid size ignored", *(uint32_t *)(page + 0x200), 2);
++}
++
+ static void test_sound_wakes(void) {
+     HvVirtioSnd *d = board.snd;
+     if (!d) return;
+@@ -1206,6 +1237,7 @@ int main(void) {
+     test_gpu_task_pages();
+     test_scroll_pair();
+     test_sound_wakes();
++    test_reconfigure();
+ 
+     hv_disk_close(&root);
+     hv_disk_close(&aux);
+diff --git a/tests/test_native_touch.c b/tests/test_native_touch.c
+index 65a5bee..c9a5942 100644
+--- a/tests/test_native_touch.c
++++ b/tests/test_native_touch.c
+@@ -190,6 +190,14 @@ int main(void) {
+     fputs("touch archive fixture", archive); assert(fclose(archive) == 0);
+     assert(hv_share_start(directory, socket_path, agent_path, NULL) == 0);
+     char response[65536], body[256]; /* the install script is several pages of shell */
++    http("/.henge/location", NULL, response, sizeof response, socket_path);
++    assert(strstr(response, "204 No Content") && !strstr(response, "latitude"));
++    hv_share_set_location(10, -20, 100, 15, 50);
++    http("/.henge/location", NULL, response, sizeof response, socket_path);
++    assert(strstr(response, "200 OK") && strstr(response, "10.00000000"));
++    hv_share_set_location(0, 0, 0, -1, 0);
++    http("/.henge/location", NULL, response, sizeof response, socket_path);
++    assert(strstr(response, "204 No Content") && !strstr(response, "latitude"));
+     http("/.henge/touch-agent", NULL, response, sizeof response, socket_path);
+     assert(strstr(response, "200 OK") && strstr(response, "touch archive fixture"));
+     http("/.henge/install", NULL, response, sizeof response, socket_path);
+diff --git a/tests/test_resize.swift b/tests/test_resize.swift
+new file mode 100644
+index 0000000..52e7716
+--- /dev/null
++++ b/tests/test_resize.swift
+@@ -0,0 +1,18 @@
++import Foundation
++
++@main struct ResizeTests {
++    static func main() {
++        let base = (width: 2560, height: 1920)
++        func mode(_ w: CGFloat, _ h: CGFloat, _ enabled: Bool = true, _ ext: CGSize? = nil, _ deck: CGRect? = nil) -> CGSize {
++            ResizeRequest.target(full: CGSize(width: w, height: h), fold: deck, scale: 2, external: ext, base: base, enabled: enabled)
++        }
++        let initial = CGSize(width: 2560, height: 1920)
++        precondition(mode(900, 600, false) == initial)
++        precondition(mode(600, 900) == initial)
++        precondition(mode(0, 0) == initial)
++        precondition(mode(900, 600) == CGSize(width: 1800, height: 1200))
++        precondition(mode(900, 600, true, CGSize(width: 3840, height: 2160)) == CGSize(width: 2560, height: 1440))
++        precondition(mode(669, 951, true, nil, CGRect(x: 0, y: 455.5, width: 669, height: 40)) == CGSize(width: 1306, height: 886))
++        print("Window, monitor and Duo deck resolution bounds passed")
++    }
++}
+-- 
+2.56.1
+
+
+From 67ed6c8519e6b0c8ec0fc0df0514700db2d4e1d5 Mon Sep 17 00:00:00 2001
+From: Issmat <beeswax_quint_5x@icloud.com>
+Date: Sat, 12 Dec 2026 01:27:07 +0000
+Subject: [PATCH 4/5] Isolate #206 Rosetta translations by EL0 branch table and
+ cover sender and helper watchdogs
+
+---
+ Makefile                  |   2 +-
+ core/classify.c           |   3 +
+ core/cpu.h                |  47 +++++++-
+ core/dispatch.c           |   6 +-
+ core/machine.c            |   2 +
+ core/machine.h            |   7 ++
+ core/memop.c              |  11 ++
+ core/mmu.c                |   6 +-
+ core/sysreg.c             |  47 ++++++--
+ core/translate.c          | 241 +++++++++++++++++++++++++++++++++++++-
+ docs/rosetta.md           |  57 +++++++++
+ host/snapshot.c           |   6 +-
+ tests/apf_programs.S      | 104 ++++++++++++++++
+ tests/test_apf.c          | 183 +++++++++++++++++++++++++++++
+ tests/test_native_touch.c |   4 +-
+ tools/x86_rosetta_check.c | 167 ++++++++++++++++++++++++++
+ 16 files changed, 873 insertions(+), 20 deletions(-)
+ create mode 100644 docs/rosetta.md
+ create mode 100644 tests/apf_programs.S
+ create mode 100644 tests/test_apf.c
+ create mode 100644 tools/x86_rosetta_check.c
+
+diff --git a/Makefile b/Makefile
+index d8a0c31..5a47750 100644
+--- a/Makefile
++++ b/Makefile
+@@ -17,7 +17,7 @@ TESTS = $(B)/test_classify $(B)/test_jit_region $(B)/test_operands $(B)/test_jit
+           $(B)/test_net_wait $(B)/test_share $(B)/test_serial $(B)/test_platform \
+           $(B)/test_trans_cache $(B)/test_legacy_vmm
+ 
+-TESTS += $(B)/test_pvg_compute_dispatch $(B)/test_pvg_linear_layout
++TESTS += $(B)/test_apf $(B)/test_pvg_compute_dispatch $(B)/test_pvg_linear_layout
+ 
+ all: $(TESTS) $(B)/hengevm $(B)/hengevm-ref $(B)/hvsparse
+ 
+diff --git a/core/classify.c b/core/classify.c
+index c478b4e..32d0ed4 100644
+--- a/core/classify.c
++++ b/core/classify.c
+@@ -39,6 +39,9 @@ static HvInsnKind classify_system(uint32_t insn) {
+             (void)op2;
+             return HV_INSN_BARRIER;
+         }
++        /* CFINV, XAFLAG, AXFLAG (FlagM, FlagM2) only touch NZCV, which translated code keeps in the host's flags: they
++           run as they are. Rosetta 2 uses them all the time (x86 borrow, float compares). */
++        if (insn == 0xd500401fu || insn == 0xd500403fu || insn == 0xd500405fu) return HV_INSN_COPY;
+         if (l == 0 && crn == 4) return HV_INSN_SYSREG; /* MSR (immediate) to PSTATE */
+         if (l == 0 && crn == 1 && op1 == 3 && (insn & 0x1f) == 0x1f) {
+             /* WFET, WFIT (FEAT_WFxT) live in CRn=1. */
+diff --git a/core/cpu.h b/core/cpu.h
+index 6e1e86a..dd3b014 100644
+--- a/core/cpu.h
++++ b/core/cpu.h
+@@ -6,6 +6,26 @@
+ 
+ struct HvMachine;
+ 
++/* Apple's x86 memory ordering (TSO) for Rosetta 2. Apple CPUs say they can run with
++   total store ordering in AIDR_EL1 bit 9, and the kernel turns it on for a thread with ACTLR_EL1 bit 1
++   (EnTSO) while that thread runs translated x86 code. Translated EL0 code of such a thread is made in
++   its own HV_BLOCK_TSO form, whose memory accesses keep TSO's order (core/translate.c). */
++#define HV_AIDR_TSO (1ull << 9)
++#define HV_ACTLR_TSO (1ull << 1)
++/* macOS 15.6.1's exec_mach_imgact accepts an x86_64 Mach-O only when AIDR_EL1 has bits 9 and 19, and either bits 20
++   and 23 or ID_AA64MMFR1_EL1.AFP (read from the 24G90 VirtualMac kernelcache, 2026-11-15). Bits 20 and 23 would mean
++   emulating Apple's own float-mode registers; FEAT_AFP is real ARM and passes through to the host (core/sysreg.c). */
++#define HV_AIDR_X86 (1ull << 19)
++#define HV_AIDR (HV_AIDR_TSO | HV_AIDR_X86)
++/* AIDR bit 19 is APFLG: Apple's x86 flags. With ACTLR_EL1 bit 4 (EnAPFLG, set with EnTSO for translated threads),
++   ADDS, SUBS, ADCS, SBCS, ANDS and BICS also compute x86's parity flag (PF: the low byte of the result has an even
++   number of ones) and adjust flag (AF: the carry or borrow out of bit 3), AXFLAG sets them as x86's float compares
++   do, and NZCV shows them in bits 26 and 27. Rosetta 2 reads them there for SETP, JP, LAHF, PUSHF and NaN checks.
++   Henge keeps them per CPU in apf_p and apf_a and computes them in translated code (HV_BLOCK_APF, core/translate.c). */
++#define HV_ACTLR_APFLG (1ull << 4)
++#define HV_NZCV_PF (1ull << 26)
++#define HV_NZCV_AF (1ull << 27)
++
+ enum HvHaltReason {
+     HV_HALT_NONE, HV_HALT_SHUTDOWN, HV_HALT_RESET, HV_HALT_HOST, HV_HALT_PANIC,
+     HV_HALT_SAVE /* stopped to be saved (instant resume): it can run on, or be saved and resumed later */
+@@ -98,7 +118,11 @@ typedef struct HvCpu {
+        Bits 63..48, as ijc_salt; a new value empties that half of the tables. */
+     uint64_t ret_salt[2] __attribute__((aligned(128)));
+     uint64_t helper_came_from; /* 0x510: where hv_helper_entry was called from, to tell if it goes back there */
+-    uint64_t inline_pad;     /* 0x518: leaves slot open for win_base (#157) before the 12 inline sysregs */
++    /* 0x518: Apple's x86 flags (HV_ACTLR_APFLG): PF is set when apf_p has an even number of ones, AF is bit 4 of
++       apf_a. They sit in the padding before the TLB, so sizeof(HvCpu) and every offset (snapshots check them) stay. */
++    uint8_t apf_p;
++    uint8_t apf_a;
++    uint8_t rosetta;
+     /* 0x520..0x578: 12 inline-accessible sysregs fitting in the alignment gap before tlb (0x580). */
+     uint64_t ttbr0_el1;      /* 0x520 */
+     uint64_t ttbr1_el1;      /* 0x528 */
+@@ -236,6 +260,8 @@ typedef struct HvCpu {
+ #define HV_CPU_AMAIR_EL1   0x568
+ #define HV_CPU_MPIDR       0x570
+ #define HV_CPU_CNTV_CVAL   0x578
++#define HV_CPU_APF_P       0x518
++#define HV_CPU_APF_A       0x519
+ 
+ /* Indirect-branch cache: one table per block-flags value, 64K entries of 16 bytes,
+    indexed by ((va ^ va >> 16) >> 2) so code at the same offset in different pages spreads out. */
+@@ -293,6 +319,7 @@ _Static_assert(offsetof(HvCpu, ijc_thunk) == HV_CPU_IJC_THUNK, "HvCpu layout");
+ _Static_assert(offsetof(HvCpu, spsel) == HV_CPU_SPSEL, "HvCpu layout");
+ _Static_assert(offsetof(HvCpu, sp_el1) == HV_CPU_SP_EL1, "HvCpu layout");
+ _Static_assert(offsetof(HvCpu, ijc_tab) == HV_CPU_IJC_TAB, "HvCpu layout");
++_Static_assert(offsetof(HvCpu, apf_p) == HV_CPU_APF_P && offsetof(HvCpu, apf_a) == HV_CPU_APF_A, "HvCpu layout");
+ _Static_assert(HV_IJC_TABLES == 16, "ijc_tab has one pointer per table");
+ _Static_assert(sizeof(HvTlbEntry) == 32, "TLB entries are indexed with lsl #5");
+ 
+@@ -332,4 +359,22 @@ static inline uint32_t hv_tlb_code(uint32_t slot, int table) {
+ }
+ static inline HvTlbEntry *hv_tlb_ent(HvCpu *cpu, uint32_t slot, int table) { return &cpu->tlb[hv_tlb_code(slot, table)]; }
+ 
++/* Apple's x86 flags as NZCV shows them (bits 26 and 27), and setting them from such a value. */
++static inline uint64_t hv_apf_get(const HvCpu *cpu) {
++    return (__builtin_popcount(cpu->apf_p) & 1 ? 0 : HV_NZCV_PF) | (cpu->apf_a & 0x10 ? HV_NZCV_AF : 0);
++}
++static inline void hv_apf_set(HvCpu *cpu, uint64_t nzcv) {
++    cpu->apf_p = nzcv & HV_NZCV_PF ? 0 : 1;
++    cpu->apf_a = nzcv & HV_NZCV_AF ? 0x10 : 0;
++}
++static inline int hv_apf_on(const HvCpu *cpu) { return cpu->rosetta && !cpu->el && (cpu->actlr_el1 & HV_ACTLR_APFLG); }
++
++/* NZCV for a snapshot: N, Z, C and V, with Apple's x86 flags in bits 26 and 27, which NZCV leaves unused otherwise,
++   so the snapshot format stays as it was. A snapshot from before has them 0: clear, as after a reset. */
++static inline uint64_t hv_nzcv_save(const HvCpu *cpu) { return (cpu->nzcv & 0xf0000000) | hv_apf_get(cpu); }
++static inline void hv_nzcv_restore(HvCpu *cpu, uint64_t saved) {
++    cpu->nzcv = saved & 0xf0000000;
++    hv_apf_set(cpu, saved);
++}
++
+ #endif
+diff --git a/core/dispatch.c b/core/dispatch.c
+index c117570..f6de022 100644
+--- a/core/dispatch.c
++++ b/core/dispatch.c
+@@ -641,6 +641,8 @@ static uint32_t block_flags(HvCpu *cpu) {
+     if (cpu->el && (cpu->pstate_extra & HV_PSTATE_PAN)) flags |= HV_BLOCK_PAN;
+     uint32_t fpen = (cpu->cpacr_el1 >> 20) & 3;
+     if (fpen == 0 || fpen == 2 || (fpen == 1 && cpu->el == 0)) flags |= HV_BLOCK_FPOFF;
++    if (cpu->rosetta && !cpu->el && (cpu->actlr_el1 & HV_ACTLR_TSO)) flags |= HV_BLOCK_TSO;
++    if (hv_apf_on(cpu)) flags |= HV_BLOCK_APF;
+     return flags;
+ }
+ 
+@@ -1066,7 +1068,7 @@ static void *fast_resume(HvCpu *cpu) {
+     uint64_t va = cpu->pc;
+     if ((int)((va >> 55) & 1) != kernel || (va & 3)) return NULL;
+     uint64_t tag = va ^ cpu->ijc_salt[kernel];
+-    uint64_t *ent = p->ijc + (size_t)(flags & (HV_IJC_TABLES - 1)) * (HV_IJC_TABLE_BYTES / 8) + (size_t)hv_ijc_index(tag) * 2;
++    uint64_t *ent = p->ijc + (size_t)hv_branch_table(flags) * (HV_IJC_TABLE_BYTES / 8) + (size_t)hv_ijc_index(tag) * 2;
+     void *code = ent[0] == tag ? (void *)(uintptr_t)ent[1] : ent[2] == tag ? (void *)(uintptr_t)ent[3] : NULL;
+     if (!code) code = hv_ijc_resolve(cpu, va, flags); /* made already but not cached: cache it */
+     if (code) {
+@@ -2018,7 +2020,7 @@ static int run_loop(HvCpu *cpu, int one) {
+         int kernel = b->flags & HV_BLOCK_EL1;
+         if (m->chain && b->va != m->stop_pc && b->va != m->stop_pc2 && (int)((b->va >> 55) & 1) == kernel) {
+             HvPerCpu *pcs = cpu->pc_state;
+-            uint64_t *t = pcs->ijc + (size_t)(b->flags & (HV_IJC_TABLES - 1)) * (HV_IJC_TABLE_BYTES / 8);
++            uint64_t *t = pcs->ijc + (size_t)hv_branch_table(b->flags) * (HV_IJC_TABLE_BYTES / 8);
+             uint64_t tag = b->va ^ cpu->ijc_salt[kernel];
+             uint64_t *ent = t + (size_t)hv_ijc_index(tag) * 2;
+             if (why == 5 && (ent[0] == tag || ent[2] == tag)) {
+diff --git a/core/machine.c b/core/machine.c
+index 434afd5..ed455ec 100644
+--- a/core/machine.c
++++ b/core/machine.c
+@@ -1349,6 +1349,8 @@ void hv_cpu_reset_index(HvCpu *cpu, HvMachine *m, uint32_t index) {
+     cpu->spsel = 1;
+     cpu->daif = HV_PSTATE_DAIF;
+     cpu->excl_addr = ~0ull;
++    cpu->rosetta = getenv("HV_ROSETTA") && !strcmp(getenv("HV_ROSETTA"), "1");
++    cpu->apf_p = 1; /* PF and AF clear */
+     /* Architectural reset value has the MMU and caches off; RES1 bits set. */
+     cpu->sctlr_el1 = 0x30d00980; /* RES1 bits, and ITD and SED, which read as 1 without AArch32 at EL0 */
+     cpu->nkernel_fills = HV_KERNEL_FILLS + 1; /* nothing is logged yet: make every entry invalid */
+diff --git a/core/machine.h b/core/machine.h
+index cc9312d..7fd061a 100644
+--- a/core/machine.h
++++ b/core/machine.h
+@@ -75,6 +75,13 @@ typedef struct HvBlock {
+ #define HV_BLOCK_FPOFF 2u        /* CPACR_EL1.FPEN traps FP/SIMD at this EL */
+ #define HV_BLOCK_SPX   4u        /* EL1 with SPSel = 1 (SP_EL1 in use, SP_EL0 banked) */
+ #define HV_BLOCK_PAN   8u        /* EL1 with PSTATE.PAN set (selects TLB table 2) */
++#define HV_BLOCK_TSO   16u       /* EL0 with ACTLR_EL1.EnTSO (Rosetta's x86 code): accesses keep TSO order */
++#define HV_BLOCK_APF   32u       /* EL0 with ACTLR_EL1.EnAPFLG: flag-setting arithmetic keeps x86's PF and AF too */
++/* EL0 never has SPX or PAN, so these two table bits can distinguish all
++   four ordering/flags combinations without growing the per-CPU tables. */
++static inline uint32_t hv_branch_table(uint32_t flags) {
++    return flags & HV_BLOCK_EL1 ? flags & 15u : (flags & HV_BLOCK_FPOFF) | ((flags >> 2) & 12u);
++}
+ 
+ #define HV_MAX_RAM 8
+ #define HV_MAX_MMIO 48
+diff --git a/core/memop.c b/core/memop.c
+index 84f94f1..2b14337 100644
+--- a/core/memop.c
++++ b/core/memop.c
+@@ -694,7 +694,18 @@ static void pred_stat(HvCpu *cpu, const HvMemOp *op, uint64_t va, uint64_t pc, i
+     }
+ }
+ 
++static int mem_emulate(HvCpu *cpu, uint32_t insn, uint64_t pc);
++
++/* Rosetta's x86 code (ACTLR_EL1.EnTSO at EL0): the C path keeps the order translated accesses keep. */
+ int hv_mem_emulate(HvCpu *cpu, uint32_t insn, uint64_t pc) {
++    int tso = cpu->rosetta && !cpu->el && (cpu->actlr_el1 & HV_ACTLR_TSO);
++    if (tso) __atomic_thread_fence(__ATOMIC_SEQ_CST);
++    int rc = mem_emulate(cpu, insn, pc);
++    if (tso) __atomic_thread_fence(__ATOMIC_SEQ_CST);
++    return rc;
++}
++
++static int mem_emulate(HvCpu *cpu, uint32_t insn, uint64_t pc) {
+     cpu->m->access_pc = pc;
+     HvMemOp op;
+     if (hv_mem_decode(insn, &op) != 0) {
+diff --git a/core/mmu.c b/core/mmu.c
+index ca2f43a..8890053 100644
+--- a/core/mmu.c
++++ b/core/mmu.c
+@@ -1058,13 +1058,13 @@ void hv_ijc_fill(HvCpu *cpu, HvBlock *b) {
+     HvMachine *m = cpu->m;
+     HvPerCpu *pcs = cpu->pc_state;
+     int kernel = b->flags & HV_BLOCK_EL1;
+-    uint64_t *t = pcs->ijc + (size_t)(b->flags & (HV_IJC_TABLES - 1)) * (HV_IJC_TABLE_BYTES / 8);
++    uint64_t *t = pcs->ijc + (size_t)hv_branch_table(b->flags) * (HV_IJC_TABLE_BYTES / 8);
+     uint64_t tag = b->va ^ cpu->ijc_salt[kernel];
+     uint64_t *ent = t + (size_t)hv_ijc_index(tag) * 2;
+     if (ent[0] != tag && ent[0]) ent[2] = ent[0], ent[3] = ent[1]; /* way 0's goes to way 1 (over this one's, if there) */
+     ent[0] = tag;
+     ent[1] = (uint64_t)(uintptr_t)b->code;
+-    pcs->ijc_tables_used |= 1u << (b->flags & (HV_IJC_TABLES - 1));
++    pcs->ijc_tables_used |= 1u << hv_branch_table(b->flags);
+     {   /* the page's hint: which piece has a target now */
+         uint64_t key = ((b->va & ~(uint64_t)PAGE_MASK) ^ cpu->ijc_salt[kernel]) | 1, bit = 1ull << ((b->va >> 8) & 63);
+         __typeof__(pcs->ijc_hint[0][0]) *h = &pcs->ijc_hint[kernel][hint_slot(key)];
+@@ -1217,7 +1217,7 @@ static void *ijc_resolve(HvCpu *cpu, uint64_t va, uint32_t flags) {
+         pcs->jc[j].va = va, pcs->jc[j].b = b;
+     }
+     if (m->stats_interval) { /* what the fill replaces, as the dispatcher counts it */
+-        uint64_t *t = pcs->ijc + (size_t)(b->flags & (HV_IJC_TABLES - 1)) * (HV_IJC_TABLE_BYTES / 8);
++        uint64_t *t = pcs->ijc + (size_t)hv_branch_table(b->flags) * (HV_IJC_TABLE_BYTES / 8);
+         uint64_t tag = b->va ^ cpu->ijc_salt[kernel];
+         uint64_t old = t[(size_t)hv_ijc_index(tag) * 2];
+         int k = !old ? 0 : (old >> 48) != (tag >> 48) ? 1 : 2;
+diff --git a/core/sysreg.c b/core/sysreg.c
+index f3cd566..3f4d342 100644
+--- a/core/sysreg.c
++++ b/core/sysreg.c
+@@ -9,6 +9,7 @@
+ #include "memop.h"
+ #include "mmu.h"
+ #include <stdlib.h>
++#include <sys/sysctl.h>
+ 
+ /* System registers are named by op0:op1:CRn:CRm:op2, which is bits 20..5 of MRS/MSR. */
+ #define R(op0, op1, crn, crm, op2) ((op0) << 14 | (op1) << 11 | (crn) << 7 | (crm) << 3 | (op2))
+@@ -16,10 +17,22 @@
+ /* ID registers: only features the translator handles. Host features are a
+    superset (Apple M1 and later), so copied instructions always exist. */
+ #define ID_AA64PFR0  0x1100000001110011ull /* EL0/EL1 AArch64, FP+AdvSIMD with FP16, GICv3 sysregs, CSV2, CSV3 */
+-#define ID_AA64ISAR0 0x0011100110212120ull /* AES+PMULL, SHA1, SHA2/512, CRC32, LSE, RDM, SHA3, DotProd, FHM, FlagM */
++#define ID_AA64ISAR0 0x0021100110212120ull /* AES+PMULL, SHA1, SHA2/512, CRC32, LSE, RDM, SHA3, DotProd, FHM, FlagM2 */
+ #define ID_AA64ISAR1 0x0000001110211011ull /* DPB, PAuth (no-op), JSCVT, FCMA, LRCPC2, PACGA, FRINTTS, SB */
+ #define ID_AA64MMFR0 0x0000000000100025ull /* 48-bit PA, 16-bit ASID, 4K/16K/64K granules */
+ #define ID_AA64MMFR1 0x0000000000111000ull /* HPDS, LOR, PAN */
++#define ID_AA64MMFR1_AFP (1ull << 44)     /* FEAT_AFP, when the host has it: Rosetta 2 needs it (see cpu.h) */
++
++/* FEAT_AFP (FPCR.FIZ/AH/NEP) is used as is by guest code, so it is offered only when this CPU has it. */
++static uint64_t mmfr1_value(void) {
++    static _Atomic int afp = -1;
++    if (afp < 0) {
++        int v = 0;
++        size_t n = sizeof v;
++        afp = sysctlbyname("hw.optional.arm.FEAT_AFP", &v, &n, NULL, 0) == 0 && v ? 1 : 0;
++    }
++    return ID_AA64MMFR1 | (afp ? ID_AA64MMFR1_AFP : 0);
++}
+ #define ID_AA64DFR0  0x0000000000000006ull /* Armv8 debug, no PMU */
+ #define MIDR         HV_MIDR               /* Apple; a configuration constant for now */
+ #define CTR_EL0      HV_CTR_EL0            /* 64-byte lines, PIPT I-cache, IDC */
+@@ -72,7 +85,7 @@ static int read_reg(HvCpu *cpu, uint32_t reg, uint64_t *v) {
+     uint64_t now = counter();
+     HvMachine *m = cpu->m;
+     switch (reg) {
+-    case R(3, 3, 4, 2, 0): *v = cpu->nzcv & 0xf0000000; return 0;
++    case R(3, 3, 4, 2, 0): *v = (cpu->nzcv & 0xf0000000) | (hv_apf_on(cpu) ? hv_apf_get(cpu) : 0); return 0;
+     case R(3, 3, 4, 2, 1): *v = cpu->daif; return 0;
+     case R(3, 0, 4, 2, 2): *v = (uint64_t)cpu->el << 2; return 0;      /* CurrentEL */
+     case R(3, 0, 4, 2, 0): *v = cpu->spsel; return 0;
+@@ -122,14 +135,14 @@ static int read_reg(HvCpu *cpu, uint32_t reg, uint64_t *v) {
+     case R(3, 0, 0, 0, 6): *v = 0; return 0;                             /* REVIDR */
+     case R(3, 0, 0, 4, 0): *v = ID_AA64PFR0; return 0;
+     case R(3, 0, 0, 5, 0): *v = ID_AA64DFR0; return 0;
+-    case R(3, 0, 0, 6, 0): *v = ID_AA64ISAR0; return 0;
++    case R(3, 0, 0, 6, 0): *v = cpu->rosetta ? ID_AA64ISAR0 : 0x0011100110212120ull; return 0;
+     case R(3, 0, 0, 6, 1): *v = ID_AA64ISAR1; return 0;
+     case R(3, 0, 0, 7, 0): *v = ID_AA64MMFR0; return 0;
+-    case R(3, 0, 0, 7, 1): *v = ID_AA64MMFR1; return 0;
++    case R(3, 0, 0, 7, 1): *v = cpu->rosetta ? mmfr1_value() : ID_AA64MMFR1; return 0;
+     case R(3, 3, 0, 0, 1): *v = CTR_EL0; return 0;
+     case R(3, 3, 0, 0, 7): *v = 4; return 0;                             /* DCZID: 64-byte DC ZVA */
+     case R(3, 1, 0, 0, 1): *v = CLIDR; return 0;
+-    case R(3, 1, 0, 0, 7): *v = 0; return 0;                             /* AIDR */
++    case R(3, 1, 0, 0, 7): *v = cpu->rosetta ? HV_AIDR : 0; return 0;                       /* AIDR: Apple's TSO and x86-flag bits (see cpu.h) */
+     case R(3, 1, 0, 0, 0):                                               /* CCSIDR for CSSELR's level */
+         *v = (cpu->csselr_el1 >> 1) == 0 ? (127u << 13 | 7u << 3 | 2) : (2047u << 13 | 15u << 3 | 2);
+         return 0;
+@@ -162,6 +175,18 @@ static int read_reg(HvCpu *cpu, uint32_t reg, uint64_t *v) {
+     /* Apple implementation-defined registers (op0 3, CRn 15). The vmapple
+        kernel reads error-status registers there (S3_6_C15_C0_0, S3_3_C15_C8_0..)
+        when it reports a machine error; zero means no error recorded. */
++    /* S3_6_C15_C8_3 (APSTATE, xnu's proc_reg.h): bit 1 P and bit 2 A are Apple's x86 flags, which the kernel saves
++       (into the thread's saved state, offset 0x114) when a Rosetta thread enters it and puts back before it returns.
++       Bit 0 (G, guarded execution) is never set here. S3_6_C15_C2_5 (AFPCR, Apple's float modes): nothing kept,
++       FEAT_AFP is offered instead (see cpu.h). */
++    if (reg == R(3, 6, 15, 8, 3)) {
++        *v = hv_apf_get(cpu) >> 25;
++        return 0;
++    }
++    if (reg == R(3, 6, 15, 2, 5)) {
++        *v = 0;
++        return 0;
++    }
+     if ((reg >> 14) == 3 && ((reg >> 7) & 15) == 15) {
+         if (m->log) fprintf(stderr, "hengevm: read of implementation-defined S3_%u_C15_C%u_%u = 0\n", (reg >> 11) & 7,
+                             (reg >> 3) & 15, reg & 7);
+@@ -174,14 +199,17 @@ static int read_reg(HvCpu *cpu, uint32_t reg, uint64_t *v) {
+ static int write_reg(HvCpu *cpu, uint32_t reg, uint64_t v) {
+     HvMachine *m = cpu->m;
+     switch (reg) {
+-    case R(3, 3, 4, 2, 0): cpu->nzcv = v & 0xf0000000; return 0;
++    case R(3, 3, 4, 2, 0):
++        cpu->nzcv = v & 0xf0000000;
++        if (hv_apf_on(cpu)) hv_apf_set(cpu, v);
++        return 0;
+     case R(3, 3, 4, 2, 1): cpu->daif = v & HV_PSTATE_DAIF; return 0;
+     case R(3, 0, 4, 2, 0): hv_sp_switch(cpu, cpu->el, v & 1); return 0;
+     case R(3, 0, 4, 2, 3): hv_pstate_set(cpu, (hv_pstate_get(cpu) & ~(1ull << 22)) | (v & (1u << 22))); return 0;
+     case R(3, 0, 4, 2, 4): cpu->pstate_extra = (cpu->pstate_extra & ~(1ull << 23)) | (v & (1u << 23)); return 0;
+     case R(3, 3, 4, 2, 5): cpu->pstate_extra = (cpu->pstate_extra & ~(1ull << 24)) | (v & (1u << 24)); return 0;
+     case R(3, 3, 4, 2, 6): cpu->pstate_extra = (cpu->pstate_extra & ~(1ull << 12)) | (v & (1u << 12)); return 0;
+-    case R(3, 3, 4, 4, 0): v &= 0x07ff9f00; __asm__ volatile("msr fpcr, %0" ::"r"(v)); return 0;
++    case R(3, 3, 4, 4, 0): v &= cpu->rosetta ? 0x07ff9f07 : 0x07ff9f00; __asm__ volatile("msr fpcr, %0" ::"r"(v)); return 0; /* with FIZ, AH, NEP */
+     case R(3, 3, 4, 4, 1): v &= 0xf800009f; __asm__ volatile("msr fpsr, %0" ::"r"(v)); return 0;
+     case R(3, 0, 4, 1, 0):
+         if (!cpu->spsel) return -1; /* SP_EL0 is not accessible as a sysreg while it is the SP */
+@@ -272,6 +300,11 @@ other:
+     }
+     /* Debug and PMU registers: ignored. */
+     if ((reg >> 14) == 2 || (((reg >> 7) & 15) == 9 && (reg >> 14) == 3)) return 0;
++    if (reg == R(3, 6, 15, 8, 3)) { /* Apple's x86 flags, see read_reg */
++        hv_apf_set(cpu, (v & 6) << 25);
++        return 0;
++    }
++    if (reg == R(3, 6, 15, 2, 5)) return 0;
+     /* Apple implementation-defined registers (op0 3, CRn 15): ignored, see read_reg. */
+     if ((reg >> 14) == 3 && ((reg >> 7) & 15) == 15) {
+         if (m->log) fprintf(stderr, "hengevm: write to implementation-defined S3_%u_C15_C%u_%u ignored\n", (reg >> 11) & 7,
+diff --git a/core/translate.c b/core/translate.c
+index d8624a0..11e57cc 100644
+--- a/core/translate.c
++++ b/core/translate.c
+@@ -118,6 +118,9 @@ typedef struct {
+     int replaying;                      /* filling this from a cached plan: placement must not record it again */
+     int u_live, u_prev;                 /* slot + 1 when x15 holds that group's addend after the last instruction */
+     int overflow;
++    const uint32_t *code;               /* the block's guest instructions, code[0] at va, avail of them readable */
++    uint64_t va;
++    uint32_t avail;
+ } Emit;
+ 
+ static __thread Emit E; /* each CPU translates on its own thread, outside the translation lock */
+@@ -282,7 +285,7 @@ static void put_ijc_jump(Emit *e, int check) {
+     put(e, 0xca400000u | 15 << 16 | 16 << 10 | 15 << 5 | 7); /* eor x7, x15, x15, lsr #16 */
+     put(e, 0xca400000u | 15 << 16 | 46 << 10 | 7 << 5 | 7);  /* eor x7, x7, x15, lsr #46 */
+     put(e, UBFM_X(7, 7, 2, 2 + HV_IJC_BITS - 2));           /* ubfx x7, x7, #2, #bits - 1: the set */
+-    put(e, LDR_X(6, 28, HV_CPU_IJC_TAB + 8 * (e->flags & (HV_IJC_TABLES - 1))));
++    put(e, LDR_X(6, 28, HV_CPU_IJC_TAB + 8 * hv_branch_table(e->flags)));
+     put(e, ADD_LSL(6, 6, 7, 5));
+     put(e, LDR_X(7, 6, 0));                                 /* way 0's tag */
+     put(e, 0xca000000u | 15 << 16 | 7 << 5 | 7);            /* eor x7, x7, x15 */
+@@ -798,7 +801,7 @@ static int use_ras(const Emit *e) {
+ }
+ 
+ static void put_call(Emit *e, uint64_t ret) {
+-    uint32_t off = HV_CPU_RET_TAB + (e->flags & (HV_IJC_TABLES - 1)) * HV_RET_TAB_BYTES + (((uint32_t)ret >> 2) & ((1u << HV_RET_BITS) - 1)) * 16;
++    uint32_t off = HV_CPU_RET_TAB + hv_branch_table(e->flags) * HV_RET_TAB_BYTES + (((uint32_t)ret >> 2) & ((1u << HV_RET_BITS) - 1)) * 16;
+     uint32_t to_l = e->n;
+     put(e, 0x94000000u); /* bl L */
+     put_branch_exit(e, ret, 1);
+@@ -813,7 +816,7 @@ static void put_call(Emit *e, uint64_t ret) {
+ 
+ /* The other half: a return. A miss goes through the indirect-branch cache. */
+ static void put_return(Emit *e) {
+-    uint32_t tab = HV_CPU_RET_TAB + (e->flags & (HV_IJC_TABLES - 1)) * HV_RET_TAB_BYTES;
++    uint32_t tab = HV_CPU_RET_TAB + hv_branch_table(e->flags) * HV_RET_TAB_BYTES;
+     put(e, UBFM_X(7, 30, 2, 2 + HV_RET_BITS - 1));                        /* ubfx x7, x30, #2, #bits */
+     put(e, ADD_LSL(7, 28, 7, 4));
+     put(e, 0x91400000u | (tab >> 12) << 10 | 7 << 5 | 7);                 /* add x7, x7, #tab, lsl #12 */
+@@ -942,6 +945,9 @@ static void translate_branch_reg(Emit *e, uint32_t insn, uint64_t pc) {
+    for x18/x28 operands. A miss goes out of line to hv_mem_emulate, which does
+    the whole instruction (writeback included) and comes back to the join. */
+ static void translate_mem(Emit *e, uint32_t insn, uint64_t pc);
++#define DMB_ISH   0xd5033bbfu
++#define DMB_ISHLD 0xd50339bfu
++#define DMB_ISHST 0xd5033abfu
+ static void put_load_field(Emit *e, int rt, uint32_t off);
+ static void put_store_field(Emit *e, int rt, uint32_t off);
+ 
+@@ -1021,8 +1027,13 @@ static void translate_mem(Emit *e, uint32_t insn, uint64_t pc) {
+     }
+     static int c_excl = -1; /* HV_C_EXCL: keep every exclusive on the C path (debugging) */
+     if (c_excl < 0) c_excl = getenv("HV_C_EXCL") != NULL;
++    /* Rosetta's x86 code (HV_BLOCK_TSO): x86 keeps loads in order with loads and stores, and stores with
++       stores; Apple CPUs do that in hardware for such threads, here barriers do it around each access. */
++    int tso = (e->flags & HV_BLOCK_TSO) != 0;
+     if (op.kind == HV_MEM_EXCL && op.bytes == 1u << op.size && !e->slow_mem && !c_excl) {
++        if (tso) put(e, DMB_ISH);
+         translate_excl(e, insn, pc);
++        if (tso) put(e, DMB_ISH);
+         return;
+     }
+     /* CASP on the host address, as the guest wrote it, when its two pairs are guest registers that live
+@@ -1248,7 +1259,9 @@ static void translate_mem(Emit *e, uint32_t insn, uint64_t pc) {
+         if (rmw) out = (out & ~(0x1fu << 16)) | rs << 16;
+         break;
+     }
++    if (tso && (op.store || rmw)) put(e, rmw ? DMB_ISH : DMB_ISHST); /* earlier stores (and loads, below) first */
+     put(e, out);
++    if (tso && (op.load || rmw)) put(e, rmw ? DMB_ISH : DMB_ISHLD); /* this load before later loads and stores */
+ 
+     if (rmw) {
+         if (rs_stolen && op.kind == HV_MEM_CAS) put(e, STR_X(rs, 28, slot_of(op.rs)));
+@@ -1415,6 +1428,216 @@ static void put_native_sysreg(Emit *e, uint32_t insn, int read) {
+     unspill(e, &s, 1);
+ }
+ 
++
++/* ---- Apple's x86 flags (HV_BLOCK_APF) ----
++
++   What the hardware does with ACTLR_EL1.EnAPFLG, measured through the Mac's own Rosetta 2 on an M4 Max (2026-11-15:
++   the ARM code it made for x86 snippets, and their x86 results): ADDS, SUBS, ADCS and SBCS, in every form (so CMP,
++   CMN, NEGS and NGCS too), set PF from the low byte of the result and AF to bit 4 of Rn ^ operand2 ^ result, as x86's
++   ADD, SUB, ADC and SBB do; ANDS and BICS (TST) set PF and clear AF; CFINV, RMIF, SETF8 and SETF16 keep both; MSR NZCV
++   writes them from bits 26 and 27, MRS NZCV reads them there. Rosetta's UCOMISD and COMISD are FCMP; AXFLAG, and
++   after them PF is "unordered" and AF clear, as on x86, even when a POPF just before set AF (Rosetta leaves out the
++   TST WZR, WZR it otherwise puts first, which is the flags of an XOR before): AXFLAG, which turns FCMP's flags into
++   x86's, sets PF to the V it finds and clears AF. FCMP itself is taken to keep them, as any other instruction.
++
++   The host has the extension off. Blocks of a thread with EnAPFLG keep PF and AF in cpu->apf_p (a byte with an even
++   number of ones when PF is set) and cpu->apf_a (AF in bit 4). An instruction that sets them gets, before it, a copy
++   of itself without S that leaves the result in host x15, and a byte store or two. If they are set again before
++   anything could see them, it gets nothing. That is looked for in the guest's code from there on, through direct
++   branches (B, B.cond, CBZ, TBZ...) to code further on in the readable part of the page, two deep, both ways of a
++   conditional one: x86 code compares and branches all the time, and the code at either end mostly sets the flags
++   anew before it reads them. Anything else that may leave the block (an indirect branch, a call, a system
++   instruction) counts as reading them. A fault in between restarts at the faulting instruction, and the flags are
++   set again before they are read. */
++
++enum { APF_NONE, APF_ADD_IMM, APF_ADD_SHIFT, APF_ADD_EXT, APF_ADC, APF_AND_SHIFT, APF_AND_IMM, APF_AXFLAG,
++       APF_MSR, APF_MRS, APF_STOP, APF_BRANCH };
++enum { APF_PF = 1, APF_AF = 2 };
++
++#define STRB_CPU(t, off) (0x39000000u | (uint32_t)(off) << 10 | 28u << 5 | (uint32_t)(t)) /* strb wt, [x28, #off] */
++#define LDRB_CPU(t, off) (0x39400000u | (uint32_t)(off) << 10 | 28u << 5 | (uint32_t)(t))
++#define EOR_SR(sf, d, n, m, shift, amt) \
++    ((uint32_t)(sf) << 31 | 0x4a000000u | (uint32_t)(shift) << 22 | (uint32_t)(m) << 16 | (uint32_t)(amt) << 10 | (uint32_t)(n) << 5 | (uint32_t)(d))
++#define UBFM_W(d, n, immr, imms) (0x53000000u | (immr) << 16 | (imms) << 10 | (uint32_t)(n) << 5 | (uint32_t)(d))
++#define EOR_X_0X10(d, n) (0xd27c0000u | (uint32_t)(n) << 5 | (uint32_t)(d))  /* eor xd, xn, #0x10 */
++#define EOR_W_1(d, n) (0x52000000u | (uint32_t)(n) << 5 | (uint32_t)(d))      /* eor wd, wn, #1 */
++#define MVN_W(d, m) (0x2a2003e0u | (uint32_t)(m) << 16 | (uint32_t)(d))
++#define CSET_W15_VC 0x1a9f67efu                                               /* cset w15, vc */
++
++static int is_fp_insn(uint32_t insn);
++
++static int apf_kind(uint32_t insn) {
++    switch (hv_classify(insn)) {
++    case HV_INSN_COPY: break;
++    case HV_INSN_PCREL: case HV_INSN_PAC: case HV_INSN_PREFETCH: case HV_INSN_LOAD_LITERAL: case HV_INSN_MEMORY:
++        return APF_NONE;
++    case HV_INSN_SYSREG:
++        if ((insn & 0xffffffe0u) == 0xd51b4200u) return APF_MSR; /* MSR NZCV, Xt */
++        if ((insn & 0xffffffe0u) == 0xd53b4200u) return APF_MRS; /* MRS Xt, NZCV */
++        return APF_STOP;
++    case HV_INSN_BRANCH: /* B, B.cond, BC.cond, CBZ, CBNZ, TBZ, TBNZ: followed (apf_live_from); BL is a call */
++        return (insn & 0xfc000000u) == 0x94000000u ? APF_STOP : APF_BRANCH;
++    default:
++        return APF_STOP;
++    }
++    if ((insn & 0x3f800000u) == 0x31000000u) return APF_ADD_IMM;                                   /* ADDS, SUBS (immediate) */
++    if ((insn & 0x3f200000u) == 0x2b000000u) return ((insn >> 22) & 3) == 3 ? APF_NONE : APF_ADD_SHIFT; /* (shifted register) */
++    if ((insn & 0x3fe00000u) == 0x2b200000u) return ((insn >> 10) & 7) > 4 ? APF_NONE : APF_ADD_EXT;   /* (extended register) */
++    if ((insn & 0x3fe0fc00u) == 0x3a000000u) return APF_ADC;                                       /* ADCS, SBCS */
++    if ((insn & 0x7f000000u) == 0x6a000000u) return APF_AND_SHIFT;                                 /* ANDS, BICS (shifted register) */
++    if ((insn & 0x7f800000u) == 0x72000000u) return APF_AND_IMM;                                   /* ANDS (immediate) */
++    if (insn == 0xd500405fu) return APF_AXFLAG;
++    return APF_NONE;
++}
++
++static int apf_defs(int kind) {
++    return kind == APF_NONE || kind == APF_MRS || kind == APF_STOP || kind == APF_BRANCH ? 0 : APF_PF | APF_AF;
++}
++
++/* Which of `want` may be read before they are set again, running from code[j] on: through direct branches to code
++   at or after code[0] in the readable part of the page, `depth` deep, at most *budget instructions in all. */
++static int apf_live_from(const Emit *e, uint32_t j, int want, int depth, int *budget) {
++    for (; want; j++) {
++        if (j >= e->avail || --*budget < 0) return want;
++        uint64_t pc = e->va + 4ull * j;
++        if (pc == e->m->stop_pc || pc == e->m->stop_pc2) return want;
++        uint32_t insn = e->code[j];
++        if ((e->flags & HV_BLOCK_FPOFF) && is_fp_insn(insn)) return want;
++        int kind = apf_kind(insn);
++        if (kind == APF_MRS || kind == APF_STOP) return want;
++        if (kind == APF_BRANCH) {
++            int64_t off;
++            int cond = 1;
++            if ((insn & 0xfc000000u) == 0x14000000u) off = sext(insn & 0x3ffffff, 26), cond = 0; /* B */
++            else if ((insn & 0x7e000000u) == 0x36000000u) off = sext((insn >> 5) & 0x3fff, 14);  /* TBZ, TBNZ */
++            else {                                                                               /* B.cond, CBZ, CBNZ */
++                off = sext((insn >> 5) & 0x7ffff, 19);
++                if ((insn & 0xff000000u) == 0x54000000u && (insn & 0xe) == 0xe) cond = 0;         /* AL, NV */
++            }
++            int64_t t = (int64_t)j + off;
++            if (!depth || t < 0 || t >= (int64_t)e->avail) return want;
++            int live = apf_live_from(e, (uint32_t)t, want, depth - 1, budget);
++            if (cond && live != want) live |= apf_live_from(e, j + 1, want, depth - 1, budget);
++            return live;
++        }
++        want &= ~apf_defs(kind);
++    }
++    return 0;
++}
++
++/* Which of `want` the instruction being translated sets that may be seen. */
++static int apf_live(const Emit *e, int want) {
++    if (!e->code) return want;
++    int budget = 256;
++    return apf_live_from(e, e->cur_i + 1, want, 2, &budget);
++}
++
++/* A host register holding guest register r: r, or `scratch` loaded from the HvCpu (x6, x7, x15, x18, x28) or copied
++   from SP (r 31 where it means SP). 31 where it means XZR stays 31. */
++static int apf_operand(Emit *e, int r, int is_sp, int scratch) {
++    if (r == 31) {
++        if (!is_sp) return 31;
++        put(e, ADD_SP_TO(scratch));
++        return scratch;
++    }
++    if (is_stolen(r)) {
++        put(e, LDR_X(scratch, 28, slot_of(r)));
++        return scratch;
++    }
++    return r;
++}
++
++/* Before an instruction that sets PF and AF, or AXFLAG: work them out from its operands, as it will. Uses host x6,
++   x7 and x15, which hold no guest register. */
++static void put_apf_before(Emit *e, uint32_t insn, int kind) {
++    int live = apf_live(e, apf_defs(kind));
++    if (!live) return;
++    if (kind == APF_AXFLAG) { /* PF: unordered, the V it is about to clear; AF clear */
++        if (live & APF_PF) {
++            put(e, CSET_W15_VC);
++            put(e, STRB_CPU(15, HV_CPU_APF_P));
++        }
++        if (live & APF_AF) put(e, STRB_CPU(31, HV_CPU_APF_A));
++        return;
++    }
++    int logic = kind == APF_AND_SHIFT || kind == APF_AND_IMM;
++    if (logic && !(live & APF_PF)) {
++        put(e, STRB_CPU(31, HV_CPU_APF_A)); /* AF clear */
++        return;
++    }
++    int sf = (int)(insn >> 31), rn = (insn >> 5) & 31, rm = (insn >> 16) & 31;
++    int two = kind != APF_ADD_IMM && kind != APF_AND_IMM; /* has Rm */
++    int a = apf_operand(e, rn, kind == APF_ADD_IMM || kind == APF_ADD_EXT, 6);
++    int b = !two ? 31 : rm == rn && rn != 31 ? a : apf_operand(e, rm, 0, 7);
++    /* The same operation without S, into x15: ADD, SUB, ADC, SBC, AND or BIC. ADC and SBC read C as it is now. */
++    uint32_t clone = (insn & ~(logic ? 3u << 29 : 1u << 29) & ~0x3ffu) | (uint32_t)a << 5 | 15;
++    if (two) clone = (clone & ~(31u << 16)) | (uint32_t)b << 16;
++    put(e, clone);
++    if (live & APF_PF) put(e, STRB_CPU(15, HV_CPU_APF_P));
++    if (!(live & APF_AF)) return;
++    if (logic) {
++        put(e, STRB_CPU(31, HV_CPU_APF_A));
++        return;
++    }
++    /* AF: bit 4 of Rn ^ operand2 ^ result. Only bit 4 of operand2 matters: an extended register's is bit 4 - shift
++       of Rm whatever the extension (it keeps bits 7..0), a shifted one's comes from an EOR with the same shift. */
++    switch (kind) {
++    case APF_ADD_IMM:
++        put(e, EOR_SR(1, 6, a, 15, 0, 0));
++        if (!((insn >> 22) & 1) && ((insn >> 14) & 1)) put(e, EOR_X_0X10(6, 6)); /* imm12 bit 4, unshifted */
++        break;
++    case APF_ADD_SHIFT:
++        put(e, EOR_SR(sf, 6, a, b, (insn >> 22) & 3, (insn >> 10) & 63));
++        put(e, EOR_SR(1, 6, 6, 15, 0, 0));
++        break;
++    case APF_ADD_EXT:
++        put(e, EOR_SR(1, 6, a, b, 0, (insn >> 10) & 7));
++        put(e, EOR_SR(1, 6, 6, 15, 0, 0));
++        break;
++    default: /* APF_ADC */
++        put(e, EOR_SR(1, 6, a, b, 0, 0));
++        put(e, EOR_SR(1, 6, 6, 15, 0, 0));
++        break;
++    }
++    put(e, STRB_CPU(6, HV_CPU_APF_A));
++}
++
++/* MRS Xt, NZCV: the host's N, Z, C and V, with PF in bit 26 and AF in bit 27. */
++static void put_apf_mrs(Emit *e, uint32_t insn) {
++    int rt = insn & 31;
++    if (rt == 31) return;
++    int d = is_stolen(rt) ? 15 : rt;
++    put(e, (insn & ~31u) | (uint32_t)d);
++    put(e, LDRB_CPU(6, HV_CPU_APF_P));
++    put(e, EOR_SR(0, 6, 6, 6, 1, 4)); /* eor w6, w6, w6, lsr #4 */
++    put(e, EOR_SR(0, 6, 6, 6, 1, 2));
++    put(e, EOR_SR(0, 6, 6, 6, 1, 1)); /* bit 0: an odd number of ones */
++    put(e, MVN_W(6, 6));              /* bit 0: PF */
++    put(e, BFM_X(d, 6, 38, 0));       /* bfi xd, x6, #26, #1 */
++    put(e, LDRB_CPU(7, HV_CPU_APF_A));
++    put(e, UBFM_W(7, 7, 4, 31));      /* lsr w7, w7, #4 */
++    put(e, BFM_X(d, 7, 37, 0));       /* bfi xd, x7, #27, #1 */
++    if (is_stolen(rt)) put(e, STR_X(d, 28, slot_of(rt)));
++}
++
++/* MSR NZCV, Xt: N, Z, C and V to the host, PF and AF from bits 26 and 27. */
++static void put_apf_msr(Emit *e, uint32_t insn) {
++    int rt = insn & 31;
++    int v = rt != 31 && is_stolen(rt) ? 15 : rt;
++    if (v == 15) put(e, LDR_X(15, 28, slot_of(rt)));
++    put(e, (insn & ~31u) | (uint32_t)v);
++    int live = apf_live(e, APF_PF | APF_AF);
++    if (live & APF_PF) {
++        put(e, UBFM_W(6, v, 26, 26)); /* ubfx w6, wv, #26, #1 */
++        put(e, EOR_W_1(6, 6));        /* odd when PF is clear */
++        put(e, STRB_CPU(6, HV_CPU_APF_P));
++    }
++    if (live & APF_AF) {
++        put(e, UBFM_W(7, v, 23, 31)); /* lsr w7, wv, #23: AF to bit 4 */
++        put(e, STRB_CPU(7, HV_CPU_APF_A));
++    }
++}
++
+ /* MRS/MSR of a PSTATE bit kept in cpu->pstate_extra at the same position as in the register. */
+ static void put_pstate_bit(Emit *e, int rt, int bit, int read) {
+     uint32_t used = 1u << rt;
+@@ -1635,6 +1858,11 @@ static int translate_sysreg_inline(Emit *e, uint32_t insn, uint64_t pc) {
+         if (!read) return 0;
+         return translate_counter(e, insn, pc, reg == SR(3, 3, 14, 0, 1) || reg == SR(3, 3, 14, 0, 5));
+     case SR(3, 3, 4, 2, 0): /* NZCV */
++        if (e->flags & HV_BLOCK_APF) {
++            if (read) put_apf_mrs(e, insn);
++            else put_apf_msr(e, insn);
++            return 1;
++        }
+         put_native_sysreg(e, insn, read);
+         return 1;
+     case SR(3, 3, 4, 4, 0): /* FPCR */
+@@ -1849,6 +2077,10 @@ static int translate_one(Emit *e, uint32_t insn, uint64_t pc) {
+     }
+     switch (kind) {
+     case HV_INSN_COPY:
++        if (e->flags & HV_BLOCK_APF) {
++            int k = apf_kind(insn);
++            if (k != APF_NONE) put_apf_before(e, insn, k);
++        }
+         translate_copy(e, insn);
+         return 0;
+     case HV_INSN_PCREL:
+@@ -2271,6 +2503,9 @@ static int translate_emit(HvMachine *m, HvBlock *b, const uint32_t *code, uint32
+     e->nogroup = nogroup;
+     e->u_live = e->u_prev = 0;
+     e->copy_live = 0;
++    e->code = code;
++    e->va = b->va;
++    e->avail = avail;
+ 
+     /* No prologue: hv_enter, chained exits and the indirect-branch cache all
+        enter with guest x0 and x1 live. */
+diff --git a/docs/rosetta.md b/docs/rosetta.md
+new file mode 100644
+index 0000000..16c7d0a
+--- /dev/null
++++ b/docs/rosetta.md
+@@ -0,0 +1,57 @@
++# Intel apps (Rosetta 2)
++
++macOS runs x86_64 apps through Apple's Rosetta 2. Before it accepts an x86_64
++binary, the kernel checks that the CPU has Apple's x86 extensions, and
++Rosetta's translated code relies on them. Henge emulates the ones macOS
++Sequoia checks for:
++
++| What | How the guest sees it | What Henge does |
++|---|---|---|
++| Total store ordering (TSO) | AIDR_EL1 bit 9; the kernel sets ACTLR_EL1 bit 1 (EnTSO) for translated threads | Their EL0 code is translated with barriers around every memory access (`HV_BLOCK_TSO`) |
++| x86 parity and adjust flags | AIDR_EL1 bit 19; ACTLR_EL1 bit 4 (EnAPFLG); NZCV bits 26 and 27; APSTATE (`S3_6_C15_C8_3`) | Flag-setting arithmetic computes PF and AF too (`HV_BLOCK_APF`) |
++| Alternate floating-point behaviour | ID_AA64MMFR1_EL1.AFP | Offered when the host CPU has FEAT_AFP; FPCR keeps FIZ, AH and NEP |
++| CFINV, XAFLAG, AXFLAG | ID_AA64ISAR0_EL1 says FlagM2 | Run as they are |
++
++Combined enables these extensions only with the experimental Rosetta setting. With it enabled, native arm64 code never sets EnTSO or EnAPFLG,
++so it is translated as before.
++
++## Which devices
++
++macOS 15.6.1 (24G90) accepts x86_64 binaries only when the CPU reports
++ID_AA64MMFR1_EL1.AFP (or Apple's own float-mode bits, which Henge does not
++emulate). Henge passes FEAT_AFP through rather than emulating it, so Intel
++apps need a host chip with FEAT_AFP: `sysctl hw.optional.arm.FEAT_AFP`
++prints 1 on such a Mac, and Henge reads the same value on iOS. Elsewhere
++x86_64 binaries still fail with "Bad CPU type in executable".
++
++Tested so far only on M4-family hosts (an M4 Max Mac, an iPad Pro with M4)
++and an iPhone Duo, all with macOS 15.6.1 as the guest. Other guest versions
++may check other bits.
++
++## Installing Rosetta in the guest
++
++`softwareupdate --install-rosetta` says Rosetta is not available on this
++virtual Mac. Apple's package for the guest's exact build installs fine:
++
++1. In the guest, note the build: `sw_vers -buildVersion` (24G90 for 15.6.1).
++2. Download Apple's catalog,
++   `https://swscan.apple.com/content/catalogs/others/index-rosettaupdateauto-1.sucatalog.gz`,
++   and find the product whose `ExtendedMetaInfo` has that `BuildVersion`.
++   Its package is `RosettaUpdateAuto.pkg` on swcdn.apple.com.
++3. Copy it into the guest, check it with `pkgutil --check-signature`, and
++   install it: `sudo installer -pkg RosettaUpdateAuto.pkg -target /`.
++4. `arch -x86_64 /usr/bin/uname -m` prints `x86_64`.
++
++## Checking it
++
++`tools/x86_rosetta_check.c` runs 50 x86 instructions on 24×24 inputs, both
++from Rosetta's ahead-of-time translation and from its JIT, and prints a hash
++of the flags each one leaves, plus float compares with NaN and a TSO
++message-passing test. Build it on an Apple silicon Mac:
++
++```sh
++clang -arch x86_64 -O1 -o x86_rosetta_check tools/x86_rosetta_check.c
++```
++
++Run it on the Mac and in the guest and compare the output: every line but
++the TSO one must match, and the TSO line must report 0 violations.
+diff --git a/host/snapshot.c b/host/snapshot.c
+index e307b71..74a5ce4 100644
+--- a/host/snapshot.c
++++ b/host/snapshot.c
+@@ -110,6 +110,7 @@ static uint64_t fingerprint(void) {
+     MIX(hv_pvg_lite_state(NULL, NULL, 0)), MIX(CHUNK_PAGES), MIX(PAGE);
+     MIX(getenv("HV_CAMERA") && !strcmp(getenv("HV_CAMERA"), "1"));
+     MIX(getenv("HV_MIC") && !strcmp(getenv("HV_MIC"), "1"));
++    MIX(getenv("HV_ROSETTA") && !strcmp(getenv("HV_ROSETTA"), "1"));
+ #undef MIX
+     return f;
+ }
+@@ -204,7 +205,7 @@ static int r_section_any(R *r, uint32_t tag, void **d, uint64_t *len, uint64_t m
+ static void cpu_get(const HvCpu *c, CpuState *s) {
+     memset(s, 0, sizeof *s);
+     memcpy(s->x, c->x, sizeof s->x);
+-    s->sp = c->sp, s->pc = c->pc, s->nzcv = c->nzcv;
++    s->sp = c->sp, s->pc = c->pc, s->nzcv = hv_nzcv_save(c);
+     memcpy(s->v, c->v, sizeof s->v);
+     s->fpcr = c->fpcr, s->fpsr = c->fpsr;
+     s->tpidr_el0 = c->tpidr_el0, s->tpidrro_el0 = c->tpidrro_el0, s->tpidr_el1 = c->tpidr_el1, s->elr_el1 = c->elr_el1;
+@@ -221,7 +222,8 @@ static void cpu_get(const HvCpu *c, CpuState *s) {
+ 
+ static void cpu_put(HvCpu *c, const CpuState *s) {
+     memcpy(c->x, s->x, sizeof s->x);
+-    c->sp = s->sp, c->pc = s->pc, c->nzcv = s->nzcv;
++    c->sp = s->sp, c->pc = s->pc;
++    hv_nzcv_restore(c, s->nzcv);
+     memcpy(c->v, s->v, sizeof s->v);
+     c->fpcr = s->fpcr, c->fpsr = s->fpsr;
+     c->tpidr_el0 = s->tpidr_el0, c->tpidrro_el0 = s->tpidrro_el0, c->tpidr_el1 = s->tpidr_el1, c->elr_el1 = s->elr_el1;
+diff --git a/tests/apf_programs.S b/tests/apf_programs.S
+new file mode 100644
+index 0000000..f0280f9
+--- /dev/null
++++ b/tests/apf_programs.S
+@@ -0,0 +1,104 @@
++// Apple's x86 flags (ACTLR_EL1.EnAPFLG, see core/translate.c): flag-setting instructions, each followed by an
++// MRS NZCV into its own register. Natively (the host has the extension off) bits 26 and 27 read 0; test_apf.c
++// adds what the hardware would put there and compares with the JIT. Inputs (x0..x7, x15, x28, SP) are never
++// written; x6, x7, x15 and x28 live in the HvCpu, so they test the loads.
++#include "harness.h"
++
++    .text
++    .p2align 14
++    .globl _apf_programs_begin
++    .globl _apf_programs_finish
++_apf_programs_begin:
++
++PROGRAM apf_cases
++    adds x19, x0, x1
++    mrs x19, nzcv
++    subs w20, w2, w3
++    mrs x20, nzcv
++    cmp x6, x7
++    mrs x21, nzcv
++    adds x22, sp, #0x123
++    mrs x22, nzcv
++    subs w23, w4, w5, lsl #3
++    mrs x23, nzcv
++    adds x24, x0, w2, sxtb #2
++    mrs x24, nzcv
++    adcs x25, x1, x15
++    mrs x25, nzcv
++    sbcs w26, w3, w28
++    mrs x26, nzcv
++    ands x27, x0, x1
++    mrs x27, nzcv
++    tst w4, #0xff
++    mrs x29, nzcv
++    bics x30, x5, x28
++    mrs x30, nzcv
++    negs x9, x2
++    mrs x9, nzcv
++    adds x10, x0, x1        // dead: the SUBS sets them again first
++    subs x10, x2, x3
++    mrs x10, nzcv
++    movz x8, #0x6c00, lsl #16
++    msr nzcv, x8            // Z, C, AF, PF
++    mrs x11, nzcv
++    adds x12, x0, x1
++    cfinv                   // CFINV, SETF8, RMIF keep PF and AF
++    setf8 w2
++    rmif x3, #0, #2
++    mrs x12, nzcv
++    movz x8, #0x7ff8, lsl #48
++    fmov d16, x8
++    fmov d17, #1.0
++    movz x8, #0x0800, lsl #16
++    msr nzcv, x8            // AF set (a POPF), then Rosetta's UCOMISD: PF unordered, AF clear
++    fcmp d16, d17
++    axflag
++    mrs x13, nzcv
++    adds x14, x0, x1
++    fcmp d17, d17           // FCMP alone keeps them
++    mrs x14, nzcv
++    adds w16, w0, #0x10
++    mrs x16, nzcv
++    adds x17, x6, x6, lsr #3
++    mrs x17, nzcv
++END apf_cases
++
++// MRS and MSR with registers that live in the HvCpu, and an ADDS writing one.
++PROGRAM apf_stolen
++    movz x8, #0x0800, lsl #16
++    msr nzcv, x8            // AF alone
++    mrs x6, nzcv
++    adds x7, x0, x1
++    mrs x15, nzcv
++    msr nzcv, x28
++    mrs x9, nzcv
++    subs x28, x28, x3       // Rd = Rn, in the HvCpu
++    mrs x10, nzcv
++    fmov d17, #1.0
++    fcmp d17, d17           // ordered: PF and AF clear
++    axflag
++    mrs x11, nzcv
++END apf_stolen
++
++// Through branches: the flags are read on one way only, or set again both ways before they are read.
++PROGRAM apf_branch
++    adds x19, x0, x1
++    cbz x2, 1f
++    subs x20, x2, x3
++    mrs x20, nzcv
++    b 2f
++1:  mrs x20, nzcv           // x2 == 0: the ADDS's
++2:  adds x21, x4, x5        // set again both ways below
++    tbz w4, #0, 3f
++    subs x22, x0, x2
++    b 4f
++3:  ands x22, x1, x3
++4:  mrs x22, nzcv
++    adds x23, x0, x3        // read after a loop that does not set them
++    mov x24, #3
++5:  sub x24, x24, #1
++    cbnz x24, 5b
++    mrs x23, nzcv
++END apf_branch
++
++_apf_programs_finish:
+diff --git a/tests/test_apf.c b/tests/test_apf.c
+new file mode 100644
+index 0000000..1e80b0c
+--- /dev/null
++++ b/tests/test_apf.c
+@@ -0,0 +1,183 @@
++// Apple's x86 flags (PF in NZCV bit 26, AF in bit 27) for threads with ACTLR_EL1.EnAPFLG: the JIT against the native
++// run plus a model of what the extension puts there (see core/translate.c for what it was measured to do).
++#include "harness.h"
++
++#include <stdlib.h>
++
++#include "sysreg.h"
++
++DECLARE_PROGRAM(apf_cases);
++DECLARE_PROGRAM(apf_stolen);
++DECLARE_PROGRAM(apf_branch);
++extern const char apf_programs_begin[], apf_programs_finish[];
++
++#define PF HV_NZCV_PF
++#define AF HV_NZCV_AF
++
++static uint64_t parity(uint64_t r) { return __builtin_popcount((unsigned)(r & 0xff)) & 1 ? 0 : PF; }
++static uint64_t arith(uint64_t a, uint64_t b, uint64_t r) { return parity(r) | (((a ^ b ^ r) >> 4) & 1 ? AF : 0); }
++
++static int el0_apf;
++static void setup(HvCpu *cpu) {
++    cpu->rosetta = 1;
++    cpu->el = 0, cpu->spsel = 0;
++    cpu->actlr_el1 = el0_apf ? 0x72 : 0;
++}
++
++typedef struct { int reg; uint64_t want; } Want;
++
++static int check(const char *name, const HvCpu *native, const HvCpu *jit, const Want *w, int n, int apf) {
++    int bad = 0;
++    for (int i = 0; i < n; i++) {
++        uint64_t want = apf ? w[i].want : native->x[w[i].reg];
++        if (jit->x[w[i].reg] != want) {
++            printf("  %s: x%d jit %08llx want %08llx\n", name, w[i].reg, (unsigned long long)jit->x[w[i].reg], (unsigned long long)want);
++            bad++;
++        }
++    }
++    return bad;
++}
++
++int main(void) {
++    setenv("HV_ROSETTA", "1", 1);
++    unsigned seen = 0;
++    for (unsigned i = 0; i < 16; i++) {
++        unsigned flags = (i & 1) ? i : (i & 2) | ((i & 12) << 2);
++        unsigned table = hv_branch_table(flags);
++        if (table >= 16 || (seen & (1u << table))) return 1;
++        seen |= 1u << table;
++    }
++    setvbuf(stdout, NULL, _IONBF, 0);
++    static HvMachine m;
++    if (hv_machine_init(&m, 4 << 20) != 0) return 1;
++    hv_machine_add_ram(&m, (uint64_t)(uintptr_t)apf_programs_begin, apf_programs_finish - apf_programs_begin, (void *)apf_programs_begin, 1);
++    uint8_t *stack = aligned_alloc(16384, 65536);
++    hv_machine_add_ram(&m, (uint64_t)(uintptr_t)stack, 65536, stack, 0);
++    int failed = 0;
++    for (int seed = 1; seed <= 40; seed++) {
++        static HvCpu init, native, jit;
++        memset(&init, 0, sizeof init);
++        uint64_t sp = (uint64_t)(uintptr_t)stack + 32768 + (seed & 15) * 16 + (seed & 16 ? 0x100 : 0);
++        seed_cpu(&init, (uint64_t)seed * 7919, sp);
++        if (seed > 20) /* small values too, so that carries out of bit 3 and zero low bytes come up */
++            for (int r = 0; r < 31; r++) init.x[r] &= seed & 1 ? 0xff : 0x3f;
++        if (seed % 3 == 0) init.x[2] = 0; /* apf_branch's CBZ taken */
++        init.nzcv = (uint64_t)(seed & 15) << 28;
++        const uint64_t *x = init.x;
++        for (el0_apf = 1; el0_apf >= 0; el0_apf--) {
++            /* apf_cases */
++            run_native(&(TestProgram)TEST_PROGRAM(apf_cases), &init, &native, NULL);
++            int bad = run_jit(&m, &(TestProgram)TEST_PROGRAM(apf_cases), &init, &jit, setup);
++            if (!bad) {
++                uint32_t w2 = (uint32_t)x[2], w3 = (uint32_t)x[3], w4 = (uint32_t)x[4], w5 = (uint32_t)x[5];
++                uint64_t c6 = (native.x[24] >> 29) & 1, c7 = (native.x[25] >> 29) & 1;
++                uint64_t b6 = (uint64_t)(int64_t)(int8_t)x[2] << 2;
++                Want w[] = {
++                    {19, native.x[19] | arith(x[0], x[1], x[0] + x[1])},
++                    {20, native.x[20] | arith(w2, w3, (uint32_t)(w2 - w3))},
++                    {21, native.x[21] | arith(x[6], x[7], x[6] - x[7])},
++                    {22, native.x[22] | arith(sp, 0x123, sp + 0x123)},
++                    {23, native.x[23] | arith(w4, (uint32_t)(w5 << 3), (uint32_t)(w4 - (w5 << 3)))},
++                    {24, native.x[24] | arith(x[0], b6, x[0] + b6)},
++                    {25, native.x[25] | arith(x[1], x[15], x[1] + x[15] + c6)},
++                    {26, native.x[26] | arith(w3, (uint32_t)x[28], (uint32_t)(w3 - (uint32_t)x[28] - (1 - c7)))},
++                    {27, native.x[27] | parity(x[0] & x[1])},
++                    {29, native.x[29] | parity(w4 & 0xff)},
++                    {30, native.x[30] | parity(x[5] & ~x[28])},
++                    {9, native.x[9] | arith(0, x[2], 0 - x[2])},
++                    {10, native.x[10] | arith(x[2], x[3], x[2] - x[3])},
++                    {11, 0x6c000000},
++                    {12, native.x[12] | arith(x[0], x[1], x[0] + x[1])},
++                    {13, native.x[13] | PF},
++                    {14, native.x[14] | arith(x[0], x[1], x[0] + x[1])},
++                    {16, native.x[16] | arith((uint32_t)x[0], 0x10, (uint32_t)((uint32_t)x[0] + 0x10))},
++                    {17, native.x[17] | arith(x[6], x[6] >> 3, x[6] + (x[6] >> 3))},
++                };
++                bad = check("apf_cases", &native, &jit, w, sizeof w / sizeof *w, el0_apf);
++                /* Everything else as natively; NZCV's N, Z, C, V too. */
++                HvCpu nat2 = native;
++                for (unsigned i = 0; i < sizeof w / sizeof *w; i++) nat2.x[w[i].reg] = jit.x[w[i].reg];
++                bad += compare_cpus("apf_cases", &nat2, &jit);
++            }
++            if (bad) printf("apf_cases seed %d %s: FAIL\n", seed, el0_apf ? "EnAPFLG" : "plain");
++            failed += bad != 0;
++
++            /* apf_stolen */
++            run_native(&(TestProgram)TEST_PROGRAM(apf_stolen), &init, &native, NULL);
++            bad = run_jit(&m, &(TestProgram)TEST_PROGRAM(apf_stolen), &init, &jit, setup);
++            if (!bad) {
++                Want w[] = {
++                    {6, 0x08000000},
++                    {15, native.x[15] | arith(x[0], x[1], x[0] + x[1])},
++                    {9, x[28] & 0xfc000000},
++                    {10, native.x[10] | arith(x[28], x[3], x[28] - x[3])},
++                    {11, native.x[11]},
++                };
++                bad = check("apf_stolen", &native, &jit, w, sizeof w / sizeof *w, el0_apf);
++                HvCpu nat2 = native;
++                for (unsigned i = 0; i < sizeof w / sizeof *w; i++) nat2.x[w[i].reg] = jit.x[w[i].reg];
++                bad += compare_cpus("apf_stolen", &nat2, &jit);
++            }
++            if (bad) printf("apf_stolen seed %d %s: FAIL\n", seed, el0_apf ? "EnAPFLG" : "plain");
++            failed += bad != 0;
++
++            /* apf_branch */
++            run_native(&(TestProgram)TEST_PROGRAM(apf_branch), &init, &native, NULL);
++            bad = run_jit(&m, &(TestProgram)TEST_PROGRAM(apf_branch), &init, &jit, setup);
++            if (!bad) {
++                Want w[] = {
++                    {20, native.x[20] | (x[2] ? arith(x[2], x[3], x[2] - x[3]) : arith(x[0], x[1], x[0] + x[1]))},
++                    {22, native.x[22] | (x[4] & 1 ? arith(x[0], x[2], x[0] - x[2]) : parity(x[1] & x[3]))},
++                    {23, native.x[23] | arith(x[0], x[3], x[0] + x[3])},
++                };
++                bad = check("apf_branch", &native, &jit, w, sizeof w / sizeof *w, el0_apf);
++                HvCpu nat2 = native;
++                for (unsigned i = 0; i < sizeof w / sizeof *w; i++) nat2.x[w[i].reg] = jit.x[w[i].reg];
++                bad += compare_cpus("apf_branch", &nat2, &jit);
++            }
++            if (bad) printf("apf_branch seed %d %s: FAIL\n", seed, el0_apf ? "EnAPFLG" : "plain");
++            failed += bad != 0;
++        }
++    }
++    /* S3_6_C15_C8_3 (APSTATE): bit 1 PF, bit 2 AF, as the kernel saves and restores them. */
++    {
++        static HvCpu c;
++        hv_cpu_reset(&c, &m);
++        if (hv_apf_get(&c) != 0) { printf("reset: PF/AF %llx\n", (unsigned long long)hv_apf_get(&c)); failed++; }
++        uint32_t msr = 0xd51ef868, mrs = 0xd53ef869; /* msr s3_6_c15_c8_3, x8; mrs x9, s3_6_c15_c8_3 */
++        for (uint64_t v = 0; v < 8; v++) {
++            c.x[8] = v | 0xf0;
++            hv_sysreg_msr(&c, msr, 0);
++            c.x[9] = ~0ull;
++            hv_sysreg_mrs(&c, mrs, 0);
++            uint64_t want = v & 6;
++            if (c.x[9] != want || hv_apf_get(&c) != want << 25) {
++                printf("APSTATE %llx: read %llx, flags %llx\n", (unsigned long long)v, (unsigned long long)c.x[9], (unsigned long long)hv_apf_get(&c));
++                failed++;
++            }
++        }
++    }
++    /* Snapshots keep PF and AF in NZCV bits 26 and 27 (host/snapshot.c): every combination comes back, N Z C V too,
++       and an older snapshot's NZCV (bits 26 and 27 clear) gives them clear. */
++    {
++        static HvCpu a, b;
++        hv_cpu_reset(&a, &m);
++        hv_cpu_reset(&b, &m);
++        for (uint64_t v = 0; v < 64; v++) {
++            a.nzcv = (v & 15) << 28;
++            hv_apf_set(&a, (v >> 4) << 26);
++            uint64_t saved = hv_nzcv_save(&a);
++            hv_nzcv_restore(&b, saved);
++            if (b.nzcv != a.nzcv || hv_apf_get(&b) != hv_apf_get(&a) || hv_apf_get(&a) != ((v >> 4) & 3) << 26) {
++                printf("snapshot NZCV %llx: nzcv %llx flags %llx\n", (unsigned long long)v, (unsigned long long)b.nzcv,
++                       (unsigned long long)hv_apf_get(&b));
++                failed++;
++            }
++        }
++        hv_apf_set(&b, HV_NZCV_PF | HV_NZCV_AF);
++        hv_nzcv_restore(&b, 0x60000000);
++        if (b.nzcv != 0x60000000 || hv_apf_get(&b) != 0) { printf("old snapshot: PF/AF not clear\n"); failed++; }
++    }
++    printf("apf: 40 seeds x 3 programs x (EnAPFLG, plain), %d failures, %d blocks translated\n", failed, m.nblocks);
++    return failed != 0;
++}
+diff --git a/tests/test_native_touch.c b/tests/test_native_touch.c
+index c9a5942..e27b390 100644
+--- a/tests/test_native_touch.c
++++ b/tests/test_native_touch.c
+@@ -98,7 +98,9 @@ int main(void) {
+     e = hv_native_touch_enable(1); hv_native_touch_report(e, HV_TOUCH_READY);
+     pthread_t sender;
+     assert(pthread_create(&sender, NULL, idle_sender, &e) == 0);
+-    for (int i = 0; i < 3; i++) {
++    // Keep the helper alive throughout the 12 sender heartbeats even with
++    // timer coalescing. The sender and helper have independent watchdogs.
++    for (int i = 0; i < 5; i++) {
+         double started = monotonic_time();
+         next();
+         assert(monotonic_time() - started >= 0.2);
+diff --git a/tools/x86_rosetta_check.c b/tools/x86_rosetta_check.c
+new file mode 100644
+index 0000000..24bcf06
+--- /dev/null
++++ b/tools/x86_rosetta_check.c
+@@ -0,0 +1,167 @@
++/* Rosetta 2 check: what x86_64 code computes, for comparing a Mac's own Rosetta with the one in a Henge guest.
++   Build on the Mac: clang -arch x86_64 -O1 -o x86_rosetta_check x86_rosetta_check.c
++   Run both, diff the output. Every line but the TSO one must match; "bad" there must be 0.
++
++   The flag table runs each x86 instruction from the binary (Rosetta's ahead-of-time translation, when oahd made
++   one) and from a copy in writable memory (its JIT), on 24 x 24 inputs and two starting flag states, and prints
++   a hash of the RFLAGS bits CF PF AF ZF SF OF it leaves. PF and AF come from Apple's x86 flag extension (NZCV bits
++   26 and 27), so they show whether the CPU (or Henge) computes them as the Mac does. */
++#include <math.h>
++#include <pthread.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/mman.h>
++volatile double a = 1.0, b = NAN, c = 2.0;
++static volatile int flag, data;
++static int mp_n;
++static void *producer(void *x) { (void)x; for (int i = 1; i <= mp_n; i++) { data = i; __atomic_store_n(&flag, i, __ATOMIC_RELAXED); while (__atomic_load_n(&flag, __ATOMIC_RELAXED) == i) ; } return 0; }
++
++/* One x86 instruction between a POPF of the starting flags (rdx) and a PUSHF: rdi, rsi are the operands
++   (xmm0, xmm1 their bits, for the float compares); returns RFLAGS. Position independent, so they can be copied. */
++#define OP(name, body) \
++    __asm__(".text\n.p2align 4\n.globl _op_" #name "\n_op_" #name ":\n" \
++            "  movq %rdi, %xmm0\n  movq %rsi, %xmm1\n  movq %rdi, %rax\n  movq %rsi, %rcx\n" \
++            "  pushq %rdx\n  popfq\n" body "\n  pushfq\n  popq %rax\n  ret\n" \
++            ".globl _op_" #name "_end\n_op_" #name "_end:\n  nop\n");
++#define OPS(X) \
++    X(add8, "addb %cl, %al") X(add16, "addw %cx, %ax") X(add32, "addl %ecx, %eax") X(add64, "addq %rcx, %rax") \
++    X(addimm, "addl $0x1f, %eax") X(sub8, "subb %cl, %al") X(sub16, "subw %cx, %ax") X(sub32, "subl %ecx, %eax") \
++    X(sub64, "subq %rcx, %rax") X(cmp8, "cmpb %cl, %al") X(cmp32, "cmpl %ecx, %eax") X(cmp64imm, "cmpq $0x1234, %rax") \
++    X(adc8, "adcb %cl, %al") X(adc32, "adcl %ecx, %eax") X(sbb16, "sbbw %cx, %ax") X(sbb64, "sbbq %rcx, %rax") \
++    X(neg8, "negb %al") X(neg32, "negl %eax") X(inc8, "incb %al") X(inc32, "incl %eax") X(dec16, "decw %ax") \
++    X(dec64, "decq %rax") X(and8, "andb %cl, %al") X(and32, "andl %ecx, %eax") X(or16, "orw %cx, %ax") \
++    X(xor64, "xorq %rcx, %rax") X(test8, "testb %cl, %al") X(test32, "testl %ecx, %eax") X(andimm, "andb $0x3c, %al") \
++    X(shl32, "shll $3, %eax") X(shr8, "shrb $1, %al") X(sar32, "sarl $5, %eax") X(shlcl, "shll %cl, %eax") \
++    X(rol32, "roll $1, %eax") X(ror8, "rorb $1, %al") X(rcl32, "rcll $1, %eax") X(shld, "shldl $4, %ecx, %eax") \
++    X(imul32, "imull %ecx, %eax") X(mul64, "mulq %rcx") X(bt32, "btl %ecx, %eax") X(bts64, "btsq $3, %rax") \
++    X(bsf32, "bsfl %ecx, %eax") X(popcnt, "popcntl %ecx, %eax") X(tzcnt, "tzcntl %ecx, %eax") \
++    X(xadd32, "xaddl %eax, %ecx") X(cmpxchg, "cmpxchgl %ecx, %edx") X(sahf, "shll $8, %eax\n  sahf") \
++    X(ucomisd, "ucomisd %xmm1, %xmm0") X(comisd, "comisd %xmm1, %xmm0") X(ucomiss, "ucomiss %xmm1, %xmm0")
++#define DEFINE(name, body) OP(name, body)
++OPS(DEFINE)
++#define DECL(name, body) extern char op_##name[], op_##name##_end[];
++OPS(DECL)
++#define ENTRY(name, body) {#name, op_##name, op_##name##_end},
++static const struct { const char *name; char *start, *end; } ops[] = {OPS(ENTRY)};
++typedef uint64_t (*op_fn)(uint64_t, uint64_t, uint64_t);
++
++static int verbose; /* -v NAME: every result of that instruction instead of the hash */
++
++static uint64_t flags_hash(op_fn f, int is_float) {
++    static const uint64_t in[] = {0, 1, 3, 0xf, 0x10, 0x1f, 0x7f, 0x80, 0xff, 0x100, 0x7fff, 0x8000, 0xffff, 0x7fffffff,
++                                  0x80000000, 0xffffffff, 0x123456789abcdef0, 0x8000000000000000, 0xffffffffffffffff,
++                                  0xd7, 0x2d5, 0x3c3c, 0xfffffff0, 0x1234};
++    static const uint64_t fin[] = {0, 0x8000000000000000, 0x3ff0000000000000, 0x4000000000000000, 0xbff0000000000000,
++                                   0x7ff0000000000000, 0xfff0000000000000, 0x7ff8000000000000, 0x7ff0000000000001,
++                                   0xfff8000000000000, 1, 0x3f8000003fc00000, 0x7fc000007f800000, 0x40000000ffc00000};
++    const uint64_t *v = is_float ? fin : in;
++    int n = is_float ? (int)(sizeof fin / sizeof *fin) : (int)(sizeof in / sizeof *in);
++    uint64_t h = 0xcbf29ce484222325ull;
++    for (int s = 0; s < 2; s++)
++        for (int i = 0; i < n; i++)
++            for (int j = 0; j < n; j++) {
++                uint64_t r = f(v[i], v[j], s ? 0x8d7 : 0x2) & 0x8d5; /* CF PF AF ZF SF OF */
++                h = (h ^ r) * 0x100000001b3ull;
++                if (verbose) printf("  %d %016llx %016llx -> %03llx\n", s, (unsigned long long)v[i], (unsigned long long)v[j], (unsigned long long)r);
++            }
++    return h;
++}
++
++int main(int argc, char **argv) {
++    setvbuf(stdout, NULL, _IONBF, 0);
++    if (argc > 2 && !strcmp(argv[1], "-v")) { /* x86_rosetta_check -v ucomisd: its results one by one, then its JIT copy's */
++        verbose = 1;
++        for (size_t i = 0; i < sizeof ops / sizeof *ops; i++) {
++            if (strcmp(ops[i].name, argv[2])) continue;
++            int fl_op = strstr(ops[i].name, "comis") != NULL;
++            printf("%s:\n", ops[i].name);
++            flags_hash((op_fn)ops[i].start, fl_op);
++            size_t len = (size_t)(ops[i].end - ops[i].start) + 1;
++            char *jit = mmap(0, 4096, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_ANON | MAP_PRIVATE | MAP_JIT, -1, 0);
++            if (jit != MAP_FAILED) {
++                memcpy(jit, ops[i].start, len);
++                printf("%s (JIT):\n", ops[i].name);
++                flags_hash((op_fn)jit, fl_op);
++            }
++        }
++        return 0;
++    }
++    int mp = argc > 1 ? atoi(argv[1]) : 200000;
++    printf("nan: lt=%d eq=%d ne=%d isnan=%d; num: lt=%d gt=%d\n", a < b, a == b, a != b, isnan(b), a < c, a > c);
++    unsigned char p1, p2, ah, cf;
++    unsigned x = 3, y = 1;
++    __asm__ volatile("addl $0, %1; setp %0" : "=r"(p1) : "r"(x));
++    __asm__ volatile("addl $0, %1; setp %0" : "=r"(p2) : "r"(y));
++    printf("parity: 3->%d 1->%d\n", p1, p2);
++    __asm__ volatile("movb $0x0f, %%al; addb $1, %%al; lahf; movb %%ah, %0" : "=Q"(ah)::"eax");
++    printf("AF after 0x0f+1: %d\n", (ah >> 4) & 1);
++
++    /* NaN checks the way compilers write them: UCOMISD/COMISD and the parity flag. */
++    double nan = b, one = a, two = c;
++    unsigned char un, co, ord, nanself;
++    int jp;
++    __asm__ volatile("ucomisd %2, %1; setp %0" : "=r"(un) : "x"(nan), "x"(one));
++    __asm__ volatile("comisd %2, %1; setp %0" : "=r"(co) : "x"(one), "x"(nan));
++    __asm__ volatile("ucomisd %2, %1; setp %0" : "=r"(ord) : "x"(one), "x"(two));
++    __asm__ volatile("ucomisd %1, %1; setp %0" : "=r"(nanself) : "x"(nan));
++    __asm__ volatile("xorl %0, %0; ucomisd %2, %1; jnp 1f; movl $1, %0; 1:" : "=&r"(jp) : "x"(nan), "x"(nan));
++    __asm__ volatile("ucomisd %2, %1; lahf; movb %%ah, %0" : "=Q"(ah) : "x"(nan), "x"(one) : "eax");
++    printf("float compare: ucomisd(nan,1) PF=%d comisd(1,nan) PF=%d ucomisd(1,2) PF=%d isnan(nan) PF=%d jp(nan)=%d lahf(nan)=%02x\n",
++           un, co, ord, nanself, jp, ah & 0xd5);
++    volatile double vals[] = {1.0, NAN, -0.0, INFINITY};
++    int nans = 0;
++    for (int i = 0; i < 4; i++) nans += isnan(vals[i]) ? 1 << i : 0;
++    printf("isnan of 1, nan, -0, inf: %x\n", nans);
++    unsigned long long fl;
++    __asm__ volatile("movb $0x0f, %%al; addb $1, %%al; pushfq; popq %0" : "=r"(fl)::"eax");
++    printf("pushf after 0x0f+1: %03llx\n", fl & 0x8d5);
++    __asm__ volatile("xorl %%eax, %%eax; cmpl $3, %%eax; pushfq; popq %0" : "=r"(fl)::"eax");
++    printf("pushf after cmp 0,3: %03llx\n", fl & 0x8d5);
++    int parity_jumps = 0;
++    for (unsigned k = 0; k < 256; k++) {
++        int t;
++        __asm__ volatile("xorl %0, %0; cmpl $0, %1; jnp 1f; movl $1, %0; 1:" : "=&r"(t) : "r"(k));
++        parity_jumps += t;
++    }
++    printf("jp after cmp k,0 for k < 256: %d taken\n", parity_jumps);
++
++    volatile float f = 1.5f, g = 2.25f, tiny = 1e-40f;
++    printf("sse: %.4f %.4f %.4f denorm %g\n", f * g, f / g, sqrtf(g), tiny * 1.0f);
++    double s = 0;
++    for (int i = 1; i <= 1000000; i++) s += 1.0 / i;
++    printf("harmonic: %.10f\n", s);
++    unsigned long long u = 5, v = 7;
++    __asm__ volatile("subq %2, %1; setc %0" : "=r"(cf), "+r"(u) : "r"(v));
++    printf("borrow: %d\n", cf);
++
++    /* The flag table, ahead-of-time code and JIT code. */
++    size_t nops = sizeof ops / sizeof *ops, total = 0;
++    for (size_t i = 0; i < nops; i++) total += (size_t)(ops[i].end - ops[i].start) + 64;
++    char *jit = mmap(0, total + 4096, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_ANON | MAP_PRIVATE | MAP_JIT, -1, 0);
++    if (jit == MAP_FAILED) jit = NULL;
++    size_t off = 0;
++    int jit_diff = 0;
++    for (size_t i = 0; i < nops; i++) {
++        int fl_op = strstr(ops[i].name, "comis") != NULL;
++        uint64_t h = flags_hash((op_fn)ops[i].start, fl_op), hj = h;
++        if (jit) {
++            size_t len = (size_t)(ops[i].end - ops[i].start) + 1;
++            memcpy(jit + off, ops[i].start, len);
++            hj = flags_hash((op_fn)(jit + off), fl_op);
++            off = (off + len + 63) & ~(size_t)63;
++        }
++        printf("flags %-8s %016llx%s\n", ops[i].name, (unsigned long long)h, hj == h ? "" : " JIT DIFFERS");
++        jit_diff += hj != h;
++    }
++    printf("flags: %zu instructions, JIT %s\n", nops, !jit ? "not run" : jit_diff ? "differs" : "same");
++
++    mp_n = mp;
++    pthread_t t; pthread_create(&t, 0, producer, 0);
++    int bad = 0;
++    for (int i = 1; i <= mp; i++) { while (__atomic_load_n(&flag, __ATOMIC_RELAXED) != i) continue; if (data != i) bad++; __atomic_store_n(&flag, -i, __ATOMIC_RELAXED); }
++    pthread_join(t, 0);
++    printf("tso message passing: %d bad of %d\n", bad, mp);
++    return 0;
++}
+-- 
+2.56.1
+
+
+From 7028a26da632e29412a697797ea6eba3715a065a Mon Sep 17 00:00:00 2001
+From: Issmat <beeswax_quint_5x@icloud.com>
+Date: Sat, 12 Dec 2026 01:27:41 +0000
+Subject: [PATCH 5/5] Prevent stale ASID mappings, sleep for long TLB
+ acknowledgements and enable adaptive thermal response
+
+---
+ ios/Henge/EngineTuning.swift         | 20 +++++++++++---------
+ ios/Henge/SessionView.swift          |  4 ++--
+ ios/Henge/SettingsView.swift         | 12 ++++++------
+ tests/EngineDeviceProfileTests.swift |  5 +++++
+ 4 files changed, 24 insertions(+), 17 deletions(-)
+
+diff --git a/ios/Henge/EngineTuning.swift b/ios/Henge/EngineTuning.swift
+index 8e23181..17c10ea 100644
+--- a/ios/Henge/EngineTuning.swift
++++ b/ios/Henge/EngineTuning.swift
+@@ -30,7 +30,7 @@ enum EngineTuning {
+     }
+ 
+     private static var activeDeviceProfile: DeviceProfile? {
+-        deviceProfile(for: HengeLog.deviceModel, enabled: UserDefaults.standard.bool(forKey: deviceProfileKey))
++        deviceProfile(for: HengeLog.deviceModel, enabled: UserDefaults.standard.object(forKey: deviceProfileKey) as? Bool ?? true)
+     }
+ 
+     static func refreshRate(_ stored: Int, profile: DeviceProfile?) -> Int {
+@@ -101,8 +101,8 @@ enum EngineTuning {
+             Knob(name: "HV_MOVIMM", title: "Build constants in registers",
+                  detail: "Not loaded from the literal pool: bigger code, and no gain.",
+                  on: "1", off: "0", defaultOn: false),
+-            Knob(name: "HV_HOIST_CHECK", title: "Hoist the page-end check",
+-                 detail: "The page-end check is made once at the block's start instead of after every access.",
++            Knob(name: "HV_HOIST_CHECK", title: "Hoist loop exit checks",
++                 detail: "Moves the loop exit check into the hot path of a backward branch.",
+                  on: "1", off: "0", defaultOn: true),
+             Knob(name: "HV_NO_RAS", title: "Returns through the branch cache only",
+                  detail: "Every return looks itself up instead of hinting with the return-address stack.",
+@@ -115,9 +115,9 @@ enum EngineTuning {
+             Knob(name: "HV_WALK_LOG", title: "Log walks for remote TLB flushes",
+                  detail: "On, a remote flush skips the walks another CPU had already redone.",
+                  on: "1", off: "0", defaultOn: true),
+-            Knob(name: "HV_SYNC_WAIT", title: "Wait for TLBI acknowledgements",
+-                 detail: "Off, the flushing CPU carries on while the others catch up.",
+-                 on: "1", off: "0", defaultOn: false),
++            Knob(name: "HV_SYNC_WAIT", title: "Sleep on long TLB waits",
++                 detail: "Waits briefly in the kernel after 64 spins. Both modes require remote acknowledgements.",
++                 on: "1", off: "0", defaultOn: true),
+             Knob(name: "HV_RANGE_DROP", title: "Drop remote entries as a range",
+                  detail: "One pass for a range of up to 256 pages instead of a call a page.",
+                  on: "256", off: "0", defaultOn: true),
+@@ -127,9 +127,9 @@ enum EngineTuning {
+             Knob(name: "HV_IJC_PAGES", title: "Keep branch-cache entries other pages use",
+                  detail: "A code change drops only the written page's targets, not every CPU's cache.",
+                  on: "1", off: "0", defaultOn: true),
+-            Knob(name: "HV_SWITCH_FLUSH", title: "Skip the flush after a process switch",
+-                 detail: "Off by default: a process switch can leave a stale user entry behind.",
+-                 on: "1", off: "0", defaultOn: true),
++            Knob(name: "HV_ROSETTA", title: "Intel apps via Rosetta (experimental)",
++                 detail: "Enables x86 flags and stronger memory ordering on supported hosts. Requires Apple Rosetta in the guest. Shut down the Mac before changing.",
++                 on: "1", off: "0", defaultOn: false),
+         ]),
+         KnobSection(title: "Code cache", knobs: [
+             // hv-revive-ab's own knob: the branch's engine has it, so the branch's screen has to,
+@@ -255,6 +255,8 @@ enum EngineTuning {
+             // for this folder, whose absolute path changes when Henge is reinstalled.
+             for (k, v) in lines(text, docs: docs) { env[k] = v }
+         }
++        // Keep the local flush. The fork observed stale stack mappings on an ASID reuse.
++        env["HV_SWITCH_FLUSH"] = "0"
+         for (k, v) in env.sorted(by: { $0.key < $1.key }) {
+             setenv(k, v, 1)
+             HengeLog.log("tuning", "\(k)=\(v)")
+diff --git a/ios/Henge/SessionView.swift b/ios/Henge/SessionView.swift
+index 0e3634d..f313140 100644
+--- a/ios/Henge/SessionView.swift
++++ b/ios/Henge/SessionView.swift
+@@ -23,8 +23,8 @@ struct SessionView: View {
+     @State private var thermalState = ProcessInfo.processInfo.thermalState
+     @State private var thermalRefreshLimit: UInt32 = 0
+     @State private var localDisplayBlanked = false
+-    @AppStorage(ThermalRefreshPolicy.preferenceKey) private var thermalRefresh = false
+-    @AppStorage(ThermalRefreshPolicy.cpuPreferenceKey) private var thermalCPU = false
++    @AppStorage(ThermalRefreshPolicy.preferenceKey) private var thermalRefresh = true
++    @AppStorage(ThermalRefreshPolicy.cpuPreferenceKey) private var thermalCPU = true
+     @State private var bootSound = true
+     @State private var bootRAM: UInt64 = 0 /* what the Mac was started with, which a save is for */
+     @AppStorage("henge.cpus") private var cpus = 3 // see MacSettingsView: 3 keeps the host a core
+diff --git a/ios/Henge/SettingsView.swift b/ios/Henge/SettingsView.swift
+index 41efae4..e12af91 100644
+--- a/ios/Henge/SettingsView.swift
++++ b/ios/Henge/SettingsView.swift
+@@ -31,10 +31,10 @@ struct SettingsView: View {
+     @AppStorage("forward.mic") private var forwardMic = false
+     @AppStorage("forward.camera") private var forwardCamera = false
+     @AppStorage(EngineTuning.refreshKey) private var refreshRate = 0
+-    @AppStorage(EngineTuning.deviceProfileKey) private var useDeviceProfile = false
++    @AppStorage(EngineTuning.deviceProfileKey) private var useDeviceProfile = true
+     @AppStorage(EngineTuning.batchSurfacesKey) private var batchSurfaces = false
+-    @AppStorage(ThermalRefreshPolicy.preferenceKey) private var thermalRefresh = false
+-    @AppStorage(ThermalRefreshPolicy.cpuPreferenceKey) private var thermalCPU = false
++    @AppStorage(ThermalRefreshPolicy.preferenceKey) private var thermalRefresh = true
++    @AppStorage(ThermalRefreshPolicy.cpuPreferenceKey) private var thermalCPU = true
+     @AppStorage(EngineTuning.fastFlushKey) private var fastFlush = true
+     @AppStorage(EngineTuning.wfiSpinKey) private var wfiSpin = false
+     @AppStorage(EngineTuning.superblocksKey) private var superblocks = true
+@@ -187,7 +187,7 @@ struct SettingsView: View {
+                     }
+                     Section("Performance") {
+                         if EngineTuning.deviceProfile(for: Device.modelIdentifier, enabled: true) != nil {
+-                            Toggle("Use experimental device profile", isOn: $useDeviceProfile)
++                            Toggle("Automatic device profile", isOn: $useDeviceProfile)
+                             if useDeviceProfile {
+                                 Text("Sets refresh and cache defaults for this device. Manual settings take priority. Applies when a Mac next starts.")
+                                     .font(.footnote).foregroundStyle(.secondary)
+@@ -200,12 +200,12 @@ struct SettingsView: View {
+                             Text("120 Hz").tag(120)
+                         }
+                         .pickerStyle(.segmented)
+-                        Toggle("Reduce refresh when hot (experimental)", isOn: $thermalRefresh)
++                        Toggle("Reduce refresh when hot", isOn: $thermalRefresh)
+                         if thermalRefresh {
+                             Text("Limits guest display updates when iPadOS or iOS reports serious or critical heat. The cap lifts after the device cools.")
+                                 .font(.footnote).foregroundStyle(.secondary)
+                         }
+-                        Toggle("Reduce guest CPU priority when hot (experimental)", isOn: $thermalCPU)
++                        Toggle("Reduce guest CPU priority when hot", isOn: $thermalCPU)
+                         if thermalCPU {
+                             Text("Lowers the guest CPU threads’ host scheduling priority at serious or critical thermal state. Guest tasks can take longer.")
+                                 .font(.footnote).foregroundStyle(.secondary)
+diff --git a/tests/EngineDeviceProfileTests.swift b/tests/EngineDeviceProfileTests.swift
+index cb95be7..83ee5e5 100644
+--- a/tests/EngineDeviceProfileTests.swift
++++ b/tests/EngineDeviceProfileTests.swift
+@@ -32,6 +32,11 @@ struct EngineDeviceProfileTests {
+             defaults.set(previousCap, forKey: cap.key)
+             defaults.set(previousSpill, forKey: spill.key)
+         }
++        defaults.removeObject(forKey: EngineTuning.deviceProfileKey)
++        defaults.removeObject(forKey: spill.key)
++        precondition(EngineTuning.choiceState(spill) == "512")
++        precondition(EngineTuning.knobs.first { $0.name == "HV_SYNC_WAIT" }?.defaultOn == true)
++        precondition(EngineTuning.knobs.first { $0.name == "HV_ROSETTA" }?.defaultOn == false)
+         defaults.set(true, forKey: EngineTuning.deviceProfileKey)
+         defaults.removeObject(forKey: cap.key)
+         defaults.removeObject(forKey: spill.key)
 -- 
 2.56.1
 

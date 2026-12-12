@@ -96,6 +96,8 @@ jobs:
         run: |
           set -euo pipefail
           {
+            swiftc ios/Henge/ResizeRequest.swift tests/test_resize.swift -o build/test_resize
+            build/test_resize
             swiftc ios/Henge/EngineTuning.swift tests/EngineDeviceProfileTests.swift -o build/test_device_profiles
             build/test_device_profiles
             swiftc ios/Henge/ThermalRefreshPolicy.swift tests/test_thermal_refresh.swift -o build/test_thermal_refresh
@@ -113,26 +115,6 @@ jobs:
         run: |
           ulimit -s 65520
           HV_TLBT=0 build/test_mmu | tee "$GITHUB_WORKSPACE/reports/fetch-tests.log"
-      - name: Extended device and lifecycle regressions
-        working-directory: Henge
-        shell: bash
-        run: |
-          set -euo pipefail
-          ulimit -s 65520
-          {
-            make test-display-routing test-native-touch test-guest-connection test-scroll test-jit-advice test-identity test-hardware-shortcuts
-            make build/test_dns_lifecycle test-vm-lifecycle
-            build/test_dns_lifecycle
-            make build/test_pvg_replay_cost build/test_pvg_lifecycle
-            if swift -e 'import Metal; import Darwin; exit(MTLCreateSystemDefaultDevice() == nil ? 77 : 0)'; then
-              build/test_pvg_lifecycle
-              build/test_pvg_replay_cost
-            else
-              result=$?
-              test "$result" = 77 || exit "$result"
-              echo "Metal unavailable on host. GPU runtime tests require a GPU."
-            fi
-          } 2>&1 | tee "$GITHUB_WORKSPACE/reports/extended.log"
       - name: Fetch dependency sources
         working-directory: Husk
         run: bash scripts/fetch_sources.sh
@@ -181,3 +163,102 @@ jobs:
             reports/
             Henge/ios/build/DerivedData.buildlog
           if-no-files-found: warn
+
+  check:
+    name: SDK and lifecycle checks
+    runs-on: xcode-27
+    timeout-minutes: 120
+    steps:
+      - name: Checkout integration project
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: integration
+      - name: Toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p reports
+          test "$(uname -m)" = arm64
+          latest=$(python3 integration/ci/latest_xcode.py)
+          if [[ -n "$latest" ]]; then
+            export DEVELOPER_DIR="$latest"
+            echo "DEVELOPER_DIR=$latest" >> "$GITHUB_ENV"
+          fi
+          {
+            uname -m
+            xcodebuild -version
+            xcrun --sdk iphoneos --show-sdk-version
+            xcodebuild -showsdks
+          } | tee reports/toolchain.txt
+      - name: Checkout pinned BlkDev9 engine
+        uses: actions/checkout@v4
+        with:
+          repository: BlkDev9/Henge
+          ref: 9bd376f843979e1857901ccf70a80773cd618078
+          fetch-depth: 0
+          submodules: recursive
+          persist-credentials: false
+          path: Henge
+      - name: Apply reviewed upstream ports
+        working-directory: Henge
+        run: bash ../integration/ci/apply.sh
+      - name: Record exact source and check duplicate definitions
+        working-directory: Henge
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/reports"
+          set -euo pipefail
+          {
+            printf 'integration_commit=%s\n' "$GITHUB_SHA"
+            printf 'engine_commit=%s\n' "$(git rev-parse HEAD)"
+            printf 'engine_tree=%s\n' "$(git rev-parse HEAD^{tree})"
+            git submodule status --recursive
+            git log -3 --format=fuller
+          } > "$GITHUB_WORKSPACE/reports/source.txt"
+          if git grep -nE '^(<<<<<<< |>>>>>>> )' -- Makefile core devices host ios tests; then
+            echo 'Conflict markers found in build inputs' >&2
+            exit 1
+          fi
+          python3 tools/check_merge_duplicates.py
+      - name: Typecheck all iOS views on the selected SDK
+        working-directory: Henge
+        shell: bash
+        run: |
+          set -euo pipefail
+          sources=()
+          while IFS= read -r f; do sources+=("$f"); done < <(find ios/Henge -name '*.swift' | sort)
+          xcrun swiftc -typecheck -swift-version 5 -target arm64-apple-ios17.0 -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" \
+            -import-objc-header ios/Henge/HengeBridge.h -Ihost -Icore -Idevices -Xcc -Iios/compat/include \
+            "${sources[@]}" ios/HengeJITHelper/HengeJITMessages.swift
+      - name: Set up native checks
+        if: success() || failure()
+        run: brew install pkg-config libslirp
+      - name: Extended device and lifecycle regressions
+        if: success() || failure()
+        working-directory: Henge
+        shell: bash
+        run: |
+          set -euo pipefail
+          ulimit -s 65520
+          {
+            python3 tests/test_native_touch_packaging.py
+            make -k test-display-routing test-native-touch test-guest-connection test-scroll test-jit-advice test-identity test-hardware-shortcuts
+            make -k build/test_dns_lifecycle test-vm-lifecycle
+            build/test_dns_lifecycle
+            make build/test_pvg_replay_cost build/test_pvg_lifecycle
+            if swift -e 'import Metal; import Darwin; exit(MTLCreateSystemDefaultDevice() == nil ? 77 : 0)'; then
+              build/test_pvg_lifecycle
+              build/test_pvg_replay_cost
+            else
+              result=$?
+              test "$result" = 77 || exit "$result"
+              echo "Metal unavailable on host. GPU runtime tests require a GPU."
+            fi
+          } 2>&1 | tee "$GITHUB_WORKSPACE/reports/extended.log"
+      - name: Archive checks
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Henge-Combined-checks
+          path: reports/
+          if-no-files-found: error
