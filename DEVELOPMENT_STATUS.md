@@ -127,3 +127,13 @@ Fetches are bounded by both the mapping and backing, and new blocks seed the
 publishing vCPU's local cache. Ordered RAM lookup remains in effect on
 overlap. Commit `8d99880e4d9d0eacf0bb50e791defaf96dd43621` yields tree
 `86a1a43088dfc8e26b8281f684412deb06fe14b2`.
+
+The CPU thermal branch adds a separate experimental scheduling ceiling. Guest
+vCPUs request utility QoS during serious heat and background QoS during
+critical heat. Recovery uses the same 45-second hysteresis as display
+pacing. The VM keeps its topology and configured RAM. The app logs the
+native request and its result. The published-preview iPad log showed roughly
+2.9 core equivalents even across no-frame intervals, which motivates this
+separate control. QoS is a host scheduling request and hardware cooling still
+needs measurement. Commit `0e763d6e12784c8ae077ee53f202b77509a75bed` yields
+tree `383e7b857133908440f262b942d3576fe41f3921`.
