@@ -1,8 +1,8 @@
 name: Publish Henge prerelease
 on:
   push:
-    branches: [codex/henge-prerelease]
-    paths: [release/assets.tsv]
+    branches: [main]
+    paths: [release/ultimate.tsv]
 permissions:
   contents: read
 concurrency:
@@ -11,7 +11,7 @@ concurrency:
 jobs:
   publish:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     permissions:
       actions: read
       contents: write

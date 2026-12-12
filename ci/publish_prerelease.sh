@@ -1,45 +1,65 @@
 #!/usr/bin/env bash
+# This workflow only republishes bytes from the two successful jobs. Never
+# rebuild or re-sign between integrity checks and release.
 set -euo pipefail
-
-assets=$(mktemp -d)
-tag=henge-combined-2026.12.11-preview.1
-candidate_commit=
-
-while IFS=$'\t' read -r variant run commit tree; do
-    [[ "$variant" =~ ^(baseline|upstream-candidate|experimental)$ ]]
-    [[ "$run" =~ ^[0-9]+$ && "$commit" =~ ^[0-9a-f]{40}$ && "$tree" =~ ^[0-9a-f]{40}$ ]]
-    actual_commit=$(gh run view "$run" --json headSha --jq .headSha)
-    [[ "$actual_commit" == "$commit" ]]
-    job=$(gh run view "$run" --json jobs | jq -er --arg variant "$variant" '
-        .jobs[] | select(.name == $variant and .conclusion == "success") | .databaseId')
-    dest="$assets/$variant"
-    mkdir -p "$dest"
-    gh run download "$run" --name "Henge-$variant-ipa" --dir "$dest"
-    gh run download "$run" --name "Henge-$variant-reports" --dir "$dest/reports"
-    gh run view "$run" --job "$job" --log > "$dest/workflow.log"
-    reports="$dest/reports/reports"
-    grep -Fx "integration_commit=$commit" "$reports/source.txt"
-    grep -Fx "engine_tree=$tree" "$reports/source.txt"
-    test -s "$reports/tests.log"
-    if [[ "$variant" == experimental ]]; then test -s "$reports/profiles.log"; fi
-    test -s "$reports/henge-source.tar.gz"
-    test -s "$reports/husk-source.tar.gz"
-    test -s "$reports/integration-source.tar.gz"
-    expected=$(awk 'NR == 1 {print $1}' "$reports/package.txt")
-    [[ "$expected" =~ ^[0-9a-f]{64}$ ]]
-    (cd "$dest" && printf '%s  Henge.ipa\n' "$expected" | sha256sum -c -)
-    mv "$dest/Henge.ipa" "$assets/Henge-$variant.ipa"
-    tar -C "$dest" -czf "$assets/Henge-$variant-reports-and-source.tar.gz" workflow.log reports
-    if [[ "$variant" == upstream-candidate ]]; then
-        candidate_commit=$commit
-    fi
-done < release/assets.tsv
-
-test -s "$assets/Henge-baseline.ipa"
-test -s "$assets/Henge-upstream-candidate.ipa"
-test -n "$candidate_commit"
-cp release/assets.tsv "$assets/SOURCE-REVISIONS.tsv"
-(cd "$assets" && sha256sum -- *.ipa *.tar.gz SOURCE-REVISIONS.tsv > SHA256SUMS.txt)
-gh release create "$tag" "$assets"/*.ipa "$assets"/*.tar.gz "$assets/SOURCE-REVISIONS.tsv" \
-    "$assets/SHA256SUMS.txt" --target "$candidate_commit" --prerelease --latest=false \
-    --title 'Henge Combined build preview 1' --notes-file release/NOTES.md
+tag=henge-combined-ultimate-2026.12.12
+ipa=Henge-Combined-Ultimate.ipa
+src=Henge-Combined-Ultimate-source-and-tests.tar.gz
+IFS=$'\t' read -r run commit tree expected < release/ultimate.tsv
+[[ $run =~ ^[0-9]+$ && $commit =~ ^[0-9a-f]{40}$ && $tree =~ ^[0-9a-f]{40}$ && $expected =~ ^[0-9a-f]{64}$ ]]
+[[ $(cat ci/engine-tree) == "$tree" ]]
+work=$(mktemp -d)
+mkdir "$work"/{assets,received}
+gh api "repos/$GH_REPO/actions/runs/$run" | jq -e --arg sha "$commit" '
+  .head_sha == $sha and .path == ".github/workflows/henge-build.yml" and
+  .head_branch == "codex/ultimate" and .status == "completed" and .conclusion == "success"'
+gh api "repos/$GH_REPO/actions/runs/$run/jobs" | jq -e '
+  (.jobs | length == 2) and ([.jobs[].name]|sort == ["Combined ARM64","SDK and lifecycle checks"]) and
+  all(.jobs[]; .conclusion == "success" and all(.steps[]; .conclusion == "success"))'
+gh run download "$run" --name Henge-Combined-Ultimate-ipa --dir "$work/assets"
+gh run download "$run" --name Henge-Combined-Ultimate-reports --dir "$work/build"
+gh run download "$run" --name Henge-Combined-checks --dir "$work/checks"
+gh run view "$run" --log > "$work/full-build.log"
+test -s "$work/full-build.log"
+test "$(find "$work/assets" -type f | wc -l)" -eq 1
+rep="$work/build/reports"
+grep -Fx "integration_commit=$commit" "$rep/source.txt"
+grep -Fx "engine_tree=$tree" "$rep/source.txt"
+grep -Fx "husk_commit=a1c8039673101202e96566110d407ff9408cd3a1" "$rep/source.txt"
+for log in tests.log fetch-tests.log thermal-tests.log; do test -s "$rep/$log"; done
+for log in extended.log loader.log translation.log; do test -s "$work/checks/$log"; done
+grep -F 'Metal lifecycle: 6 cycles' "$work/checks/extended.log"
+grep -F 'drained end to end' "$work/checks/extended.log"
+grep -F '0 failures' "$work/checks/extended.log" | tail -5
+for source in "$rep"/*-source.tar.gz "$rep"/dependencies/*.tar.gz; do gzip -t "$source"; done
+for source in henge husk integration; do test -s "$rep/$source-source.tar.gz"; done
+test -s "$rep/dependencies/network-sources.tar.gz"
+test -s "$rep/dependencies/rust-sources.tar.gz"
+test "$(head -1 "$rep/package.txt"|awk '{print $1}')" = "$expected"
+cp "$rep/source.txt" "$work/assets/SOURCE.txt"
+cp -r review README.md ENGINEERING.md DEVELOPMENT_STATUS.md LICENSE "$work/"
+tar -C "$work" -czf "$work/assets/$src" build checks full-build.log review README.md ENGINEERING.md DEVELOPMENT_STATUS.md LICENSE
+cp release/NOTES.md "$work/notes.md"
+cd "$work/assets"
+printf '%s  %s\n' "$expected" "$ipa" | sha256sum -c -
+unzip -tq "$ipa"
+python3 - "$ipa" <<'PY'
+import sys,zipfile,plistlib,pathlib
+with zipfile.ZipFile(sys.argv[1]) as z:
+    names=z.namelist()
+    assert len(names)==len(set(names))
+    for name in names:
+        assert name.startswith('Payload/') and '..' not in pathlib.PurePosixPath(name).parts
+    root="Payload/Henge.app/"
+    for name in ("Henge","henge-agent.gz","henge-touch-agent.tar.gz","henge-jit.js","PlugIns/HengeJITHelper.appex/HengeJITHelper","Frameworks/StikJIT.framework/StikJIT"):
+        assert z.getinfo(root+name).file_size > 0
+    p=plistlib.loads(z.read(root+"Info.plist"))
+    print(len(names), "entries",p["CFBundleIdentifier"],p["DTSDKName"],p["HengeBuildCommit"])
+    assert p['HengeBuildCommit']==next(s.split('=')[1].strip() for s in open("SOURCE.txt") if s.startswith("engine_commit="))[:12]
+PY
+sha256sum "$ipa" "$src" SOURCE.txt | tee SHA256SUMS.txt
+gh release create "$tag" --draft --prerelease --target "$commit" --title 'Henge Combined Ultimate · 12 December 2026' --notes-file "$work/notes.md" "$ipa" "$src" SOURCE.txt SHA256SUMS.txt
+gh release download "$tag" --dir "$work/received"
+(cd "$work/received" && sha256sum -c SHA256SUMS.txt && cmp SHA256SUMS.txt "$work/assets/SHA256SUMS.txt")
+gh release edit "$tag" --draft=false --prerelease --latest=false
+gh release view "$tag" --json url,isDraft,isPrerelease,assets

@@ -1,7 +1,7 @@
 From 86c1e96918c5b45b92d1ad46fe60d145877f7509 Mon Sep 17 00:00:00 2001
 From: Issmat <beeswax_quint_5x@icloud.com>
 Date: Sat, 12 Dec 2026 01:20:19 +0000
-Subject: [PATCH 01/16] Port sundf #241 bounds and #242 compute variants to the
+Subject: [PATCH 01/19] Port sundf #241 bounds and #242 compute variants to the
  fork renderer, add Leviidev #246 benchmark
 
 ---
@@ -817,7 +817,7 @@ index 00000000..08b76c1b
 From 934a7620116740691c5b7572527da4cfeb0ac743 Mon Sep 17 00:00:00 2001
 From: Issmat <beeswax_quint_5x@icloud.com>
 Date: Sat, 12 Dec 2026 01:23:54 +0000
-Subject: [PATCH 02/16] Integrate JacobSalih iDream 087b3a7 peripheral paths
+Subject: [PATCH 02/19] Integrate JacobSalih iDream 087b3a7 peripheral paths
  behind independent consent, isolate touch and snapshot state
 
 ---
@@ -2846,7 +2846,7 @@ index 1e7c80fa..a733b0d2 100644
 From 57ae58692c29ba2d170c912666cb86951ad368fb Mon Sep 17 00:00:00 2001
 From: Issmat <beeswax_quint_5x@icloud.com>
 Date: Sat, 12 Dec 2026 01:25:57 +0000
-Subject: [PATCH 03/16] Combine zkkzkk Duo deck #103 with #190 acknowledged
+Subject: [PATCH 03/19] Combine zkkzkk Duo deck #103 with #190 acknowledged
  display changes and bounded monitor sizing
 
 ---
@@ -4047,7 +4047,7 @@ index 00000000..52e77164
 From 67ed6c8519e6b0c8ec0fc0df0514700db2d4e1d5 Mon Sep 17 00:00:00 2001
 From: Issmat <beeswax_quint_5x@icloud.com>
 Date: Sat, 12 Dec 2026 01:27:07 +0000
-Subject: [PATCH 04/16] Isolate #206 Rosetta translations by EL0 branch table
+Subject: [PATCH 04/19] Isolate #206 Rosetta translations by EL0 branch table
  and cover sender and helper watchdogs
 
 ---
@@ -5325,7 +5325,7 @@ index 00000000..24bcf06a
 From 7028a26da632e29412a697797ea6eba3715a065a Mon Sep 17 00:00:00 2001
 From: Issmat <beeswax_quint_5x@icloud.com>
 Date: Sat, 12 Dec 2026 01:27:41 +0000
-Subject: [PATCH 05/16] Prevent stale ASID mappings, sleep for long TLB
+Subject: [PATCH 05/19] Prevent stale ASID mappings, sleep for long TLB
  acknowledgements and enable adaptive thermal response
 
 ---
@@ -5474,7 +5474,7 @@ index cb95be73..83ee5e58 100644
 From e908138f33af3bd75336b12c8492b0d7268a6bf8 Mon Sep 17 00:00:00 2001
 From: Issmat <beeswax_quint_5x@icloud.com>
 Date: Sat, 12 Dec 2026 01:29:32 +0000
-Subject: [PATCH 06/16] Port #115 external restore downloads and opt-in #126
+Subject: [PATCH 06/19] Port #115 external restore downloads and opt-in #126
  guest GL personality with bounds tests
 
 ---
@@ -6389,7 +6389,7 @@ index 00000000..b109935c
 From 4d6a913d9aa79f1d9d6f17c4b30116fe8b397cbd Mon Sep 17 00:00:00 2001
 From: Issmat <beeswax_quint_5x@icloud.com>
 Date: Sat, 12 Dec 2026 01:32:18 +0000
-Subject: [PATCH 07/16] Unify tested and live Metal page walks, reject list
+Subject: [PATCH 07/19] Unify tested and live Metal page walks, reject list
  flags in leaves and check scanout bounds
 
 ---
@@ -6569,7 +6569,7 @@ index 52e77164..8d324423 100644
 From 977bdc4436040810123bc99ea155fb19cd4fab28 Mon Sep 17 00:00:00 2001
 From: Issmat <beeswax_quint_5x@icloud.com>
 Date: Sat, 12 Dec 2026 01:33:42 +0000
-Subject: [PATCH 08/16] Port graceful power-down from BlkDev9 9ed1393, scope
+Subject: [PATCH 08/19] Port graceful power-down from BlkDev9 9ed1393, scope
  key release and debugger trap counts to the VM
 
 ---
@@ -7018,7 +7018,7 @@ index f3131408..4377f32d 100644
 From 6c0c90df1c372ea3efc3002d9a3bd5b1e19df39d Mon Sep 17 00:00:00 2001
 From: Issmat <beeswax_quint_5x@icloud.com>
 Date: Sat, 12 Dec 2026 01:33:42 +0000
-Subject: [PATCH 09/16] Adapt muns5965/Henge 9d3be6d0 JIT tail reuse to both
+Subject: [PATCH 09/19] Adapt muns5965/Henge 9d3be6d0 JIT tail reuse to both
  allocators, check concurrent ranges
 
 ---
@@ -7171,7 +7171,7 @@ index 00000000..d12d3c3c
 From 0b21bd0a46415ddc627cf26ba53e45ab4709a9c1 Mon Sep 17 00:00:00 2001
 From: Issmat <beeswax_quint_5x@icloud.com>
 Date: Sat, 12 Dec 2026 01:34:21 +0000
-Subject: [PATCH 10/16] Respond to iOS memory pressure with bounded guest
+Subject: [PATCH 10/19] Respond to iOS memory pressure with bounded guest
  reclaim, require complete host pages and preserve adaptive JIT sizing
 
 ---
@@ -7448,7 +7448,7 @@ index 00000000..21a25de7
 From 33bee4ef7c6e6d37bb4153806cd7580a6e8a7817 Mon Sep 17 00:00:00 2001
 From: Issmat <beeswax_quint_5x@icloud.com>
 Date: Sat, 12 Dec 2026 01:35:00 +0000
-Subject: [PATCH 11/16] Exercise power presses around VM teardown
+Subject: [PATCH 11/19] Exercise power presses around VM teardown
 
 ---
  tests/test_vm_lifecycle.c | 2 ++
@@ -7481,7 +7481,7 @@ index b7801498..91acc214 100644
 From 1894b8d0d901b389f4b68f7f21c5aa9c9a753429 Mon Sep 17 00:00:00 2001
 From: Oliver Ames <oliver@amesvt.com>
 Date: Fri, 13 Nov 2026 16:48:10 -0500
-Subject: [PATCH 12/16] TL: link tl_bundle.m in map_names, guard
+Subject: [PATCH 12/19] TL: link tl_bundle.m in map_names, guard
  tl_cf_main_bundle, and test CFBundleGetMainBundle
 
 ---
@@ -7549,7 +7549,7 @@ index 1c39c34c..14e60c8d 100644
 From 96b5e3687fb20a106a1a47b0221df53fde4907d1 Mon Sep 17 00:00:00 2001
 From: Issmat <beeswax_quint_5x@icloud.com>
 Date: Sat, 12 Dec 2026 01:37:04 +0000
-Subject: [PATCH 13/16] Require clipboard consent in each direction, preserve
+Subject: [PATCH 13/19] Require clipboard consent in each direction, preserve
  virtualization status and resume opted-in streams safely
 
 ---
@@ -7707,7 +7707,7 @@ index 53a4b4e3..77820fcf 100644
 From 074cf69f793832b97a80eafc52cd214e4348ae98 Mon Sep 17 00:00:00 2001
 From: Issmat <beeswax_quint_5x@icloud.com>
 Date: Sat, 12 Dec 2026 01:38:59 +0000
-Subject: [PATCH 14/16] Integrate BlkDev9 6b81b7d shutdown card and trap
+Subject: [PATCH 14/19] Integrate BlkDev9 6b81b7d shutdown card and trap
  recovery, exercise same guest PC across boots
 
 ---
@@ -7928,7 +7928,7 @@ index 3af49331..39346328 100644
 From eacf6a82b3d0b6e772158a38f224612a0401fe9c Mon Sep 17 00:00:00 2001
 From: Issmat <beeswax_quint_5x@icloud.com>
 Date: Sat, 12 Dec 2026 01:40:06 +0000
-Subject: [PATCH 15/16] Combine upstream 86c81d0 joinable tree scanner and race
+Subject: [PATCH 15/19] Combine upstream 86c81d0 joinable tree scanner and race
  tests with stricter Combined bounds
 
 ---
@@ -8237,7 +8237,7 @@ index 775a5a1e..82f76e52 100644
 From b6024b2aced0f9f5cd6f455c6ac470346fe62ec6 Mon Sep 17 00:00:00 2001
 From: Issmat <beeswax_quint_5x@icloud.com>
 Date: Sat, 12 Dec 2026 01:40:06 +0000
-Subject: [PATCH 16/16] Resolve analyzer findings in GPU task comparison and
+Subject: [PATCH 16/19] Resolve analyzer findings in GPU task comparison and
  option reads, refresh disk fixture for Retina modes
 
 ---
@@ -8427,6 +8427,450 @@ index 77820fcf..5213ccbc 100644
      check("GPU mapping ignores flag changes", hv_pvg_lite_task_pages_match(board.pvg, 0, 4095, 3, saved), 1);
      right[0] = page + 7;
      check("GPU mapping notices a filled hole", hv_pvg_lite_task_pages_match(board.pvg, 0, 4095, 3, saved), 0);
+-- 
+2.56.1
+
+
+From 31408b0a9905fd1cedd7ee9b837cb1af2c318eae Mon Sep 17 00:00:00 2001
+From: BlkDev9 <86930621+BlkDev9@users.noreply.github.com>
+Date: Sat, 12 Dec 2026 02:40:24 +0100
+Subject: [PATCH 17/19] The wheel rides the cursor's own device in touch screen
+ mode, so mouse scrolling stays in place
+
+---
+ devices/xhci.c               | 61 ++++++++++++++++++++++++++++++++++--
+ devices/xhci.h               | 10 +++++-
+ host/vm.c                    |  5 +++
+ tests/test_usb_touchscreen.c | 36 ++++++++++++++++++++-
+ 4 files changed, 107 insertions(+), 5 deletions(-)
+
+diff --git a/devices/xhci.c b/devices/xhci.c
+index b13fe0b8..b5b71d16 100644
+--- a/devices/xhci.c
++++ b/devices/xhci.c
+@@ -168,9 +168,12 @@ static const uint8_t pt_config_desc[34] = {
+ };
+ static const char *const pt_strings[] = {NULL, "Apple Inc.", "HengeVM Touch Screen", "HengeVM"};
+ 
+-/* Port 3: an absolute pointer, QEMU's usb-tablet report without the wheels: three
+-   buttons, then X and Y, 0..32767 across the screen. macOS takes any HID pointer with
+-   absolute X/Y as one, with no driver. */
++/* Port 3: an absolute pointer, QEMU's usb-tablet report: three buttons, X and Y,
++   0..32767 across the screen, and a wheel. macOS takes any HID pointer with absolute
++   X/Y as one, with no driver. The wheel is there so a hardware wheel can scroll under
++   the pointer this device put there: with the cursor owned by an absolute device, a
++   wheel sent to the virtio mouse instead is scrolling under a pointer another device
++   owns, and the next absolute report teleports it back. */
+ 
+ static const uint8_t ptr_report_desc[] = {
+     0x05, 0x01, 0x09, 0x02, 0xa1, 0x01,       /* usage page (generic desktop), usage (mouse), collection (application) */
+@@ -181,6 +184,8 @@ static const uint8_t ptr_report_desc[] = {
+     0x05, 0x01, 0x09, 0x30, 0x09, 0x31,       /* X, Y */
+     0x15, 0x00, 0x26, 0xff, 0x7f, 0x35, 0x00, 0x46, 0xff, 0x7f, /* 0..32767 */
+     0x75, 0x10, 0x95, 0x02, 0x81, 0x02,       /* data, variable, absolute */
++    0x09, 0x38, 0x15, 0x81, 0x25, 0x7f,       /* wheel, -127..127 */
++    0x75, 0x08, 0x95, 0x01, 0x81, 0x06,
+     0xc0, 0xc0,
+ };
+ 
+@@ -1499,8 +1504,14 @@ static int pt_build_mouse(HvXhci *x, uint8_t *out) {
+     out[3] = (uint8_t)((x->pt_last_x >> 8) & 0x7f);
+     out[4] = (uint8_t)(x->pt_last_y & 0xff);
+     out[5] = (uint8_t)((x->pt_last_y >> 8) & 0x7f);
++    /* The wheel rides this face while the guest takes the contacts itself: this is the device that
++       owns the cursor then, and its descriptor has declared the wheel byte all along without
++       anything ever writing it. One notch per report, taken as the report is built. */
++    out[6] = (uint8_t)x->pt_wheel;
++    x->pt_wheel = 0;
+     return 7;
+ }
++
+ /* The report timestamp is milliseconds, as the real pad sends it: the guest divides
+    position deltas by timestamp deltas to get finger speed. It must be the touch sample's
+    own clock, not the moment we process it -- if several samples are handled in one burst,
+@@ -1635,11 +1646,55 @@ void hv_xhci_pointer(HvXhci *x, int px, int py) {
+     x->ptr_report[0] = 0;
+     x->ptr_report[1] = (uint8_t)px, x->ptr_report[2] = (uint8_t)(px >> 8);
+     x->ptr_report[3] = (uint8_t)py, x->ptr_report[4] = (uint8_t)(py >> 8);
++    /* A wheel notch waiting for this device (px/py unchanged since the notch was queued, since
++       only a scroll can be in flight here) rides the report that carries it out. */
++    x->ptr_report[5] = (uint8_t)x->ptr_wheel;
++    x->ptr_wheel = 0;
+     x->ptr_pending = 1;
+     pthread_mutex_unlock(&x->mu);
+     hv_machine_wake(x->m);
+ }
+ 
++/* One hardware wheel notch under the cursor the absolute devices put there, in touch screen mode:
++   the vertical notch rides the device that owns the cursor (the absolute pointer's wheel byte, or
++   the touch screen face's when the guest delivers the contacts itself) at that cursor's place, so
++   the Mac scrolls under a pointer that stays where it is. Sent to the virtio mouse instead -- the
++   trackpad mode's path -- the wheel arrives with no motion on a device that doesn't own the
++   cursor, and the next absolute report puts the cursor back where the hardware pointer sits:
++   scrolling a mouse with a touch screen selected teleported the cursor instead of scrolling in
++   place. A horizontal notch has no absolute face to ride (neither descriptor declares one), so it
++   keeps the virtio mouse's. */
++int hv_xhci_scroll_step(HvXhci *x, int dx, int dy) {
++    if (!x || x->pointer_mode != HV_XHCI_POINTER_TOUCHSCREEN || !dy || dx) return 0;
++    pthread_mutex_lock(&x->mu);
++    if (x->native_touch) {
++        /* The touch screen face owns the cursor. Its contacts are a separate guest poll, so this
++           is a mouse-face report of its own: the last finger place (where the cursor is) with the
++           wheel byte set, taken as pt_build_mouse builds it. pt_build_mouse puts the wheel in the
++           report whenever one is waiting, which is exactly this queue. */
++        x->pt_wheel = dy > 0 ? 1 : -1;
++        uint8_t r[7];
++        int len = pt_build_mouse(x, r);
++        unsigned queued = x->tp_rtail - x->tp_rhead;
++        if (queued < HV_TP_REPORTS) {
++            unsigned at = x->tp_rtail++ % HV_TP_REPORTS;
++            memcpy(x->tp_reports[at], r, (size_t)len);
++            x->tp_rlen[at] = (uint8_t)len;
++        }
++    } else {
++        /* The absolute pointer owns the cursor. Its report is a single latest-place slot, so the
++           notch joins the place already there as the wheel byte; if that place was already sent,
++           it is simply sent again with the wheel -- the cursor stays exactly where it is. */
++        x->ptr_wheel = dy > 0 ? 1 : -1;
++        x->ptr_report[5] = (uint8_t)x->ptr_wheel;
++        x->ptr_wheel = 0;
++        x->ptr_pending = 1;
++    }
++    pthread_mutex_unlock(&x->mu);
++    hv_machine_wake(x->m);
++    return 1;
++}
++
+ void hv_xhci_poll(HvXhci *x) {
+     if (!x) return;
+     int changed = 0;
+diff --git a/devices/xhci.h b/devices/xhci.h
+index 63f75617..eafad20c 100644
+--- a/devices/xhci.h
++++ b/devices/xhci.h
+@@ -120,8 +120,10 @@ typedef struct HvXhci {
+     uint64_t ts_delivered;
+     /* The absolute pointer: where it is (0..HV_PTR_MAX on each axis) and whether
+        the guest has yet to be told. Only the latest place matters, so there is no queue. */
+-    uint8_t ptr_report[5]; /* buttons (none: clicks go by the virtio mouse), X, Y (little-endian) */
++    uint8_t ptr_report[6]; /* buttons (none: clicks go by the virtio mouse), X, Y (little-endian), wheel */
+     int ptr_pending;
++    /* Pending vertical wheel reports belong to the pointer device. */
++    int8_t ptr_wheel, pt_wheel;
+     /* UVC 1.1 front camera (port 5, bulk IN MJPEG 640x480) */
+     uint8_t uvc_probe[34];
+     _Atomic int uvc_streaming;
+@@ -179,6 +181,12 @@ int hv_xhci_touchscreen_mapped(HvXhci *x);
+ /* Any thread: put the guest's pointer at x, y, each 0..HV_PTR_MAX across the screen. */
+ #define HV_PTR_MAX 32767
+ void hv_xhci_pointer(HvXhci *x, int px, int py);
++/* Any thread: one hardware wheel notch (dy, +-1 per call from the app's ScrollWheel) under the
++   cursor the absolute devices put there. Returns 1 when the notch rides the cursor's own device
++   (touch screen mode: the absolute pointer's wheel byte, or the touch screen face's when the
++   guest delivers contacts itself), 0 when the caller should send it to the virtio mouse as
++   before (trackpad mode, or a horizontal notch no absolute face declares). */
++int hv_xhci_scroll_step(HvXhci *x, int dx, int dy);
+ /* CPU thread: hand waiting reports to the guest. */
+ void hv_xhci_poll(HvXhci *x);
+ 
+diff --git a/host/vm.c b/host/vm.c
+index 096ca521..ca35fc6d 100644
+--- a/host/vm.c
++++ b/host/vm.c
+@@ -1077,6 +1077,11 @@ void hv_vm_mouse_hwheel(int dx) { wheel_async(HV_REL_HWHEEL, dx); }
+ 
+ void hv_vm_scroll_step(int dx, int dy) {
+     hv_qos_input(&m);
++    /* In touch screen mode the cursor is the absolute devices': the vertical notch rides the device
++       that put the cursor there, at that place, so scrolling a mouse scrolls in place instead of
++       teleporting the cursor (xhci.c). Only a horizontal notch -- no absolute face declares one --
++       keeps the virtio mouse below. */
++    if (!dx && hv_xhci_scroll_step(board.usb, dx, dy)) return;
+     /* The pointer queue orders wheel steps with clicks. A delayed click can hold
+        the queue for 50 ms; discard steps older than one wheel interval. */
+     uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+diff --git a/tests/test_usb_touchscreen.c b/tests/test_usb_touchscreen.c
+index a733b0d2..327cec47 100644
+--- a/tests/test_usb_touchscreen.c
++++ b/tests/test_usb_touchscreen.c
+@@ -226,13 +226,47 @@ int main(void) {
+ 
+     /* With the guest's helper ready port 2 sends the ten-slot contact report instead,
+        at its full declared length every time - a short report for one finger is one the
+-       guest's driver drops. */
++        guest's driver drops. */
+     hv_xhci_set_native_touch(pt, 1);
+     hv_xhci_touch(pt, 2, 0, 100, 200, 200);
+     const uint8_t *contacts = pt->tp_reports[(pt->tp_rtail - 1) % HV_TP_REPORTS];
+     assert(pt->tp_rlen[(pt->tp_rtail - 1) % HV_TP_REPORTS] == HV_PT_REPORT_LEN);
+     assert(contacts[0] == 0x0d && contacts[1] == 1 && contacts[4] == 3);
+ 
++    /* A hardware wheel in touch screen mode rides the device that owns the cursor, at that
++       cursor's place -- scrolling in place, not a wheel on the virtio mouse under a pointer
++       another device owns (which the next absolute report teleports back). Vertical only:
++       neither absolute face declares a horizontal wheel, so dx stays with the virtio mouse.
++       The face's place is the first finger's, so the finger is down and held where the cursor
++       is: at 20000, 8000, as the absolute face had it. */
++    assert(pt->native_touch);
++    hv_xhci_touch(pt, 2, 2, 0, 0, 205); /* finger 2 lifts: finger 1, placed next, is the first down */
++    hv_xhci_touch(pt, 1, 0, 20000, 8000, 210);
++    assert(hv_xhci_scroll_step(pt, 0, 1));
++    face = pt->tp_reports[(pt->tp_rtail - 1) % HV_TP_REPORTS];
++    assert(pt->tp_rlen[(pt->tp_rtail - 1) % HV_TP_REPORTS] == 7);
++    assert(face[0] == 0x08 && face[2] == (20000 & 0xff) && face[4] == (8000 & 0xff));
++    assert(face[6] == 1); /* one notch up, at the finger's place */
++    assert(face[1] == 0x00);
++    assert(pt->pt_wheel == 0); /* taken by the report that carried it */
++    assert(hv_xhci_scroll_step(pt, 0, -1));
++    face = pt->tp_reports[(pt->tp_rtail - 1) % HV_TP_REPORTS];
++    assert(face[6] == (uint8_t)-1);
++    assert(!hv_xhci_scroll_step(pt, 1, 0)); /* horizontal: no absolute face declares it */
++    assert(!hv_xhci_scroll_step(pt, 0, 0));
++    /* Without the helper the absolute pointer (port 3) owns the cursor: the notch joins its
++       latest place as the wheel byte and is sent again at that same place. */
++    hv_xhci_set_native_touch(pt, 0);
++    hv_xhci_pointer(pt, 12345, 6789);
++    assert(pt->ptr_pending && pt->ptr_report[5] == 0);
++    assert(!hv_xhci_scroll_step(pt, 1, 1)); /* dx present: caller keeps the virtio mouse */
++    assert(hv_xhci_scroll_step(pt, 0, -1));
++    assert(pt->ptr_pending && pt->ptr_report[5] == (uint8_t)-1 && pt->ptr_wheel == 0);
++    assert(pt->ptr_report[1] == (12345 & 0xff) && pt->ptr_report[3] == (6789 & 0xff));
++    /* Trackpad mode: the virtio mouse owns the cursor, so the wheel stays there as before. */
++    hv_xhci_set_pointer_mode(pt, HV_XHCI_POINTER_TRACKPAD);
++    assert(!hv_xhci_scroll_step(pt, 0, 1));
++
+     unsetenv("HV_USB_TOUCHSCREEN");
+     HvXhci *normal = hv_xhci_create(&machine, &bus);
+     assert(normal && normal->ts_enabled && !normal->ts_connected);
+-- 
+2.56.1
+
+
+From a28194d4ad2f830875826f2e2d71e715b167551b Mon Sep 17 00:00:00 2001
+From: Issmat <beeswax_quint_5x@icloud.com>
+Date: Sat, 12 Dec 2026 01:45:49 +0000
+Subject: [PATCH 18/19] Synchronize pointer mode with wheel routing and
+ preserve deltas until guest polling
+
+---
+ devices/xhci.c               | 16 ++++++++++------
+ ios/Henge/SessionView.swift  |  2 +-
+ tests/test_usb_touchscreen.c |  5 +++++
+ 3 files changed, 16 insertions(+), 7 deletions(-)
+
+diff --git a/devices/xhci.c b/devices/xhci.c
+index b5b71d16..2ce2ea44 100644
+--- a/devices/xhci.c
++++ b/devices/xhci.c
+@@ -803,6 +803,7 @@ static void run_ep_in(HvXhci *x, int slot) {
+             uint32_t want = trb[2] & 0x1ffff;
+             uint32_t n = want < sizeof x->ptr_report ? want : (uint32_t)sizeof x->ptr_report;
+             wr(x, buf, x->ptr_report, n);
++            x->ptr_report[5] = 0;
+             x->ptr_pending = 0;
+             transfer_event(x, at, n < want ? CC_SHORT_PACKET : CC_SUCCESS, want - n, slot, dci);
+         }
+@@ -1646,10 +1647,7 @@ void hv_xhci_pointer(HvXhci *x, int px, int py) {
+     x->ptr_report[0] = 0;
+     x->ptr_report[1] = (uint8_t)px, x->ptr_report[2] = (uint8_t)(px >> 8);
+     x->ptr_report[3] = (uint8_t)py, x->ptr_report[4] = (uint8_t)(py >> 8);
+-    /* A wheel notch waiting for this device (px/py unchanged since the notch was queued, since
+-       only a scroll can be in flight here) rides the report that carries it out. */
+-    x->ptr_report[5] = (uint8_t)x->ptr_wheel;
+-    x->ptr_wheel = 0;
++    /* A position update before the next guest poll preserves pending wheel deltas. */
+     x->ptr_pending = 1;
+     pthread_mutex_unlock(&x->mu);
+     hv_machine_wake(x->m);
+@@ -1665,8 +1663,12 @@ void hv_xhci_pointer(HvXhci *x, int px, int py) {
+    place. A horizontal notch has no absolute face to ride (neither descriptor declares one), so it
+    keeps the virtio mouse's. */
+ int hv_xhci_scroll_step(HvXhci *x, int dx, int dy) {
+-    if (!x || x->pointer_mode != HV_XHCI_POINTER_TOUCHSCREEN || !dy || dx) return 0;
++    if (!x || !dy || dx) return 0;
+     pthread_mutex_lock(&x->mu);
++    if (x->pointer_mode != HV_XHCI_POINTER_TOUCHSCREEN) {
++        pthread_mutex_unlock(&x->mu);
++        return 0;
++    }
+     if (x->native_touch) {
+         /* The touch screen face owns the cursor. Its contacts are a separate guest poll, so this
+            is a mouse-face report of its own: the last finger place (where the cursor is) with the
+@@ -1685,7 +1687,8 @@ int hv_xhci_scroll_step(HvXhci *x, int dx, int dy) {
+         /* The absolute pointer owns the cursor. Its report is a single latest-place slot, so the
+            notch joins the place already there as the wheel byte; if that place was already sent,
+            it is simply sent again with the wheel -- the cursor stays exactly where it is. */
+-        x->ptr_wheel = dy > 0 ? 1 : -1;
++        int delta = (int8_t)x->ptr_report[5] + (dy > 0 ? 1 : -1);
++        x->ptr_wheel = delta > 127 ? 127 : delta < -127 ? -127 : delta;
+         x->ptr_report[5] = (uint8_t)x->ptr_wheel;
+         x->ptr_wheel = 0;
+         x->ptr_pending = 1;
+@@ -1807,6 +1810,7 @@ void hv_xhci_set_pointer_mode(HvXhci *x, int mode) {
+     if (!x) return;
+     pthread_mutex_lock(&x->mu);
+     x->pointer_mode = mode == HV_XHCI_POINTER_TOUCHSCREEN ? HV_XHCI_POINTER_TOUCHSCREEN : HV_XHCI_POINTER_TRACKPAD;
++    x->ptr_report[5] = 0;
+     /* The digitizer's contacts only reach the desktop once the guest's helper has given
+        the device a display UUID, and that helper may never run. Start with the face that
+        works without one; the host turns the contacts on when the helper is ready. */
+diff --git a/ios/Henge/SessionView.swift b/ios/Henge/SessionView.swift
+index 54d121a3..b805f902 100644
+--- a/ios/Henge/SessionView.swift
++++ b/ios/Henge/SessionView.swift
+@@ -748,7 +748,7 @@ struct SessionView: View {
+                         }
+                     }
+                     Text(helperRunning
+-                         ? "Put files in Files, Henge, Shared to see them in the Henge folder in this Mac's home folder. What you copy on the Mac is copied here too, and the paste button pastes from here into the Mac."
++                         ? "Put files in Files, Henge, Shared to see them in the Henge folder in this Mac's home folder. Use the paste button to send an item to the Mac, or enable automatic sharing below."
+                          : "Once for each Mac: open Terminal on the Mac, tap this, then press Return. When macOS asks about henge-agent and local networks, choose Allow. It types \(Sharing.setUpCommand) and needs the Mac's keyboard layout to be U.S.")
+                         .font(.footnote).foregroundStyle(.secondary)
+                     Toggle("Copy from the Mac to this device", isOn: $receiveCopies)
+diff --git a/tests/test_usb_touchscreen.c b/tests/test_usb_touchscreen.c
+index 327cec47..58e9218a 100644
+--- a/tests/test_usb_touchscreen.c
++++ b/tests/test_usb_touchscreen.c
+@@ -263,6 +263,11 @@ int main(void) {
+     assert(hv_xhci_scroll_step(pt, 0, -1));
+     assert(pt->ptr_pending && pt->ptr_report[5] == (uint8_t)-1 && pt->ptr_wheel == 0);
+     assert(pt->ptr_report[1] == (12345 & 0xff) && pt->ptr_report[3] == (6789 & 0xff));
++    assert(hv_xhci_scroll_step(pt, 0, -1));
++    hv_xhci_pointer(pt, 777, 333);
++    assert(pt->ptr_report[5] == (uint8_t)-2);
++    assert(hv_xhci_scroll_step(pt, 0, 1));
++    assert(pt->ptr_report[5] == (uint8_t)-1);
+     /* Trackpad mode: the virtio mouse owns the cursor, so the wheel stays there as before. */
+     hv_xhci_set_pointer_mode(pt, HV_XHCI_POINTER_TRACKPAD);
+     assert(!hv_xhci_scroll_step(pt, 0, 1));
+-- 
+2.56.1
+
+
+From 40a11b254ca55c7cd1a0237c1c07ab0e5ffbcb54 Mon Sep 17 00:00:00 2001
+From: Issmat <beeswax_quint_5x@icloud.com>
+Date: Sat, 12 Dec 2026 01:46:40 +0000
+Subject: [PATCH 19/19] Use the acknowledged display for zoom tracking, stop
+ hidden pointer polling and recheck location authorization
+
+---
+ ios/Henge/ResizeRequest.swift |  8 ++++++++
+ ios/Henge/SessionView.swift   | 26 ++++++++++++++++++--------
+ ios/Henge/Sharing.swift       |  3 ++-
+ tests/test_resize.swift       |  4 ++++
+ 4 files changed, 32 insertions(+), 9 deletions(-)
+
+diff --git a/ios/Henge/ResizeRequest.swift b/ios/Henge/ResizeRequest.swift
+index 3478c6bd..5f196456 100644
+--- a/ios/Henge/ResizeRequest.swift
++++ b/ios/Henge/ResizeRequest.swift
+@@ -34,3 +34,11 @@ struct ResizeRequest: Equatable {
+         return CGSize(width: w, height: h)
+     }
+ }
++
++extension ResizeRequest {
++    static func normalizedPointer(x: Int32, y: Int32, in size: CGSize) -> CGPoint? {
++        guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0 else { return nil }
++        return CGPoint(x: min(1, max(0, CGFloat(x) / size.width)),
++                       y: min(1, max(0, CGFloat(y) / size.height)))
++    }
++}
+diff --git a/ios/Henge/SessionView.swift b/ios/Henge/SessionView.swift
+index b805f902..d85f591d 100644
+--- a/ios/Henge/SessionView.swift
++++ b/ios/Henge/SessionView.swift
+@@ -64,7 +64,11 @@ struct SessionView: View {
+     @State private var shown = CGSize(width: 0.5, height: 0.5) // how much of the Mac's screen the zoomed view shows
+     @State private var hinge = DuoHinge()
+     @AppStorage("henge.liveSize") private var liveSize = false
+-    @State private var liveAspect: CGFloat?
++    @State private var acknowledgedPixels: CGSize?
++    private var liveAspect: CGFloat? {
++        guard let size = acknowledgedPixels, size.height > 0 else { return nil }
++        return size.width / size.height
++    }
+     @Environment(\.displayScale) private var displayScale
+     @State private var laptop = false       // the laptop layout (DuoPosture.swift)
+     @State private var innerDisplay = false // on the Duo's inner display, which keeps no status bar
+@@ -593,7 +597,7 @@ struct SessionView: View {
+ 
+     /// The whole screen, small, with where the zoomed view is on it.
+     private func zoomMap(_ layout: Layout) -> some View {
+-        let width: CGFloat = 112, height = width / mac.aspect
++        let width: CGFloat = 112, height = width / (liveAspect ?? mac.aspect)
+         let viewW = min(layout.touch.width / layout.screen.width, 1) * width
+         let viewH = min(layout.touch.height / layout.screen.height, 1) * height
+         let left = (-layout.screen.minX / layout.screen.width) * width
+@@ -618,10 +622,16 @@ struct SessionView: View {
+         var tick = 0
+         while !Task.isCancelled {
+             var x: Int32 = 0, y: Int32 = 0
+-            if henge_vm_pointer(&x, &y) == 0 {
+-                moveZoom(toward: CGPoint(x: CGFloat(x) / CGFloat(mac.screen.width), y: CGFloat(y) / CGFloat(mac.screen.height)))
++            if localDisplayBlanked || scenePhase != .active {
++                try? await Task.sleep(nanoseconds: 250_000_000)
++                continue
++            }
++            let pixels = acknowledgedPixels ?? CGSize(width: mac.screen.width, height: mac.screen.height)
++            if henge_vm_pointer(&x, &y) == 0,
++               let point = ResizeRequest.normalizedPointer(x: x, y: y, in: pixels) {
++                moveZoom(toward: point)
+             }
+-            if !localDisplayBlanked && thermalState == .nominal && tick % 60 == 0, let image = MacPreview.capture(width: 224, height: Int(224 / mac.aspect)) { map = UIImage(cgImage: image) }
++            if !localDisplayBlanked && thermalState == .nominal && tick % 60 == 0, let image = MacPreview.capture(width: 224, height: Int(224 / (liveAspect ?? mac.aspect))) { map = UIImage(cgImage: image) }
+             tick += 1
+             try? await Task.sleep(nanoseconds: 33_000_000)
+         }
+@@ -803,7 +813,7 @@ struct SessionView: View {
+     private func run() async {
+         error = nil
+         state = 0
+-        liveAspect = nil
++        acknowledgedPixels = nil
+         userCode = false
+         cpusOn = 0
+         blocksPerSecond = 0
+@@ -944,8 +954,8 @@ struct SessionView: View {
+                 var width: UInt32 = 0, height: UInt32 = 0
+                 henge_vm_display_size(&width, &height)
+                 if width > 0 && height > 0 {
+-                    let aspect = CGFloat(width) / CGFloat(height)
+-                    if liveAspect != aspect { liveAspect = aspect }
++                    let size = CGSize(width: CGFloat(width), height: CGFloat(height))
++                    if acknowledgedPixels != size { acknowledgedPixels = size }
+                 }
+             }
+             if showDetails { refreshDetails() }
+diff --git a/ios/Henge/Sharing.swift b/ios/Henge/Sharing.swift
+index 3b79b85e..1a2bc4db 100644
+--- a/ios/Henge/Sharing.swift
++++ b/ios/Henge/Sharing.swift
+@@ -344,7 +344,8 @@ final class LocationForwarder: NSObject, CLLocationManagerDelegate {
+     }
+ 
+     private func push(_ loc: CLLocation) {
+-        guard active, abs(loc.timestamp.timeIntervalSinceNow) <= 60, loc.horizontalAccuracy >= 0 else { return }
++        guard active, manager.authorizationStatus == .authorizedAlways || manager.authorizationStatus == .authorizedWhenInUse,
++              abs(loc.timestamp.timeIntervalSinceNow) <= 60, loc.horizontalAccuracy >= 0 else { return }
+         henge_vm_set_location(
+             loc.coordinate.latitude,
+             loc.coordinate.longitude,
+diff --git a/tests/test_resize.swift b/tests/test_resize.swift
+index 8d324423..7d58de6d 100644
+--- a/tests/test_resize.swift
++++ b/tests/test_resize.swift
+@@ -14,6 +14,10 @@ import Foundation
+         precondition(mode(900, 600) == CGSize(width: 1800, height: 1200))
+         precondition(mode(900, 600, true, CGSize(width: 3840, height: 2160)) == CGSize(width: 2560, height: 1440))
+         precondition(mode(669, 951, true, nil, CGRect(x: 0, y: 455.5, width: 669, height: 40)) == CGSize(width: 1306, height: 886))
++        let live = mode(900, 600)
++        precondition(ResizeRequest.normalizedPointer(x: 900, y: 600, in: live) == CGPoint(x: 0.5, y: 0.5))
++        precondition(ResizeRequest.normalizedPointer(x: -1, y: 2000, in: live) == CGPoint(x: 0, y: 1))
++        precondition(ResizeRequest.normalizedPointer(x: 0, y: 0, in: .zero) == nil)
+         print("Window, monitor and Duo deck resolution bounds passed")
+     }
+ }
 -- 
 2.56.1
 

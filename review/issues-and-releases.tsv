@@ -1,0 +1,93 @@
+Repository	Type	ID	Status	Date	Title	URL	Attachments or comment count
+stride-praline-2f-ai/Henge-Combined	release	henge-combined-2026.12.11-preview.1	preview	2026-12-11T23:28:25Z	Henge Combined build preview 1	https://github.com/stride-praline-2f-ai/Henge-Combined/releases/tag/henge-combined-2026.12.11-preview.1	Henge-baseline-reports-and-source.tar.gz, Henge-baseline.ipa, Henge-experimental-reports-and-source.tar.gz, Henge-experimental.ipa, Henge-upstream-candidate-reports-and-source.tar.gz, Henge-upstream-candidate.ipa, SHA256SUMS.txt, SOURCE-REVISIONS.tsv
+Leviidev/Henge	issue	245	open	2026-12-11T22:36:01Z	issue with connecting to jit enabler with henges own jit enabler	https://github.com/Leviidev/Henge/issues/245	0
+Leviidev/Henge	issue	237	open	2026-12-05T20:51:26Z	Are there any plans to update this git repository? Looking forward to future updates.	https://github.com/Leviidev/Henge/issues/237	1
+Leviidev/Henge	issue	235	open	2026-11-28T16:17:40Z	Erratic two-finger touchscreen scrolling on M5 iPad Pro (custom build)	https://github.com/Leviidev/Henge/issues/235	2
+Leviidev/Henge	issue	233	open	2026-11-28T10:40:31Z	MTL4Compiler	https://github.com/Leviidev/Henge/issues/233	0
+Leviidev/Henge	issue	231	open	2026-11-28T02:40:55Z	Add a 512mb jit cache for iPhone 13 with only 4gb of ram also add 1.5 memory slider and make it work as the minimum	https://github.com/Leviidev/Henge/issues/231	0
+Leviidev/Henge	issue	228	open	2026-11-25T12:35:39Z	Apple Accounts	https://github.com/Leviidev/Henge/issues/228	1
+Leviidev/Henge	issue	226	open	2026-11-21T04:53:18Z	Paste button in session toolbar never reappears after backgrounding	https://github.com/Leviidev/Henge/issues/226	0
+Leviidev/Henge	issue	225	open	2026-12-10T05:21:10Z	Henge 0.3 JIT Initialization Failure on iPad Pro M2 (iPadOS 17.1 + Dopamine)	https://github.com/Leviidev/Henge/issues/225	7
+Leviidev/Henge	issue	223	closed	2026-11-19T13:57:23Z	.	https://github.com/Leviidev/Henge/issues/223	0
+Leviidev/Henge	issue	222	closed	2026-11-20T19:17:48Z	Built in JIT helper doesn’t work	https://github.com/Leviidev/Henge/issues/222	3
+Leviidev/Henge	issue	221	open	2026-11-18T01:30:12Z	(Fix included) Install fails on main with “needs a few more GB of free storage”: high address hold is measured before it’s released	https://github.com/Leviidev/Henge/issues/221	0
+Leviidev/Henge	issue	220	open	2026-11-17T23:58:18Z	Can you allocate more storage points? 64g is not enough.	https://github.com/Leviidev/Henge/issues/220	0
+Leviidev/Henge	issue	212	open	2026-11-16T22:17:11Z	[Feature Request] add a way to reclaim disk space	https://github.com/Leviidev/Henge/issues/212	0
+Leviidev/Henge	issue	210	open	2026-11-16T01:59:50Z	[Feature request] Add automatic touchscreen keyboard pop ups when a typeable surface is clicked	https://github.com/Leviidev/Henge/issues/210	0
+Leviidev/Henge	issue	195	open	2026-11-15T10:29:45Z	Retina resolution isn't entirely correct	https://github.com/Leviidev/Henge/issues/195	0
+Leviidev/Henge	issue	194	open	2026-11-17T15:07:40Z	Wallpaper is missing	https://github.com/Leviidev/Henge/issues/194	3
+Leviidev/Henge	issue	185	open	2026-11-14T13:14:03Z	Can you help support macOS Catalina, Big Sur?	https://github.com/Leviidev/Henge/issues/185	0
+Leviidev/Henge	issue	184	open	2026-11-22T07:09:48Z	Please Support external storage！！！！	https://github.com/Leviidev/Henge/issues/184	3
+Leviidev/Henge	issue	164	open	2026-11-13T17:23:23Z	iPad measurements: TLB lookups are 35% of translated-code time; HV_GROUPS ~11% faster; HV_PVG_VBLANK cuts display freezes from 5/6 to 1/6	https://github.com/Leviidev/Henge/issues/164	0
+Leviidev/Henge	issue	163	open	2026-11-13T18:21:01Z	Suggestion: hot-swappable resolution presets during VM runtime	https://github.com/Leviidev/Henge/issues/163	0
+Leviidev/Henge	issue	162	closed	2026-11-15T18:16:27Z	JIT makes the app freeze	https://github.com/Leviidev/Henge/issues/162	2
+Leviidev/Henge	issue	160	open	2026-11-16T06:06:48Z	[LiveContainer] Henge 0.3 JIT not working	https://github.com/Leviidev/Henge/issues/160	2
+Leviidev/Henge	issue	159	open	2026-11-13T14:05:49Z	File Picker Broken on iOS 27	https://github.com/Leviidev/Henge/issues/159	0
+Leviidev/Henge	issue	158	closed	2026-11-14T17:14:41Z	iPad 10th generation can't load setup	https://github.com/Leviidev/Henge/issues/158	5
+Leviidev/Henge	issue	131	closed	2026-11-17T08:59:16Z	No sound on macOS 27	https://github.com/Leviidev/Henge/issues/131	7
+Leviidev/Henge	issue	125	closed	2026-11-14T00:57:57Z	Is there a way to bring to the device really short on storage?	https://github.com/Leviidev/Henge/issues/125	2
+Leviidev/Henge	issue	124	open	2026-11-12T09:03:53Z	Feature Request: Ability to resize the VM disk	https://github.com/Leviidev/Henge/issues/124	0
+Leviidev/Henge	issue	122	open	2026-11-12T05:50:18Z	Bluetooth HID support	https://github.com/Leviidev/Henge/issues/122	0
+Leviidev/Henge	issue	120	open	2026-11-15T00:52:13Z	Significant performance decrease and graphical issues on version 0.3	https://github.com/Leviidev/Henge/issues/120	2
+Leviidev/Henge	issue	119	closed	2026-11-29T07:46:02Z	Virtual Mac reports serial number “1234” and cannot sign in to Apple Account	https://github.com/Leviidev/Henge/issues/119	4
+Leviidev/Henge	issue	118	open	2026-11-12T02:03:40Z	Green color channel missing in Electron applications when GPU acceleration is enabled	https://github.com/Leviidev/Henge/issues/118	1
+Leviidev/Henge	issue	116	open	2026-11-12T05:34:16Z	iPad stuck	https://github.com/Leviidev/Henge/issues/116	2
+Leviidev/Henge	issue	113	open	2026-11-11T11:55:39Z	Restore fails on iPad: "Unable to send TSS request" (TSS times out, no status returned)	https://github.com/Leviidev/Henge/issues/113	0
+Leviidev/Henge	issue	102	open	2026-11-15T00:52:12Z	Crash in `-[HvReplay makeSerialized:length:task:]`: the AGX driver segfaults creating a render pipeline (iPhone, A20 Pro, iOS 27.2) when opening a folder in Finder	https://github.com/Leviidev/Henge/issues/102	1
+Leviidev/Henge	issue	101	open	2026-11-11T07:35:38Z	STUCK IPHONE 12 PRO MAX	https://github.com/Leviidev/Henge/issues/101	0
+Leviidev/Henge	issue	97	open	2026-11-19T14:43:18Z	Feature request: install macOS (VM disk) on external USB storage	https://github.com/Leviidev/Henge/issues/97	4
+Leviidev/Henge	issue	96	open	2026-11-11T02:05:52Z	Feature Request: iso/dmg upload	https://github.com/Leviidev/Henge/issues/96	0
+Leviidev/Henge	issue	95	open	2026-11-10T21:39:52Z	Feature Request: iPhone Duo	https://github.com/Leviidev/Henge/issues/95	0
+Leviidev/Henge	issue	89	open	2026-11-10T14:32:44Z	First boot spends minutes in Setup Assistant and then heats up indexing a fresh install: a preparation guide for the guest image	https://github.com/Leviidev/Henge/issues/89	0
+Leviidev/Henge	issue	75	open	2026-11-10T17:33:00Z	Cold boot reaches the hello screen about 1.8 s later in guest userspace since 061b250's two core/mmu.c hunks (fill-log partial TLB clear, ucode_clear rider): bisection data and a validated 10-line revert	https://github.com/Leviidev/Henge/issues/75	1
+Leviidev/Henge	issue	71	open	2026-11-12T02:07:05Z	Can you simulate the jailbreak of iPadOS 27?	https://github.com/Leviidev/Henge/issues/71	1
+Leviidev/Henge	issue	70	open	2026-11-12T05:39:21Z	iPad (A16, 6 GB RAM, iPadOS 27.2): 2 GB guest gets jetsam-killed during Setup Assistant, 1 GB guest hangs at Apple logo	https://github.com/Leviidev/Henge/issues/70	2
+Leviidev/Henge	issue	69	open	2026-11-10T07:30:22Z	Please allow me to install macOS on my USB.	https://github.com/Leviidev/Henge/issues/69	0
+Leviidev/Henge	issue	67	closed	2026-11-12T17:11:45Z	Built-in StikJIT: RemotePairing port not found on iOS 27.2, Check setup times out on 10.7.0.1:49152	https://github.com/Leviidev/Henge/issues/67	3
+Leviidev/Henge	issue	66	open	2026-11-09T14:26:27Z	Henge‘s Simplified Chinese Localization	https://github.com/Leviidev/Henge/issues/66	0
+Leviidev/Henge	issue	65	open	2026-11-09T14:01:42Z	ipad mini 6 256gb report	https://github.com/Leviidev/Henge/issues/65	0
+Leviidev/Henge	issue	64	open	2026-11-12T16:58:16Z	Problem - RAM not Working	https://github.com/Leviidev/Henge/issues/64	13
+Leviidev/Henge	issue	62	open	2026-11-12T08:48:59Z	iPad Magic Keyboard Trackpad Drift While Scrolling	https://github.com/Leviidev/Henge/issues/62	1
+Leviidev/Henge	issue	59	closed	2026-11-11T07:45:57Z	Jetsam crash at 80% during "Finishing" step on iPhone 14 (6GB RAM)	https://github.com/Leviidev/Henge/issues/59	4
+Leviidev/Henge	issue	58	open	2026-11-11T00:09:54Z	[Feature Request / Bug] Support resumable IPSW downloads, local IPSW import, and clearing incomplete download cache	https://github.com/Leviidev/Henge/issues/58	2
+Leviidev/Henge	issue	57	closed	2026-11-09T05:18:24Z	When using the Magic Keyboard, the letters y and z are reversed.	https://github.com/Leviidev/Henge/issues/57	0
+Leviidev/Henge	issue	56	open	2026-11-11T00:09:55Z	Two-finger tap for right-click only works on Dock, not elsewhere on M4 iPad Pro	https://github.com/Leviidev/Henge/issues/56	1
+Leviidev/Henge	issue	55	open	2026-11-11T07:30:51Z	Feature request: audio input (microphone) and camera passthrough for the guest	https://github.com/Leviidev/Henge/issues/55	1
+Leviidev/Henge	issue	53	closed	2026-11-10T01:49:36Z	support ipsw import when install	https://github.com/Leviidev/Henge/issues/53	1
+Leviidev/Henge	issue	49	closed	2026-11-11T00:09:57Z	jit problem	https://github.com/Leviidev/Henge/issues/49	3
+Leviidev/Henge	issue	48	closed	2026-11-10T13:05:02Z	Does it work on Android	https://github.com/Leviidev/Henge/issues/48	4
+Leviidev/Henge	issue	47	open	2026-12-07T01:15:28Z	Livecontainer jit not working	https://github.com/Leviidev/Henge/issues/47	4
+Leviidev/Henge	issue	45	closed	2026-11-08T08:15:20Z	[SUGGESTION] Add an option to delete an existing macOS install	https://github.com/Leviidev/Henge/issues/45	0
+Leviidev/Henge	issue	44	closed	2026-12-01T01:46:15Z	iPad13,16 (iPad Air 5, iPadOS 17.0): Apple logo during boot, then black screen — 0 draws, guest Metal library rejected	https://github.com/Leviidev/Henge/issues/44	16
+Leviidev/Henge	issue	43	closed	2026-11-10T01:49:34Z	iPad Air 5, iOS 17.0, with TrollStore + JIT	https://github.com/Leviidev/Henge/issues/43	1
+Leviidev/Henge	issue	42	closed	2026-11-10T05:54:12Z	macOS 27.2 restore: iBoot panic `99180f7bfe1a22b:991` before restore mode on iPad (Henge 0.2)	https://github.com/Leviidev/Henge/issues/42	6
+Leviidev/Henge	issue	41	open	2026-11-11T08:19:46Z	plz add a13 to supported list	https://github.com/Leviidev/Henge/issues/41	4
+Leviidev/Henge	issue	40	open	2026-11-15T16:46:18Z	iPad A16 Struggling	https://github.com/Leviidev/Henge/issues/40	14
+Leviidev/Henge	issue	38	open	2026-11-08T01:25:22Z	Scroll: small trackpad gestures overshoot badly in guest apps — raw input data + curve analysis (M1 iPad Pro, Magic Keyboard)	https://github.com/Leviidev/Henge/issues/38	0
+Leviidev/Henge	issue	37	open	2026-11-08T21:57:26Z	Henge (0.2.0 (100), f9c12c9) on iPad Pro 12.9" 5th gen (M1, 8 GB) — full-day field report: source build, benchmarks, in-guest toolchain, memory/thermal profile	https://github.com/Leviidev/Henge/issues/37	5
+Leviidev/Henge	issue	34	closed	2026-11-11T00:09:59Z	No Network on iPad	https://github.com/Leviidev/Henge/issues/34	3
+Leviidev/Henge	issue	30	open	2026-11-11T00:09:53Z	cannot boot to macos installation	https://github.com/Leviidev/Henge/issues/30	2
+Leviidev/Henge	issue	28	closed	2026-11-07T20:07:03Z	Support for Free Developer Account	https://github.com/Leviidev/Henge/issues/28	4
+Leviidev/Henge	issue	26	open	2026-11-07T21:20:03Z	Henge 0.1 on M5 iPad Pro — Test Report: Mouse Input, Safari Crashes, Display Issues and iBoot Panic	https://github.com/Leviidev/Henge/issues/26	2
+Leviidev/Henge	issue	25	open	2026-11-10T01:52:38Z	cant work	https://github.com/Leviidev/Henge/issues/25	1
+Leviidev/Henge	issue	24	closed	2026-11-10T01:50:02Z	[Bug] pvg-metal crash on iPad16,3: computeFunction must not be nil	https://github.com/Leviidev/Henge/issues/24	4
+Leviidev/Henge	issue	23	closed	2026-11-07T15:30:56Z	iPad: no way to turn on StikDebug JIT before the first Mac is installed; launching from StikDebug enables Install but it fails with "no JIT region"	https://github.com/Leviidev/Henge/issues/23	1
+Leviidev/Henge	issue	22	closed	2026-11-11T00:09:56Z	Bug report: HENGE does not detect enabled JIT permission during macOS installation (GitHub IPA + StikDebug)	https://github.com/Leviidev/Henge/issues/22	6
+Leviidev/Henge	issue	21	open	2026-11-11T00:09:53Z	43 гб > ~30 гб	https://github.com/Leviidev/Henge/issues/21	9
+Leviidev/Henge	issue	20	open	2026-11-07T15:28:15Z	Adjusting mouse pointer speed causes cursor to behave erratically	https://github.com/Leviidev/Henge/issues/20	1
+Leviidev/Henge	issue	19	open	2026-11-14T05:34:31Z	Can't Enable JIT on 27.0.1	https://github.com/Leviidev/Henge/issues/19	9
+Leviidev/Henge	issue	18	open	2026-11-11T22:18:03Z	Henge cursor and Magic Keyboard cursor are working differently	https://github.com/Leviidev/Henge/issues/18	4
+Leviidev/Henge	issue	17	open	2026-11-10T01:45:41Z	Not  work  on  iPhone  se3（iOS  17 with  trollstore ）	https://github.com/Leviidev/Henge/issues/17	3
+Leviidev/Henge	issue	16	open	2026-11-11T07:05:17Z	[Bug / Question] Washed-out display, Rosetta 2 not working, and Windows 11 ARM inquiry	https://github.com/Leviidev/Henge/issues/16	3
+Leviidev/Henge	issue	15	closed	2026-11-29T10:36:07Z	[Query] Can it work on iPad Pro (M2) running iPadOS 16 ?	https://github.com/Leviidev/Henge/issues/15	3
+Leviidev/Henge	issue	13	open	2026-11-25T01:46:20Z	Install killed by jetsam on iPhone 12 Pro Max (A14, 6 GB) at "Restoring image"	https://github.com/Leviidev/Henge/issues/13	7
+Leviidev/Henge	issue	12	closed	2026-11-10T01:50:05Z	it crashes during macOS boot on M1 iPad Pro	https://github.com/Leviidev/Henge/issues/12	9
+Leviidev/Henge	issue	11	open	2026-11-14T22:37:40Z	Not enough memory for the guests RAM error	https://github.com/Leviidev/Henge/issues/11	1
+Leviidev/Henge	issue	10	open	2026-11-11T00:09:55Z	After changing resolution on mac i cannot navigate correctly with cursor	https://github.com/Leviidev/Henge/issues/10	3
+Leviidev/Henge	issue	9	closed	2026-11-11T22:19:00Z	Livecontainer Support	https://github.com/Leviidev/Henge/issues/9	2
+Leviidev/Henge	release	0.3	release	2026-11-10T23:53:38Z	0.3	https://github.com/Leviidev/Henge/releases/tag/0.3	Henge.ipa, Henge.tipa
+Leviidev/Henge	release	0.2	release	2026-11-07T21:49:27Z	0.2	https://github.com/Leviidev/Henge/releases/tag/0.2	Henge.ipa, Henge.tipa
+Leviidev/Henge	release	0.1	release	2026-11-06T13:28:11Z	0.1	https://github.com/Leviidev/Henge/releases/tag/0.1	Henge.ipa, Henge.tipa
+JacobSalih/iDream	release	v0.0.3	release	2026-12-11T17:04:16Z	iDream v0.0.3	https://github.com/JacobSalih/iDream/releases/tag/v0.0.3	-
+JacobSalih/iDream	release	v0.0.2	release	2026-12-11T07:53:45Z	iDream v0.0.2	https://github.com/JacobSalih/iDream/releases/tag/v0.0.2	iDream-v0.0.2.ipa
+JacobSalih/iDream	release	v0.0.1	release	2026-12-08T14:44:40Z	iDream v0.0.1	https://github.com/JacobSalih/iDream/releases/tag/v0.0.1	iDream-v0.0.1.ipa
