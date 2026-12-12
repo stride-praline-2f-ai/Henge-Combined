@@ -1,7 +1,7 @@
 From 86c1e96918c5b45b92d1ad46fe60d145877f7509 Mon Sep 17 00:00:00 2001
 From: Issmat <beeswax_quint_5x@icloud.com>
 Date: Sat, 12 Dec 2026 01:20:19 +0000
-Subject: [PATCH 01/12] Port sundf #241 bounds and #242 compute variants to the
+Subject: [PATCH 01/16] Port sundf #241 bounds and #242 compute variants to the
  fork renderer, add Leviidev #246 benchmark
 
 ---
@@ -817,7 +817,7 @@ index 00000000..08b76c1b
 From 934a7620116740691c5b7572527da4cfeb0ac743 Mon Sep 17 00:00:00 2001
 From: Issmat <beeswax_quint_5x@icloud.com>
 Date: Sat, 12 Dec 2026 01:23:54 +0000
-Subject: [PATCH 02/12] Integrate JacobSalih iDream 087b3a7 peripheral paths
+Subject: [PATCH 02/16] Integrate JacobSalih iDream 087b3a7 peripheral paths
  behind independent consent, isolate touch and snapshot state
 
 ---
@@ -2846,7 +2846,7 @@ index 1e7c80fa..a733b0d2 100644
 From 57ae58692c29ba2d170c912666cb86951ad368fb Mon Sep 17 00:00:00 2001
 From: Issmat <beeswax_quint_5x@icloud.com>
 Date: Sat, 12 Dec 2026 01:25:57 +0000
-Subject: [PATCH 03/12] Combine zkkzkk Duo deck #103 with #190 acknowledged
+Subject: [PATCH 03/16] Combine zkkzkk Duo deck #103 with #190 acknowledged
  display changes and bounded monitor sizing
 
 ---
@@ -4047,7 +4047,7 @@ index 00000000..52e77164
 From 67ed6c8519e6b0c8ec0fc0df0514700db2d4e1d5 Mon Sep 17 00:00:00 2001
 From: Issmat <beeswax_quint_5x@icloud.com>
 Date: Sat, 12 Dec 2026 01:27:07 +0000
-Subject: [PATCH 04/12] Isolate #206 Rosetta translations by EL0 branch table
+Subject: [PATCH 04/16] Isolate #206 Rosetta translations by EL0 branch table
  and cover sender and helper watchdogs
 
 ---
@@ -5325,7 +5325,7 @@ index 00000000..24bcf06a
 From 7028a26da632e29412a697797ea6eba3715a065a Mon Sep 17 00:00:00 2001
 From: Issmat <beeswax_quint_5x@icloud.com>
 Date: Sat, 12 Dec 2026 01:27:41 +0000
-Subject: [PATCH 05/12] Prevent stale ASID mappings, sleep for long TLB
+Subject: [PATCH 05/16] Prevent stale ASID mappings, sleep for long TLB
  acknowledgements and enable adaptive thermal response
 
 ---
@@ -5474,7 +5474,7 @@ index cb95be73..83ee5e58 100644
 From e908138f33af3bd75336b12c8492b0d7268a6bf8 Mon Sep 17 00:00:00 2001
 From: Issmat <beeswax_quint_5x@icloud.com>
 Date: Sat, 12 Dec 2026 01:29:32 +0000
-Subject: [PATCH 06/12] Port #115 external restore downloads and opt-in #126
+Subject: [PATCH 06/16] Port #115 external restore downloads and opt-in #126
  guest GL personality with bounds tests
 
 ---
@@ -6389,7 +6389,7 @@ index 00000000..b109935c
 From 4d6a913d9aa79f1d9d6f17c4b30116fe8b397cbd Mon Sep 17 00:00:00 2001
 From: Issmat <beeswax_quint_5x@icloud.com>
 Date: Sat, 12 Dec 2026 01:32:18 +0000
-Subject: [PATCH 07/12] Unify tested and live Metal page walks, reject list
+Subject: [PATCH 07/16] Unify tested and live Metal page walks, reject list
  flags in leaves and check scanout bounds
 
 ---
@@ -6569,7 +6569,7 @@ index 52e77164..8d324423 100644
 From 977bdc4436040810123bc99ea155fb19cd4fab28 Mon Sep 17 00:00:00 2001
 From: Issmat <beeswax_quint_5x@icloud.com>
 Date: Sat, 12 Dec 2026 01:33:42 +0000
-Subject: [PATCH 08/12] Port graceful power-down from BlkDev9 9ed1393, scope
+Subject: [PATCH 08/16] Port graceful power-down from BlkDev9 9ed1393, scope
  key release and debugger trap counts to the VM
 
 ---
@@ -7018,7 +7018,7 @@ index f3131408..4377f32d 100644
 From 6c0c90df1c372ea3efc3002d9a3bd5b1e19df39d Mon Sep 17 00:00:00 2001
 From: Issmat <beeswax_quint_5x@icloud.com>
 Date: Sat, 12 Dec 2026 01:33:42 +0000
-Subject: [PATCH 09/12] Adapt muns5965/Henge 9d3be6d0 JIT tail reuse to both
+Subject: [PATCH 09/16] Adapt muns5965/Henge 9d3be6d0 JIT tail reuse to both
  allocators, check concurrent ranges
 
 ---
@@ -7171,7 +7171,7 @@ index 00000000..d12d3c3c
 From 0b21bd0a46415ddc627cf26ba53e45ab4709a9c1 Mon Sep 17 00:00:00 2001
 From: Issmat <beeswax_quint_5x@icloud.com>
 Date: Sat, 12 Dec 2026 01:34:21 +0000
-Subject: [PATCH 10/12] Respond to iOS memory pressure with bounded guest
+Subject: [PATCH 10/16] Respond to iOS memory pressure with bounded guest
  reclaim, require complete host pages and preserve adaptive JIT sizing
 
 ---
@@ -7448,7 +7448,7 @@ index 00000000..21a25de7
 From 33bee4ef7c6e6d37bb4153806cd7580a6e8a7817 Mon Sep 17 00:00:00 2001
 From: Issmat <beeswax_quint_5x@icloud.com>
 Date: Sat, 12 Dec 2026 01:35:00 +0000
-Subject: [PATCH 11/12] Exercise power presses around VM teardown
+Subject: [PATCH 11/16] Exercise power presses around VM teardown
 
 ---
  tests/test_vm_lifecycle.c | 2 ++
@@ -7481,7 +7481,7 @@ index b7801498..91acc214 100644
 From 1894b8d0d901b389f4b68f7f21c5aa9c9a753429 Mon Sep 17 00:00:00 2001
 From: Oliver Ames <oliver@amesvt.com>
 Date: Fri, 13 Nov 2026 16:48:10 -0500
-Subject: [PATCH 12/12] TL: link tl_bundle.m in map_names, guard
+Subject: [PATCH 12/16] TL: link tl_bundle.m in map_names, guard
  tl_cf_main_bundle, and test CFBundleGetMainBundle
 
 ---
@@ -7542,6 +7542,891 @@ index 1c39c34c..14e60c8d 100644
          printf("PASS fwapp\n");
      }
      return 0;
+-- 
+2.56.1
+
+
+From 96b5e3687fb20a106a1a47b0221df53fde4907d1 Mon Sep 17 00:00:00 2001
+From: Issmat <beeswax_quint_5x@icloud.com>
+Date: Sat, 12 Dec 2026 01:37:04 +0000
+Subject: [PATCH 13/16] Require clipboard consent in each direction, preserve
+ virtualization status and resume opted-in streams safely
+
+---
+ host/vm.c                   |  2 +-
+ ios/Henge/Native/henge-vm.c | 19 +++++++++++++++++++
+ ios/Henge/SessionView.swift |  8 +++++---
+ ios/Henge/Sharing.swift     |  7 ++++---
+ tests/test_devices.c        | 21 +++++++++++++++++++++
+ 5 files changed, 50 insertions(+), 7 deletions(-)
+
+diff --git a/host/vm.c b/host/vm.c
+index c4656d55..09ea6ff4 100644
+--- a/host/vm.c
++++ b/host/vm.c
+@@ -453,7 +453,7 @@ int hv_vm_create(const HvVmConfig *c, char *err, size_t errlen) {
+         hv_native_touch_set_usb(&transport);
+     }
+     hv_vmapple_reset_cpu(&board);
+-    hv_legacy_vmm_configure(&m); /* account compatibility: on for every guest the policy knows */
++    /* Keep the guest's real virtualization status for all account services. */
+     hv_dt_fixup_set_identity(c->installer ? NULL : &id); /* the tree's own properties, if it has them */
+     /* The tree's model identifier and product name become the same Mac the config region names;
+        an app that asked for the device Henge runs on (reportHostIdentity) still wins. */
+diff --git a/ios/Henge/Native/henge-vm.c b/ios/Henge/Native/henge-vm.c
+index 39cf4306..a425396a 100644
+--- a/ios/Henge/Native/henge-vm.c
++++ b/ios/Henge/Native/henge-vm.c
+@@ -482,10 +482,29 @@ void henge_vm_set_mdns_handler(henge_mdns_tx_cb cb) {
+     hv_net_set_mdns_handler(cb);
+ }
+ void henge_vm_set_mic_callbacks(henge_mic_start_cb start_cb, henge_mic_stop_cb stop_cb) {
++    if (!start_cb || !lock_running()) {
++        hv_audio_set_mic_callbacks(start_cb, stop_cb);
++        return;
++    }
++    HvMachine *m = hv_vm_machine();
++    hv_dev_lock(m);
+     hv_audio_set_mic_callbacks(start_cb, stop_cb);
++    HvVirtioSnd *d = hv_vm_board()->snd;
++    if (d && d->rx_ring && d->rx_running) start_cb(d->rx_channels, d->rx_format, d->rx_rate_hz);
++    hv_dev_unlock(m);
++    pthread_rwlock_unlock(&api_lock);
+ }
+ void henge_vm_set_camera_callback(henge_cam_state_cb cb) {
++    if (!cb || !lock_running()) {
++        hv_xhci_set_cam_callback(cb);
++        return;
++    }
++    HvXhci *x = hv_vm_board()->usb;
++    if (x) pthread_mutex_lock(&x->mu);
+     hv_xhci_set_cam_callback(cb);
++    if (x && x->cam_enabled && x->uvc_streaming) cb(1);
++    if (x) pthread_mutex_unlock(&x->mu);
++    pthread_rwlock_unlock(&api_lock);
+ }
+ int henge_vm_camera_push(const uint8_t *jpeg, uint32_t len) {
+     if (!lock_running()) return 0;
+diff --git a/ios/Henge/SessionView.swift b/ios/Henge/SessionView.swift
+index a7f21f68..ca46adcd 100644
+--- a/ios/Henge/SessionView.swift
++++ b/ios/Henge/SessionView.swift
+@@ -59,7 +59,8 @@ struct SessionView: View {
+     @State private var zoomFollowing: Task<Void, Never>?
+     @State private var nativeTouch = NativeTouchSession()
+     @State private var helperRunning = false
+-    @AppStorage(Sharing.sendCopiesKey) private var sendCopies = true
++    @AppStorage(Sharing.sendCopiesKey) private var sendCopies = false
++    @AppStorage(Sharing.receiveCopiesKey) private var receiveCopies = false
+     @State private var shown = CGSize(width: 0.5, height: 0.5) // how much of the Mac's screen the zoomed view shows
+     @State private var hinge = DuoHinge()
+     @AppStorage("henge.liveSize") private var liveSize = false
+@@ -750,8 +751,9 @@ struct SessionView: View {
+                          ? "Put files in Files, Henge, Shared to see them in the Henge folder in this Mac's home folder. What you copy on the Mac is copied here too, and the paste button pastes from here into the Mac."
+                          : "Once for each Mac: open Terminal on the Mac, tap this, then press Return. When macOS asks about henge-agent and local networks, choose Allow. It types \(Sharing.setUpCommand) and needs the Mac's keyboard layout to be U.S.")
+                         .font(.footnote).foregroundStyle(.secondary)
+-                    Toggle("Send iPad Copies to the Mac", isOn: $sendCopies)
+-                    Text("What you copy on this iPad goes to the Mac's clipboard too. iPadOS asks each time Henge reads what another app copied. To skip the question, set Paste from Other Apps to Allow in Settings, Apps, Henge.")
++                    Toggle("Copy from the Mac to this device", isOn: $receiveCopies)
++                    Toggle("Copy from this device to the Mac", isOn: $sendCopies)
++                    Text("With sharing enabled, copied text, images and links travel in the selected directions while Henge is active. iOS may ask for permission to read the clipboard.")
+                         .font(.footnote).foregroundStyle(.secondary)
+                     Button("Open Settings") {
+                         if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+diff --git a/ios/Henge/Sharing.swift b/ios/Henge/Sharing.swift
+index 3068c888..3b79b85e 100644
+--- a/ios/Henge/Sharing.swift
++++ b/ios/Henge/Sharing.swift
+@@ -55,11 +55,12 @@ enum Sharing {
+         return helperRunningCached
+     }
+ 
+-    /// "Send iPad copies to the Mac" (on unless turned off): what is copied on this device goes to the Mac's clipboard as
++    /// "Send iPad copies to the Mac" (opt in): what is copied on this device goes to the Mac's clipboard as
+     /// well, checked whenever Henge is in front, so also on coming back to it. iPadOS asks each time an app reads the
+     /// clipboard on its own, unless Paste from Other Apps is set to Allow for Henge.
++    static let receiveCopiesKey = "henge.clipboard.receiveCopies"
+     static let sendCopiesKey = "henge.clipboard.sendCopies"
+-    static var sendCopies: Bool { UserDefaults.standard.object(forKey: sendCopiesKey) as? Bool ?? true }
++    static var sendCopies: Bool { UserDefaults.standard.object(forKey: sendCopiesKey) as? Bool ?? false }
+ 
+     /// Henge's controls (the floating bar) hidden whenever a helper's menu asks for it; four fingers on the screen
+     /// still bring them back.
+@@ -89,7 +90,7 @@ enum Sharing {
+                 let data = Data(bytes: items, count: count)
+                 free(items)
+                 let parsed = ClipItems.parse(data)
+-                if !parsed.isEmpty {
++                if UserDefaults.standard.bool(forKey: receiveCopiesKey) && !parsed.isEmpty && UIApplication.shared.applicationState == .active {
+                     UIPasteboard.general.setItems([ClipItems.pasteboardItem(parsed)])
+                     sentChange = UIPasteboard.general.changeCount /* ours: not to be sent back */
+                 }
+diff --git a/tests/test_devices.c b/tests/test_devices.c
+index 53a4b4e3..77820fcf 100644
+--- a/tests/test_devices.c
++++ b/tests/test_devices.c
+@@ -394,6 +394,26 @@ static void test_reconfigure(void) {
+     check("invalid size ignored", *(uint32_t *)(page + 0x200), 2);
+ }
+ 
++static void test_mic_ring(void) {
++    static HvVirtioSnd mic;
++    static uint8_t samples[HV_VSND_RING];
++    mic.vio.m = &m;
++    uint8_t in[4] = {11, 22, 33, 44};
++    check("no microphone storage by default", hv_virtio_snd_push(&mic, in, 4), 0);
++    mic.rx_ring = samples;
++    check("stopped input ignores audio", hv_virtio_snd_push(&mic, in, 4), 0);
++    mic.rx_running = 1;
++    mic.rx_consumed = HV_VSND_RING - 2;
++    mic.rx_written = HV_VSND_RING - 2;
++    check("wrap microphone upload", hv_virtio_snd_push(&mic, in, 4), 4);
++    check("wrapped bytes", samples[0] + samples[1] + samples[HV_VSND_RING-1], 99);
++    mic.rx_written = mic.rx_consumed + HV_VSND_RING;
++    in[0] = 0;
++    check("full microphone buffer drops new audio", hv_virtio_snd_push(&mic, in, 4), 0);
++    check("old audio preserved", samples[HV_VSND_RING-2], 11);
++    check("capture producer does not move read cursor", mic.rx_consumed, HV_VSND_RING - 2);
++}
++
+ static void test_sound_wakes(void) {
+     HvVirtioSnd *d = board.snd;
+     if (!d) return;
+@@ -1247,6 +1267,7 @@ int main(void) {
+     test_gpu_task_pages();
+     test_scroll_pair();
+     test_sound_wakes();
++    test_mic_ring();
+     test_reconfigure();
+ 
+     hv_disk_close(&root);
+-- 
+2.56.1
+
+
+From 074cf69f793832b97a80eafc52cd214e4348ae98 Mon Sep 17 00:00:00 2001
+From: Issmat <beeswax_quint_5x@icloud.com>
+Date: Sat, 12 Dec 2026 01:38:59 +0000
+Subject: [PATCH 14/16] Integrate BlkDev9 6b81b7d shutdown card and trap
+ recovery, exercise same guest PC across boots
+
+---
+ core/exception.c               | 11 +++++++++--
+ core/machine.c                 |  2 ++
+ core/machine.h                 |  6 ++++++
+ docs/guest-shutdown.md         | 10 +++++++---
+ host/vm.c                      |  3 +++
+ ios/Henge/SessionView.swift    | 12 +++++++++---
+ ios/Henge/StoppedMacView.swift |  1 +
+ tests/test_shutdown.c          | 24 ++++++++++++++++++++++++
+ 8 files changed, 61 insertions(+), 8 deletions(-)
+
+diff --git a/core/exception.c b/core/exception.c
+index 45658378..90ea2ea8 100644
+--- a/core/exception.c
++++ b/core/exception.c
+@@ -1,6 +1,7 @@
+ #include "exception.h"
+ 
+ #include <sched.h>
++#include <stdatomic.h>
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
+@@ -253,10 +254,15 @@ void hv_debug_args(HvCpu *cpu) {
+    never a gap in the decoder. A panic that cannot finish re-executes the trap at the same pc for
+    ever -- the Mac then never powers off, which is what a shutdown that hits it looks like. Count
+    them and stop the machine after HV_GUEST_TRAP_GIVE_UP, so the UI shows a guest panic instead of
+-   a Mac that hangs. */
++   a Mac that hangs. During a shutdown the host asked for (the power button, hence power_off_asked)
++   the trap can only be a panic on the way out -- the user already said stop -- so the give-up comes
++   after a few repeats: each one is a whole panic re-entry through a guest that is already dying, and
++   64 of them read on screen as a shutdown that never ends (on Sonoma, 2026-12-12: "asked macOS to shut
++   down", then the trap repeated at one pc while the card spun). */
+ #define HV_GUEST_TRAP          0xe7ffdeffu
+ #define HV_GUEST_TRAP_ARM32    0xe7ffdefeu
+ #define HV_GUEST_TRAP_GIVE_UP  64u
++#define HV_GUEST_TRAP_POWER_OFF_GIVE_UP 4u
+ 
+ static int guest_debugger_trap(HvCpu *cpu, uint32_t insn, uint64_t pc) {
+     if (insn != HV_GUEST_TRAP && insn != HV_GUEST_TRAP_ARM32) return 0;
+@@ -273,7 +279,8 @@ static int guest_debugger_trap(HvCpu *cpu, uint32_t insn, uint64_t pc) {
+                     insn, (unsigned long long)pc, cpu->el);
+         if (cpu->m->guest_trap) cpu->m->guest_trap(cpu->m, pc);
+     }
+-    if (n >= HV_GUEST_TRAP_GIVE_UP) {
++    if (n >= HV_GUEST_TRAP_GIVE_UP ||
++        (atomic_load(&cpu->m->power_off_asked) && n >= HV_GUEST_TRAP_POWER_OFF_GIVE_UP)) {
+         fprintf(stderr, "hengevm: guest trap repeated %u times at pc %llx: it cannot finish the panic, stopping it\n",
+                 n, (unsigned long long)pc);
+         hv_machine_halt(cpu->m, HV_HALT_PANIC);
+diff --git a/core/machine.c b/core/machine.c
+index ed455ecf..7d0a07ec 100644
+--- a/core/machine.c
++++ b/core/machine.c
+@@ -839,6 +839,8 @@ void hv_machine_halt(HvMachine *m, enum HvHaltReason reason) {
+         if (m->cpus[i]) hv_cpu_wake(m->cpus[i]);
+ }
+ 
++void hv_machine_power_off_asked(HvMachine *m) { atomic_store(&m->power_off_asked, 1); }
++
+ /* Device work is for CPU 0, which polls the devices. */
+ void hv_machine_wake(HvMachine *m) {
+     if (m->stats_interval) m->stats.kick_src[3]++;
+diff --git a/core/machine.h b/core/machine.h
+index dc2a55a0..c9e38862 100644
+--- a/core/machine.h
++++ b/core/machine.h
+@@ -389,6 +389,8 @@ typedef struct HvMachine {
+     uint64_t trap_pc[HV_MAX_CPUS];
+     unsigned trap_hits[HV_MAX_CPUS];
+     void (*guest_trap)(struct HvMachine *m, uint64_t pc);
++    _Atomic int power_off_asked; /* the host pressed the virtual power button: a debugger trap from here
++                                    on is a panic on the way out, not one to ride out for 64 repeats */
+     /* GIC CPU interface system registers (ICC_*_EL1), reg = op0:op1:CRn:CRm:op2. */
+     uint64_t (*icc_read)(struct HvMachine *m, HvCpu *cpu, uint32_t reg);
+     void (*icc_write)(struct HvMachine *m, HvCpu *cpu, uint32_t reg, uint64_t v);
+@@ -683,6 +685,10 @@ void hv_machine_kick_cpu(HvMachine *m, int i);
+ /* Publish a terminal reason, then wake all CPUs, including CPU_OFF waits.
+    A later host stop must not overwrite the guest's shutdown/panic reason. */
+ void hv_machine_halt(HvMachine *m, enum HvHaltReason reason);
++/* The host asked the guest to power off (the virtual power button). From here a debugger trap is a
++   panic during an asked-for shutdown -- the user already said stop -- so the panic give-up ends it in
++   repeats, not dozens (exception.c). */
++void hv_machine_power_off_asked(HvMachine *m);
+ /* Wake one CPU out of WFI (and make it leave its block). */
+ void hv_cpu_wake(HvCpu *cpu);
+ /* Efficiency cores (HvQos): the class the host gave the CPU threads (hv_vm_cpu_qos sets it before they start), user
+diff --git a/docs/guest-shutdown.md b/docs/guest-shutdown.md
+index 297e3ba8..72b1e2cb 100644
+--- a/docs/guest-shutdown.md
++++ b/docs/guest-shutdown.md
+@@ -39,14 +39,18 @@ the previous boot's frame and watches for the new GPU output.
+ 
+ The session's Shut Down presses the Mac's virtual power button (PL061 pin 3) instead of ending the
+ machine: macOS logs out, closes its apps and flushes its disks, then calls PSCI `SYSTEM_OFF`. The
+-result is still `HV_HALT_SHUTDOWN`. A press macOS does not finish becomes a "Force Shut Down"
+-question after 90 seconds; only that answer uses the old immediate stop.
++result is still `HV_HALT_SHUTDOWN`. The shutting-down card itself carries a Force Shut Down button, so
++a guest that never finishes can be cut off at once, without waiting for a timeout dialog behind it. Only
++that answer uses the old immediate stop.
+ 
+ `0xe7ffdeff` and `0xe7ffdefe` are XNU's `TRAP_DEBUGGER`, which `Debugger()` executes. The guest is
+ panicking or asking for a debugger, not running an instruction the decoder does not know. Henge
+ raises it to XNU's vector as Apple silicon does, prints the panic text it finds in the first GiB of
+ RAM once per machine, and stops the machine with `HV_HALT_PANIC` after 64 repeats at one pc, so a
+-panic that cannot finish does not leave the Mac running for ever.
++panic that cannot finish does not leave the Mac running for ever. Once the host has asked for
++power-off (the virtual power button), a trap can only be a panic on the way out, so the give-up
++comes after four repeats instead: each repeat is a whole panic re-entry through a dying guest, and
++dozens of them read on screen as a shutdown that never ends.
+ 
+ This applies to normal boots of installed guests. The installer has separate
+ long-lived USB restore workers and retains its existing reopen-the-app
+diff --git a/host/vm.c b/host/vm.c
+index 09ea6ff4..096ca521 100644
+--- a/host/vm.c
++++ b/host/vm.c
+@@ -996,6 +996,9 @@ void hv_vm_mouse_move(int dx, int dy) {
+    start reporting an unexpected shutdown. The pin is released 150 ms later, as a real short press. */
+ int hv_vm_power_button(void) {
+     if (!machine_created || !board.gpio || !machine_running) return -1;
++    /* From here a debugger trap is a panic during an asked-for shutdown: the guest trap gives up in
++       repeats instead of dozens (exception.c), so the power-off the user asked for finishes. */
++    hv_machine_power_off_asked(&m);
+     hv_dev_lock(&m);
+     hv_pl061_set_input(board.gpio, 3, 1);
+     /* Release on this board's next tick after 150 ms. No callback can
+diff --git a/ios/Henge/SessionView.swift b/ios/Henge/SessionView.swift
+index ca46adcd..54d121a3 100644
+--- a/ios/Henge/SessionView.swift
++++ b/ios/Henge/SessionView.swift
+@@ -1069,9 +1069,9 @@ struct SessionView: View {
+             if henge_vm_state() != 1 { shuttingDown = false; return }
+             try? await Task.sleep(nanoseconds: 250_000_000)
+         }
+-        shuttingDown = false
+-        confirmForce = true
+-        HengeLog.log("session", "macOS did not shut down within 90 s")
++        /* The shutdown card offers Force itself, so this only logs: raising the dialog here would
++           present it over a card the user can already act on. */
++        HengeLog.log("session", "macOS did not shut down within 90 s; the card offers Force Shut Down")
+     }
+ 
+     private func forceShutDown() {
+@@ -1149,6 +1149,12 @@ struct SessionView: View {
+                 Text("Shutting down \(mac.name)…").font(.headline)
+                 Text("macOS is closing its apps and saving its state.")
+                     .font(.subheadline).foregroundStyle(.white.opacity(0.7)).multilineTextAlignment(.center)
++                /* The card is the only way out: the 90 s timeout's dialog waited behind it (the card
++                   covers the screen), so a guest that never finishes -- panicked on the way out, say --
++                   spun here for ever with nowhere to tap. Force is on the card itself, at once. */
++                Button("Force Shut Down", role: .destructive) { confirmForce = true }
++                    .buttonStyle(.bordered)
++                    .tint(.white)
+             }
+             .foregroundStyle(.white)
+             .padding(24)
+diff --git a/ios/Henge/StoppedMacView.swift b/ios/Henge/StoppedMacView.swift
+index b592ec6d..5aacffbc 100644
+--- a/ios/Henge/StoppedMacView.swift
++++ b/ios/Henge/StoppedMacView.swift
+@@ -12,6 +12,7 @@ struct StoppedMacView: View {
+         case Int32(HENGE_VM_OUTCOME_SHUTDOWN.rawValue): return "Mac shut down"
+         case Int32(HENGE_VM_OUTCOME_RESTART.rawValue): return "Mac requested a restart"
+         case Int32(HENGE_VM_OUTCOME_HOST_STOP.rawValue): return "Mac stopped"
++        case Int32(HENGE_VM_OUTCOME_PANIC.rawValue): return "Mac panicked"
+         default: return "Mac stopped unexpectedly"
+         }
+     }
+diff --git a/tests/test_shutdown.c b/tests/test_shutdown.c
+index 3af49331..39346328 100644
+--- a/tests/test_shutdown.c
++++ b/tests/test_shutdown.c
+@@ -107,6 +107,28 @@ static void stop_during_cpu_on(void) {
+     hv_machine_free(&machine);
+ }
+ 
++/* The debugger-trap give-up: without a power-off asked, the trap rides out 64 repeats at one pc
++   before the machine stops as panicked; once the host has asked for power-off (the virtual power
++   button), a trap is a panic on the way out and the give-up comes after four -- this is what a
++   shutdown that hit a panic looked like from the app: the card spun while the guest re-entered its
++   panic dozens of times. hv_raise_undef raises to the vector each time; the test's vbar is 0, so
++   the vector lands at 0x200 and the pc comes straight back in the next call. */
++static void trap_give_up(int power_off_asked, int expected) {
++    if (hv_machine_init(&machine, 4 << 20)) exit(1);
++    hv_cpu_reset_index(&cpus[0], &machine, 0);
++    if (power_off_asked) hv_machine_power_off_asked(&machine);
++    uint64_t pc = 0x10000; /* same address checks reset between machines */
++    int took = 0;
++    /* Stop feeding traps the moment the machine halts: a real CPU leaves its block there, while this
++       loop would otherwise keep counting past the give-up. */
++    for (int i = 0; i < 80 && !atomic_load(&cpus[0].halted); i++)
++        if (hv_exception_insn(&cpus[0], 0xe7ffdeff, pc)) took++;
++    check(power_off_asked ? "panic during asked-for shutdown stops after 4 traps"
++                          : "panic alone stops after 64 traps", took == expected);
++    check("panic give-up halts panicked", cpus[0].halted == HV_HALT_PANIC);
++    hv_machine_free(&machine);
++}
++
+ int main(void) {
+     alarm(15);
+     for (int caller = 0; caller < 2; caller++) {
+@@ -114,6 +136,8 @@ int main(void) {
+         power_request(0x84000009, caller);
+     }
+     stop_during_cpu_on();
++    trap_give_up(0, 64);
++    trap_give_up(1, 4);
+     printf("Guest shutdown/reset: %d failures\n", failures);
+     return failures != 0;
+ }
+-- 
+2.56.1
+
+
+From eacf6a82b3d0b6e772158a38f224612a0401fe9c Mon Sep 17 00:00:00 2001
+From: Issmat <beeswax_quint_5x@icloud.com>
+Date: Sat, 12 Dec 2026 01:40:06 +0000
+Subject: [PATCH 15/16] Combine upstream 86c81d0 joinable tree scanner and race
+ tests with stricter Combined bounds
+
+---
+ host/dt_fixup.c       |  75 +++++++++++++++---------------
+ host/dt_fixup.h       |  13 ++++++
+ tests/test_dt_fixup.c | 105 ++++++++++++++++++++++++++++++++++++++++++
+ 3 files changed, 154 insertions(+), 39 deletions(-)
+
+diff --git a/host/dt_fixup.c b/host/dt_fixup.c
+index ac3bb9da..a9b4de17 100644
+--- a/host/dt_fixup.c
++++ b/host/dt_fixup.c
+@@ -37,9 +37,8 @@ static int id_active; /* this machine's identity is in `identity` */
+    only by its magic in the scan does not. */
+ static int patch_real;
+ static _Atomic int active; /* the scan thread reads it; stop() clears it from the guest thread */
+-static _Atomic int scan_busy; /* 1 while the scan thread is inside a pass; stop() waits for it, so the RAM the
+-                                 thread reads is never freed under it (a guest restart tore the machine down
+-                                 while the thread still scanned -> SIGSEGV in hv_dt_fixup_poll) */
++static pthread_t scan_tid;
++static int scan_running;
+ static int total_changed, diag, identity_logged;
+ static double started, last_pass;
+ static uint64_t tracked[8];
+@@ -77,25 +76,20 @@ static uint32_t le32(const uint8_t *p) {
+     return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
+ }
+ 
+-typedef struct HvDtbBounds {
+-    uint32_t struct_off, struct_size;
+-    uint32_t strings_off, strings_size;
+-} HvDtbBounds;
+-
+-/* Validate the header values the walker will use. Guest RAM can change between
+-   the bounds check and the walk, so the walker keeps these local values. */
+-static int dtb_bounds(const uint8_t *b, uint64_t avail, HvDtbBounds *bounds) {
+-    if (avail < 40 || be32(b) != 0xd00dfeed) return 0;
+-    uint32_t total = be32(b + 4), version = be32(b + 20);
+-    HvDtbBounds h = {be32(b + 8), be32(b + 36), be32(b + 12), be32(b + 32)};
+-    if (version < 16 || version > 18 || total < 40 || total > (1u << 20) || total > avail) return 0;
+-    if (h.struct_off >= total || h.strings_off >= total || h.struct_size > total - h.struct_off ||
+-        h.strings_size > total - h.strings_off) return 0;
+-    if (bounds) *bounds = h;
++static int dtb_header(const uint8_t *b, uint64_t avail, HvDtbHeader *h) {
++    if (avail < 40) return 0;
++    uint32_t magic = be32(b), total = be32(b + 4), off_struct = be32(b + 8), off_strings = be32(b + 12);
++    uint32_t version = be32(b + 20), size_strings = be32(b + 32), size_struct = be32(b + 36);
++    if (magic != 0xd00dfeed || version < 16 || version > 18 || total < 40 || total > (1u << 20) || total > avail) return 0;
++    if (!(off_struct < total && off_strings < total && size_struct <= total - off_struct &&
++          size_strings <= total - off_strings)) return 0;
++    if (h) *h = (HvDtbHeader){total, off_struct, off_strings, size_struct, size_strings};
+     return 1;
+ }
+ 
+-static int is_dtb(const uint8_t *b, uint64_t avail) { return dtb_bounds(b, avail, NULL); }
++static int is_dtb(const uint8_t *b, uint64_t avail) { return dtb_header(b, avail, NULL); }
++
++int hv_dtb_header(const uint8_t *b, uint64_t avail, HvDtbHeader *h) { return dtb_header(b, avail, h); }
+ 
+ /* The stock-only replacement: a tree that is not the machine's keeps its own model and name. */
+ static int replace(uint8_t *data, uint32_t len, const char *stock, const char *want) {
+@@ -367,10 +361,14 @@ static uint8_t *adt_find_path(uint8_t *root, uint64_t avail, const char *path, u
+ }
+ 
+ int hv_dt_fixup_blob(uint8_t *b, uint64_t avail) {
+-    HvDtbBounds h;
+-    if (!dtb_bounds(b, avail, &h)) return 0;
+-    const uint8_t *strings = b + h.strings_off, *stop = b + h.struct_off + h.struct_size;
+-    const uint8_t *p = b + h.struct_off;
++    HvDtbHeader bounds;
++    return hv_dtb_header(b, avail, &bounds) ? hv_dt_fixup_walk(b, &bounds) : 0;
++}
++
++int hv_dt_fixup_walk(uint8_t *b, const HvDtbHeader *snapshot) {
++    const HvDtbHeader h = *snapshot;
++    const uint8_t *strings = b + h.off_strings, *stop = b + h.off_struct + h.size_struct;
++    const uint8_t *p = b + h.off_struct;
+     int depth = 0, in_product = 0, changed = 0;
+     while (stop - p >= 4) {
+         uint32_t tok = be32(p);
+@@ -399,11 +397,11 @@ int hv_dt_fixup_blob(uint8_t *b, uint64_t avail) {
+         uint32_t len = be32(p), nameoff = be32(p + 4);
+         p += 8;
+         uint64_t padded = ((uint64_t)len + 3) & ~UINT64_C(3);
+-        if (padded > (uint64_t)(stop - p) || nameoff >= h.strings_size) break;
++        if (padded > (uint64_t)(stop - p) || nameoff >= h.size_strings) break;
+         uint8_t *data = (uint8_t *)p;
+         p += padded;
+         const uint8_t *name = strings + nameoff;
+-        const uint8_t *end = memchr(name, 0, h.strings_size - nameoff);
++        const uint8_t *end = memchr(name, 0, h.size_strings - nameoff);
+         if (!end) break;
+         size_t name_len = (size_t)(end - name);
+         char pname[32];
+@@ -433,10 +431,10 @@ void hv_dt_fixup_set_identity(const HvPlatformId *id) {
+     id_ready = 1;
+ }
+ 
+-static void wait_thread_done(void);
++
+ 
+ int hv_dt_fixup_start(uint8_t *r, uint64_t size, uint64_t base, const char *product_name, const char *model_id) {
+-    wait_thread_done(); /* never re-point ram under a thread that still reads the old one */
++    hv_dt_fixup_join(); /* never re-point ram under a thread that still reads the old one */
+     ram = r;
+     ram_size = size;
+     ram_base = base;
+@@ -918,29 +916,28 @@ static void *scan_thread(void *arg) {
+         hv_dt_fixup_poll();
+         usleep(1000);
+     }
+-    atomic_store(&scan_busy, 0);
+     return NULL;
+ }
+ 
+-/* Wait until no scan thread is reading ram any more. */
+-static void wait_thread_done(void) {
+-    while (atomic_load(&scan_busy)) usleep(1000);
++void hv_dt_fixup_run(void) {
++    if (scan_running || !atomic_load(&active)) return;
++    if (pthread_create(&scan_tid, NULL, scan_thread, NULL) == 0) scan_running = 1;
+ }
+ 
+-void hv_dt_fixup_run(void) {
+-    wait_thread_done(); /* a previous thread may still be draining from an earlier boot */
+-    pthread_t t;
+-    atomic_store(&scan_busy, 1); /* before create: the thread may finish before this call looks */
+-    if (pthread_create(&t, NULL, scan_thread, NULL) != 0) atomic_store(&scan_busy, 0);
+-    else pthread_detach(t);
++/* Stop and wait: the RAM the thread reads is about to go. */
++void hv_dt_fixup_join(void) {
++    atomic_store(&active, 0); /* quietly: the thread checks it between steps, so it leaves within one */
++    if (!scan_running) return;
++    if (!pthread_equal(scan_tid, pthread_self())) pthread_join(scan_tid, NULL);
++    scan_running = 0;
+ }
+ 
+ void hv_dt_fixup_stop(void) {
+     int was_active = atomic_exchange(&active, 0);
+-    wait_thread_done();
++    hv_dt_fixup_join();
+     if (!was_active) return;
+     fprintf(stderr, "hengevm: device tree: scan stopped after %llu passes (%llu tree magic seen, %llu valid, %llu name strings); %d string%s rewritten%s\n",
+             (unsigned long long)passes, (unsigned long long)magic_seen, (unsigned long long)magic_valid,
+             (unsigned long long)string_hits, total_changed, total_changed == 1 ? "" : "s",
+             total_changed ? "" : ", the guest keeps its own name");
+-}
+\ No newline at end of file
++}
+diff --git a/host/dt_fixup.h b/host/dt_fixup.h
+index 6604498d..9ac3a5a5 100644
+--- a/host/dt_fixup.h
++++ b/host/dt_fixup.h
+@@ -46,4 +46,17 @@ void hv_dt_fixup_stop(void);
+ /* Rewrites one blob in place; returns how many strings changed. (Also tests.) */
+ int hv_dt_fixup_blob(uint8_t *blob, uint64_t avail);
+ 
++/* From Leviidev/Henge #232: a validated FDT header, read once. The walk takes its bounds only from
++   this snapshot, so a guest changing the header mid-walk cannot move them. */
++typedef struct {
++    uint32_t total, off_struct, off_strings, size_struct, size_strings;
++} HvDtbHeader;
++int hv_dtb_header(const uint8_t *blob, uint64_t avail, HvDtbHeader *h);
++int hv_dt_fixup_walk(uint8_t *blob, const HvDtbHeader *h);
++
++/* From Leviidev/Henge #232: stop the scan thread and wait for it, for the moment its RAM is about
++   to be freed (machine teardown). hv_dt_fixup_start calls it too, so a new machine never shares
++   state with an old scan. */
++void hv_dt_fixup_join(void);
++
+ #endif
+\ No newline at end of file
+diff --git a/tests/test_dt_fixup.c b/tests/test_dt_fixup.c
+index 775a5a1e..82f76e52 100644
+--- a/tests/test_dt_fixup.c
++++ b/tests/test_dt_fixup.c
+@@ -1,11 +1,17 @@
++#ifndef _GNU_SOURCE
++#define _GNU_SOURCE
++#endif
+ /* host/dt_fixup.c: the identity rewrite, on crafted device trees. The blob
+    builder lays out a v17 tree the way the firmware's comes: root `model`,
+    /product/product-name, and neighbours that must not move. */
+ #include "dt_fixup.h"
+ 
++#include <pthread.h>
++#include <stdatomic.h>
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
++#include <time.h>
+ #include <unistd.h>
+ 
+ static int failures;
+@@ -613,7 +619,106 @@ static void test_adt_by_string(void) {
+     free(ram);
+ }
+ 
++/* The guest keeps running while the host walks its tree, so the header can
++   change after it was checked. The walk must take its bounds from the header it
++   validated, never from a second read: corrupt every bound in the buffer after
++   the snapshot and the walk still finds both strings inside the real tree. The
++   buffer is exactly the tree's size, so an address sanitizer run catches any
++   read past it. */
++static void test_header_snapshot(void) {
++    uint32_t len_off = 0;
++    b_vmapple("Apple Virtual Machine 1", &len_off);
++    uint32_t total = get32(blob + 4);
++    uint8_t *t = malloc(total);
++    CHECK(t != NULL);
++    if (!t) return;
++    memcpy(t, blob, total);
++    CHECK(hv_dt_fixup_start(t, total, 0, "iPhone 17 Pro", "iPhone18,1") == 1);
++    HvDtbHeader h;
++    CHECK(hv_dtb_header(t, total, &h) == 1);
++    put32(t + 4, 0xffffffff);  /* totalsize */
++    put32(t + 8, 0xfffffff0);  /* struct offset */
++    put32(t + 12, 0xfffffff0); /* strings offset */
++    put32(t + 32, 0xfffffff0); /* strings size */
++    put32(t + 36, 0xfffffff0); /* struct size */
++    CHECK(hv_dt_fixup_walk(t, &h) == 2);
++    CHECK(memcmp(t + len_off + 8, "iPhone 17 Pro\0", 14) == 0);
++    CHECK(memmem(t, total, "iPhone18,1", 10));
++    CHECK(hv_dt_fixup_blob(t, total) == 0); /* the corrupted header itself is refused */
++    free(t);
++}
++
++/* The same race with a real second thread: one thread keeps rewriting the
++   header's bounds while the other patches the tree over and over. */
++static uint8_t *race_tree;
++static atomic_int race_done;
++static void *race_flipper(void *arg) {
++    (void)arg;
++    uint32_t good_struct = get32(race_tree + 36), good_strings = get32(race_tree + 12);
++    for (unsigned i = 0; !atomic_load(&race_done); i++) {
++        put32(race_tree + 36, i & 1 ? 0xfffffff0 : good_struct);
++        put32(race_tree + 12, i & 2 ? 0xfffffff0 : good_strings);
++    }
++    put32(race_tree + 36, good_struct);
++    put32(race_tree + 12, good_strings);
++    return NULL;
++}
++static void test_header_race(void) {
++    b_vmapple("Apple Virtual Machine 1", NULL);
++    uint32_t total = get32(blob + 4);
++    race_tree = malloc(total);
++    CHECK(race_tree != NULL);
++    if (!race_tree) return;
++    memcpy(race_tree, blob, total);
++    CHECK(hv_dt_fixup_start(race_tree, total, 0, "iPhone 17 Pro", "iPhone18,1") == 1);
++    atomic_store(&race_done, 0);
++    pthread_t t;
++    CHECK(pthread_create(&t, NULL, race_flipper, NULL) == 0);
++    for (int i = 0; i < 200000; i++) (void)hv_dt_fixup_blob(race_tree, total);
++    atomic_store(&race_done, 1);
++    pthread_join(t, NULL);
++    CHECK(memmem(race_tree, total, "iPhone 17 Pro", 13)); /* it still did its job between flips */
++    free(race_tree);
++}
++
++static double secs(void) {
++    struct timespec ts;
++    clock_gettime(CLOCK_MONOTONIC, &ts);
++    return (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9;
++}
++
++/* The scan thread reads guest RAM, so it has to be gone before that RAM is
++   freed, even when no GPU frame ever arrived to stop it. A machine with no tree
++   in its RAM keeps the scan busy; joining must still return promptly, and a new
++   start must wait for the old scan before it reuses the state. */
++static void test_scan_thread_lifetime(void) {
++    uint64_t size = 64ull << 20;
++    uint8_t *ram1 = calloc(1, size), *ram2 = calloc(1, size);
++    CHECK(ram1 && ram2);
++    if (!ram1 || !ram2) { free(ram1); free(ram2); return; }
++    CHECK(hv_dt_fixup_start(ram1, size, 0, "iPhone 17 Pro", "iPhone18,1") == 1);
++    hv_dt_fixup_run();
++    usleep(30000);
++    double t0 = secs();
++    hv_dt_fixup_join();
++    CHECK(secs() - t0 < 1.0);
++    free(ram1); /* safe now: nothing reads it */
++    CHECK(hv_dt_fixup_start(ram2, size, 0, "iPhone 17 Pro", "iPhone18,1") == 1);
++    hv_dt_fixup_run();
++    usleep(10000);
++    /* A second start while the scan runs joins it before resetting anything. */
++    CHECK(hv_dt_fixup_start(ram2, size, 0, "iPhone 17 Pro", NULL) == 1);
++    hv_dt_fixup_run();
++    hv_dt_fixup_stop(); /* the GPU-drew path */
++    hv_dt_fixup_join();
++    hv_dt_fixup_join(); /* twice is harmless */
++    free(ram2);
++}
++
+ int main(void) {
++    test_header_snapshot();
++    test_header_race();
++    test_scan_thread_lifetime();
+     test_identity_props();
+     test_identity_short_serial();
+     test_identity_by_serial_anchor();
+-- 
+2.56.1
+
+
+From b6024b2aced0f9f5cd6f455c6ac470346fe62ec6 Mon Sep 17 00:00:00 2001
+From: Issmat <beeswax_quint_5x@icloud.com>
+Date: Sat, 12 Dec 2026 01:40:06 +0000
+Subject: [PATCH 16/16] Resolve analyzer findings in GPU task comparison and
+ option reads, refresh disk fixture for Retina modes
+
+---
+ core/machine.c                   |  3 ++-
+ devices/pvg_lite.c               |  1 +
+ devices/pvg_metal.m              |  8 ++++----
+ devices/virtio_balloon.c         |  7 ++++---
+ devices/virtio_snd.c             |  3 ++-
+ devices/vmapple.c                |  3 ++-
+ devices/xhci.c                   |  3 ++-
+ host/snapshot.c                  | 12 ++++++++----
+ tests/check_install_disk_size.py |  3 +++
+ tests/test_devices.c             |  2 ++
+ 10 files changed, 30 insertions(+), 15 deletions(-)
+
+diff --git a/core/machine.c b/core/machine.c
+index 7d0a07ec..bc3e9157 100644
+--- a/core/machine.c
++++ b/core/machine.c
+@@ -1351,7 +1351,8 @@ void hv_cpu_reset_index(HvCpu *cpu, HvMachine *m, uint32_t index) {
+     cpu->spsel = 1;
+     cpu->daif = HV_PSTATE_DAIF;
+     cpu->excl_addr = ~0ull;
+-    cpu->rosetta = getenv("HV_ROSETTA") && !strcmp(getenv("HV_ROSETTA"), "1");
++    const char *opt_hv_rosetta = getenv("HV_ROSETTA");
++    cpu->rosetta = opt_hv_rosetta && !strcmp(opt_hv_rosetta, "1");
+     cpu->apf_p = 1; /* PF and AF clear */
+     /* Architectural reset value has the MMU and caches off; RES1 bits set. */
+     cpu->sctlr_el1 = 0x30d00980; /* RES1 bits, and ITD and SED, which read as 1 without AArch32 at EL0 */
+diff --git a/devices/pvg_lite.c b/devices/pvg_lite.c
+index 46492410..fda778ad 100644
+--- a/devices/pvg_lite.c
++++ b/devices/pvg_lite.c
+@@ -449,6 +449,7 @@ uint32_t hv_pvg_lite_task_page(HvPvgLite *p, uint32_t task, uint64_t offset) {
+ 
+ /* Read each live leaf once, stripping the flag in bit 31. A missing table supplies zeroes. */
+ static int task_pages(HvPvgLite *p, uint32_t task, uint64_t first, uint64_t n, uint32_t *out, const uint32_t *saved) {
++    if ((!out && !saved) || n > UINT64_MAX - first) return 0;
+     const uint32_t *root = task < 512 && p->task_root[task]
+         ? hv_phys_ptr(p->m, (uint64_t)p->task_root[task] << 14, 0x4000) : NULL;
+     uint32_t depth = root ? root[1] : 0;
+diff --git a/devices/pvg_metal.m b/devices/pvg_metal.m
+index 82ad5ce0..14224c75 100644
+--- a/devices/pvg_metal.m
++++ b/devices/pvg_metal.m
+@@ -1529,14 +1529,14 @@ static const void *surface_read(void *lite, uint64_t pa, uint64_t len) {
+     }
+     surface->surface_w = (uint32_t)sw, surface->surface_h = (uint32_t)sh;
+     uint64_t n = surface->length >> 14;
+-    vm_address_t base = 0;
++    vm_address_t mappedBase = 0;
+     uint32_t *pages = hv_pvg_surface_pages(lite, surface_read, list, n);
+-    if (!pages || vm_allocate(mach_task_self(), &base, surface->length, VM_FLAGS_ANYWHERE) != KERN_SUCCESS) {
++    if (!pages || vm_allocate(mach_task_self(), &mappedBase, surface->length, VM_FLAGS_ANYWHERE) != KERN_SUCCESS) {
+         free(pages);
+         [self complain:[NSString stringWithFormat:@"surface %llu has no pages", mapping]];
+         return nil;
+     }
+-    surface->mapped = (uint8_t *)base;
++    surface->mapped = (uint8_t *)mappedBase;
+     /* One vm_remap per run of consecutive guest pages instead of one per page: a 2420x1668 screen is 990 pages,
+        and Stage Manager asks for a surface for every window snapshot it draws, on this same worker, which is also
+        where the guest's frames are encoded. 990 syscalls per surface is time the guest's GPU waits for, and its
+@@ -1545,7 +1545,7 @@ static const void *surface_read(void *lite, uint64_t pa, uint64_t len) {
+        (physical >> 12, bit 0 present), which is why this is map_surface_pages and not map_guest_pages. */
+     uint32_t first_page = pages[0] & ~1u; /* planar_want names it, so read it before anything touches the list */
+     uint64_t remaps_made = 0;
+-    if (map_surface_pages(lite, base, pages, n, &remaps_made) != KERN_SUCCESS) {
++    if (map_surface_pages(lite, mappedBase, pages, n, &remaps_made) != KERN_SUCCESS) {
+         free(pages);
+         [self complain:@"surface remap failed"];
+         return nil;
+diff --git a/devices/virtio_balloon.c b/devices/virtio_balloon.c
+index 9dd26cfd..823feb52 100644
+--- a/devices/virtio_balloon.c
++++ b/devices/virtio_balloon.c
+@@ -49,7 +49,8 @@ static void handle(HvVirtioBalloon *b, const HvVirtqElem *e, int inflate) {
+     uint32_t n = bytes / 4;
+     /* Never infer that a lone 4 KiB PFN authorizes dropping 16 KiB. Only
+        a driver explicitly known to send one PFN per host page may do so. */
+-    int whole_pages = getenv("HV_BALLOON_16K_DRIVER") && !strcmp(getenv("HV_BALLOON_16K_DRIVER"), "1"); /* every page number is the first quarter of a host page */
++    const char *opt_hv_balloon_16k_driver = getenv("HV_BALLOON_16K_DRIVER");
++    int whole_pages = opt_hv_balloon_16k_driver && !strcmp(opt_hv_balloon_16k_driver, "1"); /* every page number is the first quarter of a host page */
+     for (uint32_t i = 0; i < n; i++)
+         if (pfn[i] & 3) { whole_pages = 0; break; }
+     if (!b->told_pattern && n) {
+@@ -89,8 +90,8 @@ static void notify(HvVirtio *v, int q) {
+     HvVirtioBalloon *b = v->dev;
+     if (q != INFLATEQ && q != DEFLATEQ) return;
+     static HvVirtqElem e;
+-    int any = 0, r;
+-    while ((r = hv_virtq_pop(v, q, &e)) > 0) {
++    int any = 0;
++    while (hv_virtq_pop(v, q, &e) > 0) {
+         handle(b, &e, q == INFLATEQ);
+         hv_virtq_push(v, q, &e, 0);
+         any = 1;
+diff --git a/devices/virtio_snd.c b/devices/virtio_snd.c
+index eb311d8b..734b110e 100644
+--- a/devices/virtio_snd.c
++++ b/devices/virtio_snd.c
+@@ -462,7 +462,8 @@ HvVirtioSnd *hv_virtio_snd_create(HvMachine *m, HvPcie *bus) {
+     hv_virtio_init(v, m, 25, 0x040100, 4, 0);
+     v->dev = d;
+     v->notify = notify;
+-    if (getenv("HV_MIC") && !strcmp(getenv("HV_MIC"), "1")) d->rx_ring = calloc(1, HV_VSND_RING);
++    const char *opt_hv_mic = getenv("HV_MIC");
++    if (opt_hv_mic && !strcmp(opt_hv_mic, "1")) d->rx_ring = calloc(1, HV_VSND_RING);
+     uint32_t jacks = d->rx_ring ? 2 : 1, streams = jacks, chmaps = jacks;
+     memcpy(v->config, &jacks, 4);
+     memcpy(v->config + 4, &streams, 4);
+diff --git a/devices/vmapple.c b/devices/vmapple.c
+index 5dc13bb7..25d3b8a9 100644
+--- a/devices/vmapple.c
++++ b/devices/vmapple.c
+@@ -294,7 +294,8 @@ int hv_vmapple_create(HvVmapple *b, HvMachine *m, HvCpu *cpu, uint64_t ram_size,
+     memset(b, 0, sizeof *b);
+     b->ram_fd = -1;
+     b->m = m;
+-    m->ttbr1_hook = getenv("HV_GL_PERSONALITY") && !strcmp(getenv("HV_GL_PERSONALITY"), "1") ? gl_personality_hook : NULL;
++    const char *opt_hv_gl_personality = getenv("HV_GL_PERSONALITY");
++    m->ttbr1_hook = opt_hv_gl_personality && !strcmp(opt_hv_gl_personality, "1") ? gl_personality_hook : NULL;
+     b->cpu = cpu;
+     b->ncpus = cfg->nr_cpus ? (int)cfg->nr_cpus : 1;
+     if (b->ncpus > HV_MAX_CPUS) b->ncpus = HV_MAX_CPUS;
+diff --git a/devices/xhci.c b/devices/xhci.c
+index f0caaf67..b13fe0b8 100644
+--- a/devices/xhci.c
++++ b/devices/xhci.c
+@@ -1724,7 +1724,8 @@ HvXhci *hv_xhci_create(HvMachine *m, HvPcie *bus) {
+     HvXhci *x = calloc(1, sizeof *x);
+     x->m = m;
+     const char *touchscreen = getenv("HV_USB_TOUCHSCREEN");
+-    x->cam_enabled = getenv("HV_CAMERA") && !strcmp(getenv("HV_CAMERA"), "1");
++    const char *opt_hv_camera = getenv("HV_CAMERA");
++    x->cam_enabled = opt_hv_camera && !strcmp(opt_hv_camera, "1");
+     x->ts_enabled = !touchscreen || strcmp(touchscreen, "0");
+     /* The ordinary helper installs its UUID observer before attaching touch.
+        Research runs can still request immediate attachment explicitly. */
+diff --git a/host/snapshot.c b/host/snapshot.c
+index 3049dc73..6579e87b 100644
+--- a/host/snapshot.c
++++ b/host/snapshot.c
+@@ -108,10 +108,14 @@ static uint64_t fingerprint(void) {
+     MIX(sizeof(HvVirtioBalloon)), MIX(sizeof(HvPciDev)), MIX(sizeof(HvPcie)), MIX(sizeof(HvAes)), MIX(sizeof(HvBdif));
+     MIX(sizeof(HvPl011)), MIX(sizeof(HvPl031)), MIX(sizeof(HvPl061)), MIX(sizeof(HvVmapple));
+     MIX(hv_pvg_lite_state(NULL, NULL, 0)), MIX(CHUNK_PAGES), MIX(PAGE);
+-    MIX(getenv("HV_CAMERA") && !strcmp(getenv("HV_CAMERA"), "1"));
+-    MIX(getenv("HV_MIC") && !strcmp(getenv("HV_MIC"), "1"));
+-    MIX(getenv("HV_ROSETTA") && !strcmp(getenv("HV_ROSETTA"), "1"));
+-    MIX(getenv("HV_GL_PERSONALITY") && !strcmp(getenv("HV_GL_PERSONALITY"), "1"));
++    const char *opt_hv_camera = getenv("HV_CAMERA");
++    MIX(opt_hv_camera && !strcmp(opt_hv_camera, "1"));
++    const char *opt_hv_mic = getenv("HV_MIC");
++    MIX(opt_hv_mic && !strcmp(opt_hv_mic, "1"));
++    const char *opt_hv_rosetta = getenv("HV_ROSETTA");
++    MIX(opt_hv_rosetta && !strcmp(opt_hv_rosetta, "1"));
++    const char *opt_hv_gl_personality = getenv("HV_GL_PERSONALITY");
++    MIX(opt_hv_gl_personality && !strcmp(opt_hv_gl_personality, "1"));
+ #undef MIX
+     return f;
+ }
+diff --git a/tests/check_install_disk_size.py b/tests/check_install_disk_size.py
+index 8526e3ff..7cb847f2 100644
+--- a/tests/check_install_disk_size.py
++++ b/tests/check_install_disk_size.py
+@@ -31,6 +31,9 @@ source = """
+ import Foundation
+ enum Device {
+     static let isPad = false
++    static let retinaWidescreen = (width: 3840, height: 2160)
++    static let retinaWidescreenMM = (width: 369, height: 208)
++    static let retinaMM = (width: 185, height: 104)
+     static let suggestedRAMGB = 4
+     static let retinaScreen = (width: 1920, height: 1080)
+     static let fittingScreen = (width: 1920, height: 1080)
+diff --git a/tests/test_devices.c b/tests/test_devices.c
+index 77820fcf..5213ccbc 100644
+--- a/tests/test_devices.c
++++ b/tests/test_devices.c
+@@ -606,6 +606,8 @@ static void test_gpu_task_pages(void) {
+     hv_pvg_lite_task_pages(board.pvg, 0, 4095, 3, saved);
+     check("GPU pages cross a leaf and preserve a hole", memcmp(saved, expected, sizeof saved), 0);
+     left[4095] &= 0x7fffffffu;
++    check("missing comparison rejected", hv_pvg_lite_task_pages_match(board.pvg, 0, 4095, 3, NULL), 0);
++    check("overflowing mapping rejected", hv_pvg_lite_task_pages_match(board.pvg, 0, UINT64_MAX, 3, saved), 0);
+     check("GPU mapping ignores flag changes", hv_pvg_lite_task_pages_match(board.pvg, 0, 4095, 3, saved), 1);
+     right[0] = page + 7;
+     check("GPU mapping notices a filled hole", hv_pvg_lite_task_pages_match(board.pvg, 0, 4095, 3, saved), 0);
 -- 
 2.56.1
 

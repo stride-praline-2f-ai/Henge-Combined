@@ -11,3 +11,5 @@ Use `ci/apply.sh` from a clean checkout of BlkDev9/Henge at `9bd376f843979e18579
 * Packaging, final verification and publication pending. No physical device metrics are available.
 
 Run 48913472764 passed both Metal layouts, the replay benchmark, host tests, Swift fixtures, SDK checking and lifecycle checks. Superseded during dependency preparation. The next run adds muns5965 JIT allocation fixes, PR 129, VM-scoped power release, automatic pressure recovery with complete host-page checks and standalone loader, installer, ARM64 benchmark and Clang analysis jobs.
+
+Run 48913812394 passed JIT reservations, pressure, VM, Metal, and translation checks. The disk test stub lacked three Retina dimensions. The next revision fixes the fixture, rejects null/overflowed GPU page comparisons identified by Clang, uses single option reads, and includes the latest upstream device-tree and shutdown changes. Signature validation now also verifies resources and privacy metadata. Rust, networking and GLib dependency source is included in the report.

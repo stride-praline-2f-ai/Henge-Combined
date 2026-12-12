@@ -154,6 +154,8 @@ jobs:
           git archive --format=tar.gz --prefix=Henge/ HEAD > "$GITHUB_WORKSPACE/reports/henge-source.tar.gz"
           git -C "$GITHUB_WORKSPACE/Husk" archive --format=tar.gz --prefix=Husk/ HEAD > "$GITHUB_WORKSPACE/reports/husk-source.tar.gz"
           git -C "$GITHUB_WORKSPACE/integration" archive --format=tar.gz --prefix=Henge-Combined/ HEAD > "$GITHUB_WORKSPACE/reports/integration-source.tar.gz"
+      - name: Include linked dependency sources
+        run: bash integration/ci/archive_dependencies.sh
       - name: Upload IPA
         uses: actions/upload-artifact@v4
         with:
@@ -239,6 +241,21 @@ jobs:
       - name: Set up native checks
         if: success() || failure()
         run: brew install pkg-config libslirp
+      - name: Installer disk preparation
+        if: success() || failure()
+        working-directory: Henge
+        run: python3 tests/check_install_disk_size.py
+      - name: Standalone app loader
+        if: success() || failure()
+        working-directory: Henge
+        shell: bash
+        run: |
+          set -euo pipefail
+          ulimit -s 65520
+          {
+            make -C tl test
+            make test-tl-glue
+          } 2>&1 | tee "$GITHUB_WORKSPACE/reports/loader.log"
       - name: Extended device and lifecycle regressions
         if: success() || failure()
         working-directory: Henge
@@ -261,18 +278,6 @@ jobs:
               echo "Metal unavailable on host. GPU runtime tests require a GPU."
             fi
           } 2>&1 | tee "$GITHUB_WORKSPACE/reports/extended.log"
-      - name: Standalone app loader and installer checks
-        if: success() || failure()
-        working-directory: Henge
-        shell: bash
-        run: |
-          set -euo pipefail
-          ulimit -s 65520
-          {
-            python3 tests/check_install_disk_size.py
-            make -C tl test
-            make test-tl-glue
-          } 2>&1 | tee "$GITHUB_WORKSPACE/reports/loader.log"
       - name: ARM64 translation benchmark and Clang analysis
         if: success() || failure()
         working-directory: Henge

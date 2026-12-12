@@ -39,3 +39,20 @@ for p in app.rglob('*'):
 print('Application metadata', {k:v for k,v in plistlib.loads((app/'Info.plist').read_bytes()).items()
        if k in {'CFBundleIdentifier','MinimumOSVersion','DTSDKName','HengeBuildCommit'}})
 PY
+test -s "$app/henge-jit.js"
+test -s "$app/tl-samples.dmg"
+gzip -t "$app/henge-agent.gz"
+gzip -t "$app/henge-touch-agent.tar.gz"
+tar -tzf "$app/henge-touch-agent.tar.gz"
+python3 - "$app" <<'PY'
+import pathlib, plistlib, sys
+app = pathlib.Path(sys.argv[1])
+info = plistlib.loads((app/'Info.plist').read_bytes())
+helper = plistlib.loads((app/'PlugIns/HengeJITHelper.appex/Info.plist').read_bytes())
+assert helper['CFBundleIdentifier'].startswith(info['CFBundleIdentifier']+'.')
+for key in ('NSCameraUsageDescription','NSMicrophoneUsageDescription','NSLocationWhenInUseUsageDescription','NSLocalNetworkUsageDescription'):
+    if not info.get(key): raise SystemExit('Missing usage description '+key)
+if tuple(map(int,info['DTSDKName'].removeprefix('iphoneos').split('.'))) < (27,2):
+    raise SystemExit('Duo build requires iPhoneOS SDK 27.2 or newer')
+print('Verified app extension namespace, JIT and guest helper resources, SDK and privacy descriptions')
+PY
