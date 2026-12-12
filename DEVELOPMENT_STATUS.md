@@ -1,5 +1,35 @@
 # Henge Combined Ultimate
 
+## Validated ARM64 build · 12 December 2026
+
+The selected [build](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/48915836520) passed both jobs. [Download the Actions artifact](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/48915836520/artifacts/16592050186) or use the [prerelease](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/tag/henge-combined-ultimate-2026.12.12). The Actions ZIP wraps the IPA. The checksum below applies to the extracted IPA. See [installation](README.md), [technical notes](ENGINEERING.md) and the [provenance record](review/README.md).
+
+| Item | Value |
+| --- | --- |
+| File | `Henge-Combined-Ultimate.ipa` |
+| SHA-256 | `7f622b0b489a7209fd76f3ad27374f94c8bef97ee7ddefcd629a3fe3b824844d` |
+| Integration | [`5618e5bdcf9a11f99d29426fa7ae68595cbe232e`](https://github.com/stride-praline-2f-ai/Henge-Combined/commit/5618e5bdcf9a11f99d29426fa7ae68595cbe232e) |
+| Reconstructed engine | `0ee5dbaa4fecf4ac7bc58c75055ba7e3f2fd419f` |
+| Engine tree | `256231278f92f838dcbd1e059059b79331f43aaf` |
+| Husk | `a1c8039673101202e96566110d407ff9408cd3a1` |
+| Toolchain | ARM64 GitHub runner, Xcode 27.2 (27B52), iPhoneOS SDK 27.2 |
+| Package | `com.henge.app`, iOS deployment target 17.0, ad-hoc signing |
+
+## Verification record
+
+* All 26 native regression executables passed. These included 227 MMU, 100 exception, 493 device, 166 legacy VMM, 27 surface-page and 36 GPU mapper checks. Auxiliary flag tests covered 40 seeds and three programs in two modes. The alternate fetch layout also passed.
+* [Production CPU options](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/48915692446) exercised the same engine tree with grouping, superblocks, local chain reclamation and block revival enabled. See the eviction findings below.
+* Device profile selection, heat and CPU limits, memory reserve and recovery, Duo sizing, external routing, keyboard, mouse, multitouch, guest connection and restore storage tests passed. Disk preparation tested 64, 128, 256 and 512 GiB sparse images and interrupted installs.
+* The lifecycle job performed 12 VM power cycles, three intentionally failed starts and a suspend/resume, plus DNS teardown. The virtual Metal device completed six cycles, 768 executions and 192 unmaps. The empty-submit benchmark completed. These checks do not exercise macOS Safari, icons or compositor output in the guest.
+* [Window tests](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/48916759543) and [pairing library](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/48916095479) have their own reports. CLI loader, disk import and framework tests are in the build reports.
+* Whole-module Swift 5 type checking passed with warnings, including deprecated APIs, implicit captures, actor isolation and a non-Sendable pairing handle. The project is not Swift 6 clean. Clang analysis of the five selected C units produced no warnings. Address and undefined-behavior sanitizers covered the device-tree fixture on macOS and selected portable components on Linux. This does not exclude other races or memory errors.
+* The IPA passed ZIP validation, strict nested signature checks, entitlement comparison, ARM64 and linked-library inspection, privacy descriptions and resource checks. The embedded extension and StikJIT framework must be signed with the application. Provisioning may restrict entitlements.
+* No physical iPad Pro M4 or iPhone Duo, guest image or personal signing credentials were used. Installation, guest boot and rendering, folding, Stage Manager, forwarding, thermal behavior, battery and Speedometer on 27.2.1 remain unverified.
+
+## Reproduction and continuation
+
+`release/ultimate.tsv` pins the build run, integration commit, engine tree, IPA hash and three supplementary runs. Publication checks the run identities and report files and downloads the draft assets for verification. The tag points to the compiled integration revision. Main also includes release checks and documentation. For future changes, reconstruct the engine as in the README, refresh the review and tree pin, run the workflows on the new revision and select a fresh tag. Preserve these release assets.
+
 Integration history for 12 December 2026 UTC. The build branch is `codex/ultimate`. Earlier variants and investigations are archived in [previous status](review/previous-status.md). The current workflow builds one ARM64 application.
 
 Use `ci/apply.sh` from a clean checkout of BlkDev9/Henge at `9bd376f843979e1857901ccf70a80773cd618078`. It verifies the reconstructed engine tree against `ci/engine-tree`. Husk is pinned in the workflow. The Ultimate patch series includes Metal, Duo, live display, touch, iDream peripherals, thermal scheduling, optional Rosetta and GL and external restore storage changes.
