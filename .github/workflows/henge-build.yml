@@ -21,7 +21,7 @@ permissions:
   contents: read
 concurrency:
   group: henge-build-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 env:
   HUSK: ${{ github.workspace }}/Husk
   IOS_DEPS: ${{ github.workspace }}/Husk/build/ios-arm64/sysroot
@@ -89,6 +89,7 @@ jobs:
           fi
           if [[ "$VARIANT" == cpu-thermal ]]; then
             git am "$GITHUB_WORKSPACE/integration/patches/cpu-thermal.mbox"
+            git am "$GITHUB_WORKSPACE/integration/patches/thermal-session-fix.mbox"
           fi
       - name: Record exact source and check duplicate definitions
         working-directory: Henge

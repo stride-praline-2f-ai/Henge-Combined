@@ -137,3 +137,8 @@ native request and its result. The published-preview iPad log showed roughly
 separate control. QoS is a host scheduling request and hardware cooling still
 needs measurement. Commit `0e763d6e12784c8ae077ee53f202b77509a75bed` yields
 tree `383e7b857133908440f262b942d3576fe41f3921`.
+
+The first thermal run passed native and focused tests, then Xcode caught
+the policy update in the pointer loop instead of the per-session loop.
+The follow-up patch moves it to the session loop. The corrected engine
+tree is `c73ecdc902cf373a253a7e64f5fedd10a37e7457`.
