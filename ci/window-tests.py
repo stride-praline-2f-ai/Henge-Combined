@@ -1,5 +1,7 @@
 """Require the window examples to complete, including the app's iOS glue on ARM64 macOS."""
 import os
+import plistlib
+import shutil
 from pathlib import Path
 import subprocess
 
@@ -16,6 +18,19 @@ for app, runner in [
 ]:
     exe = str(Path(f"tl/build/{app}.app/Contents/MacOS/{app}").resolve())
     command = [exe] if runner == "native" else [runner, exe]
+    if runner == "tl/build/tlrun" and app == "HelloSwiftUI":
+        # LaunchServices and CFBundle can query the main executable before the
+        # loader has adopted the guest bundle. Give the host the guest metadata
+        # at launch, keeping the actual app separate and out of dyld.
+        contents = Path("build/SwiftUIHost.app/Contents").resolve()
+        executable = contents / "MacOS" / "tlrun"
+        executable.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(runner, executable)
+        info = plistlib.loads((Path(exe).parents[1] / "Info.plist").read_bytes())
+        info["CFBundleExecutable"] = "tlrun"
+        info["CFBundlePackageType"] = "APPL"
+        (contents / "Info.plist").write_bytes(plistlib.dumps(info))
+        command[0] = str(executable)
     if runner == "build/test_tl_app":
         command = [runner, str(Path(exe).parents[2]), "build/snaps"]
     print("Testing", *command, flush=True)
