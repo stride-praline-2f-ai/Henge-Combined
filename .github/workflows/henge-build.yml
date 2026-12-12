@@ -98,6 +98,8 @@ jobs:
           {
             swiftc ios/Henge/ResizeRequest.swift tests/test_resize.swift -o build/test_resize
             build/test_resize
+            swiftc ios/Henge/MemoryRelief.swift tests/test_pressure.swift -o build/test_pressure
+            build/test_pressure
             swiftc ios/Henge/PhysicalMouseButtons.swift tests/test_physical_mouse_buttons.swift -o build/test_mouse
             build/test_mouse
             make build/test_download_storage
@@ -259,6 +261,33 @@ jobs:
               echo "Metal unavailable on host. GPU runtime tests require a GPU."
             fi
           } 2>&1 | tee "$GITHUB_WORKSPACE/reports/extended.log"
+      - name: Standalone app loader and installer checks
+        if: success() || failure()
+        working-directory: Henge
+        shell: bash
+        run: |
+          set -euo pipefail
+          ulimit -s 65520
+          {
+            python3 tests/check_install_disk_size.py
+            make -C tl test
+            make test-tl-glue
+          } 2>&1 | tee "$GITHUB_WORKSPACE/reports/loader.log"
+      - name: ARM64 translation benchmark and Clang analysis
+        if: success() || failure()
+        working-directory: Henge
+        shell: bash
+        run: |
+          set -euo pipefail
+          ulimit -s 65520
+          {
+            make build/test_bench build/density
+            build/test_bench
+            build/density build/test_bench
+            for src in devices/pvg_surface.c devices/virtio_balloon.c host/jit_region.c devices/pvg_lite.c host/native_touch.c; do
+              clang --analyze -Xanalyzer -analyzer-output=text -std=c11 -Icore -Ihost -Idevices "$src"
+            done
+          } 2>&1 | tee "$GITHUB_WORKSPACE/reports/translation.log"
       - name: Archive checks
         if: always()
         uses: actions/upload-artifact@v4

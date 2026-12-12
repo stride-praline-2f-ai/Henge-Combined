@@ -1,7 +1,7 @@
 From 86c1e96918c5b45b92d1ad46fe60d145877f7509 Mon Sep 17 00:00:00 2001
 From: Issmat <beeswax_quint_5x@icloud.com>
 Date: Sat, 12 Dec 2026 01:20:19 +0000
-Subject: [PATCH 1/7] Port sundf #241 bounds and #242 compute variants to the
+Subject: [PATCH 01/12] Port sundf #241 bounds and #242 compute variants to the
  fork renderer, add Leviidev #246 benchmark
 
 ---
@@ -817,7 +817,7 @@ index 00000000..08b76c1b
 From 934a7620116740691c5b7572527da4cfeb0ac743 Mon Sep 17 00:00:00 2001
 From: Issmat <beeswax_quint_5x@icloud.com>
 Date: Sat, 12 Dec 2026 01:23:54 +0000
-Subject: [PATCH 2/7] Integrate JacobSalih iDream 087b3a7 peripheral paths
+Subject: [PATCH 02/12] Integrate JacobSalih iDream 087b3a7 peripheral paths
  behind independent consent, isolate touch and snapshot state
 
 ---
@@ -2846,7 +2846,7 @@ index 1e7c80fa..a733b0d2 100644
 From 57ae58692c29ba2d170c912666cb86951ad368fb Mon Sep 17 00:00:00 2001
 From: Issmat <beeswax_quint_5x@icloud.com>
 Date: Sat, 12 Dec 2026 01:25:57 +0000
-Subject: [PATCH 3/7] Combine zkkzkk Duo deck #103 with #190 acknowledged
+Subject: [PATCH 03/12] Combine zkkzkk Duo deck #103 with #190 acknowledged
  display changes and bounded monitor sizing
 
 ---
@@ -4047,8 +4047,8 @@ index 00000000..52e77164
 From 67ed6c8519e6b0c8ec0fc0df0514700db2d4e1d5 Mon Sep 17 00:00:00 2001
 From: Issmat <beeswax_quint_5x@icloud.com>
 Date: Sat, 12 Dec 2026 01:27:07 +0000
-Subject: [PATCH 4/7] Isolate #206 Rosetta translations by EL0 branch table and
- cover sender and helper watchdogs
+Subject: [PATCH 04/12] Isolate #206 Rosetta translations by EL0 branch table
+ and cover sender and helper watchdogs
 
 ---
  Makefile                  |   2 +-
@@ -5325,7 +5325,7 @@ index 00000000..24bcf06a
 From 7028a26da632e29412a697797ea6eba3715a065a Mon Sep 17 00:00:00 2001
 From: Issmat <beeswax_quint_5x@icloud.com>
 Date: Sat, 12 Dec 2026 01:27:41 +0000
-Subject: [PATCH 5/7] Prevent stale ASID mappings, sleep for long TLB
+Subject: [PATCH 05/12] Prevent stale ASID mappings, sleep for long TLB
  acknowledgements and enable adaptive thermal response
 
 ---
@@ -5474,7 +5474,7 @@ index cb95be73..83ee5e58 100644
 From e908138f33af3bd75336b12c8492b0d7268a6bf8 Mon Sep 17 00:00:00 2001
 From: Issmat <beeswax_quint_5x@icloud.com>
 Date: Sat, 12 Dec 2026 01:29:32 +0000
-Subject: [PATCH 6/7] Port #115 external restore downloads and opt-in #126
+Subject: [PATCH 06/12] Port #115 external restore downloads and opt-in #126
  guest GL personality with bounds tests
 
 ---
@@ -6389,8 +6389,8 @@ index 00000000..b109935c
 From 4d6a913d9aa79f1d9d6f17c4b30116fe8b397cbd Mon Sep 17 00:00:00 2001
 From: Issmat <beeswax_quint_5x@icloud.com>
 Date: Sat, 12 Dec 2026 01:32:18 +0000
-Subject: [PATCH 7/7] Unify tested and live Metal page walks, reject list flags
- in leaves and check scanout bounds
+Subject: [PATCH 07/12] Unify tested and live Metal page walks, reject list
+ flags in leaves and check scanout bounds
 
 ---
  devices/pvg_lite.c            |  8 +++++--
@@ -6562,6 +6562,986 @@ index 52e77164..8d324423 100644
  import Foundation
  
  @main struct ResizeTests {
+-- 
+2.56.1
+
+
+From 977bdc4436040810123bc99ea155fb19cd4fab28 Mon Sep 17 00:00:00 2001
+From: Issmat <beeswax_quint_5x@icloud.com>
+Date: Sat, 12 Dec 2026 01:33:42 +0000
+Subject: [PATCH 08/12] Port graceful power-down from BlkDev9 9ed1393, scope
+ key release and debugger trap counts to the VM
+
+---
+ core/exception.c            | 38 +++++++++++++++++
+ core/machine.h              |  5 +++
+ devices/vmapple.c           | 42 +++++++++++++++----
+ devices/vmapple.h           |  5 +++
+ docs/guest-shutdown.md      | 13 ++++++
+ host/vm.c                   | 15 +++++++
+ host/vm.h                   |  3 ++
+ ios/Henge/Native/henge-vm.c |  9 ++++
+ ios/Henge/Native/henge-vm.h |  3 ++
+ ios/Henge/SessionView.swift | 82 +++++++++++++++++++++++++++++++++++--
+ 10 files changed, 203 insertions(+), 12 deletions(-)
+
+diff --git a/core/exception.c b/core/exception.c
+index 1ed42359..45658378 100644
+--- a/core/exception.c
++++ b/core/exception.c
+@@ -247,6 +247,43 @@ void hv_debug_args(HvCpu *cpu) {
+     }
+ }
+ 
++/* XNU's Debugger() (osfmk/kern/debug.c) executes .long 0xe7ffdeff; 0xe7ffdefe is the ARM32-ancestor
++   spelling. On Apple silicon both raise an unknown-reason exception, which XNU's own vector turns
++   into kdp_trap -> handle_debugger_trap. So this is a guest panic or an explicit Debugger() call,
++   never a gap in the decoder. A panic that cannot finish re-executes the trap at the same pc for
++   ever -- the Mac then never powers off, which is what a shutdown that hits it looks like. Count
++   them and stop the machine after HV_GUEST_TRAP_GIVE_UP, so the UI shows a guest panic instead of
++   a Mac that hangs. */
++#define HV_GUEST_TRAP          0xe7ffdeffu
++#define HV_GUEST_TRAP_ARM32    0xe7ffdefeu
++#define HV_GUEST_TRAP_GIVE_UP  64u
++
++static int guest_debugger_trap(HvCpu *cpu, uint32_t insn, uint64_t pc) {
++    if (insn != HV_GUEST_TRAP && insn != HV_GUEST_TRAP_ARM32) return 0;
++    if (cpu->el != 1 || !cpu->m) return 0;
++    unsigned i = cpu->index;
++    if (cpu->m->trap_pc[i] != pc) {
++        cpu->m->trap_pc[i] = pc;
++        cpu->m->trap_hits[i] = 0;
++    }
++    unsigned n = ++cpu->m->trap_hits[i];
++    if (n == 1) {
++        if (cpu->m->log)
++            fprintf(stderr, "hengevm: guest ran XNU's debugger trap (insn %08x) at pc %llx el%u: a panic or Debugger()\n",
++                    insn, (unsigned long long)pc, cpu->el);
++        if (cpu->m->guest_trap) cpu->m->guest_trap(cpu->m, pc);
++    }
++    if (n >= HV_GUEST_TRAP_GIVE_UP) {
++        fprintf(stderr, "hengevm: guest trap repeated %u times at pc %llx: it cannot finish the panic, stopping it\n",
++                n, (unsigned long long)pc);
++        hv_machine_halt(cpu->m, HV_HALT_PANIC);
++        cpu->exit_reason = HV_EXIT_HALT;
++        return 1; /* no exception: the CPU leaves the block */
++    }
++    hv_raise_undef(cpu, pc); /* XNU's vector gets it, as on Apple silicon (EC 0, unknown reason) */
++    return 1;
++}
++
+ int hv_exception_insn(HvCpu *cpu, uint32_t insn, uint64_t pc) {
+     uint32_t imm16 = (insn >> 5) & 0xffff;
+     uint32_t opc = (insn >> 21) & 7, ll = insn & 3;
+@@ -269,6 +306,7 @@ int hv_exception_insn(HvCpu *cpu, uint32_t insn, uint64_t pc) {
+         hv_take_exception(cpu, HV_EXC_SYNC, HV_EC_BRK << 26 | 1u << 25 | imm16, 0, 0, pc);
+         return 1;
+     }
++    if (guest_debugger_trap(cpu, insn, pc)) return 1;
+     /* SMC with no EL3, HVC from EL0, HLT without halting debug, DCPS: undefined. */
+     hv_raise_undef(cpu, pc);
+     return 1;
+diff --git a/core/machine.h b/core/machine.h
+index f0de9bee..dc2a55a0 100644
+--- a/core/machine.h
++++ b/core/machine.h
+@@ -384,6 +384,11 @@ typedef struct HvMachine {
+     /* Timer-only tick (no device lock or device polling): called immediately on timer MSR writes. */
+     uint64_t (*timer_tick)(struct HvMachine *m, HvCpu *cpu);
+     void *tick_opaque;
++    /* The guest executed XNU's debugger trap (0xe7ffdeff, Debugger()/panic). The board prints the
++       panic text it can find, once per machine. NULL until a board sets it. */
++    uint64_t trap_pc[HV_MAX_CPUS];
++    unsigned trap_hits[HV_MAX_CPUS];
++    void (*guest_trap)(struct HvMachine *m, uint64_t pc);
+     /* GIC CPU interface system registers (ICC_*_EL1), reg = op0:op1:CRn:CRm:op2. */
+     uint64_t (*icc_read)(struct HvMachine *m, HvCpu *cpu, uint32_t reg);
+     void (*icc_write)(struct HvMachine *m, HvCpu *cpu, uint32_t reg, uint64_t v);
+diff --git a/devices/vmapple.c b/devices/vmapple.c
+index 722a31f7..5dc13bb7 100644
+--- a/devices/vmapple.c
++++ b/devices/vmapple.c
+@@ -28,15 +28,13 @@ static uint64_t pvpanic_read(void *opaque, uint64_t off, unsigned size) {
+     return 3;
+ }
+ 
+-static void pvpanic_write(void *opaque, uint64_t off, uint64_t v, unsigned size) {
+-    (void)off, (void)size;
+-    HvVmapple *b = opaque;
+-    b->panic_events = v;
+-    fprintf(stderr, "hengevm: guest reported a panic (pvpanic event %llx)\n", (unsigned long long)v);
+-    /* The panic text, wherever the kernel formatted it (pram is not always
+-       where the log ends up, e.g. in the restore OS). */
++/* The panic text, wherever the kernel formatted it (pram is not always where the log ends up,
++   e.g. in the restore OS). `limit` bounds the scan; 0 means all of guest RAM. */
++static void dump_panic_text(HvVmapple *b, uint64_t limit) {
+     const char key[] = "panic(cpu ";
+-    for (uint8_t *p = b->ram, *end = b->ram + b->ram_size; p && p < end;) {
++    if (!b->ram) return;
++    if (!limit || limit > b->ram_size) limit = b->ram_size;
++    for (uint8_t *p = b->ram, *end = b->ram + limit; p && p < end;) {
+         p = memmem(p, (size_t)(end - p), key, sizeof key - 1);
+         if (!p) break;
+         size_t n = 0;
+@@ -56,6 +54,22 @@ static void pvpanic_write(void *opaque, uint64_t off, uint64_t v, unsigned size)
+         }
+         p += sizeof key - 1;
+     }
++}
++
++void hv_vmapple_debugger_trap(HvVmapple *b) {
++    if (!b || __atomic_exchange_n(&b->trap_dumped, 1, __ATOMIC_RELAXED)) return;
++    fprintf(stderr, "hengevm: guest ran XNU's debugger trap (0xe7ffdeff): it panicked or called Debugger()\n");
++    /* The kernel's panic buffer is in the first part of RAM; a full scan of a big Mac would hold
++       every CPU for seconds at a moment the guest is already stopped. */
++    dump_panic_text(b, 1ull << 30);
++}
++
++static void pvpanic_write(void *opaque, uint64_t off, uint64_t v, unsigned size) {
++    (void)off, (void)size;
++    HvVmapple *b = opaque;
++    b->panic_events = v;
++    fprintf(stderr, "hengevm: guest reported a panic (pvpanic event %llx)\n", (unsigned long long)v);
++    dump_panic_text(b, 0);
+     if (v & 1) hv_machine_halt(b->m, HV_HALT_PANIC);
+ }
+ 
+@@ -224,6 +238,10 @@ static uint64_t tick_locked(HvMachine *m, HvCpu *cpu) {
+     HvVmapple *b = m->tick_opaque;
+     uint64_t deadline = hv_timer_update(b->gic, cpu);
+     if (cpu->index != 0) return deadline; /* the others only have their own timers to look after */
++    if (b->power_release && hv_counter() >= b->power_release) {
++        hv_pl061_set_input(b->gpio, 3, 0);
++        b->power_release = 0;
++    }
+     hv_pl031_tick(b->rtc);
+     if (b->poll) b->poll();
+     hv_pvg_lite_poll(b->pvg);
+@@ -264,6 +282,13 @@ static void gl_personality_hook(HvMachine *m) {
+     if (r != HV_GL_NOT_FOUND) m->gl_finished = 1;
+ }
+ 
++/* XNU's Debugger() executes 0xe7ffdeff (osfmk/kern/debug.c): a deliberate trap, not a word the
++   translator failed to know. The board looks for the panic text once per machine. */
++static void guest_trap(HvMachine *m, uint64_t pc) {
++    (void)pc;
++    hv_vmapple_debugger_trap(m->tick_opaque);
++}
++
+ int hv_vmapple_create(HvVmapple *b, HvMachine *m, HvCpu *cpu, uint64_t ram_size, HvDisk *root, HvDisk *aux,
+                       const HvCfgParams *cfg, const uint8_t mac[6]) {
+     memset(b, 0, sizeof *b);
+@@ -355,6 +380,7 @@ int hv_vmapple_create(HvVmapple *b, HvMachine *m, HvCpu *cpu, uint64_t ram_size,
+     m->tick = tick;
+     m->timer_tick = timer_tick;
+     m->tick_opaque = b;
++    m->guest_trap = guest_trap;
+     cpu->m = m;
+     return 0;
+ }
+diff --git a/devices/vmapple.h b/devices/vmapple.h
+index aa2030fb..d5678bad 100644
+--- a/devices/vmapple.h
++++ b/devices/vmapple.h
+@@ -59,6 +59,7 @@ typedef struct HvVmapple {
+     HvPl011 *uart;
+     HvPl031 *rtc;
+     HvPl061 *gpio;
++    uint64_t power_release;
+     HvPcie *pcie;
+     HvBdif *bdif;
+     HvAes *aes;
+@@ -74,6 +75,7 @@ typedef struct HvVmapple {
+     uint64_t ram_size;
+     int ram_fd;              /* the file under guest RAM, kept open for the balloon's holes, or -1 */
+     uint64_t panic_events;   /* last pvpanic event the guest reported */
++    int trap_dumped;         /* the panic text was looked for at XNU's debugger trap */
+     void *ctrr, *sealed;
+     pthread_t prefault_thread;
+     int prefault_started;
+@@ -90,6 +92,9 @@ int hv_vmapple_load_rom(HvVmapple *b, const char *path);
+ void hv_vmapple_reset_cpu(HvVmapple *b);
+ /* No CPU or host device callback may be using the board. */
+ void hv_vmapple_destroy(HvVmapple *b);
++/* The guest ran XNU's TRAP_DEBUGGER (0xe7ffdeff): it panicked or called Debugger(). Prints the
++   panic text once per machine, so the reason is in the log without a reboot. */
++void hv_vmapple_debugger_trap(HvVmapple *b);
+ uint8_t *hv_vmapple_avp_regs(void *avp);
+ 
+ #endif
+diff --git a/docs/guest-shutdown.md b/docs/guest-shutdown.md
+index 0ccccca8..297e3ba8 100644
+--- a/docs/guest-shutdown.md
++++ b/docs/guest-shutdown.md
+@@ -35,6 +35,19 @@ closing the session and opening a Mac again also works in the same app process.
+ Each successful boot increments a generation counter so the display discards
+ the previous boot's frame and watches for the new GPU output.
+ 
++## A shutdown the host asks for
++
++The session's Shut Down presses the Mac's virtual power button (PL061 pin 3) instead of ending the
++machine: macOS logs out, closes its apps and flushes its disks, then calls PSCI `SYSTEM_OFF`. The
++result is still `HV_HALT_SHUTDOWN`. A press macOS does not finish becomes a "Force Shut Down"
++question after 90 seconds; only that answer uses the old immediate stop.
++
++`0xe7ffdeff` and `0xe7ffdefe` are XNU's `TRAP_DEBUGGER`, which `Debugger()` executes. The guest is
++panicking or asking for a debugger, not running an instruction the decoder does not know. Henge
++raises it to XNU's vector as Apple silicon does, prints the panic text it finds in the first GiB of
++RAM once per machine, and stops the machine with `HV_HALT_PANIC` after 64 repeats at one pc, so a
++panic that cannot finish does not leave the Mac running for ever.
++
+ This applies to normal boots of installed guests. The installer has separate
+ long-lived USB restore workers and retains its existing reopen-the-app
+ restriction; this change does not release a board still owned by those workers.
+diff --git a/host/vm.c b/host/vm.c
+index 1016c1b5..c4656d55 100644
+--- a/host/vm.c
++++ b/host/vm.c
+@@ -990,6 +990,21 @@ void hv_vm_mouse_move(int dx, int dy) {
+     dispatch_async_f(pointer_queue(), (void *)(intptr_t)packed, move_now);
+ }
+ 
++/* The Mac's power button: PL061 pin 3, which is what QEMU's vmapple wires and what macOS's
++   platform driver treats as the power key. A press asks macOS to shut down and lets it close its
++   apps and flush its disks itself; cutting the machine's power at once is what leaves the next
++   start reporting an unexpected shutdown. The pin is released 150 ms later, as a real short press. */
++int hv_vm_power_button(void) {
++    if (!machine_created || !board.gpio || !machine_running) return -1;
++    hv_dev_lock(&m);
++    hv_pl061_set_input(board.gpio, 3, 1);
++    /* Release on this board's next tick after 150 ms. No callback can
++       outlive teardown or release a later guest's power button. */
++    board.power_release = hv_counter() + HV_CNTFRQ * 150 / 1000;
++    hv_dev_unlock(&m);
++    return 0;
++}
++
+ /* Include both zero deltas on a stationary click or scroll, as for motion above. */
+ static void mouse_action(uint16_t type, uint16_t code, int value) {
+     const HvInputEvent report[] = {
+diff --git a/host/vm.h b/host/vm.h
+index 56aa1058..cf3b5e10 100644
+--- a/host/vm.h
++++ b/host/vm.h
+@@ -110,6 +110,9 @@ void hv_vm_mouse_button(int button, int down); /* 0 left, 1 right, 2 middle */
+ void hv_vm_mouse_wheel(int dy);
+ void hv_vm_mouse_hwheel(int dx);
+ void hv_vm_scroll_step(int dx, int dy);
++/* Press the Mac's virtual power button (PL061 pin 3): macOS's own shutdown, the way a short press
++   on a real Mac asks for it. 0 if it was pressed, -1 when no Mac is running. */
++int hv_vm_power_button(void);
+ /* The Magic Trackpad 2 on the USB bus: a finger on it. phase: 0 down, 1 move, 2 up; id a
+    stable 1..15 per touch; x, y in sensor units (HV_TP_SENSOR_* in devices/xhci.h).
+    ts_ms is the touch sample's own clock in ms (see hv_xhci_touch). */
+diff --git a/ios/Henge/Native/henge-vm.c b/ios/Henge/Native/henge-vm.c
+index 75292750..39cf4306 100644
+--- a/ios/Henge/Native/henge-vm.c
++++ b/ios/Henge/Native/henge-vm.c
+@@ -336,6 +336,15 @@ static int lock_running(void) {
+    The cache's own lock and the save's mutex make it safe next to the timer and a running Mac. */
+ void henge_vm_trans_cache_save(void) { hv_vm_trans_cache_save(); }
+ 
++int henge_vm_power_button(void) {
++    if (state != 1) return -1;
++    pthread_rwlock_rdlock(&api_lock);
++    int r = state == 1 ? hv_vm_power_button() : -1;
++    pthread_rwlock_unlock(&api_lock);
++    fprintf(stderr, "henge: asked macOS to shut down with the power button%s\n", r ? " -- it could not" : "");
++    return r;
++}
++
+ void henge_vm_stop(void) {
+     if (state == 4) { /* paused: its CPU threads have ended already, so nothing calls on_exit */
+         pthread_rwlock_wrlock(&api_lock);
+diff --git a/ios/Henge/Native/henge-vm.h b/ios/Henge/Native/henge-vm.h
+index ad451053..bf2568a0 100644
+--- a/ios/Henge/Native/henge-vm.h
++++ b/ios/Henge/Native/henge-vm.h
+@@ -59,6 +59,9 @@ enum HengeVmOutcome {
+ };
+ int henge_vm_exit_outcome(void);
+ void henge_vm_stop(void);
++/* Asks macOS to shut down with its virtual power button (PL061 pin 3): the guest closes its apps
++   and flushes its disks, so the next start is clean. 0 if the press was made, -1 if no Mac runs. */
++int henge_vm_power_button(void);
+ /* Testing: sets a translation knob (core/machine.h) in the running machine; nonzero if it exists. */
+ int henge_vm_knob(const char *name, int value);
+ /* The memory balloon (only with HV_BALLOON set before boot): asks the guest to hand over target_mb (when >= 0)
+diff --git a/ios/Henge/SessionView.swift b/ios/Henge/SessionView.swift
+index f3131408..4377f32d 100644
+--- a/ios/Henge/SessionView.swift
++++ b/ios/Henge/SessionView.swift
+@@ -52,6 +52,8 @@ struct SessionView: View {
+     @AppStorage("henge.tips.stillWallpaperShown") private var stillWallpaperTipShown = false
+     @State private var showWallpaperTip = false
+     @State private var confirmStop = false
++    @State private var shuttingDown = false
++    @State private var confirmForce = false
+     @State private var zoomCentre = CGPoint(x: 0.5, y: 0.5) // where the zoomed view is, 0...1 of the Mac's screen
+     @State private var map: UIImage?
+     @State private var zoomFollowing: Task<Void, Never>?
+@@ -144,6 +146,10 @@ struct SessionView: View {
+                     pausingCard(full)
+                         .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96)))
+                 }
++                if shuttingDown {
++                    shuttingDownCard(full)
++                        .transition(.opacity)
++                }
+                 KeyboardCatcher(active: $typing).frame(width: 0, height: 0)
+             }
+             .frame(width: full.width, height: full.height)
+@@ -214,9 +220,15 @@ struct SessionView: View {
+         .sheet(isPresented: $showDetails) { details.onAppear(perform: refreshDetails) }
+         .confirmationDialog("Shut down \(mac.name)?", isPresented: $confirmStop, titleVisibility: .visible) {
+             Button("Pause Instead") { pauseTapped() }
+-            Button("Shut Down", role: .destructive) { finish() }
++            Button("Shut Down") { shutDown() }
++        } message: {
++            Text("macOS will shut down and save its own state, so the next start is clean. Henge asks before it turns the Mac off by force. Pausing saves the Mac as it is, to pick up where you left off.")
++        }
++        .confirmationDialog("The Mac did not shut down", isPresented: $confirmForce, titleVisibility: .visible) {
++            Button("Force Shut Down", role: .destructive) { forceShutDown() }
++            Button("Cancel", role: .cancel) { shuttingDown = false }
+         } message: {
+-            Text("Shutting down turns the Mac off at once; anything not saved on it is lost. Pausing saves it as it is, to pick up where you left off.")
++            Text("macOS is still running. Force shut down turns it off at once; anything not saved on it is lost.")
+         }
+         .alert(pauseTitle, isPresented: showingPauseError) {
+             Button("OK", role: .cancel) {}
+@@ -268,7 +280,7 @@ struct SessionView: View {
+             VolumeClicks.shared.releaseButtons()
+             if phase == .inactive && !pausing { InstantResume.pause() }
+             if phase == .background { GuestForwarding.stop() }
+-            if phase == .background && bootRAM > 0 && !pausing { InstantResume.suspend(mac, ramMB: bootRAM, cpus: bootCPUs, sound: bootSound) }
++            if phase == .background && bootRAM > 0 && !pausing && !shuttingDown { InstantResume.suspend(mac, ramMB: bootRAM, cpus: bootCPUs, sound: bootSound) }
+         }
+         .onChange(of: showDetails) { showing in
+             if showing { HardwareKeys.releaseAll(); StickyKeys.shared.releaseAll() }
+@@ -354,7 +366,7 @@ struct SessionView: View {
+     }
+ 
+     /// When there is something of the app's to point at, iPadOS gets its own pointer back.
+-    private var pointerNeeded: Bool { localDisplayBlanked || state == 2 || showDetails || confirmStop || error != nil || pausing || pauseError != nil }
++    private var pointerNeeded: Bool { localDisplayBlanked || state == 2 || showDetails || confirmStop || error != nil || pausing || pauseError != nil || shuttingDown || confirmForce }
+ 
+     /// The session's chrome flags as one tag, so the panels' shared spring has one value to watch.
+     /// (The body's modifier chain is at the edge of what the type checker solves; one trigger keeps it under.)
+@@ -369,6 +381,8 @@ struct SessionView: View {
+         if pausing { tag |= 1 << 6 }
+         if state == 2 { tag |= 1 << 7 }
+         if error != nil { tag |= 1 << 8 }
++        if shuttingDown { tag |= 1 << 9 }
++        if confirmForce { tag |= 1 << 10 }
+         return tag
+     }
+ 
+@@ -1021,6 +1035,45 @@ struct SessionView: View {
+         if state == 1 { confirmStop = true } else { close() }
+     }
+ 
++    /// Asks macOS to shut down with its virtual power button. macOS closes its apps and flushes
++    /// its disks itself, so the next start has no unexpected-shutdown note to recover from.
++    /// `waitForShutdown` offers the force only if it does not finish.
++    private func shutDown() {
++        guard state == 1 else { finish(); return }
++        typing = false
++        showDetails = false
++        confirmStop = false
++        zoomFollowing?.cancel()
++        StickyKeys.shared.releaseAll()
++        HardwareKeys.releaseAll()
++        HardwareMouse.shared.releaseButtons()
++        MacPreview.saveNow(for: mac)
++        if henge_vm_power_button() != 0 {
++            confirmForce = true
++            return
++        }
++        shuttingDown = true
++        HengeLog.log("session", "asked macOS to shut down")
++        Task { await waitForShutdown() }
++    }
++
++    private func waitForShutdown() async {
++        for _ in 0..<360 { /* 90 s: macOS 27 can take a while to close its apps */
++            if Task.isCancelled { return }
++            if henge_vm_state() != 1 { shuttingDown = false; return }
++            try? await Task.sleep(nanoseconds: 250_000_000)
++        }
++        shuttingDown = false
++        confirmForce = true
++        HengeLog.log("session", "macOS did not shut down within 90 s")
++    }
++
++    private func forceShutDown() {
++        shuttingDown = false
++        HengeLog.log("session", "forcing the Mac off")
++        finish()
++    }
++
+     /// Saves the Mac as it is and closes it; starting it again picks it up there (InstantResume.pauseAndRelease).
+     private func pauseTapped() {
+         pauseWanted = false
+@@ -1082,7 +1135,28 @@ struct SessionView: View {
+         .accessibilityIdentifier("pausing-mac")
+     }
+ 
++    private func shuttingDownCard(_ full: CGSize) -> some View {
++        ZStack {
++            Color.black.opacity(0.45).contentShape(Rectangle()).onTapGesture {} /* nothing reaches the Mac meanwhile */
++            VStack(spacing: 12) {
++                ProgressView().tint(.white).controlSize(.large)
++                Text("Shutting down \(mac.name)…").font(.headline)
++                Text("macOS is closing its apps and saving its state.")
++                    .font(.subheadline).foregroundStyle(.white.opacity(0.7)).multilineTextAlignment(.center)
++            }
++            .foregroundStyle(.white)
++            .padding(24)
++            .frame(maxWidth: 340)
++            .background(Color(white: 0.10), in: RoundedRectangle(cornerRadius: 22))
++        }
++        .frame(width: full.width, height: full.height)
++        .transition(.opacity)
++        .accessibilityIdentifier("shutting-down-mac")
++    }
++
+     private func finish() {
++        shuttingDown = false
++        confirmForce = false
+         nativeTouch.stop()
+         if state == 1 || state == 4 {
+             MacPreview.saveNow(for: mac)
+-- 
+2.56.1
+
+
+From 6c0c90df1c372ea3efc3002d9a3bd5b1e19df39d Mon Sep 17 00:00:00 2001
+From: Issmat <beeswax_quint_5x@icloud.com>
+Date: Sat, 12 Dec 2026 01:33:42 +0000
+Subject: [PATCH 09/12] Adapt muns5965/Henge 9d3be6d0 JIT tail reuse to both
+ allocators, check concurrent ranges
+
+---
+ Makefile                 |  5 +++-
+ core/translate.c         |  5 ++++
+ host/jit_region.c        | 13 ++++++---
+ tests/test_jit_reserve.c | 59 ++++++++++++++++++++++++++++++++++++++++
+ 4 files changed, 77 insertions(+), 5 deletions(-)
+ create mode 100644 tests/test_jit_reserve.c
+
+diff --git a/Makefile b/Makefile
+index 084b2d8c..0a3e9966 100644
+--- a/Makefile
++++ b/Makefile
+@@ -11,7 +11,7 @@ DEV = $(B)/pvg_lite.o $(B)/pvg_metal.o $(B)/pvg_hash.o $(B)/pvg_surface.o $(B)/g
+ ENGINE = $(CORE) $(HOST)
+ METAL_LIBS = -framework Foundation -framework QuartzCore -framework Metal -framework IOSurface -framework CoreGraphics -framework ImageIO -framework UniformTypeIdentifiers
+ 
+-TESTS = $(B)/test_classify $(B)/test_jit_region $(B)/test_operands $(B)/test_jit $(B)/test_mem \
++TESTS = $(B)/test_jit_reserve $(B)/test_classify $(B)/test_jit_region $(B)/test_operands $(B)/test_jit $(B)/test_mem \
+           $(B)/test_mmu $(B)/test_exc $(B)/test_devices $(B)/test_dt_fixup $(B)/test_shutdown \
+           $(B)/test_pvg_surface $(B)/test_pvg_hash $(B)/test_pvg_work $(B)/test_pvg_mapper $(B)/test_usb_touchscreen \
+           $(B)/test_net_wait $(B)/test_share $(B)/test_serial $(B)/test_platform \
+@@ -443,3 +443,6 @@ $(B)/test_gl_personality: tests/test_gl_personality.c devices/gl_personality.h |
+ 
+ $(B)/test_download_storage: ios/Henge/DownloadStorage.swift tests/test_download_storage.swift | $(B)
+ 	xcrun --sdk macosx swiftc $^ -o $@
++
++$(B)/test_jit_reserve: tests/test_jit_reserve.c $(B)/jit_region.o
++	$(CC) $(CFLAGS) $^ -o $@
+diff --git a/core/translate.c b/core/translate.c
+index 11e57cc6..39614b7a 100644
+--- a/core/translate.c
++++ b/core/translate.c
+@@ -2593,6 +2593,11 @@ static int chunk_take(HvMachine *m, uint32_t hot, uint32_t cold, uint32_t **hot_
+         if (m->jit.seg_words && want > m->jit.seg_words) want = m->jit.seg_words;
+         if (want < (size_t)hot + cold) want = (size_t)hot + cold;
+         uint32_t *p = hv_jit_reserve(&m->jit, want);
++        /* A rejected chunk did not consume the final words of the region. */
++        if (!p && want > (size_t)hot + cold) {
++            want = (size_t)hot + cold;
++            p = hv_jit_reserve(&m->jit, want);
++        }
+         if (!p) {
+             chunk.hot = NULL;
+             return -1;
+diff --git a/host/jit_region.c b/host/jit_region.c
+index 68d65829..629c38f8 100644
+--- a/host/jit_region.c
++++ b/host/jit_region.c
+@@ -154,11 +154,14 @@ static size_t region_cap(const HvJitRegion *region) {
+ 
+ /* Any thread: an even number of words (blocks stay 8-byte aligned), taken atomically. */
+ uint32_t *hv_jit_reserve(HvJitRegion *region, size_t words) {
++    if (!words || words == SIZE_MAX) return NULL;
+     words = (words + 1) & ~(size_t)1;
+     size_t seg = region->seg_words;
+     if (!seg) {
+-        size_t at = __atomic_fetch_add(&region->used, words, __ATOMIC_RELAXED);
+-        if (at + words > region_cap(region)) return NULL; /* full: the flush resets used */
++        size_t at = __atomic_load_n(&region->used, __ATOMIC_RELAXED), cap = region_cap(region);
++        do {
++            if (at > cap || words > cap - at) return NULL;
++        } while (!__atomic_compare_exchange_n(&region->used, &at, at + words, 1, __ATOMIC_RELAXED, __ATOMIC_RELAXED));
+         return region->base + at;
+     }
+     if (words > seg) {
+@@ -169,8 +172,10 @@ uint32_t *hv_jit_reserve(HvJitRegion *region, size_t words) {
+     size_t at = __atomic_load_n(&region->used, __ATOMIC_RELAXED), to;
+     do {
+         to = at;
+-        if (to / seg != (to + words - 1) / seg) to = (to / seg + 1) * seg;
+-        if (to + words > region->end) return NULL; /* full: the eviction in flight makes room (hv_jit_evict_done) */
++        if (to > region->end || words > region->end - to) return NULL;
++        size_t left = seg - to % seg;
++        if (words > left) to += left;
++        if (words > region->end - to) return NULL; /* full: the eviction in flight makes room (hv_jit_evict_done) */
+     } while (!__atomic_compare_exchange_n(&region->used, &at, to + words, 1, __ATOMIC_RELAXED, __ATOMIC_RELAXED));
+     return region->base + to;
+ }
+diff --git a/tests/test_jit_reserve.c b/tests/test_jit_reserve.c
+new file mode 100644
+index 00000000..d12d3c3c
+--- /dev/null
++++ b/tests/test_jit_reserve.c
+@@ -0,0 +1,59 @@
++/* hv_jit_reserve accounting: refusals do not move `used`, the tail stays usable, concurrent takers never overlap or overshoot. Host-only (no code is run). */
++#include "jit_region.h"
++#include <pthread.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++static int fails;
++#define CHECK(c, ...) do { if (!(c)) { fails++; printf("FAIL: "); printf(__VA_ARGS__); printf("\n"); } } while (0)
++
++static HvJitRegion R;
++static uint32_t *got[4][20000];
++static int ngot[4];
++static void *taker(void *a) {
++    int t = (int)(long)a;
++    for (int i = 0; i < 20000; i++) { uint32_t *p = hv_jit_reserve(&R, 3 + (size_t)(i % 7)); if (!p) break; got[t][ngot[t]++] = p; }
++    return NULL;
++}
++
++int main(void) {
++    static uint32_t mem[1000];
++    memset(&R, 0, sizeof R);
++    R.base = mem, R.capacity = 1000, R.limit = 0;
++    uint32_t *a = hv_jit_reserve(&R, 3);
++    CHECK(a == mem && R.used == 4, "odd request rounds to even (used %zu)", R.used);
++    CHECK(hv_jit_reserve(&R, 2000) == NULL && R.used == 4, "oversized request refused, used unchanged (%zu)", R.used);
++    CHECK(hv_jit_reserve(&R, 997) == NULL && R.used == 4, "request one word too large refused, used unchanged (%zu)", R.used);
++    uint32_t *b = hv_jit_reserve(&R, 996);
++    CHECK(b == mem + 4 && R.used == 1000, "exact fit to the end accepted (used %zu)", R.used);
++    CHECK(hv_jit_reserve(&R, 2) == NULL && R.used == 1000, "full: refused, used stays at capacity (%zu)", R.used);
++    hv_jit_reset(&R);
++    R.limit = 100; /* a limit below the capacity bounds it */
++    CHECK(hv_jit_reserve(&R, 98) == mem && hv_jit_reserve(&R, 4) == NULL && R.used == 98, "limit respected, refusal leaves used (%zu)", R.used);
++    CHECK(hv_jit_reserve(&R, 2) == mem + 98 && R.used == 100, "the tail under a refused big request is still usable (used %zu)", R.used);
++    R.used = 92; R.seg_words = 50; R.end = 100;
++    CHECK(!hv_jit_reserve(&R, 0) && !hv_jit_reserve(&R, SIZE_MAX) && R.used == 92, "invalid size");
++    CHECK(!hv_jit_reserve(&R, 10) && R.used == 92, "segment boundary");
++    CHECK(hv_jit_reserve(&R, 7) == mem + 92 && R.used == 100, "segment tail");
++    /* threads: every grant inside the region, no two overlap, used never past the end */
++    static uint32_t big[40000];
++    memset(&R, 0, sizeof R);
++    R.base = big, R.capacity = 40000;
++    pthread_t th[4];
++    for (long t = 0; t < 4; t++) pthread_create(&th[t], NULL, taker, (void *)t);
++    for (int t = 0; t < 4; t++) pthread_join(th[t], NULL);
++    static unsigned char seen[40000];
++    long total = 0; int overlap = 0;
++    for (int t = 0; t < 4; t++) for (int i = 0; i < ngot[t]; i++) { /* sizes are not recorded: mark the start word, then check spacing below */
++        size_t at = (size_t)(got[t][i] - big);
++        size_t n = (4 + (size_t)(i % 7)) & ~(size_t)1;
++        if (at + n > 40000) return 1;
++        for (size_t j = 0; j < n; j++) if (seen[at+j]++) overlap++;
++        total++;
++    }
++    CHECK(overlap == 0, "no two grants overlap (%d)", overlap);
++    CHECK(R.used <= 40000, "used %zu stays within capacity after concurrent refusals", R.used);
++    printf("%s test_jit_reserve (%ld grants, used %zu)\n", fails ? "FAIL" : "PASS", total, R.used);
++    return fails != 0;
++}
+-- 
+2.56.1
+
+
+From 0b21bd0a46415ddc627cf26ba53e45ab4709a9c1 Mon Sep 17 00:00:00 2001
+From: Issmat <beeswax_quint_5x@icloud.com>
+Date: Sat, 12 Dec 2026 01:34:21 +0000
+Subject: [PATCH 10/12] Respond to iOS memory pressure with bounded guest
+ reclaim, require complete host pages and preserve adaptive JIT sizing
+
+---
+ devices/virtio_balloon.c             |  9 +++--
+ devices/virtio_balloon.h             |  1 +
+ ios/Henge/EngineTuning.swift         |  3 +-
+ ios/Henge/Machines.swift             |  2 +-
+ ios/Henge/MemoryRelief.swift         | 58 ++++++++++++++++++++++++++++
+ ios/Henge/SessionView.swift          |  4 ++
+ tests/EngineDeviceProfileTests.swift |  4 +-
+ tests/test_devices.c                 | 10 +++++
+ tests/test_pressure.swift            | 24 ++++++++++++
+ 9 files changed, 109 insertions(+), 6 deletions(-)
+ create mode 100644 ios/Henge/MemoryRelief.swift
+ create mode 100644 tests/test_pressure.swift
+
+diff --git a/devices/virtio_balloon.c b/devices/virtio_balloon.c
+index 4eef93e9..9dd26cfd 100644
+--- a/devices/virtio_balloon.c
++++ b/devices/virtio_balloon.c
+@@ -47,7 +47,9 @@ static void handle(HvVirtioBalloon *b, const HvVirtqElem *e, int inflate) {
+     static uint32_t pfn[MAX_PFNS];
+     uint32_t bytes = hv_virtq_read(&b->vio, e, 0, pfn, sizeof pfn);
+     uint32_t n = bytes / 4;
+-    int whole_pages = 1; /* every page number is the first quarter of a host page */
++    /* Never infer that a lone 4 KiB PFN authorizes dropping 16 KiB. Only
++       a driver explicitly known to send one PFN per host page may do so. */
++    int whole_pages = getenv("HV_BALLOON_16K_DRIVER") && !strcmp(getenv("HV_BALLOON_16K_DRIVER"), "1"); /* every page number is the first quarter of a host page */
+     for (uint32_t i = 0; i < n; i++)
+         if (pfn[i] & 3) { whole_pages = 0; break; }
+     if (!b->told_pattern && n) {
+@@ -102,6 +104,7 @@ static void config_write(HvVirtio *v, uint32_t off, uint64_t val, unsigned size)
+     memcpy(v->config + off, &val, size);
+     uint32_t actual;
+     memcpy(&actual, v->config + CFG_ACTUAL, 4);
++    __atomic_store_n(&b->actual_pages, actual, __ATOMIC_RELEASE);
+     static uint32_t last_told;
+     /* every 256 MB of change, and the first */
+     if (!last_told || (actual > last_told ? actual - last_told : last_told - actual) >= (256u << 20) >> PFN_SHIFT) {
+@@ -114,6 +117,7 @@ static void config_write(HvVirtio *v, uint32_t off, uint64_t val, unsigned size)
+ 
+ HvVirtioBalloon *hv_virtio_balloon_create(HvMachine *m, HvPcie *bus, uint8_t *ram, uint64_t ram_pa, uint64_t ram_size, int ram_fd) {
+     HvVirtioBalloon *b = calloc(1, sizeof *b);
++    if (!b) return NULL;
+     HvVirtio *v = &b->vio;
+     hv_virtio_init(v, m, 5, 0x058000, 2, 0); /* memory controller, other; VERSION_1 only */
+     v->dev = b;
+@@ -133,8 +137,7 @@ void hv_virtio_balloon_set_target(HvVirtioBalloon *b, uint64_t bytes) {
+ 
+ uint64_t hv_virtio_balloon_actual(const HvVirtioBalloon *b) {
+     if (!b) return 0;
+-    uint32_t actual;
+-    memcpy(&actual, b->vio.config + CFG_ACTUAL, 4);
++    uint32_t actual = __atomic_load_n(&b->actual_pages, __ATOMIC_ACQUIRE);
+     return (uint64_t)actual << PFN_SHIFT;
+ }
+ 
+diff --git a/devices/virtio_balloon.h b/devices/virtio_balloon.h
+index 7f6d83bc..236796cd 100644
+--- a/devices/virtio_balloon.h
++++ b/devices/virtio_balloon.h
+@@ -17,6 +17,7 @@ typedef struct HvVirtioBalloon {
+     uint64_t ram_pa, ram_size;
+     int ram_fd;                  /* the file under guest RAM (holes are punched in it), or -1: madvise */
+     uint32_t target;             /* 4 KB pages wanted, set from any thread; applied under the device lock */
++    uint32_t actual_pages; /* published by the configuration writer */
+     uint32_t applied;            /* the target the guest was last told */
+     /* Counters (16 KB host pages unless said otherwise) */
+     uint64_t inflated_pfns, deflated_pfns, given_back, taken_back, partial, out_of_ram, failed;
+diff --git a/ios/Henge/EngineTuning.swift b/ios/Henge/EngineTuning.swift
+index 2092eba6..9d7ec2cf 100644
+--- a/ios/Henge/EngineTuning.swift
++++ b/ios/Henge/EngineTuning.swift
+@@ -23,7 +23,7 @@ enum EngineTuning {
+         case "iPad16,5", "iPad16,6":
+             return DeviceProfile(refreshRate: 60, capCodeCache: false, spillMB: "2048")
+         case "iPhone19,4":
+-            return DeviceProfile(refreshRate: 30, capCodeCache: true, spillMB: "512")
++            return DeviceProfile(refreshRate: 30, capCodeCache: false, spillMB: "512")
+         default:
+             return nil
+         }
+@@ -215,6 +215,7 @@ enum EngineTuning {
+     static let defaults: [String: String] = [
+         // 60, not 120: every frame macOS draws is emulated and replayed, so 120 Hz
+         // halves the CPU left for apps for animation few will notice.
++        "HV_BALLOON": "0",
+         "HV_HZ": "60",         // the refresh rate macOS is told its display has
+         "HV_WFI_SPIN": "0",    // microseconds an idle CPU watches for work before sleeping
+         "HV_FLUSH": "2",       // disk flush: F_BARRIERFSYNC, ordered but without a full fsync
+diff --git a/ios/Henge/Machines.swift b/ios/Henge/Machines.swift
+index 415ce75f..ee0b5cb1 100644
+--- a/ios/Henge/Machines.swift
++++ b/ios/Henge/Machines.swift
+@@ -129,7 +129,7 @@ enum GuestMemory {
+         // Mac (#221). They are given back when QEMU starts in any case; this gives them back before the measurement.
+         henge_ios_release_high_room()
+         let reach = henge_largest_mapping_mb()
+-        let ram = min(UInt64(mac.ramMB), room, reach > 512 ? reach - 512 : 0) / 512 * 512
++        let ram = min(UInt64(max(mac.ramMB, 0)), room, reach > 512 ? reach - 512 : 0) / 512 * 512
+         HengeLog.log("session", "guest RAM \(ram) MB (asked \(mac.ramMB), disk room \(room), largest mapping \(reach))")
+         return ram
+     }
+diff --git a/ios/Henge/MemoryRelief.swift b/ios/Henge/MemoryRelief.swift
+new file mode 100644
+index 00000000..989fb48e
+--- /dev/null
++++ b/ios/Henge/MemoryRelief.swift
+@@ -0,0 +1,58 @@
++import Foundation
++
++/// Pressure asks the guest to volunteer pages. Keep at least 2 GiB and three
++/// quarters of the VM. Ramp down slowly once the kernel reports recovery.
++struct MemoryRelief {
++    private(set) var target = 0
++    private var nextRelease: Double?
++    let ramMB: UInt64
++
++    mutating func event(_ pressure: DispatchSource.MemoryPressureEvent, now: Double) {
++        if pressure.contains(.critical) || pressure.contains(.warning) {
++            let limit = min(Int(min(8192, ramMB)) / 4, max(0, Int(min(8192, ramMB)) - 2048), 1024)
++            target = max(target, pressure.contains(.critical) ? limit : limit / 2)
++            nextRelease = nil
++        } else if pressure.contains(.normal), nextRelease == nil {
++            nextRelease = now + 45
++        }
++    }
++
++    mutating func tick(_ now: Double) -> Int {
++        if let due = nextRelease, now >= due {
++            target = max(0, target - 128)
++            nextRelease = target > 0 ? now + 10 : nil
++        }
++        return target
++    }
++
++    init(ramMB: UInt64) { self.ramMB = ramMB }
++}
++
++/// Observed on the same queue as the session. Reuse the existing session
++/// heartbeat for recovery, without adding a polling timer or background task.
++@MainActor final class SessionPressure {
++    private var policy: MemoryRelief
++    private var sent: Int?
++    private let source = DispatchSource.makeMemoryPressureSource(eventMask: [.normal, .warning, .critical], queue: .main)
++    private let request: (Int) -> Int
++
++    init(ramMB: UInt64, request: @escaping (Int) -> Int) {
++        self.request = request
++        policy = MemoryRelief(ramMB: ramMB)
++        source.setEventHandler { [weak self] in
++            MainActor.assumeIsolated {
++                guard let self, !self.source.isCancelled else { return }
++                let now = ProcessInfo.processInfo.systemUptime
++                self.policy.event(self.source.data, now: now)
++                self.update(now)
++            }
++        }
++        source.resume()
++    }
++
++    func update(_ now: Double) {
++        let value = policy.tick(now)
++        if value != sent, request(value) >= 0 { sent = value }
++    }
++    func stop() { source.cancel() }
++}
+diff --git a/ios/Henge/SessionView.swift b/ios/Henge/SessionView.swift
+index 4377f32d..a7f21f68 100644
+--- a/ios/Henge/SessionView.swift
++++ b/ios/Henge/SessionView.swift
+@@ -905,6 +905,9 @@ struct SessionView: View {
+         }
+         HengeLog.log("session", "virtual sound device \(bootSound ? "on" : "off")")
+         bootRAM = ram
++        let pressure = getenv("HV_BALLOON").map { String(cString: $0) } == "0"
++            ? SessionPressure(ramMB: ram, request: { henge_vm_balloon($0) }) : nil
++        defer { pressure?.stop() }
+         if scenePhase == .active { GuestForwarding.start() }
+         QuickActions.offerPause(for: mac)
+         started = Date()
+@@ -968,6 +971,7 @@ struct SessionView: View {
+                 break
+             }
+             let uptime = ProcessInfo.processInfo.systemUptime
++            if state == 1 { pressure?.update(uptime) }
+             let refreshLimit = thermalPolicy.update(enabled: thermalRefresh, state: heat, now: uptime)
+             if refreshLimit != thermalRefreshLimit {
+                 thermalRefreshLimit = refreshLimit
+diff --git a/tests/EngineDeviceProfileTests.swift b/tests/EngineDeviceProfileTests.swift
+index 83ee5e58..03bba190 100644
+--- a/tests/EngineDeviceProfileTests.swift
++++ b/tests/EngineDeviceProfileTests.swift
+@@ -12,7 +12,7 @@ struct EngineDeviceProfileTests {
+         let m4 = EngineTuning.deviceProfile(for: "iPad16,5", enabled: true)
+         let duo = EngineTuning.deviceProfile(for: "iPhone19,4", enabled: true)
+         precondition(m4?.refreshRate == 60 && m4?.spillMB == "2048" && m4?.capCodeCache == false)
+-        precondition(duo?.refreshRate == 30 && duo?.spillMB == "512" && duo?.capCodeCache == true)
++        precondition(duo?.refreshRate == 30 && duo?.spillMB == "512" && duo?.capCodeCache == false)
+         precondition(EngineTuning.deviceProfile(for: "iPad16,6", enabled: true)?.refreshRate == 60)
+         precondition(EngineTuning.deviceProfile(for: "iPhone19,4", enabled: false) == nil)
+         precondition(EngineTuning.deviceProfile(for: "iPhone19,2", enabled: true) == nil)
+@@ -40,6 +40,8 @@ struct EngineDeviceProfileTests {
+         defaults.set(true, forKey: EngineTuning.deviceProfileKey)
+         defaults.removeObject(forKey: cap.key)
+         defaults.removeObject(forKey: spill.key)
++        precondition(!EngineTuning.knobState(cap))
++        defaults.set(true, forKey: cap.key)
+         precondition(EngineTuning.knobState(cap) && EngineTuning.choiceState(spill) == "512")
+         defaults.set(false, forKey: cap.key)
+         defaults.set("1024", forKey: spill.key)
+diff --git a/tests/test_devices.c b/tests/test_devices.c
+index f986e49f..53a4b4e3 100644
+--- a/tests/test_devices.c
++++ b/tests/test_devices.c
+@@ -871,6 +871,15 @@ static void test_virtio_balloon(void) {
+     check("given-back page's end reads zero", rd32(pages + 0x3ffc), 0);
+     check("kept page keeps its bytes", rd8(pages + 0x4000), 0x5a);
+     check("third page reads zero", rd32(pages + 0x8000), 0);
++    uint32_t quarter = p0 + 12;
++    memset(ram(pages + 0xc000), 0x77, 0x4000);
++    put_pfns(list, &quarter, 1);
++    put_desc(inq, 1, list, 4, 0, 0);
++    offer(inq, 1);
++    wr16(bar + 0x3000, 0);
++    check("a lone aligned PFN cannot release three unlisted quarters", rd8(pages + 0xd000), 0x77);
++    check("no extra host page released", b->given_back, 2);
++    setenv("HV_BALLOON_16K_DRIVER", "1", 1);
+     /* a driver that lists one page number per 16 KB page (quarter 0 only) */
+     memset(ram(pages + 0xc000), 0x77, 2 * 0x4000);
+     uint32_t whole[2] = {p0 + 12, p0 + 16};
+@@ -880,6 +889,7 @@ static void test_virtio_balloon(void) {
+     wr16(bar + 0x3000, 0);
+     check("one number per 16 KB page: both given back", b->given_back, 4);
+     check("...and read zero", rd8(pages + 0x10000) | rd8(pages + 0xc000), 0);
++    unsetenv("HV_BALLOON_16K_DRIVER");
+     /* the driver says how much it holds */
+     wr32(bar + 0x2000 + 4, 256);
+     check("actual read back", hv_virtio_balloon_actual(b), 1 << 20);
+diff --git a/tests/test_pressure.swift b/tests/test_pressure.swift
+new file mode 100644
+index 00000000..21a25de7
+--- /dev/null
++++ b/tests/test_pressure.swift
+@@ -0,0 +1,24 @@
++import Foundation
++@main struct PressureTests {
++    static func main() {
++        var low = MemoryRelief(ramMB: 2048)
++        low.event(.critical, now: 0)
++        precondition(low.tick(1) == 0)
++        var high = MemoryRelief(ramMB: .max)
++        high.event(.warning, now: 0)
++        precondition(high.tick(1) == 512)
++        high.event([.normal, .critical], now: 3)
++        precondition(high.tick(200) == 1024)
++        high.event(.normal, now: 201)
++        precondition(high.tick(245) == 1024)
++        precondition(high.tick(246) == 896)
++        high.event(.warning, now: 247)
++        precondition(high.tick(300) == 896)
++        high.event(.normal, now: 301)
++        for i in 0...8 { precondition(high.tick(346 + Double(i)*10) == max(0, 768-128*i)) }
++        var small = MemoryRelief(ramMB: 2304)
++        small.event(.critical, now: 400)
++        precondition(small.tick(450) == 256)
++        print("Memory pressure thresholds, reserve and recovery passed")
++    }
++}
+-- 
+2.56.1
+
+
+From 33bee4ef7c6e6d37bb4153806cd7580a6e8a7817 Mon Sep 17 00:00:00 2001
+From: Issmat <beeswax_quint_5x@icloud.com>
+Date: Sat, 12 Dec 2026 01:35:00 +0000
+Subject: [PATCH 11/12] Exercise power presses around VM teardown
+
+---
+ tests/test_vm_lifecycle.c | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/tests/test_vm_lifecycle.c b/tests/test_vm_lifecycle.c
+index b7801498..91acc214 100644
+--- a/tests/test_vm_lifecycle.c
++++ b/tests/test_vm_lifecycle.c
+@@ -115,6 +115,7 @@ int main(void) {
+         check("boot succeeds without restarting app", rc == 0);
+         if (rc) break;
+         if (outcome == HENGE_VM_OUTCOME_HOST_STOP) {
++            check("power press accepted before teardown", henge_vm_power_button() == 0);
+             henge_vm_mouse_button(0, 1);
+             henge_vm_mouse_button(1, 1);
+             henge_vm_mouse_move(5, 7);
+@@ -127,6 +128,7 @@ int main(void) {
+         check("power outcome preserved", henge_vm_exit_outcome() == outcome);
+         check("start is available again", henge_vm_can_start());
+         check("new generation", henge_vm_generation() == (uint64_t)i + 1);
++        check("cannot press power on a stopped VM", henge_vm_power_button() == -1);
+         check("RAM released", hv_vm_board()->ram == NULL);
+         check("RAM file closed", hv_vm_board()->ram_fd == -1);
+         check("balloon released", hv_vm_board()->balloon == NULL);
+-- 
+2.56.1
+
+
+From 1894b8d0d901b389f4b68f7f21c5aa9c9a753429 Mon Sep 17 00:00:00 2001
+From: Oliver Ames <oliver@amesvt.com>
+Date: Fri, 13 Nov 2026 16:48:10 -0500
+Subject: [PATCH 12/12] TL: link tl_bundle.m in map_names, guard
+ tl_cf_main_bundle, and test CFBundleGetMainBundle
+
+---
+ tl/Makefile           |  4 ++--
+ tl/loader/tl_bundle.m | 14 ++++++++------
+ tl/tests/fwapp.m      |  1 +
+ 3 files changed, 11 insertions(+), 8 deletions(-)
+
+diff --git a/tl/Makefile b/tl/Makefile
+index 4b8b8751..3e6a18a2 100644
+--- a/tl/Makefile
++++ b/tl/Makefile
+@@ -91,8 +91,8 @@ test-apps: all apps
+ 	  if echo "$$out" | grep -q '^PASS HelloAppKit' && echo "$$out" | grep -q 'was never loaded'; then echo "ok   HelloAppKit on the toy AppKit, no real AppKit: $$(echo "$$out" | grep '^window')"; \
+ 	  else echo "FAIL HelloAppKit on the toy AppKit"; echo "$$out" | sed 's/^/  /'; fi
+ 
+-$(B)/map_names: tests/map_names.c loader/tl_loader.c loader/tl_tlv.S loader/tl_stubs.m loader/tl_loader.h | $(B)
+-	$(CC) $(CFLAGS) -fobjc-arc tests/map_names.c loader/tl_loader.c loader/tl_tlv.S loader/tl_stubs.m -framework Foundation -o $@
++$(B)/map_names: tests/map_names.c loader/tl_loader.c loader/tl_tlv.S loader/tl_bundle.m loader/tl_stubs.m loader/tl_loader.h | $(B)
++	$(CC) $(CFLAGS) -fobjc-arc tests/map_names.c loader/tl_loader.c loader/tl_tlv.S loader/tl_bundle.m loader/tl_stubs.m -framework Foundation -o $@
+ 
+ test: all $(B)/map_names
+ 	@$(B)/map_names | sed 's/^PASS/ok  /'
+diff --git a/tl/loader/tl_bundle.m b/tl/loader/tl_bundle.m
+index c39e8136..e3e82506 100644
+--- a/tl/loader/tl_bundle.m
++++ b/tl/loader/tl_bundle.m
+@@ -42,12 +42,14 @@ void *tl_main_bundle(void) { return (__bridge void *)g_bundle; }
+ static CFBundleRef g_cf_main, g_cf_ns[64];
+ void *tl_cf_main_bundle(int ns) {
+     @autoreleasepool {
+-        int own = ns > 0 && ns < 64 && g_ns_bundles[ns];
+-        NSBundle *b = own ? g_ns_bundles[ns] : g_bundle;
+-        if (!b) return NULL;
+-        CFBundleRef *slot = own ? &g_cf_ns[ns] : &g_cf_main;
+-        if (!*slot) *slot = CFBundleCreate(NULL, (__bridge CFURLRef)b.bundleURL);
+-        return *slot;
++        @synchronized([NSBundle class]) {
++            int own = ns > 0 && ns < 64 && g_ns_bundles[ns];
++            NSBundle *b = own ? g_ns_bundles[ns] : g_bundle;
++            if (!b) return NULL;
++            CFBundleRef *slot = own ? &g_cf_ns[ns] : &g_cf_main;
++            if (!*slot) *slot = CFBundleCreate(NULL, (__bridge CFURLRef)b.bundleURL);
++            return *slot;
++        }
+     }
+ }
+ 
+diff --git a/tl/tests/fwapp.m b/tl/tests/fwapp.m
+index 1c39c34c..14e60c8d 100644
+--- a/tl/tests/fwapp.m
++++ b/tl/tests/fwapp.m
+@@ -18,6 +18,7 @@ int main(void) {
+         TLFWThing *t = [TLFWThing new];
+         printf("%s | %s | counter %d | add %d %d | loads %d\n", t.what.UTF8String, t.shouted.UTF8String, tlfw_counter,
+                tlfw_add(1, 2), tlfw_add(1, 2), [TLFWThing loads]);
++        printf("main bundle %s\n", [(__bridge NSString *)CFBundleGetIdentifier(CFBundleGetMainBundle()) UTF8String]);
+         printf("PASS fwapp\n");
+     }
+     return 0;
 -- 
 2.56.1
 
