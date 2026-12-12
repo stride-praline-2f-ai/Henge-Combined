@@ -11,7 +11,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: henge-build-${{ github.ref }}
+  group: henge-ultimate-build-${{ github.ref }}
   cancel-in-progress: true
 env:
   HUSK: ${{ github.workspace }}/Husk

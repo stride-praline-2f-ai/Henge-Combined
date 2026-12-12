@@ -5,8 +5,8 @@ set -euo pipefail
 tag=henge-combined-ultimate-2026.12.12
 ipa=Henge-Combined-Ultimate.ipa
 src=Henge-Combined-Ultimate-source-and-tests.tar.gz
-IFS=$'\t' read -r run commit tree expected < release/ultimate.tsv
-[[ $run =~ ^[0-9]+$ && $commit =~ ^[0-9a-f]{40}$ && $tree =~ ^[0-9a-f]{40}$ && $expected =~ ^[0-9a-f]{64}$ ]]
+IFS=$'\t' read -r run commit tree expected profile < release/ultimate.tsv
+[[ $profile =~ ^[0-9]+$ && $run =~ ^[0-9]+$ && $commit =~ ^[0-9a-f]{40}$ && $tree =~ ^[0-9a-f]{40}$ && $expected =~ ^[0-9a-f]{64}$ ]]
 [[ $(cat ci/engine-tree) == "$tree" ]]
 work=$(mktemp -d)
 mkdir "$work"/{assets,received}
@@ -19,6 +19,13 @@ gh api "repos/$GH_REPO/actions/runs/$run/jobs" | jq -e '
 gh run download "$run" --name Henge-Combined-Ultimate-ipa --dir "$work/assets"
 gh run download "$run" --name Henge-Combined-Ultimate-reports --dir "$work/build"
 gh run download "$run" --name Henge-Combined-checks --dir "$work/checks"
+gh api "repos/$GH_REPO/actions/runs/$profile" | jq -e '
+  .path == ".github/workflows/henge-profile-tests.yml" and .head_branch == "codex/ultimate-validation" and
+  .status == "completed" and .conclusion == "success"'
+gh run download "$profile" --name Henge-production-checks --dir "$work/checks"
+grep -Fx "$tree" "$work/checks/production.log"
+grep -F 'mixed eviction, 128 foreign exits and 512 owned slots: ok' "$work/checks/production.log"
+grep -F 'Same engine with superblocks and grouping off' "$work/checks/production.log"
 gh run view "$run" --log > "$work/full-build.log"
 test -s "$work/full-build.log"
 test "$(find "$work/assets" -type f | wc -l)" -eq 1
