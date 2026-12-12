@@ -2,7 +2,7 @@ name: Standalone application checks
 on:
   push:
     branches: [codex/ultimate-validation]
-    paths: ['.github/workflows/henge-window-tests.yml', 'ci/window-tests.py', 'ci/engine-tree']
+    paths: ['.github/workflows/henge-window-tests.yml', 'ci/window-tests.py', 'ci/mac-window-host.patch', 'ci/engine-tree']
   workflow_dispatch:
 permissions:
   contents: read
@@ -34,6 +34,7 @@ jobs:
             bash ../integration/ci/apply.sh
             git rev-parse HEAD 'HEAD^{tree}'
             xcodebuild -version
+            git apply ../integration/ci/mac-window-host.patch
             make -C tl -j4 all apps
             make build/test_tl_app
             python3 ../integration/ci/window-tests.py
