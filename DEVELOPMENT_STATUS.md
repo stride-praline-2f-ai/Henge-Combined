@@ -91,3 +91,45 @@ matching source, and the revision and checksum manifests. The release was
 published by [Actions run 48898049237](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/48898049237)
 after rechecking all three IPA hashes. The installation instructions and
 known issues are in the release notes.
+
+## Build 129 comparison and physical iPad follow-up
+
+The original [Build 129 run](https://github.com/stride-praline-2f-ai/henge-/actions/runs/45369396041)
+packaged and verified the app at wrapper revision
+`99de47243c6caed1dac14c784b71ce935429571c`. Its manifest pins Henge at
+`3956a9fe0a641a77e75b10cb21a0ec8faac1fb69`, Leviidev integration at
+`8048e4a91450e1aa40bf8e6972b76c73921e038b` and Husk at
+`afe83d45b31194c4cc9f7b3db7ec2c757db8346e`. The IPA artifact's
+14-day retention has elapsed and the run currently lists zero artifacts.
+The pinned source, patches and performance notes remain available.
+
+[The iPad thermal capture summary](docs/IPAD-M4-THERMAL.md) records the
+original baseline, guest settings, CPU and display counters, observed
+thermal transition and a paired testing method. The attached raw logs
+stay outside source control. The main finding was sustained CPU usage
+even in no-presentation intervals. The old 14 GiB configuration remains
+intact. The new settings expose separate CPU and display responses.
+
+| Follow-up | Scope | CI |
+| --- | --- | --- |
+| Thermal | Build 129 local screen off and preview suppression, host vblank pacing, device-tree bounds | [Corrected run](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/48909969305) |
+| CPU thermal | Above plus renderer archive scheduling, optional per-submit surface batching, checked instruction fetch, and host CPU scheduling ceiling | [Corrected run](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/48909967257) |
+| Earlier candidates | Isolated renderer and instruction-fetch host regression runs | [Renderer](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/48909087758) · [Instruction fetch](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/48909403021) |
+
+The Build 129 writable-stash restore is already present in BlkDev9,
+including a full fence and the post-fence live code check. Current branches
+retain Combined's persistent plan replay and its more recent eviction
+machinery. The original M4 12 GiB automatic floor was left out of this
+candidate pending a controlled RAM comparison. Link video, Metal4 and
+MetalFX require renderer and guest-protocol reconciliation. Upstream #190
+disables the existing vblank path as part of a display protocol change,
+so its live resolution implementation remains separate pending guest
+validation. #214's memory balloon needs a focused guest test. Its background
+keep-awake work was excluded from the thermal candidates.
+
+During this pass BlkDev9 main advanced to
+`9ed1393eaaf7013994692df3d82e8a80bfecf3a4`, mostly UI, preview and shutdown
+work. The release keeps the published BlkDev9 engine pin so the A/B
+comparison changes only the listed features. Latest checked Leviidev main
+is `d3e365902d914135cefaf39bb7f16eb959ee7c78` and iDream main is
+`087b3a7eeed94f7ef52d355a7b073134211f8bab` with release `v0.0.3`.
