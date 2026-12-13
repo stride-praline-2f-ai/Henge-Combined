@@ -1,0 +1,457 @@
+From 901338167897a5a4a57b73d646b0028dce46bfc3 Mon Sep 17 00:00:00 2001
+From: Henge Combined CI <henge-combined@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 17:44:16 +0000
+Subject: [PATCH] Add manual pause, resume and verified Save & Close to
+ official iDream 0.0.3
+
+---
+ ios/Henge/HomeView.swift            |   2 +-
+ ios/Henge/InstantResume.swift       |  47 ++++++++++
+ ios/Henge/ManualSessionAction.swift |  31 +++++++
+ ios/Henge/SessionView.swift         | 139 +++++++++++++++++++++++-----
+ tests/test_manual_session.swift     |  66 +++++++++++++
+ tests/test_vm_lifecycle.c           |   2 +
+ 6 files changed, 263 insertions(+), 24 deletions(-)
+ create mode 100644 ios/Henge/ManualSessionAction.swift
+ create mode 100644 tests/test_manual_session.swift
+
+diff --git a/ios/Henge/HomeView.swift b/ios/Henge/HomeView.swift
+index 2d2b20e..524f72d 100644
+--- a/ios/Henge/HomeView.swift
++++ b/ios/Henge/HomeView.swift
+@@ -339,7 +339,7 @@ private struct MacHero: View {
+                             .padding(.top, 10)
+                     }
+                     Button(action: start) {
+-                        if InstantResume.enabled && InstantResume.hasSave(for: mac) {
++                        if InstantResume.hasSave(for: mac) {
+                             Label(L10n.text("Resume"), systemImage: "play.fill")
+                         } else {
+                             Label(L10n.text("Start"), systemImage: "play.fill")
+diff --git a/ios/Henge/InstantResume.swift b/ios/Henge/InstantResume.swift
+index 23a0934..8fad73b 100644
+--- a/ios/Henge/InstantResume.swift
++++ b/ios/Henge/InstantResume.swift
+@@ -147,6 +147,53 @@ enum InstantResume {
+         }
+     }
+ 
++    /// Use the same queue as background saves. A manual save completes before
++    /// releasing RAM, and never takes the destructive forceStop path.
++    static func manual(_ action: ManualSessionAction, mac: VirtualMac, ramMB: UInt64, cpus: Int,
++                       completion: @escaping (ManualSessionAction.Outcome) -> Void) {
++        let generation = henge_vm_generation()
++        let path = file(for: mac).path
++        let identity = ident(for: mac, ramMB: ramMB, cpus: cpus)
++        var task = UIBackgroundTaskIdentifier.invalid
++        if action == .saveAndClose {
++            task = UIApplication.shared.beginBackgroundTask(withName: "Save Mac") {
++                if task != .invalid { UIApplication.shared.endBackgroundTask(task) }
++                task = .invalid
++            }
++        }
++        queue.async {
++            let result = action.perform(current: { henge_vm_generation() == generation }, state: { henge_vm_state() },
++                pause: {
++                    var message = [CChar](repeating: 0, count: 512)
++                    return henge_vm_pause(&message, message.count) == 0 ? nil : String(cString: message)
++                }, resume: {
++                    guard henge_vm_continue() == 0 else { return "The Mac could not resume. Any saved session was retained." }
++                    discardConsumed(for: mac)
++                    return nil
++                }, save: {
++                    do {
++                        _ = try snapshotExists(for: mac)
++                        guard file(for: mac).path == path else { return "The Mac's storage location changed." }
++                    } catch { return error.localizedDescription }
++                    var message = [CChar](repeating: 0, count: 512)
++                    return henge_vm_save(path, identity, &message, message.count) == 0 ? nil : String(cString: message)
++                }, verify: {
++                    guard (try? snapshotExists(for: mac)) == true, file(for: mac).path == path else { return false }
++                    var bytes: UInt64 = 0
++                    return henge_vm_saved_ok(path, identity, &bytes, nil) == 0 && bytes > 0
++                }, close: {
++                    henge_vm_stop()
++                    return henge_vm_can_start() != 0 && henge_vm_state() == 2 &&
++                        henge_vm_exit_outcome() == Int32(HENGE_VM_OUTCOME_HOST_STOP.rawValue)
++                })
++            DispatchQueue.main.async {
++                if task != .invalid { UIApplication.shared.endBackgroundTask(task) }
++                task = .invalid
++                completion(henge_vm_generation() == generation ? result : .stale)
++            }
++        }
++    }
++
+     static func forceStop(_ mac: VirtualMac) {
+         let generation = henge_vm_generation()
+         queue.async {
+diff --git a/ios/Henge/ManualSessionAction.swift b/ios/Henge/ManualSessionAction.swift
+new file mode 100644
+index 0000000..32666d7
+--- /dev/null
++++ b/ios/Henge/ManualSessionAction.swift
+@@ -0,0 +1,31 @@
++/// Synchronous transaction executed only on InstantResume's serial queue.
++/// In particular, a close is never issued for a partial or unreadable save.
++enum ManualSessionAction: Equatable {
++    case pause, resume, saveAndClose
++
++    enum Outcome: Equatable {
++        case paused, running, saved, failed(String), stale
++    }
++
++    func perform(current: () -> Bool, state: () -> Int32,
++                 pause: () -> String?, resume: () -> String?,
++                 save: () -> String?, verify: () -> Bool, close: () -> Bool) -> Outcome {
++        guard current() else { return .stale }
++        if self == .resume {
++            guard state() == 4 else { return .failed("The Mac is no longer paused.") }
++            if let reason = resume() { return .failed(reason) }
++            return .running
++        }
++        if state() == 1, let reason = pause() { return .failed(reason) }
++        guard current() else { return .stale }
++        guard state() == 4 else { return .failed("The Mac could not be paused.") }
++        if self == .pause { return .paused }
++        if let reason = save() { return .failed(reason) }
++        guard current() else { return .stale }
++        guard verify() else {
++            return .failed("Could not verify the saved session. Check available storage and try again.")
++        }
++        guard current(), state() == 4 else { return .stale }
++        return close() ? .saved : .failed("The Mac could not close cleanly. The snapshot was retained.")
++    }
++}
+diff --git a/ios/Henge/SessionView.swift b/ios/Henge/SessionView.swift
+index c94dce4..9056fa0 100644
+--- a/ios/Henge/SessionView.swift
++++ b/ios/Henge/SessionView.swift
+@@ -15,6 +15,9 @@ struct SessionView: View {
+     @State private var bootAttempt = 0
+     @State private var recoveryBootHops = 0
+     @State private var retainedSnapshot = false
++    @State private var manuallyPaused = false
++    @State private var busy: ManualSessionAction?
++    @State private var manualError: String?
+     @State private var confirmDiscard = false
+     @State private var cpusOn: Int32 = 0
+     @State private var userCode = false
+@@ -249,6 +252,10 @@ struct SessionView: View {
+             .onAppear { shown = layout.shown }
+             .onChange(of: layout.shown) { shown = $0 }
+         }
++        .overlay { if manuallyPaused || busy != nil { manualControls } }
++        .alert("Mac session", isPresented: Binding(get: { manualError != nil }, set: { if !$0 { manualError = nil } })) {
++            Button("OK") { manualError = nil }
++        } message: { Text(manualError ?? "") }
+         .statusBarHidden(zoomed || Device.isPad)
+         .persistentSystemOverlays(.hidden)
+         .sheet(isPresented: $showDetails) { details }
+@@ -266,7 +273,7 @@ struct SessionView: View {
+             let currentMac = runningMac ?? mac
+             guard phase != .active else {
+                 display.refresh()
+-                InstantResume.cameBack(currentMac)
++                if !manuallyPaused && busy == nil { InstantResume.cameBack(currentMac) }
+                 return
+             }
+             HardwareKeys.releaseAll()
+@@ -274,7 +281,8 @@ struct SessionView: View {
+             HardwareMouse.shared.releaseButtons()
+             henge_vm_absolute_cancel()
+             VolumeClicks.shared.releaseButtons()
+-            if phase == .inactive { InstantResume.pause() }
++            guard busy == nil else { return }
++            if phase == .inactive && !manuallyPaused { InstantResume.pause() }
+             if phase == .background && bootRAM > 0 { InstantResume.suspend(currentMac, ramMB: bootRAM, cpus: bootCPUs) }
+         }
+         .onChange(of: showDetails) { showing in
+@@ -312,7 +320,7 @@ struct SessionView: View {
+     }
+ 
+     /// When there is something of the app's to point at, iPadOS gets its own pointer back.
+-    private var pointerNeeded: Bool { state == 2 || showDetails || confirmStop || error != nil }
++    private var pointerNeeded: Bool { manuallyPaused || busy != nil || state == 2 || showDetails || confirmStop || error != nil }
+ 
+     // MARK: Layout
+ 
+@@ -679,9 +687,93 @@ struct SessionView: View {
+         }
+     }
+ 
++    private func manualAction(_ action: ManualSessionAction) {
++        guard busy == nil, bootRAM > 0 else { return }
++        let currentMac = runningMac ?? mac
++        busy = action
++        manualError = nil
++        showDetails = false
++        keyboard = .none
++        HardwareKeys.releaseAll()
++        StickyKeys.shared.releaseAll()
++        sillKeyboard.releaseAll()
++        HardwareMouse.shared.releaseButtons()
++        henge_vm_absolute_cancel()
++        VolumeClicks.shared.releaseButtons()
++        if state == 1 { MacPreview.saveNow(for: currentMac) }
++        InstantResume.manual(action, mac: currentMac, ramMB: bootRAM, cpus: bootCPUs) { result in
++            busy = nil
++            state = henge_vm_state()
++            manuallyPaused = state == 4
++            UIApplication.shared.isIdleTimerDisabled = state == 1
++            switch result {
++            case .saved:
++                close()
++            case .paused, .stale:
++                break
++            case .running:
++                display.refresh()
++            case .failed(let message):
++                manualError = message
++            }
++            // An app switch during a manual action must not race its writer.
++            if state == 1 && scenePhase != .active {
++                InstantResume.pause()
++                if scenePhase == .background { InstantResume.suspend(currentMac, ramMB: bootRAM, cpus: bootCPUs) }
++            }
++        }
++    }
++
++    private var manualControls: some View {
++        ZStack {
++            Color.black.opacity(0.65).ignoresSafeArea()
++            ScrollView {
++                VStack(spacing: 16) {
++                    if let busy {
++                        ProgressView().controlSize(.large)
++                        Text(busy == .saveAndClose ? "Saving Mac…" : busy == .resume ? "Resuming Mac…" : "Pausing Mac…")
++                            .font(.headline)
++                        if busy == .saveAndClose {
++                            Text("Keep iDream open until saving finishes.").font(.subheadline)
++                        }
++                    } else {
++                        Label("Mac paused", systemImage: "pause.circle.fill").font(.title2.bold())
++                        Text("Pause keeps your session in memory. Save it before closing iDream.")
++                            .font(.subheadline)
++                        Button { manualAction(.resume) } label: {
++                            Label("Resume Mac", systemImage: "play.fill").frame(maxWidth: .infinity)
++                        }.buttonStyle(.borderedProminent)
++                        Button { manualAction(.saveAndClose) } label: {
++                            Label("Save & Close", systemImage: "square.and.arrow.down").frame(maxWidth: .infinity)
++                        }.buttonStyle(.bordered)
++                        Button("Force Shut Down", role: .destructive) { confirmStop = true }.font(.footnote)
++                    }
++                }
++                .multilineTextAlignment(.center)
++                .padding(22)
++                .frame(maxWidth: 350)
++                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22))
++                .padding()
++                .frame(maxWidth: .infinity)
++            }
++            .scrollBounceBehavior(.basedOnSize)
++            .defaultScrollAnchor(.center)
++        }
++        .accessibilityAddTraits(.isModal)
++    }
++
+     private var details: some View {
+         NavigationStack {
+             List {
++                if state == 1 && bootRAM > 0 {
++                    Section {
++                        Button { manualAction(.pause) } label: { Label("Pause Mac", systemImage: "pause.fill") }
++                        Button { manualAction(.saveAndClose) } label: { Label("Save & Close", systemImage: "square.and.arrow.down") }
++                    } footer: {
++                        Text("Save & Close returns to your Macs. Open this Mac again to resume where you left off.")
++                    }
++                    .disabled(busy != nil)
++                }
+                 Section(phase) {
+                     let ramText = bootRAM % 1024 == 0
+                         ? "\(bootRAM / 1024) GB"
+@@ -863,6 +955,8 @@ struct SessionView: View {
+     private func run() async {
+         error = nil
+         retainedSnapshot = false
++        manuallyPaused = false
++        manualError = nil
+         confirmDiscard = false
+         state = 0
+         userCode = false
+@@ -950,21 +1044,28 @@ struct SessionView: View {
+         }
+         henge_vm_set_recovery(wantRecovery ? 1 : 0)
+         let rc: Int32
++        let bootCPUCount: Int
++        let safeCap = Device.maxSafeCPUs
++        if Device.physicalMemoryGB <= 8,
++           ProcessInfo.processInfo.environment["HV_ALLOW_ALL_CPUS"] == nil,
++           activeCPUs > safeCap {
++            bootCPUCount = safeCap
++            HengeLog.log("session", "balancing vCPUs \(activeCPUs) -> \(safeCap) cores to reserve host headroom for Metal GPU & I/O")
++        } else {
++            bootCPUCount = activeCPUs
++        }
+         if hasSnapshot && !wantRecovery {
+-            guard InstantResume.enabled else {
+-                retainedSnapshot = true
+-                error = L10n.text("\"Auto-Save State on Background\" is disabled. Your snapshot is preserved; re-enable it in Settings to resume.")
+-                return
+-            }
+-            guard let at = InstantResume.saved(for: configuredMac, ramMB: ram, cpus: activeCPUs) else {
++            // The background preference controls automatic writes. A manual
++            // Save & Close must also be restorable when that preference is off.
++            guard let at = InstantResume.saved(for: configuredMac, ramMB: ram, cpus: bootCPUCount) else {
+                 retainedSnapshot = true
+                 error = L10n.text("Could not load snapshot due to a version or hardware mismatch. Your snapshot is preserved; verify your app version, RAM, and CPU settings.")
+                 return
+             }
+             HengeLog.log("resume", "picking up the Mac saved \(Int(Date().timeIntervalSince(at))) s ago")
+             let t0 = Date()
+-            rc = henge_vm_resume(configuredMac.rom.path, configuredMac.disk.path, configuredMac.aux.path, configuredMac.ecid, configuredMac.seed, ram, Int32(activeCPUs),
+-                                 InstantResume.file(for: configuredMac).path, InstantResume.ident(for: configuredMac, ramMB: ram, cpus: activeCPUs), &buffer, buffer.count)
++            rc = henge_vm_resume(configuredMac.rom.path, configuredMac.disk.path, configuredMac.aux.path, configuredMac.ecid, configuredMac.seed, ram, Int32(bootCPUCount),
++                                 InstantResume.file(for: configuredMac).path, InstantResume.ident(for: configuredMac, ramMB: ram, cpus: bootCPUCount), &buffer, buffer.count)
+             if rc == 0 {
+                 HengeLog.log("resume", String(format: "resumed in %.1f s", Date().timeIntervalSince(t0)))
+             } else {
+@@ -975,16 +1076,6 @@ struct SessionView: View {
+                 return
+             }
+         } else {
+-            let bootCPUCount: Int
+-            let safeCap = Device.maxSafeCPUs
+-            if Device.physicalMemoryGB <= 8,
+-               ProcessInfo.processInfo.environment["HV_ALLOW_ALL_CPUS"] == nil,
+-               activeCPUs > safeCap {
+-                bootCPUCount = safeCap
+-                HengeLog.log("session", "balancing vCPUs \(activeCPUs) -> \(safeCap) cores to reserve host headroom for Metal GPU & I/O")
+-            } else {
+-                bootCPUCount = activeCPUs
+-            }
+             rc = henge_vm_boot(configuredMac.rom.path, configuredMac.disk.path, configuredMac.aux.path, configuredMac.ecid, configuredMac.seed, ram, Int32(bootCPUCount), &buffer, buffer.count)
+             if rc == 0 {
+                 bootCPUs = bootCPUCount
+@@ -995,7 +1086,7 @@ struct SessionView: View {
+             return
+         }
+         bootRAM = ram
+-        if hasSnapshot && !wantRecovery { bootCPUs = activeCPUs }
++        if hasSnapshot && !wantRecovery { bootCPUs = bootCPUCount }
+         ramMode = henge_vm_ram_mode()
+         henge_vm_set_cursor_style(Int32(cursorScale), sharpCursor ? 1 : 0)
+         HengeLog.log("session", "active RAM \(ram) MB, CPUs \(bootCPUs), backing mode \(ramMode)")
+@@ -1010,7 +1101,7 @@ struct SessionView: View {
+         var tick = 0
+         while !Task.isCancelled {
+             state = henge_vm_state()
+-            if state == 3 || state == 4 { /* starting, stopping, or paused while Henge is in the background */
++            if busy != nil || state == 3 || state == 4 { /* starting, stopping, or paused while Henge is in the background */
+                 try? await Task.sleep(nanoseconds: 100_000_000)
+                 continue
+             }
+@@ -1019,6 +1110,7 @@ struct SessionView: View {
+                 applyHostHeat(heat)
+             }
+             if state == 2 {
++                manuallyPaused = false
+                 keyboard = .none
+                 showDetails = false
+                 confirmStop = false
+@@ -1073,6 +1165,7 @@ struct SessionView: View {
+     }
+ 
+     private func stopTapped() {
++        guard busy == nil else { return }
+         switch SessionPowerAction.onTap(nativeState: henge_vm_state(), displayedState: state) {
+         case .confirm: confirmStop = true
+         case .wait: break
+diff --git a/tests/test_manual_session.swift b/tests/test_manual_session.swift
+new file mode 100644
+index 0000000..1c5f4bf
+--- /dev/null
++++ b/tests/test_manual_session.swift
+@@ -0,0 +1,66 @@
++@main
++enum ManualSessionTests {
++    final class Machine {
++        var live = true
++        var state: Int32 = 1
++        var calls = [String]()
++        var failPause = false
++        var ioFailure = false
++        var valid = true
++        var replaceDuringWrite = false
++        var failClose = false
++        func run(_ action: ManualSessionAction) -> ManualSessionAction.Outcome {
++            calls = []
++            return action.perform(current: { live }, state: { state }, pause: {
++                calls.append("pause")
++                if failPause { return "busy" }
++                state = 4
++                return nil
++            }, resume: {
++                calls.append("resume")
++                state = 1
++                return nil
++            }, save: {
++                precondition(state == 4)
++                calls.append("save")
++                if replaceDuringWrite { live = false }
++                return ioFailure ? "disk full" : nil
++            }, verify: {
++                calls.append("verify")
++                return valid
++            }, close: {
++                calls.append("close")
++                state = 2
++                return !failClose
++            })
++        }
++    }
++
++    static func main() {
++        let vm = Machine()
++        precondition(vm.run(.pause) == .paused && vm.calls == ["pause"])
++        precondition(vm.run(.pause) == .paused && vm.calls.isEmpty)
++        precondition(vm.run(.resume) == .running && vm.calls == ["resume"])
++        precondition(vm.run(.saveAndClose) == .saved && vm.calls == ["pause", "save", "verify", "close"])
++        precondition(vm.run(.saveAndClose) != .saved && vm.calls.isEmpty)
++        vm.state = 1
++        vm.failPause = true
++        precondition(vm.run(.saveAndClose) == .failed("busy") && vm.calls == ["pause"])
++        vm.failPause = false
++        vm.ioFailure = true
++        precondition(vm.run(.saveAndClose) == .failed("disk full") && vm.state == 4 && vm.calls == ["pause", "save"])
++        vm.ioFailure = false
++        vm.valid = false
++        precondition(vm.run(.saveAndClose) != .saved && vm.calls == ["save", "verify"] && vm.state == 4)
++        vm.valid = true
++        precondition(vm.run(.saveAndClose) == .saved && vm.calls == ["save", "verify", "close"])
++        vm.state = 4
++        vm.failClose = true
++        precondition(vm.run(.saveAndClose) != .saved)
++        vm.state = 1
++        vm.replaceDuringWrite = true
++        precondition(vm.run(.saveAndClose) == .stale && vm.calls == ["pause", "save"])
++        precondition(vm.run(.resume) == .stale && vm.calls.isEmpty)
++        print("Manual session: 12 pause, resume, save, verification, failure and generation checks passed")
++    }
++}
+diff --git a/tests/test_vm_lifecycle.c b/tests/test_vm_lifecycle.c
+index 35b867c..0931b11 100644
+--- a/tests/test_vm_lifecycle.c
++++ b/tests/test_vm_lifecycle.c
+@@ -198,6 +198,8 @@ int main(void) {
+         rc = henge_vm_suspend(snap, "test", error, sizeof error);
+         uint64_t c2 = *count;
+         check("second suspend saves", rc == 0 && c2 > c1);
++        uint64_t verified_bytes = 0;
++        check("manual save is readable before close", !henge_vm_saved_ok(snap, "test", &verified_bytes, NULL) && verified_bytes > 0);
+         henge_vm_stop();
+         check("a paused Mac stops", henge_vm_state() == 2 && hv_vm_board()->ram == NULL);
+         uint64_t bytes = 0;
+-- 
+2.56.1
+
