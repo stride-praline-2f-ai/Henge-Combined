@@ -1,8 +1,8 @@
 From d0269f5df8f43e62b9d781da08af539c82331d75 Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Sun, 13 Dec 2026 16:42:47 +0000
-Subject: [PATCH] Unify WebKit tile backing and ordered plane transfers, match
- live sRGB compositing
+Subject: [PATCH 1/2] Unify WebKit tile backing and ordered plane transfers,
+ match live sRGB compositing
 
 ---
  Makefile                    |   3 +
@@ -800,6 +800,212 @@ index 0000000..0b4d7ff
 +    }
 +    return 0;
 +}
+-- 
+2.56.1
+
+
+From ae45a76fbe1ce6f34f4d58517271f6c90d4e1479 Mon Sep 17 00:00:00 2001
+From: Henge Combined CI <henge-combined@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 16:46:14 +0000
+Subject: [PATCH 2/2] Protect retired mappings and exercise b3a8 colour, alpha
+ and presentation shaders on Metal
+
+---
+ devices/pvg_metal.m     |  19 +++++--
+ tests/test_pvg_planar.m | 117 ++++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 132 insertions(+), 4 deletions(-)
+
+diff --git a/devices/pvg_metal.m b/devices/pvg_metal.m
+index fe47772..60b4e0d 100644
+--- a/devices/pvg_metal.m
++++ b/devices/pvg_metal.m
+@@ -1480,8 +1480,14 @@ static BOOL sync_iosurface(HvObject *s, BOOL guest_wrote, uint64_t submit) {
+     s->retired = YES;
+     HvPlanarEntry *entry = s->shared;
+     NSData *key = s->planar_key;
+-    if (entry && entry->users && !--entry->users && key && planar[key] == entry)
+-        [planar removeObjectForKey:key];
++    if (entry && entry->users && !--entry->users) {
++        // A queued remap can arrive before the guest sees the mapper's
++        // acknowledgement. Its first CPU upload must see the last GPU blit.
++        if (entry->pending && entry->pending.status < MTLCommandBufferStatusCompleted)
++            [entry->pending waitUntilCompleted];
++        entry->pending = nil;
++        if (key && planar[key] == entry) [planar removeObjectForKey:key];
++    }
+     [surfaces removeObjectForKey:@(mapping)];
+     [mapped_textures removeObjectForKey:@(mapping)];
+ }
+@@ -1496,13 +1502,16 @@ static BOOL return_plane(HvObject *o, id<MTLCommandBuffer> cb, id<MTLBlitCommand
+     id<MTLTexture> tex = o->object;
+     id<MTLBuffer> dest = s->object;
+     if (i >= s->plane_count || !tex || tex.textureType != MTLTextureType2D ||
+-        tex.sampleCount != 1 || tex.framebufferOnly || tex.iosurface != s->iosurface ||
++        tex.sampleCount != 1 || tex.isFramebufferOnly || tex.iosurface != s->iosurface ||
+         tex.iosurfacePlane != i) return NO;
+     uint64_t off, size, width, height, row;
+     uint16_t bpe;
+     read_plane(s->planar_desc.bytes, s->planar_compact, i, &off, &size, &width, &height, &row, &bpe);
+     uint64_t len = plane_bytes(s, i);
+-    if (!len || !bpe || pixel_bytes(tex.pixelFormat) != bpe || tex.width != width ||
++    // Extended-range packed BGR still uses a four-byte colour plane.
++    NSUInteger bytes = tex.pixelFormat == MTLPixelFormatBGR10_XR ||
++                       tex.pixelFormat == MTLPixelFormatBGR10_XR_sRGB ? 4 : pixel_bytes(tex.pixelFormat);
++    if (!len || !bpe || bytes != bpe || tex.width != width ||
+         tex.height != height || width > row / bpe || (s->first + off) % bpe || row % bpe ||
+         s->first + off > dest.length || len > dest.length - (s->first + off) ||
+         (size && (height - 1) * row + width * bpe > size)) return NO;
+@@ -1881,6 +1890,7 @@ static BOOL has_guest_pages(HvObject *o) {
+    valid on the strength of a copy that never happened: an unfilled private texture holds whatever private Metal
+    memory happened to be there, which is the flickering noise of uninitialised memory. */
+ - (BOOL)page:(HvObject *)o toGuest:(BOOL)down task:(uint32_t)task blit:(id<MTLBlitCommandEncoder> *)blit commandBuffer:(id<MTLCommandBuffer>)cb {
++    if (o->surface && o->surface->retired) return NO;
+     id<MTLBuffer> copy = o->rows_from ? o->rows_from : guest_copy(self, task, o);
+     if (!copy || (!o->rows_from && !has_guest_pages(o))) return NO;
+     if (o->heap_whole) {
+@@ -2983,6 +2993,7 @@ typedef struct {
+        picture's square. */
+     double now = now_seconds();
+     for (HvObject *o in copied) {
++        if (o->surface && o->surface->retired) continue;
+         if (!o->guest_backed || !o->rows_from || !o->rows_from.contents) continue;
+         if (o->guest_stale) continue; /* the GPU's copy is newer, and goes back to memory at the end of this exec */
+         /* A texture over a buffer whose guest pages were remapped has a buffer that is no longer that memory: it is
+diff --git a/tests/test_pvg_planar.m b/tests/test_pvg_planar.m
+index 0b4d7ff..ddb3423 100644
+--- a/tests/test_pvg_planar.m
++++ b/tests/test_pvg_planar.m
+@@ -41,6 +41,121 @@ static HvObject *view(HvReplay *r, unsigned mapping, unsigned plane) {
+     return o;
+ }
+ 
++/* WebKit's b3a8 uses packed 10-bit colour and a separate 8-bit alpha
++   texture. Draw to both, then retire the producer before the consumer. */
++static void check_web_tile(HvReplay *r) {
++    enum { side = 64, pitch = 256, span = pitch * side };
++    id<MTLBuffer> guest = [r->device newBufferWithLength:2 * span options:MTLResourceStorageModeShared];
++    memset(guest.contents, 0, guest.length);
++    const uint32_t pages[] = {17, 25};
++    uint8_t desc[0x400] = {0};
++    uint32_t format = 'b3a8';
++    uint64_t width = side;
++    memcpy(desc + 4, &format, 4);
++    memcpy(desc + 0x20, &width, 8);
++    memcpy(desc + 0x28, &width, 8);
++    desc[0x3e] = 2;
++    for (unsigned i = 0; i < 2; i++) {
++        uint64_t fields[] = {i * span, 0, span, side, side, pitch, i ? 1 : 4};
++        memcpy(desc + 0x88 + 0x80 * i, fields, sizeof fields);
++    }
++    for (unsigned i = 0; i < 2; i++) {
++        HvObject *s = tile(guest, pages, pitch);
++        s->fourcc = format;
++        s->planar_desc = [NSData dataWithBytes:desc length:sizeof desc];
++        plane_layout(s, desc, NO);
++        s->planar_key = planar_identity(s, pages, 2);
++        r->surfaces[@(i)] = s;
++        [r newIOSurface:s mapping:i];
++        assert(s->iosurface && s->shared->users == i + 1);
++    }
++    HvObject *producer = r->surfaces[@0], *consumer = r->surfaces[@1];
++    id<MTLCommandBuffer> cb = [r->queue commandBuffer];
++    for (unsigned i = 0; i < 2; i++) {
++        HvObject *o = [HvObject new];
++        o->surface = producer;
++        o->mapped_plane = i;
++        MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:
++            i ? MTLPixelFormatR8Unorm : MTLPixelFormatBGR10A2Unorm width:side height:side mipmapped:NO];
++        d.storageMode = MTLStorageModeShared;
++        d.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
++        o->object = [r->device newTextureWithDescriptor:d iosurface:producer->iosurface plane:i];
++        assert(o->object);
++        MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor new];
++        pass.colorAttachments[0].texture = o->object;
++        pass.colorAttachments[0].loadAction = MTLLoadActionClear;
++        pass.colorAttachments[0].storeAction = MTLStoreActionStore;
++        pass.colorAttachments[0].clearColor = MTLClearColorMake(1, 0, 0, 1);
++        [[cb renderCommandEncoderWithDescriptor:pass] endEncoding];
++        [r recordWrittenPlane:o];
++    }
++    [r returnWrittenPlanes:cb];
++    [cb commit];
++    [r forgetSurface:0];
++    [cb waitUntilCompleted];
++    assert(cb.status == MTLCommandBufferStatusCompleted && r->planar.count == 1);
++    uint8_t *data = guest.contents;
++    for (int y = 0; y < side; y++) {
++        for (int x = 0; x < side; x++) {
++            uint32_t colour;
++            memcpy(&colour, data + y * pitch + 4 * x, 4);
++            assert(colour == 0xfff00000u);
++            assert(data[span + y * pitch + x] == 255);
++        }
++        assert(data[span + y * pitch + side] == 0);
++    }
++    // A CPU producer can restore exactly the same bytes as before the draw.
++    // Reusing the old guest hash here would keep the previous opaque alpha.
++    memset(data + span, 0, span);
++    assert(sync_iosurface(consumer, YES, 5));
++    assert(IOSurfaceLock(consumer->iosurface, kIOSurfaceLockReadOnly, NULL) == KERN_SUCCESS);
++    assert(*(uint8_t *)IOSurfaceGetBaseAddressOfPlane(consumer->iosurface, 1) == 0);
++    IOSurfaceUnlock(consumer->iosurface, kIOSurfaceLockReadOnly, NULL);
++    [r forgetSurface:1];
++    assert(!r->planar.count);
++    puts("Metal b3a8: 4096 colour and alpha pixels, producer retirement and CPU overwrite passed");
++}
++
++/* Compile and sample the presenter's own pipelines on an offscreen target. */
++static void check_display(HvReplay *r) {
++    assert([r prepareScreenForLayer:nil]);
++    uint8_t bytes[] = {64, 128, 255, 0};
++    __fp16 rgba[] = {1, 0.5, 0.25, 0};
++    for (unsigned fp = 0; fp < 2; fp++) {
++        MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:
++            MTLPixelFormatBGRA8Unorm width:1 height:1 mipmapped:NO];
++        d.storageMode = MTLStorageModeShared;
++        d.usage = MTLTextureUsageRenderTarget;
++        id<MTLTexture> target = [r->device newTextureWithDescriptor:d];
++        if (fp) d.pixelFormat = MTLPixelFormatRGBA16Float;
++        d.usage = MTLTextureUsageShaderRead;
++        id<MTLTexture> src = [r->device newTextureWithDescriptor:d];
++        MTLRegion region = MTLRegionMake2D(0, 0, 1, 1);
++        [src replaceRegion:region mipmapLevel:0 withBytes:fp ? (void *)rgba : (void *)bytes bytesPerRow:fp ? 8 : 4];
++        id<MTLCommandBuffer> cb = [r->queue commandBuffer];
++        MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor new];
++        pass.colorAttachments[0].texture = target;
++        pass.colorAttachments[0].storeAction = MTLStoreActionStore;
++        id<MTLRenderCommandEncoder> e = [cb renderCommandEncoderWithDescriptor:pass];
++        [e setRenderPipelineState:fp ? r->linear_pipe : r->screen_pipe];
++        float rect[] = {-1, -1, 2, 2};
++        [e setVertexBytes:rect length:sizeof rect atIndex:0];
++        [e setFragmentTexture:src atIndex:0];
++        [e setFragmentSamplerState:r->screen_sampler atIndex:0];
++        uint32_t mode = hv_half_mode_get();
++        if (fp) [e setFragmentBytes:&mode length:sizeof mode atIndex:0];
++        [e drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
++        [e endEncoding];
++        [cb commit];
++        [cb waitUntilCompleted];
++        assert(cb.status == MTLCommandBufferStatusCompleted);
++        uint8_t result[4] = {0};
++        [target getBytes:result bytesPerRow:4 fromRegion:region mipmapLevel:0];
++        assert(!memcmp(bytes, result, 3) && result[3] == 255);
++    }
++    puts("Metal display: BGRA and half-float shader midtones and opaque output passed");
++}
++
+ int main(void) {
+     @autoreleasepool {
+         HvReplay *r = [HvReplay new];
+@@ -48,6 +163,8 @@ int main(void) {
+         r->queue = [r->device newCommandQueue];
+         r->planar = [NSMutableDictionary new];
+         r->surfaces = [NSMutableDictionary new];
++        check_display(r);
++        check_web_tile(r);
+         id<MTLBuffer> guest = [r->device newBufferWithLength:32768 options:MTLResourceStorageModeShared];
+         assert(guest);
+         memset(guest.contents, 0x33, guest.length);
 -- 
 2.56.1
 
