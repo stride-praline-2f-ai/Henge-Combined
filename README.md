@@ -1,6 +1,6 @@
 # Henge Combined Ultimate
 
-**[Download Henge-Combined-Ultimate.ipa](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/download/henge-combined-ultimate-2026.12.12/Henge-Combined-Ultimate.ipa)** · [Prerelease, source and checksums](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/tag/henge-combined-ultimate-2026.12.12) · [Test results](DEVELOPMENT_STATUS.md)
+**[Download Henge-Combined-Ultimate.ipa](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/download/henge-combined-ultimate-2026.12.13/Henge-Combined-Ultimate.ipa)** · [Prerelease, source and checksums](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/tag/henge-combined-ultimate-2026.12.13) · [Test results](DEVELOPMENT_STATUS.md)
 
 This prerelease requires personal re-signing and JIT. The ARM64 build and automated checks passed. Installation, guest compatibility and thermal performance on iOS and iPadOS 27.2.1 still need physical device validation.
 

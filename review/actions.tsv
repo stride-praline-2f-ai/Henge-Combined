@@ -1,4 +1,8 @@
 Run	Commit	Started	Result	Job results	Failing steps	Artifacts	Log archive SHA256	Log entries
+49129908154	3cb80fec00ac8c644d1a354b042b048f9efc3bcf	2026-12-13T15:47:41Z	success	combined success		Henge-production-checks	bfb6be3f7d1b83f458c237b0143fecf7ae764043909db13a3bdd8cc3594ac42c	10
+49129908117	3cb80fec00ac8c644d1a354b042b048f9efc3bcf	2026-12-13T15:47:41Z	success	windows success		Henge-window-checks	24a15e76653975575ab1a6ab8930ae5f277f9e4abab6272061e25475861fe9e5	10
+49129907882	3cb80fec00ac8c644d1a354b042b048f9efc3bcf	2026-12-13T15:47:40Z	success	SDK and lifecycle checks success, Combined ARM64 success		Henge-Combined-Ultimate-ipa, Henge-Combined-Ultimate-reports, Henge-Combined-checks	a4fddea486848baf0ab6d023a2d73736267aad05351fa72ba5a6a2326838d1c5	47
+49129907578	3cb80fec00ac8c644d1a354b042b048f9efc3bcf	2026-12-13T15:47:40Z	success	pairing success		Henge-pairing-checks	25861c4bbfe53d2ef02271400a5da34e11a3b51ef9270ee422cfca2be3b26262	8
 49129115656	5c0c0dff4fb9aaaf7a56b7a93e68801e02e54267	2026-12-13T15:40:06Z	success	pairing success		Henge-pairing-checks	dcc2e06fbb47887387bdba6fc9d92261eceabc6b11e3d976a7e825e6cb568407	8
 49129097891	5c0c0dff4fb9aaaf7a56b7a93e68801e02e54267	2026-12-13T15:39:57Z	success	combined success		Henge-production-checks	f695bde3f439a18b21bb2c1410719099b419af27102a2524c61db0ab4ab1c558	10
 49129097864	5c0c0dff4fb9aaaf7a56b7a93e68801e02e54267	2026-12-13T15:39:57Z	success	Combined ARM64 success, SDK and lifecycle checks success		Henge-Combined-Ultimate-ipa, Henge-Combined-checks, Henge-Combined-Ultimate-reports	6e329fbd4b1caa7e37f476c41eb8dca919476e32e6b585a99ed608d84f1973d5	47
