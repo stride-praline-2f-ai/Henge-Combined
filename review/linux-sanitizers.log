@@ -1,0 +1,121 @@
+PVG surface pages: 33 checks, 0 failures
+test_pvg_hash: ok
+PVG replay work policy: passed
+PVG linear texture layouts: passed
+GL descriptor bounds and idempotence passed
+hengevm: device tree: watching for the guest's tree (name "iPhone 17 Pro", model "iPhone18,1")
+hengevm: device tree: watching for the guest's tree (name "iPhone 17 Pro", model "iPhone18,1")
+hengevm: device tree: watching for the guest's tree (name "iPhone 17 Pro", model "iPhone18,1")
+hengevm: device tree: watching for the guest's tree (name "iPhone 17 Pro", model "iPhone18,1")
+hengevm: device tree: watching for the guest's tree (name "iPhone 17 Pro", model "-")
+hengevm: device tree: scan stopped after 0 passes (0 tree magic seen, 0 valid, 0 name strings); 0 strings rewritten, the guest keeps its own name
+hengevm: device tree: watching for the guest's tree (name "-", model "-")
+hengevm: device tree:   serial-number = "W80NMYM84G" (13 bytes)
+hengevm: device tree:   mlb-serial-number = "W80NMH91592TKRME0" (18 bytes)
+hengevm: device tree:   model-number = "Z2PSRF0LXVT" (12 bytes)
+hengevm: device tree:   system-id = "" (16 bytes)
+hengevm: device tree:   product-name = "Apple Virtual Machine 1" (24 bytes)
+hengevm: device tree: holding the final tree at RAM +0 (284 bytes, Apple ADT)
+hengevm: device tree (final) at RAM +0: rewrote 4 strings
+hengevm: device tree: watching for the guest's tree (name "iPhone 18 Pro Max", model "-")
+hengevm: device tree:   serial-number = "C02XXXXXXXXX" (13 bytes)
+hengevm: device tree:   mlb-serial-number = "C0212345678901234" (18 bytes)
+hengevm: device tree:   model-number = "Z0000000000" (12 bytes)
+hengevm: device tree:   system-id = "" (16 bytes)
+hengevm: device tree:   product-name = "iPhone 18 Pro Max" (24 bytes)
+hengevm: device tree: holding the final tree at RAM +0 (284 bytes, Apple ADT)
+hengevm: device tree (final) at RAM +0: rewrote 1 string
+hengevm: device tree: watching for the guest's tree (name "-", model "-")
+hengevm: device tree: serial-number is 64 bytes and not a string ("C02D5T2M..."); replaced with "H0Y5TQT39Y"
+hengevm: device tree:   serial-number = "H0Y5TQT39Y" (64 bytes)
+hengevm: device tree: holding the final tree at RAM +0 (108 bytes, Apple ADT)
+hengevm: device tree (final) at RAM +0: rewrote 1 string
+hengevm: device tree: watching for the guest's tree (name "-", model "-")
+hengevm: device tree: serial-number is 8 bytes, too short for "H0Y5TQT39Y"; grew it to 11
+hengevm: device tree:   serial-number = "H0Y5TQT39Y" (11 bytes)
+hengevm: device tree: holding the final tree at RAM +0 (8192 bytes, Apple ADT)
+hengevm: device tree (final) at RAM +0: rewrote 1 string
+hengevm: device tree: watching for the guest's tree (name "-", model "-")
+hengevm: device tree: serial-number is 8 bytes, too short for "H0Y5TQT39Y"; grew it to 11
+hengevm: device tree:   serial-number = "H0Y5TQT39Y" (11 bytes)
+hengevm: device tree:   mlb-serial-number = "H0Y5TELKKF6EUE6GW" (18 bytes)
+hengevm: device tree:   system-id = " " (16 bytes)
+hengevm: device tree: holding the final tree at RAM +0 (8192 bytes, Apple ADT)
+hengevm: device tree (final) at RAM +0: rewrote 3 strings
+hengevm: device tree: watching for the guest's tree (name "-", model "-")
+hengevm: device tree: an ADT at RAM +1f004 (492 bytes) carries serial-number; rewrote 3 identity strings in place
+hengevm: device tree: scan stopped after 1 passes (0 tree magic seen, 0 valid, 0 name strings); 3 strings rewritten
+hengevm: device tree: watching for the guest's tree (name "-", model "-")
+hengevm: device tree:   system-id = "" (8 bytes)
+hengevm: device tree: holding the final tree at RAM +0 (52 bytes, Apple ADT)
+hengevm: device tree: watching for the guest's tree (name "-", model "-")
+hengevm: device tree: watching for the guest's tree (name "MacBook Pro 14-inch", model "Mac17,13")
+hengevm: device tree: holding the final tree at RAM +0 (4115 bytes, FDT)
+hengevm: device tree (final) at RAM +0: rewrote 2 strings
+hengevm: device tree: watching for the guest's tree (name "iPhone 17 Pro", model "iPhone18,1")
+hengevm: device tree: watching for the guest's tree (name "iPhone 17 Pro", model "-")
+hengevm: device tree: watching for the guest's tree (name "-", model "iPhone18,1")
+hengevm: device tree: "A name far too long for the slot" is longer than the name slot; leaving it
+hengevm: device tree: watching for the guest's tree (name "iPhone 17 Pro", model "iPhone18,1")
+hengevm: device tree: watching for the guest's tree (name "iPhone 17 Pro", model "iPhone18,1")
+hengevm: device tree: watching for the guest's tree (name "iPhone 17 Pro", model "iPhone18,1")
+hengevm: device tree at RAM +10000: rewrote 2 identity strings
+hengevm: device tree: watching for the guest's tree (name "iPhone 17 Pro", model "-")
+hengevm: device tree: watching for the guest's tree (name "iPhone 17 Pro", model "iPhone18,1")
+hengevm: device tree: holding the final tree at RAM +8000 (4173 bytes, FDT)
+hengevm: device tree (final) at RAM +8000: rewrote 2 strings
+hengevm: device tree: scan stopped after 0 passes (0 tree magic seen, 0 valid, 0 name strings); 2 strings rewritten
+hengevm: device tree: watching for the guest's tree (name "iPhone 17 Pro", model "-")
+hengevm: device tree: watching for the guest's tree (name "iPhone 17 Pro", model "-")
+hengevm: device tree: product-name string at RAM +50000
+hengevm: device tree: no tree magic before the string at +50000; patching the string
+hengevm: device tree: patched product-name in place at RAM +50000
+hengevm: device tree: watching for the guest's tree (name "iPhone 17 Pro", model "iPhone18,1")
+hengevm: device tree: product-name string at RAM +10090
+hengevm: device tree: the string sits in a tree at RAM +10004 (4173 bytes)
+hengevm: device tree: holding the final tree at RAM +10004 (4173 bytes, FDT)
+hengevm: device tree (final) at RAM +10004: rewrote 2 strings
+hengevm: device tree: watching for the guest's tree (name "iPhone 18 Pro Max", model "iPhone19,7")
+hengevm: device tree:   model = "iPhone19,7" (14 bytes)
+hengevm: device tree:   product-name = "iPhone 18 Pro Max" (24 bytes)
+hengevm: device tree: holding the final tree at RAM +0 (204 bytes, Apple ADT)
+hengevm: device tree (final) at RAM +0: rewrote 2 strings
+hengevm: device tree: watching for the guest's tree (name "Mac mini", model "Macmini9,1")
+hengevm: device tree: product-name string at RAM +1f138
+hengevm: device tree: the name sits in an ADT at RAM +1f004 (492 bytes, no boot_args naming it): rewrote 5 identity strings in place
+hengevm: device tree: scan stopped after 1 passes (0 tree magic seen, 0 valid, 1 name strings); 5 strings rewritten
+hengevm: device tree: watching for the guest's tree (name "MacBook Pro 14-inch", model "Mac17,13")
+hengevm: device tree: an ADT at RAM +2f008 (492 bytes) carries serial-number; rewrote 5 identity strings in place
+hengevm: device tree: scan stopped after 1 passes (0 tree magic seen, 0 valid, 0 name strings); 5 strings rewritten
+hengevm: device tree: watching for the guest's tree (name "iPhone 17 Pro", model "-")
+hengevm: device tree: scan stopped after 1 passes (0 tree magic seen, 0 valid, 0 name strings); 0 strings rewritten, the guest keeps its own name
+hengevm: device tree: watching for the guest's tree (name "iPhone 17 Pro", model "-")
+hengevm: device tree: scan stopped after 1 passes (0 tree magic seen, 0 valid, 0 name strings); 0 strings rewritten, the guest keeps its own name
+test_dt_fixup: all pass
+hengevm: xhci: touchscreen request 80 06 value 0100 len 18
+hengevm: xhci: touchscreen request 80 06 value 0200 len 34
+hengevm: xhci: touchscreen request 81 06 value 2200 len 324
+hengevm: xhci: touchscreen request a1 01 value 0302 len 2
+hengevm: xhci: touchscreen request a1 01 value 0101 len 32
+hengevm: xhci: touchscreen: 32 bytes delivered (1)
+hengevm: xhci: touchscreen: 32 bytes delivered (2)
+hengevm: xhci: touchscreen: 32 bytes delivered (3)
+hengevm: xhci: touchscreen: 32 bytes delivered (4)
+hengevm: xhci: touchscreen request a1 01 value 0101 len 32
+hengevm: xhci: touchscreen: 32 bytes delivered (5)
+hengevm: xhci: touchscreen: 32 bytes delivered (6)
+hengevm: xhci: touchscreen: 32 bytes delivered (7)
+hengevm: xhci: touchscreen: 32 bytes delivered (8)
+hengevm: xhci: touchscreen: 32 bytes delivered (1)
+hengevm: xhci: touchscreen request a1 01 value 0303 len 3
+hengevm: xhci: touchscreen request a1 01 value 0303 len 3
+hengevm: xhci: touchscreen: 32 bytes delivered (1)
+hengevm: xhci: touchscreen: 32 bytes delivered (2)
+hengevm: xhci: touchscreen: 32 bytes delivered (3)
+hengevm: xhci: touchscreen: 32 bytes delivered (4)
+hengevm: xhci: trackpad: doorbell dci 1
+hengevm: xhci: tp request 80 06 value 0200 index 0000 len 34
+hengevm: xhci: trackpad: doorbell dci 1
+hengevm: xhci: tp request 81 06 value 2200 index 0000 len 687
+USB touchscreen: descriptors, transfers, lifts, validation, overflow, reset, hot-plug and watchdog passed
+RAM registration: all eight mandatory allocation failures rolled back, retry passed

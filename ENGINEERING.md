@@ -19,7 +19,7 @@ The debugger mapping is requested once per launch. The automatic executable-cach
 * The engine uses AArch64 translation, chained exits, superblocks, grouped memory operations, inline register paths, page-indexed indirect branch invalidation and a table-major software TLB. Backward loops check for requested exits on their hot path. A resolved guest instruction fetch is reused only within the backing and mapping limits. The local fast cache is seeded at publication.
 * Stored plans are keyed to the emitter and configuration, guest bytes, addresses and mode. Replaying a plan relocates its references. The executable ring reclaims segments under a quiescence barrier and repairs incoming links. The 1.5 GiB application region normally uses 24 segments with sliced eviction. Changing the launch size requires relaunching.
 * Retain the local process-switch flush because the fork observed stale mappings on address-space reuse. Walk tracking and batched range removal reduce remote work. A long wait for invalidation acknowledgment can sleep. The WFI spin interval starts at zero. The periodic kicker sleeps when all CPUs are idle. While active, CPU 0 keeps the device poll floor, with less frequent accounting on secondary CPUs unless timers are due.
-* Serious heat requests utility QoS and caps display work at 30 Hz. Critical heat requests background QoS and 20 Hz. Relaxation takes 45 seconds. QoS remains a scheduler request. Blanking detaches local drawables and pauses preview work. Preview capture also avoids hotter states. An independent experimental idle-demotion option stays off because it delays the next interactive burst.
+* Serious heat requests utility QoS and caps display work at 30 Hz. Critical heat requests background QoS and 20 Hz. Recovery uses independent 45-second intervals below critical and below serious. After 44 seconds at serious, a single nominal reading can no longer remove both ceilings. The same rule covers CPU and refresh independently. QoS remains a scheduler request. Blanking detaches local drawables and pauses preview work. Preview capture also avoids hotter states. An independent experimental idle-demotion option stays off because it delays the next interactive burst.
 
 ## Memory and lifecycle
 
@@ -50,10 +50,34 @@ For a physical comparison use the same clean guest, OS image, guest CPU count, v
 
 ## ARM64 host comparison
 
-[Run 48915692446](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/48915692446) measured generated code on the same benchmark binary on one GitHub ARM64 host. The production CPU options used 9.43 host words per guest instruction, including cold paths and pool, compared with 10.40 when superblocks and grouped accesses were both disabled. Hot paths used 3.82 versus 4.25. The four microbenchmarks took 0.573–0.901 ms in the JIT with those options and 0.591–0.899 ms without them. These short measurements do not establish a general speed advantage or isolate either option. Code density depends on the instruction mix. The app keeps the fork's defaults and allows disabling the two options separately.
+[Production check 49129908154](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/49129908154) translated the same 60,810 guest instructions under three configurations. The table gives generated 32-bit host words per guest instruction. Smaller values mean a more compact translation. Cold paths and the literal pool occupy executable cache space.
+
+| Configuration | Blocks | Hot | Cold | Pool | Total |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Shipping profile | 7,709 | 3.82 | 3.83 | 1.78 | 9.43 |
+| Exact page-end check added | 7,709 | 3.82 | 4.85 | 1.78 | 10.45 |
+| Grouping and superblocks disabled | 13,725 | 4.25 | 4.45 | 1.70 | 10.40 |
+
+The optional refined check sent 7 accesses to the slow path in the EL0 page-end case, down from 11. The larger code footprint and missing guest workload measurements argue for keeping it optional. The test forces the last 16 bytes and a one-byte crossing. Both modes passed 12 programs in four modes plus MMIO and persistent-cache checks. The two-segment eviction fixture exercised 120,510 evictions, reclaimed 128 exits locally and recorded zero full flushes. These numbers describe specific host tests. They cannot establish a browser speedup or predict power use.
+
+## Metal and camera limits
+
+A direct linear view needs storage for the entire stride of every row. Private copies can handle missing padding after the final pixel for supported single-layer 2D images. Planar uploads check source and destination spans, use one copy for matching pitches and leave host padding untouched for differing pitches. A host IOSurface fallback still has limited GPU-to-guest visibility. The guest shadow blur fixture requires a running guest with a Metal compiler.
+
+With camera forwarding enabled, the app checks guest readiness before JPEG encoding, then checks again when queueing data. Capture uses the front camera and fits fallback dimensions to the advertised VGA mode. It does not reconfigure the audio session. The app caps frame submission at 25 fps and at 8 fps during serious or critical heat. Real camera availability, JPEG negotiation and the thermal cost of an active capture session still require hardware checks.
+
+## Reproduce portable checks
+
+From a reconstructed Henge engine checkout on Linux with GCC, run `bash ../tests/portable/run.sh` when the integration checkout is its parent. This executes eight programs with AddressSanitizer and UndefinedBehaviorSanitizer. The Linux USB fixture uses a bounded memory buffer and stubs PCI and wake calls. The macOS regression job links the real engine. Neither fixture uses a physical USB camera.
 
 ### Comparing saved trials
 
 The archive includes the trial comparison tool adapted from stride-praline-2f-ai's PR #204. `tools/thermal/compare_runs.py` now reads the app's timed performance samples and reports time-weighted process CPU use, guest GPU frame counts per second, swaps and refreshes. CPU figures may exceed 100% with multiple threads. Those rates do not establish game FPS, watts or battery use. Old session lines marked `[prev]` are ignored.
 
 Copy `tools/thermal/trial.template.json` for each trial. Use one log excerpt per measurement interval. Each JSON input needs a `log` filename relative to the JSON and a `conditions` object with the fields defined in `CONDITIONS`. Record posture under orientation and the benchmark version under workload. Use an explicit value such as “not applicable” for non-game settings. Run `python3 tools/thermal/compare_runs.py before.json after.json --output comparison.json`. Exit 2 identifies missing or mismatched conditions. Compare the parsed duration with the intended interval and check for panics and missing samples before interpreting results. The parser was tested on synthetic log lines. No physical measurement was inferred.
+
+## VM startup under memory pressure
+
+The loader now checks RAM registration for the firmware and guest. A failed metadata allocation frees all tables it acquired, including the optional code hash, before returning an error. The machine retains its earlier RAM count, preferred region and overlap flags. The Linux fault-injection test compiles the two relevant functions directly from the reconstructed machine.c, fails each mandatory allocation, and retries with overlapping physical ranges.
+
+If a required controller cannot be created, board initialization fails before installing the CPU tick callbacks. The normal failed-start path releases resources. Input, networking, sound, balloon, disk, installer USB and xHCI devices release their private state when the PCI bus is full. The ARM64 suite exercises these seven failures. Optional RAM prefaulting can be skipped when its worker arguments cannot be allocated. These checks do not prevent the operating system from terminating an app under pressure.

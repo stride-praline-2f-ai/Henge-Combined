@@ -1,4 +1,9 @@
 Source	Commit	Date	Subject	Paths changed	Insertions	Deletions
+Leviidev/Henge	ba06f2ad8f04aed6381b5cb82a3f953b80501cb4	2026-12-13	Translation: compact block records, denser slow paths, per-CPU GIC refresh	3	41	24
+Leviidev/Henge	dc9fe399272c0e4d4e54446c0625dab99456eef7	2026-12-12	revert original	1	1	3
+Leviidev/Henge	e0eb874b7e67e62bd767b8e0451d6f128ba776d8	2026-12-12	Update project.yml	1	2	1
+Leviidev/Henge	8ec72b582a05ff90b08ecfbea4415f5d50e5d473	2026-12-12	Update package_ipa.sh	1	3	1
+Leviidev/Henge	d51eef87da58d105c98774567dbbddc308e0a627	2026-12-12	Update project.yml	1	1	0
 Leviidev/Henge	86c81d05745541f23ee6d1bc8c253d2c689aa5ba	2026-12-11	Mac hardware identity: the picker (#248)	6	398	33
 Leviidev/Henge	11b0b7d6e84658e7a7b157982297c049edbadbe1	2026-12-11	Mac hardware identity: the picker	6	398	33
 Leviidev/Henge	262e5ba2e7e6886f6dbdd17d2ea8ba347583e4d7	2026-12-11	Mac identity and account compatibility: the engine side (#247)	28	2062	97
@@ -12,11 +17,292 @@ Leviidev/Henge	d3e365902d914135cefaf39bb7f16eb959ee7c78	2026-12-11	Display: the 
 Leviidev/Henge	6b1ddb6fbbbe92e570da6f757a564c6de185d051	2026-12-11	Display: the surface change hash reads every byte, so a changed frame is always copied	5	167	15
 Leviidev/Henge	aabd75fa9e21835d1131b6b113f32fcaac9a9abb	2026-12-11	JIT: hoist a loop's exit_req check into the hot part (on by default) (#243)	1	6	1
 Leviidev/Henge	b12cf971a6a7ab1fd00e1dccc07a74ff42eadf51	2026-12-11	JIT: hoist a loop's exit_req check into the hot part (on by default)	1	6	1
+Leviidev/Henge	51683b00469f90f9936fb51458383a1e02dc9537	2026-12-09	Add visual comparison for window shadow corruption	1	0	0
+Leviidev/Henge	0a4dd8403ffe37961bd891bb0bf330572fbac6cc	2026-12-09	Add visual evidence for Finder icon rendering	2	0	0
+Leviidev/Henge	91ff73ba478399d301d5fe300b1c2513e35a55ae	2026-12-09	PVG: stage linear textures in GPU command order	2	262	112
+Leviidev/Henge	4e3a8630b5f872a64826e7864f3a5862c96b147e	2026-12-09	Respect guest compute threadgroup sizes during Metal replay	4	257	6
+Leviidev/Henge	622b17a0b1f4215f775eda41bbda080e856ec1ec	2026-12-09	PVG: synchronize buffer-backed texture views found in encoder bindings	3	106	8
+Leviidev/Henge	1e4fc99f369ff08dbf9fc067c2c5ce6c25fb7ee8	2026-12-09	PVG: copy linear textures that cannot directly alias their buffer	4	126	4
+Leviidev/Henge	535416189b43819db57e5aad0b1085ddd098d60a	2026-12-05	feat: external display uses its native resolution for macOS	4	47	8
+Leviidev/Henge	260b5c07970b218a58956b829f8cfe251e159b85	2026-12-02	net_slirp: hv_net_attach_rx/hv_net_transmit, the NAT for any network device (not only virtio-net)	2	30	4
+Leviidev/Henge	e3c8b6f5e29ef5638ba9308abd9bcfbbfb697b26	2026-12-02	FEAT_LSE2: honor SCTLR_EL1.nAA (unaligned load-acquire/store-release never fault when set)	1	4	2
+Leviidev/Henge	4631857e178f9d4ebd604cea4c218a0f01823ab9	2026-12-02	mmu: a TLBI by VA drops the whole block an entry came from	4	46	0
+Leviidev/Henge	83d52f2428ddacd36bfa5af758b1732b636d1f92	2026-12-02	memop: FEAT_LSE2 misaligned CAS/atomics within 16 bytes don't fault	1	24	1
+Leviidev/Henge	189122d8d95ef52415ef3c1f3250db61a04d1011	2026-12-02	memop: LDAPUR/STLUR are alignment-checked like LDAR	1	1	0
+Leviidev/Henge	c32eb87595f2017e1dbc16139c2879b918667dbf	2026-12-02	PMU at EL0 (pmu_regs boards): PMUSERENR_EL0 gates EL0 access (EN, SW, CR, ER); a refused access traps to EL1 as a system register access (EC 0x18) instead of UNDEFINED. Windows' user mode reads PMCCNTR_EL0; the undefined instruction killed csrss (0xC000021A / CRITICAL_PROCESS_DIED).	1	29	3
+Leviidev/Henge	a5c9820778c9730375e56bdd5760c7239861e9b5	2026-12-02	Page masks follow HV_TLB_PAGE_BITS: 4 KB TLB builds kept 16 KB masks in the TLBI race check (walk log), remote exec-page drops, tlbi_may_hit and the JIT's aligned-access check. With 4 KB pages a walk racing a multi-page TLBI could be judged elsewhere and leave a stale entry. Alignment faults logged with the machine log.	5	15	7
+Leviidev/Henge	1fe1a30aa34e083eb57700ddfa7afff46e3c7f68	2026-12-02	FEAT_LSE2 for winarm (unaligned LDAR/STLR within 16 bytes, MMFR2.AT); a misaligned access no longer loops in hv_tlb_refill	4	8	1
+Leviidev/Henge	01a99db99256e86cb0c0ed90ae445440ad2bba14	2026-12-02	winarm: HV_TLB_PAGE_BITS build option (4 KB TLB pages) and a PMUv3 cycle counter behind HvMachine.pmu_regs	6	71	5
+Leviidev/Henge	9366941991b49b2594783ebcb9d8fbece7982117	2026-12-02	FEAT_HAFDBS (Access flag only) behind HvMachine.hafdbs, for Windows on Arm	3	13	4
+Leviidev/Henge	b0022d98760d9c4edf22b6fcf01ca227f2204b25	2026-12-02	PSCI over SMC for boards without EL3 (winarm)	2	2	1
+Leviidev/Henge	c1fd209379148edbf1ab8a135d666f4c0a32d55e	2026-11-29	Document real secondary clicks and early-boot fallback	1	6	0
+Leviidev/Henge	f3c9d91e7aab1a4721c93c38638f4b56a924edb5	2026-11-29	Test secondary clicks, keyboard isolation and held-button preservation	1	130	1
+Leviidev/Henge	dfb8b29106c311587d0c09f59c4356163a57833a	2026-11-29	Use USB secondary clicks for touchscreen taps	1	6	2
+Leviidev/Henge	a00e30208c30b22d822e2d08287fb0e81cc73611	2026-11-29	Expose USB secondary clicks to the touch surface	1	2	0
+Leviidev/Henge	dfd7d3a0ce06bcac9fd6441aaaa01d883cb1aa2e	2026-11-29	Protect USB click dispatch with the running VM lock	1	6	0
+Leviidev/Henge	2f6ee2a54b20043b055fc95b832ed34ab48b0f10	2026-11-29	Declare VM USB mouse click entry point	1	2	0
+Leviidev/Henge	e34d726446485d9d9fab55052545cc3799bc148d	2026-11-29	Guard USB mouse clicks during VM shutdown	1	3	0
+Leviidev/Henge	fc0a8ce3b705c50de0be997c9f3f6f1eadf65982	2026-11-29	Expose an atomic USB mouse click operation	1	4	0
+Leviidev/Henge	9309a9a6e0e0a3c928ce1c18c2d2a143be037e96	2026-11-29	Send touchscreen secondary clicks as atomic USB mouse reports	1	25	3
+Leviidev/Henge	a56336a532349481517d219e0cf24102df3c2091	2026-11-28	Run touchscreen and USB mouse regressions before IPA builds	1	4	0
+Leviidev/Henge	1c989caa1e2d2f44a150f6eba7774fe08fd473ce	2026-11-28	Route two-finger touch gestures exclusively to USB wheel input	1	162	38
+Leviidev/Henge	0e07aa1eae6a04abf8bcf1b8ade8f302d5b31265	2026-11-28	Expose touchscreen mouse-wheel mode, direction and speed	1	26	0
+Leviidev/Henge	db6220afa72cf5646d1005ed34403c9d60620a34	2026-11-28	Serialize iOS mouse scrolling with VM shutdown	1	11	0
+Leviidev/Henge	7f587be98862033e8b8762772e522175b97c57f7	2026-11-28	Declare the iOS wheel and readiness bridge	1	4	0
+Leviidev/Henge	dde4e6b83011251261cf8001836a9276cb29f909	2026-11-28	Bridge touchscreen wheel reports through the VM lifecycle	1	8	0
+Leviidev/Henge	996c413a5887ed92d17f26f024f97e973432bb50	2026-11-28	Add the virtual USB mouse with safe report queuing and correct port count	1	159	7
+Leviidev/Henge	67c8ccdf0393715c2006ffc12732e77943e24f28	2026-11-28	Expose virtual mouse readiness and scrolling to the VM	1	4	0
+Leviidev/Henge	542be3282762a60a548f6171209150b99dfbc986	2026-11-28	Declare virtual USB mouse reports and readiness	1	28	9
+Leviidev/Henge	9dec2e13b82c0a07627418b854d88c59fd82da57	2026-11-28	Document touchscreen wheel mode and Homebrew Mos setup	1	111	0
+Leviidev/Henge	9da51ef690d76b4b92e946d73ce85e0bf99b87e5	2026-11-28	Test mouse queue ordering, saturation and xHCI port capabilities	1	91	0
+Leviidev/Henge	16fe1e726aca481e18b9f970b98b95f1d01f5087	2026-11-28	Cover exclusive gesture ownership and native fallback	1	206	0
+Leviidev/Henge	b649b9bf44b1b3ea95e05a8247acb25cc9178de0	2026-11-28	Cover wheel thresholds, residuals, direction and gesture cancellation	1	159	0
+Leviidev/Henge	11f2137c4631efbc0e67ee38118aee9a895dcbce	2026-11-28	Add a portable virtual USB mouse regression runner	1	23	0
+Leviidev/Henge	8257f9fadfa6c0b6128b3d6c391a8b34dd64e295	2026-11-28	Keep touchscreen wheel and native contact routing exclusive	1	75	0
+Leviidev/Henge	4baf30582d582d8d51db854fa4ac79bc28f3b1a0	2026-11-28	Add a fractional touchscreen-to-wheel converter	1	151	0
+Leviidev/Henge	f3bd4eb7baa9e3ba6e8dfed689885e1420387129	2026-11-28	Add focused touchscreen scrolling and USB mouse test targets	1	14	0
+Leviidev/Henge	6f47c79392aa0141827686d5ea3c64093e091f10	2026-11-28	winvirt: add the UEFI variable-store flash bank EDK2 needs to reach BDS	8	225	9
+Leviidev/Henge	3a9a77823880cee32aa941e731166ff58998cb41	2026-11-28	NEXT_SESSION_SUMMARY.md: record that the INTx fix is committed	1	5	5
+Leviidev/Henge	92e8341f2d28b96e42c9cec8acea15de4eb76db6	2026-11-28	winvirt: make PCIe INTx routing agree across the device model, ACPI _PRT and device tree; add NEXT_SESSION_SUMMARY.md	6	135	5
+Leviidev/Henge	bdaf14893b758758f202caa102cb36f84f005cbc	2026-11-27	test_vm_lifecycle links dt_fixup.o, which vm.c needs since #205	1	1	1
+Leviidev/Henge	01b813144b5e67218e731ebd1c806d8f32753686	2026-11-27	Device-tree fixup: walk a header snapshot, and join the scan thread before RAM goes	5	197	26
+Leviidev/Henge	aaecd6aa6dad536f8ec2c9e335e9df2ff07ea18b	2026-11-27	Merge upstream/main (#205) into upstream-ipsw-read-build	0	0	0
+Leviidev/Henge	b7e0e08288fddc5ddef9f4911916de502b7400d8	2026-11-27	Merge upstream/main (#205) into upstream-native-speed	0	0	0
+Leviidev/Henge	a32d4ba6568409d182dc64ff58e8ca05a9491e29	2026-11-27	Merge upstream/main (#205) into upstream-jit-script	0	0	0
+Leviidev/Henge	c3efa0f6d1d8f1eebd220960cd9c7b0b74256ba5	2026-11-27	Retina follows the panel's pixels, not the render scale: a zoomed iPad asked for 3176x2384 (#26)	7	91	13
+Leviidev/Henge	323fdc3523748f14f5cb408451b69d42a55971b1	2026-11-27	Disk growth: offer 64, 128, 256 and 512 GiB, labeled in GiB	4	35	29
+Leviidev/Henge	d4f74293ad54bf848dc901fdaac89d9a7589333d	2026-11-27	Merge upstream/main into disk-grow-recovery-move	0	0	0
+Leviidev/Henge	219b3e0ed2b5e103dcc34b393a74753a0ef76b80	2026-11-27	Merge upstream/main (#205) into upstream-display	0	0	0
+Leviidev/Henge	ee41ccbbff58c782ff271d27a43cc01e4312b31d	2026-11-26	contrib: Curator on-device log triage and bug reporting (from Triptych)	33	4506	0
+Leviidev/Henge	730fc99819410883decb46d618fc83431c9337cc	2026-11-25	docs: the coding terminal, its toolchain and kits	1	4	3
+Leviidev/Henge	7b6bfa2b94b2b1157787d7a63e0f79f57963f6cb	2026-11-25	Mac Apps: the terminal is true black, with text and keys that stand out on it	1	56	23
+Leviidev/Henge	d370816df53c084134b40d5443fb7e2e42deddb8	2026-11-25	Mac Apps: how the coding terminal works; a test's missing stand-in; no Linux machines here	3	203	1
+Leviidev/Henge	7dec11f82053c5f568708ebb127d8304e38ad183	2026-11-25	tools/ios-kit: the script's own address	1	1	1
+Leviidev/Henge	58df40b9d5bc578d4f7290b45e113c189e23464b	2026-11-25	tools/ios-kit: build iPhone apps inside a Mac in Henge, without Xcode's app	2	150	0
+Leviidev/Henge	b68d8fa6eab769b549487fbcad4117a7eac08e05	2026-11-25	Make Disk Bigger leaves the new space free for macOS to take	2	4	3
+Leviidev/Henge	97b66cc9ad9859d87b6d6039c5f70776264547e6	2026-11-25	Backups are compressed and checked; a Mac's disk can be made bigger	7	423	14
+Leviidev/Henge	f18bc505d5e795ae47f3a814b6bd57f34a556817	2026-11-25	Lighter macOS: also stop automatic downloads of macOS updates	2	28	3
+Leviidev/Henge	2cf550aafcd5a86afecfa40664aaf10f9be9759d	2026-11-25	Mac Apps: room for the terminal's build tools on a phone	4	25	1
+Leviidev/Henge	b39d68133a52c1238119acc91620e1cff6233138	2026-11-25	Mac Apps: the terminal's keyboard can be hidden again	1	23	8
+Leviidev/Henge	0825a155f9c9ffafeb474e25fa2c9a88793b9d37	2026-11-25	Mac Apps: a program in the terminal finds the keychain tool on a phone too	2	80	1
+Leviidev/Henge	3452f6bc8bd2d7b5a84f5316a14330e85e178ad9	2026-11-25	Mac Apps: a program in the terminal can save its sign-in	3	57	2
+Leviidev/Henge	7dcad80305b94e5fafbd46111b51ec5e2162db58	2026-11-25	Mac Apps: pasting into the terminal works, and text can be selected and copied	4	258	24
+Leviidev/Henge	938d1fa1a6e3fdd30c2275afb5009f6a6716056f	2026-11-25	Mac Apps: a coding program in the terminal makes its own projects	18	2592	236
+Leviidev/Henge	3c7d0a49062585fa713d922bb9573a14aa97535d	2026-11-25	Mac Apps: build, run and search tools for a coding program in the terminal	13	1502	20
+Leviidev/Henge	e2fd317a04a5d224a5b88ab6f2aed390571de2b1	2026-11-25	Mac Apps: a terminal for command-line programs	10	1132	4
+Leviidev/Henge	b4db35dd45c98344f136d43677d783d9e84d4f9d	2026-11-25	TL: find libraries the way dyld does: a bare @loader_path, the search paths of what loads a library, one already loaded	1	34	5
+Leviidev/Henge	e7f36156ef7100ad0940759b74eab0861fad39be	2026-11-25	Mac Apps: the .dmg picker gives Henge a copy of the file, and says in the log what it did	1	34	7
+Leviidev/Henge	20bd4626d069cf52790edd1dcc589cfd24a61e03	2026-11-25	Mac Apps: Electron windows are seen as visible and their pages draw	3	60	1
+Leviidev/Henge	20f9730ac4d6621153c7fac17f5831bd80d77cac	2026-11-25	Mac Apps: pick a .dmg and an .app apart, show why a pick failed, and bring in a .dmg put in Files > Henge > Mac Apps	1	37	7
+Leviidev/Henge	17a3bc29607fbd8c2e3380badc563080f2a94b08	2026-11-25	The address space held for Mac apps is given back when a Mac starts	3	14	0
+Leviidev/Henge	26c54d0fc3a1738ddece478c7ee72125bec2cb4a	2026-11-23	tools/visionos/PLAN.md: the native version in steps, the table trackpad after the window	1	48	15
+Leviidev/Henge	daef86bfd23d8626d9d8ca0be0a7dfe06b7d4773	2026-11-23	Apple Vision Pro: import visionOS's Developer Disk Image	7	266	9
+Leviidev/Henge	cf2df2ee7e303983e03c90188e36998ebece5dd7	2026-11-22	tools/visionos/PLAN.md: Xcode in the virtual Mac, deploying to the headset	1	21	0
+Leviidev/Henge	04a273fe7ec1796fe2dbd17c486d16ae25e5635a	2026-11-22	Apple Vision Pro: pair on the headset, without a Mac	16	1999	23
+Leviidev/Henge	d2ecca477f18cab269b8d57c2b5091239418f45f	2026-11-22	Henge's own loopback VPN for built-in JIT, and this device's pairing port	18	522	51
+Leviidev/Henge	fd22ba2daad0457e895f4b392737840655a54181	2026-11-22	Apple Vision Pro: JIT on the headset with the built-in helper	10	1717	26
+Leviidev/Henge	e363e0e73a8b08257d34f49451abda4677381e03	2026-11-22	tools/visionos/PLAN.md: Mac windows as visionOS windows, and progress	1	58	10
+Leviidev/Henge	dc77b12295d8089a58981c416bad80932bc64221	2026-11-22	Apple Vision Pro: point at the Mac's screen, and a button for hidden controls	4	155	5
+Leviidev/Henge	e74046c2a8a3011093d2ae94569a65344a445ac8	2026-11-22	xhci: an absolute pointer (USB tablet) on port 3	8	283	14
+Leviidev/Henge	bf2b4cb16e200c1091703f7632680f890e1a8de7	2026-11-22	tools/visionos: the plan, and the macOS install result	2	115	0
+Leviidev/Henge	ed8dbd2442cad212b6d8786173a87c5009948bcf	2026-11-22	Give a virtual Mac the high address blocks when its RAM fits nowhere else	3	21	1
+Leviidev/Henge	c848f28fbfda544653bb846676c637110c710b33	2026-11-22	tools/visionos: JIT from a Mac for Henge on Apple Vision Pro	11	478	0
+Leviidev/Henge	8e6b0bb51c300b784fba7b0b0d373c41c2f47ab2	2026-11-22	Build from a Husk checkout inside the repository (deps/Husk)	4	12	5
+Leviidev/Henge	b8f8125eee3980653456ff72a8833f931b6a2874	2026-11-22	Makefile: build the Mac sample programs with the macOS SDK	1	2	1
+Leviidev/Henge	cd7a8068e2b9486563b245dc3b6a2050d16fc458	2026-11-20	Linux images and CI: Ubuntu GNOME, Kali Xfce and Kali GNOME, built and boot-tested on arm64 runners	7	967	0
+Leviidev/Henge	867ac84046ee8fe6777df1a854a7a6ab496480e1	2026-11-20	App: Linux machines, AssistiveTouch/Bluetooth mouse, trackpad gestures, sound and settings	28	2155	98
+Leviidev/Henge	514bff79be997d40a093121e52633151013ec36d	2026-11-20	Linux machine: a real Linux kernel on the engine (virt-style board, virtio devices, FDT)	33	2293	110
+Leviidev/Henge	5313f30330c65371bbfe312ea3a1e4db10291280	2026-11-20	GPU: virtio-gpu with virgl 3D on ANGLE (Metal), drawn by a Metal presenter	14	2954	59
+Leviidev/Henge	5f66a2e1f80e97e69baceead30126c1527c1e895	2026-11-20	Engine: faster TLB and JIT paths, guest-agnostic fixes Linux needed	27	2202	182
+Leviidev/Henge	92c15ba2ddc38b6b3e65d1931db8edb21517ec13	2026-11-17	Engine defaults: fewer stalls waiting for other CPUs' TLB acknowledgements	5	47	8
+Leviidev/Henge	272de8d46b0d2d4e7a8d3b65185428fe8b3b54c7	2026-11-17	Mac Apps: programs run one after another in a launch, with arguments, working folder and stdin	7	1174	88
+Leviidev/Henge	14d17cf6c4a41439865c93a69795b5300b54df6e	2026-11-17	Stay alive on a device: keep awake in the background, give memory back under pressure, size 8 GB devices	12	237	5
+Leviidev/Henge	e9470dfea4112eae8f334ae420593266695fe1ac	2026-11-17	Size of Things: a smaller screen of the same shape so text and buttons are bigger on a phone	3	32	5
+Leviidev/Henge	91da6a551a187ac7a82b7a63bea91a7b8f47c188	2026-11-17	Pointer where macOS has it after a scaled resolution is chosen in Displays	6	86	27
+Leviidev/Henge	9eb31237737e7bc8b5332b1bc2681d6d7ba97888	2026-11-17	Physical mouse when the pointer is not locked: hover, buttons and scrolling from UIKit	2	136	8
+Leviidev/Henge	43342c0d86a9811fd5030d4540c91940835e44ee	2026-11-17	PVG: fix large wallpaper surface mappings and unmap ordering	11	509	12
+Leviidev/Henge	1e016c290c02be702ba9bb5d41d4466928740b63	2026-11-17	Native touch: emulated USB touchscreen, no entitlement or provisioning	29	1641	99
+Leviidev/Henge	f731517a255cb549b1ac2a7669f5a1de225189a8	2026-11-17	Add optional native touch through a guest CoreHID helper	19	1002	14
+Leviidev/Henge	461b147ff4784b124ce0e62d014016d7c28f9301	2026-11-17	Merge upstream main and retain disk-size preparation safety fixes	0	0	0
+Leviidev/Henge	3ac3b254006663fd93104edebaa89303d40bc973	2026-11-17	Fix throwing assertions in disk preparation regression tests	1	3	3
+Leviidev/Henge	ad3bf74914ab29a6768305199f7a0a758c67f8ae	2026-11-17	Include sparse disk regression checks in make test	1	7	1
+Leviidev/Henge	07e5e628bd50d9824e02836076fb8afee1d0fc7a	2026-11-17	Test preparation cleanup and invalid-disk recovery	1	37	4
+Leviidev/Henge	54850c6f7a45d777945ca5166d1dee313be2336c	2026-11-17	Preserve installed machines when disk capacity cannot be read	1	8	1
+Leviidev/Henge	0a3cab0fc629af8d4356dd71c578ebd771896219	2026-11-17	Clean up failed disk preparation and close file handle once	1	12	4
+Leviidev/Henge	e2362c0bc676ac15e6abdec007262b44b20c28b3	2026-11-16	Give the high address hold back when a virtual Mac starts (its RAM had 2.5 GB to fit in on an iPad Pro M5)	3	14	0
+Leviidev/Henge	490a9c363363f71185994927e42f56e5afff1f36	2026-11-16	Rosetta 2: how to install it in the guest, and a checker	3	225	0
+Leviidev/Henge	524b339f700f24feac91208a9e66b0a0ebb5d1e5	2026-11-16	Rosetta 2: Apple's x86 parity and adjust flags (NZCV bits 26 and 27)	10	566	8
+Leviidev/Henge	fa29c892a7a324d6d11131863b5a58b76078fa06	2026-11-16	Rosetta 2: report what macOS checks before it runs x86_64 code	3	30	5
+Leviidev/Henge	844c7de2f7bce219a164ae3c887e1121345a89f0	2026-11-16	Rosetta 2: keep x86 memory order (TSO) in translated threads	6	32	1
 Leviidev/Henge	7b557301195f130f900b1b4cd105c9ecf0fbc109	2026-11-15	feat: cosmetic info (#205)	17	1096	9
 Leviidev/Henge	d1de1b9803c7fd23000ce1ef3a82a97513850938	2026-11-15	CHANGELOG: this is the main repo now, not a fork	1	2	2
+Leviidev/Henge	bed7e763d2b93d3d60f6fbf626f98324f43a45ac	2026-11-16	Mouse: every report states both axes; the wheel goes through the pointer queue	1	25	4
+Leviidev/Henge	e481d3881bc62d5ad65cf70c0bfbd5f5c896c9d5	2026-11-16	On-screen keyboard: ask iOS for a Latin layout, and add an input source key	1	22	0
+Leviidev/Henge	52ccc268f78119c8ffc04ba09010cc92790a9a3e	2026-11-16	Debugging aids for stale translations: HV_CODE_CHECK, HV_JIT_CAP	3	55	0
+Leviidev/Henge	7d220f109a0eab7b0165fe2280df37e28323e7d0	2026-11-16	classify: words with 0xfe or 0xff on top are undefined for the guest	2	18	1
+Leviidev/Henge	e52a7a8cc423c10e5664ea7ae9fca5d30042e95c	2026-11-16	virtio: a device write into guest memory drops stale translations	1	4	2
+Leviidev/Henge	51e102dc76c0e476c83588ad941c2c85499b9ba2	2026-11-16	PVG: answer a mapper unmap once the GPU has finished the work before it	3	60	5
+Leviidev/Henge	9bedbd9cdbd4da2352b45d0128dda404fff6b572	2026-11-16	PVG: read the page lists of surfaces over 64 MB through their directory	1	39	1
 Leviidev/Henge	89d196f1a93ff99c8276e117cf4440caed2bf668	2026-11-15	Merge branch 'main' into feat/cosmetic-info	0	0	0
+Leviidev/Henge	42cb34312125aba4f22b049925645d9de4677345	2026-11-15	Performance: device-aware defaults, memory budgets and useful diagnostics	31	1601	177
+Leviidev/Henge	e0fb79181b3351ae22c8521b57991a6dd76f6f5b	2026-11-15	Sharing: acknowledged clipboard delivery and companion recovery	9	672	112
+Leviidev/Henge	fc51357707b0405b5b87921ae384431ed4e13e13	2026-11-15	Controls: virtual gamepad, sensitivity, touchpad and gyro steering	24	1629	0
+Leviidev/Henge	039e2c4433c3bfa86ee6afba354f78dfacb9af5e	2026-11-15	Henge Link: encrypted display streaming and wireless controller mode	23	2620	0
+Leviidev/Henge	883fa06f85043e6b5d5ea2575ba3afc2f9042f93	2026-11-15	Input: USB native touch, Pencil and reliable keyboard/trackpad transitions	41	3479	180
+Leviidev/Henge	c99861a640c3af78475724b11105dcef480f19f2	2026-11-15	Display: Retina geometry, iPad fitting and Duo/external-screen transitions	9	379	9
+Leviidev/Henge	350d5cb5f2165d98fec737b811618f06bb47134d	2026-11-15	Storage: scattered I/O, coherent DMA and recoverable disk growth	20	1257	23
+Leviidev/Henge	4e01658ec4b374e273fea89c7ba6c25d9537855b	2026-11-15	Graphics: native Metal replay, Metal4, caching and demand-driven presentation	79	6819	514
+Leviidev/Henge	0d3bd3b5f647ce3195e066dee667ee858a8175c4	2026-11-15	Instant Resume: coordinated pause, validated saves and recovery	11	1476	128
+Leviidev/Henge	ab1e27974e9bbfbe418ea3228dd2eabca551c60f	2026-11-15	VM: event-driven idle, lifecycle, audio and network recovery	36	1776	121
+Leviidev/Henge	0e6f01bf9b876902c3491fbd875b1702768cea82	2026-11-15	Record successful exact extracted-engine regression results	1	2	2
+Leviidev/Henge	a40441dd378c76c1af9306dfa113b161fa896c7b	2026-11-15	Link the native assembly fixture in the interleaved memory benchmark	1	1	1
+Leviidev/Henge	dec4c41f04747fe5162c03bb9b6bb5026375592e	2026-11-15	Improve checked memory reuse and selective JIT branch-cache eviction	48	3535	297
+Leviidev/Henge	98fbe1d652ce87baa636f9f758d3f1452da70cf8	2026-11-15	ci: download the DEBUG UEFI firmware build instead of RELEASE	1	4	1
+Leviidev/Henge	8425ab394bc37d291c06b7ad11db1967464739ab	2026-11-15	winvirt: add the PCIe interrupt-map to the device tree	1	16	0
+Leviidev/Henge	92be42a4b036d53b622c60a224595694c655118a	2026-11-15	pci/virtio: temporary unconditional enumeration tracing	2	15	1
+Leviidev/Henge	0a4391ed7d86e31054ff81a3fb71e60854da9af2	2026-11-14	Docs: research notes on performance, PVG and GPU, JIT setup, input, and other forks	7	864	0
+Leviidev/Henge	8af9695f6e24a017644c145dede1061eaa9dea78	2026-11-14	Docs: how macOS rounds a panel's corners, and what Henge can feed it on the iPhone Duo	12	674	0
+Leviidev/Henge	018c066e83eb62abb8421b982e13f868b4ee2ed2	2026-11-15	Log whether the disk image actually opens and virtio-blk attaches	1	10	2
+Leviidev/Henge	09b7aef5b90ca337fddcc28ecdc6b3704753e122	2026-11-14	Read the move count on the mouse's queue in the 5 s delivery check	1	1	1
+Leviidev/Henge	d916b3a37cc394b384893f9be1c2ec30430dbf56	2026-11-14	Merge branch 'pr-181' into upstream-input	0	0	0
+Leviidev/Henge	72e44e2a32fd865f8300e1bf6c0515300e917520	2026-11-14	Merge branch 'pr-180' into upstream-input	0	0	0
+Leviidev/Henge	4edab4ac8cdbe436595c5b99db59d793aef62d19	2026-11-14	Merge branch 'pr-151' into upstream-input	0	0	0
+Leviidev/Henge	07c4116c6931ec269d6e32edc46535453f89d4b3	2026-11-14	Merge branch 'pr-138' into upstream-input	0	0	0
+Leviidev/Henge	4cbe980013d8293866d8781b89e8974adeca6783	2026-11-14	Fix test_vm_lifecycle link: include build/fault_bench.o	1	1	1
+Leviidev/Henge	45b3e5ec9afbc5926827f5ce403488ee3cbb69e5	2026-11-14	Window reserve: avoid a stack-sized HvCpu probe and enlarge slot table to 32768	1	11	7
+Leviidev/Henge	c8ef706cd1e80df2ac0c53c5d2e59dca88069d3e	2026-11-14	HV_EL0_WINDOW: a guard page past the window, and a remote TLBI drops the window after the TLB slots	2	20	8
+Leviidev/Henge	dac6982e0307d9d62c938bf4a413c429222ef0b6	2026-11-14	window.c: plain int lock (the __atomic builtins reject an _Atomic object)	1	1	1
+Leviidev/Henge	2eaa6557dbf6f54c904a2ae05c315b18d8f67a2f	2026-11-14	HV_EL0_WINDOW: map guest user memory straight into the process (prototype, off by default)	9	377	10
+Leviidev/Henge	c0782acc3fb7ff8380e2ef2fd62dbe65ad21ced7	2026-11-14	Log the address range iOS gave the process at every boot	2	11	1
+Leviidev/Henge	abb8627a883388ba7e14e0c55bbfef11d733a8fd	2026-11-14	test_mmu: give the shared-keep test's private page its own TLB slot	1	1	1
+Leviidev/Henge	5e1284c0cd189ecb98b51d58d488cb4859fb742c	2026-11-14	HV_SHARED_KEEP: keep user TLB entries live across a process switch where both processes share the page table	5	120	7
+Leviidev/Henge	02da73bbce6994bf364d6d4f0e8a7445367c5e85	2026-11-14	fault_bench: release the exception port without the deprecated mach_port_destroy	1	2	1
+Leviidev/Henge	b1688bbb541e2b5b8faa72989242448b221aba08	2026-11-14	Count EL0 refills by guest VA and find the largest address-space reserve	4	20	0
+Leviidev/Henge	cc19ed2984139857294641fdb0f8c88b5c128cde	2026-11-14	Add HV_FAULT_BENCH, a boot-time measure of page fault and remap cost on iOS	3	206	2
+Leviidev/Henge	ad51b24a199dc7dea97343b11df2db04b5ee1536	2026-11-14	Engine objects rebuild when ENGINE_DEFS changes, so a build never mixes two HvCpu layouts	1	6	0
+Leviidev/Henge	e45921b75b9ba0f9b0e42d47fbbebf4a5dd67c91	2026-11-14	test_mmu checks a big kernel-range TLBI's dropped and kept pages in separate passes, so pages that share a slot in a smaller TLB do not stand in for each other	1	7	2
+Leviidev/Henge	60a2d39aef49d99ff660821144ab404220e9968f	2026-11-14	A build can set the software TLB's size (ENGINE_DEFS=-DHV_TLB_BITS=N), to weigh its cache footprint against refills	2	10	3
+Leviidev/Henge	58cddf3b1a5f055977ef8595eb4e36b2d72c32e1	2026-11-14	Engine objects rebuild when ENGINE_DEFS changes, so a build never mixes two HvCpu layouts	1	6	0
+Leviidev/Henge	3527d2ea31c57de4cf22535259e5126eb56f9523	2026-11-14	tools/prof_words.py sorts HV_PROF_IOS=2 samples by what the translator emitted them for	1	62	0
+Leviidev/Henge	7b09da34db4b1ba62e9f05b2fd60c586808b18e8	2026-11-14	test_mmu checks a big kernel-range TLBI's dropped and kept pages in separate passes, so pages that share a slot in a smaller TLB do not stand in for each other	1	7	2
+Leviidev/Henge	afe5e78b7ac4c59b33c4f67ca95e02c7c6acb3fd	2026-11-14	Stats: light TLB refills by EL and by the size of the guest mapping they found	3	8	1
+Leviidev/Henge	5b6ccf09b64a662d1bda2e42ac342c7d4e4d28c8	2026-11-14	A build can set the software TLB's size (ENGINE_DEFS=-DHV_TLB_BITS=N), to weigh its cache footprint against refills	2	10	3
+Leviidev/Henge	40b61e9eec9c08d96ee1c7d99f645595229a58c8	2026-11-14	iOS profiler: split translated-code samples by the guest's exception level	1	8	1
+Leviidev/Henge	090a94ea21befaeff34c02c7210863121e3a2739	2026-11-14	Docked display & PVG bring-up: HiDPI modes, 1x cursor, 444f writeback, external lock	10	189	21
+Leviidev/Henge	a9e0959064c8897f5f0818b2ed151b707c9f66f2	2026-11-14	iPhone Duo: default to Retina on the inner screen and read window scene screen	4	39	16
+Leviidev/Henge	1800d454706de93459a59edcddf780f667e4b2b6	2026-11-14	iPhone Duo: fill the inner screen, or leave a strip for the status bar and controls (#108 base)	7	139	19
+Leviidev/Henge	7cae53fdd9d91eca29f0c0789797b4427aea61b4	2026-11-14	On its side with no room beside the Mac, the control pill tucks into a handle at the top a few seconds after it was last used, off the Mac's menu bar; a tap or a pull down brings it back	1	43	1
+Leviidev/Henge	1012070fa909af0ded6591f16918f1c42f071db2	2026-11-14	Pointer shown at the size macOS draws it on a Retina Mac	2	14	6
+Leviidev/Henge	4ce2b033ab76a7970dbaffc5a8e40b5856a0b5dd	2026-11-14	Display: no host refresh event, since event 8 is the driver's disconnect and tore DisplayAttributes down at the refresh rate	1	4	19
+Leviidev/Henge	8e450d6816efbddc4a9da1ac6ac879ae0cd08b6e	2026-11-14	The device's corner radius, for the autopilot's check	1	7	0
+Leviidev/Henge	4771c3056ab8c9e4e356c37cd41802e809accd6b	2026-11-14	Autopilot check draws Henge's own controls over the Mac's screen, and alone in NAME-ui.png, so a test sees the pill or its handle where a device screenshot comes back black	1	18	1
+Leviidev/Henge	07b0286106c16590c306a1c00a89671baf9adb02	2026-11-14	Autopilot check draws the pointer at the size Henge draws it, and logs its glyph, scale and size on the device	8	80	1
+Leviidev/Henge	a46f0432898b0ff7050e684dbdeb0cd67a82b635	2026-11-14	Autopilot can simulate a rotation or fold (screen W H), check the panel's picture and corners (check NAME), and snap at the live mode	3	87	4
+Leviidev/Henge	4e6fde5a5c40ed17c95bd8330f7558f7466be6ef	2026-11-14	Merge branch 'pr-149' into upstream-jit-setup	0	0	0
+Leviidev/Henge	e36dcbb7937c6d239db05eef4ec1c23ed1cae1b6	2026-11-14	HV_PVG_EXTERNAL read once per machine into the device state, not a process-wide static	1	4	9
+Leviidev/Henge	19e2fc98ed2945fca308fa4df849159a20d4a6de	2026-11-14	Mac panel reported as built in: port connection type +1234 = 1 and display flags +60 = 1, so the driver doesn't mark it external and macOS can draw its rounded corners (HV_PVG_EXTERNAL=1 for the old answer)	1	13	1
+Leviidev/Henge	06ee8cade4d180dc50e158549c858bb8c560d643	2026-11-14	A mode change after boot raises event 4 (reconfigure) only: event 8 is the driver's disconnect, which drops DisplayAttributes	1	4	3
+Leviidev/Henge	18b9da4d1879b2a69351c7dece73dedbd99fb94f	2026-11-14	Display events and live mode lists as ParavirtualizedGraphics raises them	1	33	30
+Leviidev/Henge	d3dc97cb996124cd43bb27ac040b22e9b319efe4	2026-11-14	A mode list sent after boot raises display 0's bit in +1014 with the interrupt, and a newer size no longer waits for the last list's ack	1	21	5
+Leviidev/Henge	3bfa7a153d01725866e0c2b37f345c7a6769fe94	2026-11-14	A running Mac's screen follows the space it is shown in: a new mode list when the window, the screen or an external display changes shape	10	315	34
+Leviidev/Henge	74f46f77aabdd754049fdf11df093b1839e6f6a8	2026-11-14	Merge branch 'pr-148' into upstream-jit-setup	0	0	0
+Leviidev/Henge	b365b20aebc25259e76c2e0e9043bbcd6650105c	2026-11-14	Merge branch 'pr-147' into upstream-jit-setup	0	0	0
+Leviidev/Henge	b33f83c690a317ed379b7c762054b21c9941fa3f	2026-11-14	Merge branch 'pr-146' into upstream-jit-setup	0	0	0
+Leviidev/Henge	1e42a97fad6ea9c1001b362fb7038e7f74f182ac	2026-11-14	Merge branch 'pr-153' into upstream-jit-script	0	0	0
+Leviidev/Henge	43c82f8a52ac3440adb8e0471d2e3261adc8fcc5	2026-11-14	Merge branch 'pr-128' into upstream-jit-script	0	0	0
+Leviidev/Henge	0a29e0e44db97afe485e1d5a04c778ac49733dd4	2026-11-14	Merge branch 'pr-152' into upstream-pvg-metal-tasks	0	0	0
+Leviidev/Henge	e26493f86e2c91208c83443fc215a2e940455534	2026-11-14	Merge branch 'pr-133' into upstream-pvg-metal-tasks	0	0	0
+Leviidev/Henge	72e2c2fc8eeef22189a3633f78f1ed80e5bf97a4	2026-11-14	Engine: inline hot EL1/EL0 sysregs, fast-path SCTLR/TTBR1, decouple timer tick, spin briefly on tr_mu	9	392	34
+Leviidev/Henge	6f8d90a284da9ae48cd06721e6998be130873606	2026-11-14	Merge branch 'pr-172' into upstream-pvg-surfaces	0	0	0
+Leviidev/Henge	44231a1f0220f01600f9ad5831160d543a56945b	2026-11-14	Merge branch 'pr-143' into upstream-pvg-surfaces	0	0	0
+Leviidev/Henge	819e6048f83b596989e4c55a6103d7f4da3792ec	2026-11-14	JIT: make ring eviction O(segment), compact exit slots, keep HvCpu off stack	8	361	124
+Leviidev/Henge	cdf2d30e06fc0c6b19a26498c2205ea0aef65988	2026-11-14	Engine: an eviction cleans the instruction cache once for every exit it undoes, and the stats line splits its time	4	41	5
+Leviidev/Henge	7fe1b573ffe43b253237431960fb55e04de462e7	2026-11-14	Engine: the code cache is a ring of 8 segments, and a full one drops only its oldest segment instead of every block	11	369	74
+Leviidev/Henge	da20ee07c62495230de1d2645674edfb2e92da26	2026-11-15	Fix build: winvirt.c's hv_winvirt_create definition was missing the new disk_path parameter	1	1	1
+Leviidev/Henge	af3e510bbd6386f046a6974d95ea3d79c3278d74	2026-11-14	Add separate Mac shortcut settings and Spotlight mapping	7	192	85
+Leviidev/Henge	3b565f958e59f4935422bed16aa203cd74b3e8aa	2026-11-14	Add Control shortcuts for Mac app switching and quit	7	200	15
+Leviidev/Henge	8fbb2dc93e4e6ff31f97807bc2382356789a5301	2026-11-14	Attach a disk image to the Windows board: virtio-blk on the PCIe bus, and an in-app ISO/disk picker	6	58	6
+Leviidev/Henge	2244c127f324095d7a4d607e547c19e51250fa1c	2026-11-14	Bring-up: log a checksum of the ramfb buffer each heartbeat tick, and extend the heartbeat to 8 minutes	1	11	1
+Leviidev/Henge	b8f221ec662ed4b52a25b43a38e74330d5723c0c	2026-11-14	Install: release the installer's machine when it stops, so the Mac starts without quitting Henge	6	131	24
+Leviidev/Henge	220232b6e37708cd6f7b32c9c4519aaac136cd6d	2026-11-13	iPhone mouse diagnostics: log AssistiveTouch state, first moves, 5 s delivery check, and 20 s button polling	1	21	0
+Leviidev/Henge	9ca77d3fb9ed653b371cfd37f090cf60be740327	2026-11-13	Docked display & PVG bring-up: HiDPI modes, 1x cursor, 444f writeback, external lock	10	196	40
+Leviidev/Henge	e8ec1b124bb5b96ad4ce902af9e652525c1c53be	2026-11-13	iPhone pointer diagnostics and BLE mouse external-display lock preservation	4	48	4
+Leviidev/Henge	35bee9d8e13d9e7b7cd9ea425e0b21b77ed041f9	2026-11-13	Docked input: USB mouse, GameController queue, Mac shortcuts, edge-gesture deferral	11	447	39
+Leviidev/Henge	f4ec5c519788371a2f7012f0716603fe7fd27ffb	2026-11-13	iPhone Duo: default to Retina on the inner screen and read window scene screen	4	39	16
+Leviidev/Henge	9569c1ede32acfb9ceb6971d908817c061a31845	2026-11-13	iPhone Duo: fill the inner screen, or leave a strip for the status bar and controls (#108 base)	7	142	20
+Leviidev/Henge	0724dc99a2fb39d0bba625c0b795133dc3697a8a	2026-11-13	Installer: identify IPSWs by BuildManifest.plist instead of filename	7	147	3
+Leviidev/Henge	455a58d9a31db14b2514446e6e6568a8b74e4a6d	2026-11-13	JIT: make ring eviction O(segment), compact exit slots, keep HvCpu off stack	8	361	124
+Leviidev/Henge	2e3b79cc34f164ec25e8d21141d3c85d91c09fcd	2026-11-13	Perf: batch virtio-net RX frames, speed drawable retry, build with -O3	6	56	19
+Leviidev/Henge	43aa495d1e54bce66d284a68bd7d206e1f62dd7c	2026-11-13	Engine: inline hot EL1/EL0 sysregs, fast-path SCTLR/TTBR1, decouple timer tick, spin briefly on tr_mu	9	404	35
+Leviidev/Henge	30388f1f42501af055e45124b075e471c747c4c7	2026-11-13	host/vm: add opt-in HV_ADT_PATCH device-tree property patcher	1	145	0
+Leviidev/Henge	b534d666f5e51054642c4ca85adb82a8441f3031	2026-11-13	PVG: protect pointer image and geometry under screen_lock	1	37	7
+Leviidev/Henge	eafc5d352b2dda7b87a1b28fecfc6dd74f618de1	2026-11-13	PVG: read surface page list as two-level page table	1	29	8
+Leviidev/Henge	179f3ffa5cbb16ae73e91f11824c362cda874ab2	2026-11-13	Physical trackpad clicks: the finger's roll at a press no longer moves the pointer	1	60	1
+Leviidev/Henge	5658f8c1683bbe68f1549c03665faff5867cea35	2026-11-13	Size guest RAM after releasing the high address holds	3	13	0
+Leviidev/Henge	b108af436e6ccc9c499ca6c1bce636bb9f097a2a	2026-11-13	Include RemotePairingChoice.swift in check_display.sh source list	1	1	1
+Leviidev/Henge	176486869b8d4da601962c6cad74f5ff329b7262	2026-11-13	TL: link tl_bundle.m in map_names, guard tl_cf_main_bundle, and test CFBundleGetMainBundle	3	11	8
+Leviidev/Henge	64a2ae7772919de498326d22b0e93ebf9d5d3f22	2026-11-13	Guest RAM is measured after the address space held for Mac apps is let go	3	6	1
+Leviidev/Henge	eb75a5620efa9cb633b2ddcfc58828610255a8da	2026-11-13	Bring-up: guest heartbeat every 4 s and a ramfb config log line	2	17	0
+Leviidev/Henge	bf7e13a09d167909eba9415a75c7d2153fe8bdc6	2026-11-13	tl-samples.dmg: build the Mac sample programs without Xcode's iOS SDKROOT	1	1	1
+Leviidev/Henge	e158322564d5ad83708a2d44d7e431613544592b	2026-11-13	Hardware scrolling: two fingers on the Mac's Magic Trackpad 2 instead of wheel clicks	1	173	19
+Leviidev/Henge	545d3abc9799cfbdd9bff3c9e79bbcd6bf51c337	2026-11-13	fw_cfg: data port reads return bytes in memory order for a little-endian guest (fixes the QEMU signature check)	1	2	2
+Leviidev/Henge	4f28d411ea2980d15a1fc5ef5902e77713ee7b41	2026-11-13	Built-in JIT: use only a RemotePairing port that is open on this device	3	22	6
+Leviidev/Henge	9c67604e30ff627882be5fe54d265c63aad34712	2026-11-13	Debug: dump registers and stack on the first guest fault; log fw_cfg selects	2	15	0
+Leviidev/Henge	1db068b5c4b7e5d9f6b568a45b0686f0e3fd83af	2026-11-13	Windows board: ramfb framebuffer (fw_cfg DMA writes) and a screen in the Lintel tab	9	122	2
+Leviidev/Henge	b913d75ec241264c2293a4619c3cd49062b827c5	2026-11-13	Workflow: retry packaging (flaky hdiutil)	1	7	2
+Leviidev/Henge	548868e9c0f1d94293b950deb5fdb782785210c5	2026-11-13	Display: no host refresh event, since event 8 is the driver's disconnect and tore DisplayAttributes down at the refresh rate	1	4	20
+Leviidev/Henge	1412a4254a4ad61957f1d24aec8971d4b9393041	2026-11-13	A mode change after boot raises event 4 (reconfigure) only: event 8 is the driver's disconnect, which drops DisplayAttributes	1	4	3
+Leviidev/Henge	3e12cd51ef32113c47de66020b4878db5f72888e	2026-11-13	A mode change after boot raises event 4 (reconfigure) only: event 8 is the driver's disconnect, which drops DisplayAttributes	1	4	3
+Leviidev/Henge	148b1f562db204cb7862ad9fcde4f54af842ffea	2026-11-13	A mode change after boot raises event 4 (reconfigure) only: event 8 is the driver's disconnect, which drops DisplayAttributes	1	4	3
+Leviidev/Henge	8cdb9b8798dd09d7870ef7899c64e1b1f010fb23	2026-11-13	The display's refresh time at +68, where AppleParavirtDisplay reads it, and refresh events on by default	1	11	5
+Leviidev/Henge	27869af10be936d4a56f09d8b8ee366461c8ca5c	2026-11-12	The device's corner radius, for the autopilot's check	1	7	0
+Leviidev/Henge	6fe92ce5147fec4f64516d9ed42e11ea530acbf9	2026-11-12	Autopilot check draws Henge's own controls over the Mac's screen, and alone in NAME-ui.png, so a test sees the pill or its handle where a device screenshot comes back black	1	18	1
+Leviidev/Henge	c2a43bc3b22548173010e412178d0105f7fbda9f	2026-11-12	Autopilot check draws the pointer at the size Henge draws it, and logs its glyph, scale and size on the device	8	80	1
+Leviidev/Henge	149f92cba50630498e58b839dc697d7a93ae37cc	2026-11-12	Autopilot can simulate a rotation or fold (screen W H), check the panel's picture and corners (check NAME), and snap at the live mode	3	87	4
+Leviidev/Henge	6ee642f1d35dbdcbfd309b40348a82221cb61998	2026-11-12	iPhone: say when a mouse needs AssistiveTouch, and ask iOS to hide its pointer over the Mac	5	70	1
+Leviidev/Henge	041f20c4b4a2a015d72a4b0afd5c835b59d3fd28	2026-11-12	On its side with no room beside the Mac, the control pill tucks into a handle at the top a few seconds after it was last used, off the Mac's menu bar; a tap or a pull down brings it back	1	43	1
+Leviidev/Henge	bc0745a99e697ff840693f58c6e3722f19215caa	2026-11-12	HV_PVG_EXTERNAL read once per machine into the device state, not a process-wide static	1	4	9
+Leviidev/Henge	d2086964386fd7ca4863683463cd3deafffb5b19	2026-11-12	Mac panel reported as built in: port connection type +1234 = 1 and display flags +60 = 1, so the driver doesn't mark it external and macOS can draw its rounded corners (HV_PVG_EXTERNAL=1 for the old answer)	1	13	1
+Leviidev/Henge	981c5ba985af42c9a97de4899ed6f63f163c1e30	2026-11-12	JIT script: a refused attach or lost debugserver is thrown, not a clean return	2	47	11
+Leviidev/Henge	a4fe86a8e5cb3766254f0a987e17f1f54eb4dd88	2026-11-12	Logitech mouse on iPhone without AssistiveTouch, over HID++	4	580	5
+Leviidev/Henge	e1e981070e6cda46b453683d2d8248b67820e901	2026-11-12	Metal: saved pipelines: one file per save, all loaded; skip pipelines Metal won't save	1	89	51
+Leviidev/Henge	20b07c8173dc6575b0d5e76834d8a1e79570eecd	2026-11-12	test(jit): cover refused attach, socket disconnect, and 64-bit GDB registers	1	57	0
+Leviidev/Henge	cf4bd046ccd065d9b29f3560d2e9d8bb9c481dd3	2026-11-12	fix(jit): stop on refused attach or disconnected debugserver, preserve 64-bit registers	1	38	14
+Leviidev/Henge	bb892f8a09b4fc633b2c63ef200b618c48bf6aee	2026-11-12	ci: verify IPA archive integrity before uploading artifact	1	28	0
+Leviidev/Henge	107b231566f461078384b1bb9fc43f35ddd451dc	2026-11-12	tune: target 60 Hz in Golden Gate M3 preset with explicit fallback	1	2	2
+Leviidev/Henge	ca8a27b61605a0463f7d88ee7fe21a93a6782b6d	2026-11-12	Metal: keep compiled guest pipelines in a binary archive across launches	1	154	3
+Leviidev/Henge	1b84cec4dd7f2e8630c14d2b6070bc593e15a189	2026-11-12	Engine: an eviction cleans the instruction cache once for every exit it undoes, and the stats line splits its time	4	41	5
+Leviidev/Henge	5e996e139e301b6e8b3e7c6b2ffb455a857ff889	2026-11-12	LiveContainer: Built-in StikJIT runs when LiveContainer's Helper Process Support starts Henge's helper, a later StikDebug attach can still claim the JIT region after LiveContainer's launch attach answered nothing (#47), and the walkthrough has a LiveContainer page that saves Henge's JIT script	7	137	11
+Leviidev/Henge	53c731c5bdee4777347123088e126348690a81ef	2026-11-12	TXM is read from the device tree (/chosen/memory-map lists TXM's memory only where it runs), with the model table as the fallback; Settings and the log show it	5	57	6
+Leviidev/Henge	4e7f94e50a054e2730af18d39ace8d472fcdbda8	2026-11-12	JIT helper errors about the device's state (Developer Mode off, locked, pairing refused, Developer Disk Image, sleep, debugserver) say what to do instead of passing StikJIT's error names through	2	100	3
+Leviidev/Henge	2d7a83cdcbeade8e11ee76dab4adaea855a0ed95	2026-11-12	Route probe calls Darwin.connect: inside LocalDevVPN, connect is its URL	1	1	1
+Leviidev/Henge	5c31f1bf051e772d19aed01993496bc61bc92dd0	2026-11-12	LocalDevVPN counts as connected when the kernel routes 10.7.0.1 through a tunnel, read from a connected UDP socket, not when any tunnel has a 10.7 address	1	35	8
+Leviidev/Henge	08f4745792acf34c599abe80faa0bdd647dcd6dd	2026-11-12	JIT device address in Settings: Built-in StikJIT can reach this device's RemotePairing service at an IP address other than LocalDevVPN's 10.7.0.1, and skips LocalDevVPN when one is set	7	124	19
+Leviidev/Henge	f85c5397bef45526cacf1c86b48e3ddbc15e296e	2026-11-12	ci: build and retain Golden Gate M3 unsigned IPA on branch pushes	1	5	1
+Leviidev/Henge	739096a0f7f0decb74a7ffacd6f5ee7ff26ed2db	2026-11-12	feat: add conservative Golden Gate M3 speed preset	1	17	0
+Leviidev/Henge	1c1007d10ca290a1bda757c7269199717f13ae2a	2026-11-12	docs: add Golden Gate M3 safe baseline and profiling protocol	1	26	0
+Leviidev/Henge	29dc88ec9782e662c83fd931cb9782814fde815b	2026-11-12	The aux disk takes discard and write-zeroes, so macOS can clear its panic store and stops showing an old panic at every boot	4	77	1
+Leviidev/Henge	631e8dec606609e19571af6d6f16d474634de5a1	2026-11-12	Multi-plane surfaces' planes sit on their guest pages, so what the GPU draws into them (macOS 27 WebKit's b3a8 page tiles) reaches guest memory instead of a host IOSurface copy that went with its last mapping: Safari's pages draw on macOS 27	3	124	55
+Leviidev/Henge	716995ee2bc78b6e9adf1ab25b115b736fd037e9	2026-11-12	Install tab: the New Mac memory stepper says it is for the Mac being installed, and where an existing Mac's is set	1	10	0
+Leviidev/Henge	c7bca6cd3e13d6691d2283be0370d08f5fba8ea9	2026-11-12	Mac settings: the CPUs choice goes up to this device's core count, and says what cores it has	3	28	8
+Leviidev/Henge	c7f6307623379eb4b62687577e41fd33fa0165b3	2026-11-12	Mac settings: a stopped Mac's disk can be made larger (grow only, up to 256 GB)	5	365	0
+Leviidev/Henge	bd6847d81ccad2c403f05347781292b7ebad3342	2026-11-12	JIT setup uses the device's own RemotePairing service, not another device's on the network	6	168	21
+Leviidev/Henge	8362d9b38a6d359c4adfca6a5f611db28d1304c1	2026-11-12	Hide the Mac tabs; Windows and Settings only	1	0	6
+Leviidev/Henge	c18fe8ececc49391e501b57a948f340cde4b55f6	2026-11-12	winvirt: fix constant name for DTB address in x0	1	1	1
+Leviidev/Henge	42b37f62816c06eef8a80c89761fc7ffc83a828b	2026-11-12	winvirt: pass the DTB address in x0 at reset (EDK2 faulted on a NULL HOB)	1	1	0
+Leviidev/Henge	75f1c92a2efc4e9680da251cdefbaa6b6aff8cc4	2026-11-12	Log first guest faults; flush UART per char (firmware bring-up)	2	8	1
+Leviidev/Henge	0a2803c16a970637a0b155c88012750962253d3d	2026-11-12	Test that bdif serves aux writes, the write macOS 27.2's restore iBSS needs	1	15	0
+Leviidev/Henge	bd370116c1fb44866c76b721055bc2b21dbfd782	2026-11-12	Sound comes back after a failed start, an interruption or an output change (#131)	10	203	14
+Leviidev/Henge	692c52f705a8aad60764b310c74d5f7b7e6ab1ab	2026-11-12	A linear texture's last row needs only its width, as Metal's own length check says, so a macOS icon on wide rows near its buffer's end is drawn	1	6	3
 Leviidev/Henge	e98920ce3b108d17f98acaff87f74e5a477ec4b2	2026-11-12	Mac apps: OpenGL opened by path answers Henge's OpenGL (SDL2 games: The Powder Toy plays), KBGetLayoutType	2	17	1
+Leviidev/Henge	9bbc38918c8afc2f5653ec51c868b5d0a0b0fd6c	2026-11-12	Pointer shown at the size macOS draws it on a Retina Mac	2	14	6
 Leviidev/Henge	074b8527e830ef31d693ea64e5037441566da472	2026-11-12	Mac apps: Qt apps run (KeePassXC): CFBundleGetMainBundle is the app's, modal sessions, displayLayer: views redraw, missing __got imports are data, pasteboard constants	5	110	9
+Leviidev/Henge	d2656bfdb14685c8dea9330c239243655f5155d4	2026-11-12	Engine: the code cache is a ring of 8 segments, and a full one drops only its oldest segment instead of every block	11	369	74
+Leviidev/Henge	ebb87797b74c896341999b11ed98517eb3e81e85	2026-11-12	Display events and live mode lists as ParavirtualizedGraphics raises them	1	33	30
+Leviidev/Henge	6e33edb9937b6e802df74c3838dcfc25ced08172	2026-11-12	A mode list sent after boot raises display 0's bit in +1014 with the interrupt, and a newer size no longer waits for the last list's ack	1	21	5
+Leviidev/Henge	c4ad32fa7ca91a59ff8dbbe7bd8d2189981f57b5	2026-11-12	A running Mac's screen follows the space it is shown in: a new mode list when the window, the screen or an external display changes shape	10	315	34
+Leviidev/Henge	052379832dfa3a319acbc7fb5d5d6a1631e33b9c	2026-11-12	A compute pipeline naming function ref 0 gets the stand-in kernel again, not a nil that Metal aborts on	1	6	2
+Leviidev/Henge	41d980cb3d717a7c3c0542e5ade743a0d57f9cd1	2026-11-12	Delete task frees the task the guest named, so a new process no longer gets an ended one's GPU functions (issue 102)	1	53	23
 Leviidev/Henge	801e7afa5538af1049bec5a71b559ac6e9a618d3	2026-11-12	Mac apps: argv/environment/apple strings laid out as the kernel does (Go apps), NSApp run stops as in AppKit, HIToolbox by bundle id, US key translation, Retina GL surfaces for any view, text input context by method	4	105	9
 Leviidev/Henge	7d113ab30b3c117832f5bc0f6706d1c7b480f4f2	2026-11-12	Mac apps: pinch to zoom the Mac screen; zoomed, it follows the pointer	1	63	5
 Leviidev/Henge	ac31f48674906a1f5c4a54ee03cb747f53620f68	2026-11-12	Mac apps: Mac key row over the iOS keyboard (esc, tab, sticky modifiers, arrows)	2	106	6
@@ -25,6 +311,18 @@ Leviidev/Henge	b75c744ec20bce6546196546cae22e0ce0b11664	2026-11-12	Mac apps: men
 Leviidev/Henge	14742d683fba5088f327e7f5244c051212fbe7d4	2026-11-12	Mac apps: menu bar button (the app's menus as an iOS menu), child windows above parents, menu update re-entry guard	8	184	5
 Leviidev/Henge	9b4c682ebd8653438db30123fc5bfe0312518277	2026-11-12	Mac apps: pop-up menus drawn and tracked by Henge (context menus, popUpMenuPositioningItem, pop-up buttons, <select>)	5	530	7
 Leviidev/Henge	a3c3546a9f6b3dfbdbfd71e1f1e5ee9ab39e5a53	2026-11-12	Mac apps: finger taps no longer taken as right clicks; multi-touch on; phone-style input in test_tl_app	2	84	1
+Leviidev/Henge	17e0bca8f509dca6580593654c2dcf055a185210	2026-11-12	JIT helper: pick this device's RemotePairing port, not another device's	2	99	30
+Leviidev/Henge	217952d1ac2f38f338efc2235406b0f318bc805a	2026-11-12	JIT script checks a stop is a brk before running it, and gives other signals back to the thread	3	62	1
+Leviidev/Henge	20e5530f185f1b93286802edb37079c588176ead	2026-11-12	Scan for the OpenGL personality only on TTBR1 writes with the MMU off	2	4	2
+Leviidev/Henge	7d680c44529253fb1eb6df3cabdffd9da6e9cb8c	2026-11-12	Choose the disk size when installing a new Mac	4	152	9
+Leviidev/Henge	14c8a75a96d8ccdd3707a052c914057ad478ba4a	2026-11-12	New Lintel home screen: automatic or manual CPU/RAM, credits to Leviidev	3	126	25
+Leviidev/Henge	905daa2381697e52b640178e76bfdd3f68907075	2026-11-12	App: experimental Windows board launcher, bundle EDK2 firmware at build time	4	51	0
+Leviidev/Henge	92e5108fe6931fbecbf391e15b267684bf55e7a0	2026-11-12	Wake a sleeping guest display on trackpad and mouse input	4	28	0
+Leviidev/Henge	f2cc3efbc9f0e61c080cdc11aecccc1d44785dfc	2026-11-12	Give OpenGL apps the paravirtual GPU's renderer	4	77	0
+Leviidev/Henge	d7a08f2434a371e503576c278ec1bef0bacd3e5d	2026-11-12	Stage Manager: a window asks for no pointer lock, and the Mac's pointer follows the iPad's through a USB absolute pointer	9	165	15
+Leviidev/Henge	a249f68752165fcdef5d733d37d2e429dfbc956c	2026-11-12	Workflow: print more of the xcodebuild log when packaging fails	1	4	1
+Leviidev/Henge	398b9981c29d38ec42879caf5a6d3db17d96bf3c	2026-11-12	Windows board: ACPI tables and loader script served through fw_cfg	4	299	3
+Leviidev/Henge	3ff3bea1a76a1e70c1e6e989feeafdd700de348c	2026-11-12	Release unused Mac app address reservations before VM creation	6	201	4
 Leviidev/Henge	1812892e129c149cf68cfa0f5e26de7f92e94fba	2026-11-11	Mac apps: HK_LOG_EVENTS logs clicks from the screen and where they go	2	6	0
 Leviidev/Henge	95a7cc3f5efa5abd755608b27b80c3b285f86aaa	2026-11-11	Mac apps: a drawn pointer, trackpad mode (default) and a touch/trackpad button	1	183	18
 Leviidev/Henge	c9e92b02be0b37ddbd540c96ecb1c05134c327f2	2026-11-11	Mac apps: CALayer autoresizing masks honoured on iOS (Chromium's frame layer stayed 0x0 and flipped out of view)	3	75	0
@@ -32,6 +330,7 @@ Leviidev/Henge	8a5cb690eda4c400a679c9acd15225256d4e5fd3	2026-11-11	Mac apps: HEN
 Leviidev/Henge	01963f50a8eb76db0867175c7580c2d191cdb6bf	2026-11-11	Mac apps: IOSurface layer contents shown as images of their pixels on iOS (Chromium's composited frames)	3	84	0
 Leviidev/Henge	f34d65b509b67122a804a0e65613e2afc7d9773b	2026-11-11	Mac apps: code-signing requirements made and checks passed (iOS's Security cannot parse them; Chromium stopped)	1	28	0
 Leviidev/Henge	2c40738a010a82a400a4de29ecb6ef4e4b1f9c32	2026-11-11	Mac apps: high address space listed at the first small refused mapping	1	1	1
+Leviidev/Henge	2ad95c2365f3358c28c8fc5087ed955ed5f2afcf	2026-11-12	Merge upstream Mac Apps and resolve packaging conflicts	0	0	0
 Leviidev/Henge	b267525ec28248e6692f26be97f8ef59676a3c4d	2026-11-11	Mac apps: any refused anonymous mapping of 1 MB or more goes to held space; high address space listed	1	37	10
 Leviidev/Henge	9193fac644c9df111819bf64a8f7a68a1c6de1ad	2026-11-11	Mac apps: fix the failed-mapping log (8a08381 did not build)	1	1	0
 Leviidev/Henge	8a08381d0f332b9aa91ceb1fb353926669526b11	2026-11-11	Mac apps: log failed mappings and mprotects of any size where address space is short; TL_ROOM_ONLY test switch	1	16	4
@@ -45,32 +344,110 @@ Leviidev/Henge	da106e365dbc29f65303b6283dbb5cd681c7ebcd	2026-11-11	Mac apps: ali
 Leviidev/Henge	966b126efb6dfb253f93a3a195e9e7229920423c	2026-11-11	Mac apps: V8's 4 GB-aligned reservations placed exactly, outside a full held room	1	17	1
 Leviidev/Henge	125c70a79317432e7feeb7bdca44589baa5ac25a	2026-11-11	Mac apps: Oilpan's returned half and used space never mapped over; mouse pointer, drag, right click, wheel and every hardware key	2	123	17
 Leviidev/Henge	0c3de876f4e360d7e1f29c954a32802f07074039	2026-11-11	Mac apps: lay out Chromium's large reservations in iOS's 64 GB (pools, metadata overlap, Oilpan upper half, V8 sandbox), JIT view between	6	189	44
+Leviidev/Henge	5bc50ff767debf305905646a89b69ae990c924c1	2026-11-12	Workflow: publish the IPA and TIPA as a GitHub pre-release	1	18	0
 Leviidev/Henge	d2036efa3656dfcdba90ebb397cbe7f3d76582bc	2026-11-11	Mac apps: hold the 32 GB aligned slot at launch for Chromium's allocator, JIT write view placed past it	6	60	0
+Leviidev/Henge	bc51b56e9e91e27d13ff4f1f48deb9a81360dd6f	2026-11-12	CI: build the on-device shader compiler and run the Sonoma controls	1	27	1
+Leviidev/Henge	7cd498fc1f34df1fe5316e6fa586e47c858a270f	2026-11-12	Sonoma on iPadOS 17: renderer fixes, lifecycle gates and on-device shader compilation	84	6019	407
+Leviidev/Henge	71f20bbba5e4d98a4cfadc9a226bfce84b5e7634	2026-11-12	tl: build the Mac samples with the Mac SDK even when the iOS package build sets SDKROOT	1	4	3
+Leviidev/Henge	680e89dd6e3b725a3407014bb2a38c6f44de89fc	2026-11-12	Handle auxiliary DISCARD and retain bounded guest panic evidence	7	369	28
+Leviidev/Henge	b46382088043d98a03717a342b6e5fb90dea8cfe	2026-11-12	Separate trackpad scrolling from pointer movement on iPad	3	47	15
+Leviidev/Henge	f05cc845c3b13bcedb6bde3a7b2b6c2abfa28560	2026-11-12	Allocate and verify the JIT region before reporting iOS readiness	1	15	16
 Leviidev/Henge	c8623e9955172dbf86fd43894a258b0f8bcba98e	2026-11-11	Mac apps: log the free address space when a large mapping fails	1	48	1
+Leviidev/Henge	00830224018ebb68e0a2c4052aaa9f56ebe1c71b	2026-11-11	Makefile: build the Mac sample programs without Xcode's iOS SDKROOT	1	2	1
 Leviidev/Henge	68d1357e99b19e210ceab7e764c357c900fd2149	2026-11-11	Mac apps: keep data in the JIT region with its pages made writable when they cannot be replaced	1	49	4
+Leviidev/Henge	7fd062ce806d08f3e15bfa3e40b498d649eb415c	2026-11-11	Windows board: fw_cfg device and a firmware boot path	9	263	13
+Leviidev/Henge	b3c45b88943301e65b585414d1ab366f495af3dd	2026-11-11	Workflow: show xcodebuild log around fatal errors on failure	1	15	0
+Leviidev/Henge	1b4a8565d7b51022a2f0fd1bf382f6ec6ad932bf	2026-11-11	Update Makefile	1	1	1
+Leviidev/Henge	01b95b9747b1338a694e43fbc461ed79c53596cd	2026-11-11	Add files via upload	3	320	0
 Leviidev/Henge	4580ff01b2199980a272af7d12d6d53aa238db53	2026-11-11	Mac apps: map code a second time beside its data when the JIT region cannot be replaced (iOS 26)	1	92	0
+Leviidev/Henge	e8ce2372ec1884d617f66f13d32080d1175069d6	2026-11-11	Record shipped Sonoma driver boundaries for automatic OpenGL discovery	2	66	1
+Leviidev/Henge	6e233dd0d5ddf29a59c66656e47e1ad7fb6d50d8	2026-11-11	Deliver verified guest payloads through a confined fixed Data-volume tree	6	247	6
+Leviidev/Henge	9cabcd963298187f503ce0d79e03b19a93d4118c	2026-11-11	Restore uncommitted disk pairs atomically with idempotent rollback recovery	6	276	10
 Leviidev/Henge	f47c6f697f928d473d844001209ab5bcb99e1b19	2026-11-11	Mac apps: execl family kept in-app, launchd jobs pass the updater check, tlios region size switch	2	33	3
+Leviidev/Henge	25be9f3848dfc85e6af970ad78a33714058a2132	2026-11-11	Quarantine stale RAM snapshots with durable inode-bound restart recovery	8	433	5
 Leviidev/Henge	4a40b1c8ff169fb22ef3bac66c4cde62cd5e0e52	2026-11-11	Mac apps: Henge's NSTask instead of Foundation's (no real processes), plist reader moved so tests link	5	155	19
+Leviidev/Henge	169a038f7c2a5ec27609da0027a14a0b52f7d8b8	2026-11-11	Prepare and restore private-copy metadata under durable publication intent	6	188	6
 Leviidev/Henge	d5010382838b3fd15c0312ae5945551f7c72048b	2026-11-11	Mac apps: system/popen and launchd jobs kept in-app (Steam's ipcserver runs inside), waitid, per-run pids	2	227	14
+Leviidev/Henge	e009c40eb2485465039eb9dfd0494bf062de583b	2026-11-11	Pass explicit app-opened write witnesses through attested helper transport	5	160	14
+Leviidev/Henge	4fb2a0eed1c14d3e6da59bd29ba7e6d51cd9d8d2	2026-11-11	Attest helper parent executable and kernel caller identity before provisioning	13	726	6
 Leviidev/Henge	511ccb7e97668510713c0de20718840e661264ff	2026-11-11	Mac apps: uname and sh -c answered, stand-ins for missing system classes found by name	3	44	8
 Leviidev/Henge	061d54a9a7e68d517e1b4f2da595539139defc0c	2026-11-11	Mac apps: window frame view, NSPanel, Electron helpers in-app, app updaters never started	4	59	6
+Leviidev/Henge	f112621aedde4413f5cd57a65e6c44ffdaaa6ca5	2026-11-11	Bind disk publication intent to explicit write authority and retained inode pairs	11	815	0
 Leviidev/Henge	e9007025d37c444767220dcc25d6d8f92b87274f	2026-11-11	Mac apps: Steam's client and web helper start in-app, sw_vers answered, Chromium helpers unsandboxed, Helium runs	6	279	23
+Leviidev/Henge	e001d7c5d06f4d47a78894d37d7041d004c2d928	2026-11-11	Sweep abandoned private workspaces automatically at app startup	11	320	13
+Leviidev/Henge	9cc3b46b3e9b82a6717d6ada7fb0a094a0dbfde4	2026-11-11	Recover abandoned private guest copies with inode-bound workspace receipts	6	677	0
+Leviidev/Henge	fc548255fb1a794c0cc69c34d912a7b73f2a5e2c	2026-11-11	Qualify role restoration after mounted writes and make retries idempotent	4	74	14
+Leviidev/Henge	50b23efefe727a5d8ef73460fc07be4ebbe3c48c	2026-11-11	Journal and verify role writes on privately owned guest clones	7	461	0
+Leviidev/Henge	fae246ff9f61cd16d433c8c3061c918863ea84f7	2026-11-11	Plan APFS role restoration across historical and new checkpoints	6	247	0
+Leviidev/Henge	88a2ba1c5ad72c1c1b282339e283a25f6cf2777a	2026-11-11	Revalidate private clone names after media inventory	3	26	3
 Leviidev/Henge	9ba0e745f884a6713f72be6697bd8eece2f82c3f	2026-11-11	Mac apps: processes as threads (real Google Chrome renders pages), OpenGL on GLES, main nib delegate, focused image reads	10	2457	35
+Leviidev/Henge	1e6116d53e5c81af24c80fc33a5cca1ec58a640b	2026-11-11	Create private descriptor-based COW images with owned cleanup	6	397	0
+Leviidev/Henge	327b7a89edc95023049ef4bcfdf53a5bbf42d7b9	2026-11-11	Catalog APFS volume identities across descriptor checkpoints	5	242	37
+Leviidev/Henge	d6bfd72de806987d1a8d597b578b732fba7b3fda	2026-11-11	Resolve APFS volume metadata through bounded checkpoint object maps	7	428	1
+Leviidev/Henge	ce2615d8ad1736734fa48c56f293501df1e4827f	2026-11-11	Reject iOS volume-group mounts after confirmed APFS policy panic	4	52	0
 Leviidev/Henge	30d20b5b4d115cd0503ade4ed7b7ab3d1c1a0474	2026-11-11	Mac runners: StoreKit loads the real AppKit on a Mac, refuse it there	2	3	3
 Leviidev/Henge	b351055b4337349399940cce7e49014847f74bbd	2026-11-11	Mac Apps screen: a keyboard button instead of every tap bringing up the keyboard	2	11	2
 Leviidev/Henge	875a91d06f3ee9fc511f42fb003bb9166be906e6	2026-11-11	Henge's AppKit: an NSEvent's CGEvent answers its fields (Chromium scrolls); Mac Apps screen scrolls with one finger	5	56	11
 Leviidev/Henge	5edd0cc69c7e5ae64dd9e5fe7d7ccad6a6444209	2026-11-11	TL: the address-space test switch's Mach VM wrappers are Mac-only	1	7	0
 Leviidev/Henge	d0bf8c4563fd4cda52cff424e1b7abc7926b0d10	2026-11-11	TL: iOS kernel rules for Mac runners (no executable memory, no Mach service registration), TL_MAX_MAP_GB address-space test switch	3	70	0
 Leviidev/Henge	b82ba6c10e7e879a4c51be093be85eee820053bd	2026-11-11	Mac Apps: the app's main bundle only for the app's own code, font methods onto system classes only once a Mac app loads (iOS only)	9	55	17
+Leviidev/Henge	5d40802bc35992b54a521b07aa841cefe2748604	2026-11-11	Stage verified guest payloads with exclusive atomic publication	4	290	4
 Leviidev/Henge	f9b510ae456907e8a70502b9ef2863e9ad500556	2026-11-11	Henge's AppKit: MediaPlayer centers when the process has no MediaPlayer; Spotify reaches its login through the app's glue	3	60	68
+Leviidev/Henge	318e65ee3128dd1d180473ac7536df77f8c01f6e	2026-11-11	Read bounded macOS version identity through the owned readonly mount	5	169	9
 Leviidev/Henge	1f570ef2f0ef16ee5dfbd1f48918c45992fdd3b9	2026-11-11	Henge's AppKit: tracking rects, display UUID/bounds, windows kept on screen, by-name class lookups for programs that need them; Impactor (winit/Metal) renders	7	128	12
+Leviidev/Henge	ce484975e3ead370efd4568a3b13281b51dcdde9	2026-11-11	Bound tool reaping and preserve unfinished attachment commands	4	86	12
+Leviidev/Henge	aff8405e3efb6880baba0882d4d3001e02397424	2026-11-11	Add gated readonly System and Data mount qualification	5	212	13
+Leviidev/Henge	27275e5ded430273cd015e3aee4fecbb0b9169f3	2026-11-11	Add leased native readonly APFS attachment transaction	6	388	0
 Leviidev/Henge	118702af9b192a133a5cd34733229d5081d10c25	2026-11-11	Henge's AppKit: quiet dynamic store; Mac Apps screen renders at 2x; glue test loads off the main thread	3	25	6
+Leviidev/Henge	ec5f0d994b9ef90f79d23b4abf4beab0663d5b82	2026-11-11	Preserve unknown APFS encryption state during volume identity selection	5	49	14
+Leviidev/Henge	afbcff4afb19d7d72e15a877ec930f8a47dfb7cd	2026-11-11	Select a unique owned APFS System and Data volume group	4	89	3
 Leviidev/Henge	17908eceade27b519d3833cd5f5de46e5fac51f3	2026-11-11	Henge's AppKit: own runtime names for NSColor/NSFont (iOS has its own), font appearance variant; glue test loads UIFoundation	5	35	4
+Leviidev/Henge	9649274ba3f9dd27de88fbf20fafae2eaf9bc022	2026-11-11	Collect typed APFS role and volume group metadata for owned media	3	51	1
 Leviidev/Henge	8e46b96a0b4375e1a272a7e7873030997b071692	2026-11-11	Mac Apps: open AppKit apps on Henge's AppKit (experimental); Spotify's login renders in tlios	10	604	3
+Leviidev/Henge	7c18d599f9a99957eae83857d7caddcec5dd1d79	2026-11-11	Keep cold boot disk inspection off the UI thread	1	9	3
 Leviidev/Henge	db6df1d7483be61dad9948da101067a46fea47b6	2026-11-11	TL: Henge's own AppKit (tl/shim/appkit) and tlios, an iOS-shaped Mac runner; Chromium renders in it	20	9854	10
+Leviidev/Henge	ab3ba22ea2f6c74540bb97d608929655b8334e50	2026-11-11	Document cold boot disk validation gate	1	1	1
+Leviidev/Henge	5a537b205518506b269821f98b8f8af59eec07fc	2026-11-11	Inspect guest image before cold VM boot	1	12	0
+Leviidev/Henge	af622d1a750ae7169740bb31a6c0490ae0566182	2026-11-11	Reject guest images already attached through verified native media inventory	12	424	9
+Leviidev/Henge	c595f42dd60dfda0241f70a4e1829c18a4001c2b	2026-11-12	Merge latest upstream and resolve sample build conflict	0	0	0
+Leviidev/Henge	75f4797b11d98ec8ac8bd4e6df7715becb07325e	2026-11-11	Record read-only inspection validation and device launch limit	1	17	0
+Leviidev/Henge	34b53450f05f540b14fe2b05699ec786530b3a5e	2026-11-11	Inspect owned guest images through read-only inherited descriptors	10	560	20
 Leviidev/Henge	efdfdd0227c053cb7b7d403f1d5ef38e1c47a9ba	2026-11-11	TL: answer the program's dlopen/dlsym/dladdr and dyld image queries, refuse new processes, soft missing symbols	6	471	16
+Leviidev/Henge	8fff29a07ea28e254e9bcf79eab7c82d0b0cf28f	2026-11-11	Record native payload binding and final package verification	1	9	0
+Leviidev/Henge	0dbaee70ee6625caccaa900c59291aaab42f5d17	2026-11-11	Validate bundled guest payloads inside the native root helper	10	594	16
 Leviidev/Henge	8048e4a91450e1aa40bf8e6972b76c73921e038b	2026-11-11	Mac Apps: check an app's own frameworks too, so Chrome and Electron apps show as AppKit	1	50	18
+Leviidev/Henge	610230080d19805fc2f1d29cb2a5a6791b5dfa24	2026-11-11	Record complete guest payload and native export qualification	1	19	0
+Leviidev/Henge	88a96ddade8bc683d88d9703e94e26acd2143a07	2026-11-11	Pin VLC compile date metadata to its source snapshot	3	20	2
+Leviidev/Henge	ef1b5eff816eaae1ba23e13a8d1b0310f0bf5577	2026-11-11	Require native load checks and retain guest library UUIDs	5	68	5
+Leviidev/Henge	c724ce2ca541b1d65bc0e0ef819b42484752b08f	2026-11-11	Include the complete source-built VLC unit in release payloads	9	178	29
+Leviidev/Henge	e8874059ff3cbf19cf0221f768c1a51bcc38bb62	2026-11-11	Acquire and verify the pinned VLC build reference automatically	8	248	8
+Leviidev/Henge	f032950ccfa63bf71063aed7cea3317592e56d0b	2026-11-11	Build and embed source-bound Sonoma guest components	6	325	1
+Leviidev/Henge	31be36c836c6619ec2f2b9bd08be948ff1f458a8	2026-11-11	Treat signing entitlements as literal dictionary keys	1	20	6
+Leviidev/Henge	84342bd0424d4b12e9efc3c75e85a89fde051db4	2026-11-11	Bundle a bounded read-only guest setup capability probe	10	355	2
+Leviidev/Henge	248b5ecda611138d104d5fef116716c4e74d2ef4	2026-11-11	Guard VM image ownership before offline guest provisioning	10	361	11
+Leviidev/Henge	ab4bd16b0d10d56bf2e5391f47abfd16d29b3d03	2026-11-11	Add a Japanese JIS virtual keyboard layout	4	37	12
+Leviidev/Henge	f27a1221f60dc9b57ea482cfe6c185566f885b96	2026-11-11	Record private transport and packaged symbol validation	1	25	0
+Leviidev/Henge	ed6e2dfdcbb233bd8cccb927c1259ffc4d56f8e3	2026-11-11	Connect guest dynamic shader requests to the embedded compiler	26	810	21
+Leviidev/Henge	8dff7fd8cf2bced01b98a58a6e738e0d5ec51156	2026-11-11	GPU replay log line reports the GPU's real busy time: "waiting for the GPU" only timed the commit call (0.01 s while the GPU was busy 0.23-0.30 s per 2000 execs on a macOS 15.6.1 guest)	1	12	4
+Leviidev/Henge	2fbbff64d7b1d022c96d3f0daa36b7b0b9c7651a	2026-11-11	Record clean combined compiler and app package validation	2	23	1
+Leviidev/Henge	24570ef17ecae91de978141457bf4251b4eac866	2026-11-11	Port bounded stateless shader closures to embedded LLVM	20	1059	7
+Leviidev/Henge	6d17b5a4f1078c544850c840e9afbbffc031d03d	2026-11-11	iPhone Duo: a Mac fills the inner screen, or leaves a strip at its right for the status bar and the controls	7	142	20
+Leviidev/Henge	e36f9a1e427bebd2b5fabec49bbaf6c2f0619202	2026-11-11	Record clean provider and full iOS package validation without claiming device qualification	3	78	6
+Leviidev/Henge	74fac144ae423b308793901c572b2a81f4ef0c70	2026-11-11	Select the Mac SDK explicitly for samples built inside the iOS package	1	4	3
+Leviidev/Henge	bfc24f53c6dc5c5e603c66e670d918d8bc5adb44	2026-11-11	Preserve source-patch context while checking authored source whitespace	2	4	1
+Leviidev/Henge	976c21d0ca0f81e6789e2a2471dfc2ca308ccb12	2026-11-11	Preserve upstream merge resolutions in verified source exports	2	14	3
+Leviidev/Henge	fe489034db975b8091dc0db7fa09bf15db56aaf9	2026-11-11	Make embedded shader compiler packaging reproducible and reject stale archives	14	605	20
+Leviidev/Henge	0744a314aaf997aeae6a9467a9c3bec5400bdd23	2026-11-11	Reconcile Sonoma compatibility with current upstream snapshot and graphics APIs	0	0	0
+Leviidev/Henge	895bef1c7992ec0584fbf95bc4b05c197aea187e	2026-11-11	iPhone Duo: a Mac fills the inner screen, or leaves a strip at its right for the status bar and the controls	7	142	20
+Leviidev/Henge	30420ceac5921525a4f075813f2e3f856a7a82c3	2026-11-11	Pointer: its place is in the display mode's pixels, so a scaled resolution chosen in macOS keeps it where it clicks	3	22	2
+Leviidev/Henge	adace317d636e8486f0ce5276790b9e871423a12	2026-11-11	About This Mac names this device's chip ("Apple A20 Pro"), where it said "Apple M1 (Virtual)"	3	16	0
+Leviidev/Henge	5cf171d081e465b36de29be0ba5fd56a365a122a	2026-11-11	Laptop layout on the iPhone Duo: the Mac above the fold, a keyboard and trackpad below it	3	623	7
+Leviidev/Henge	58838ac8a15076e422c0bb82a1d0b228e460b5eb	2026-11-11	Add External Drive support	9	647	18
+Leviidev/Henge	a4dca7b6ad587433e6bc5ba699aba5402edfb505	2026-11-11	Merge upstream main and resolve sample build conflict	0	0	0
 Leviidev/Henge	9aa4b6dbe10f23fb937941050b6934f695d20f3d	2026-11-11	Mac apps: the samples image builds only the five samples (less for other machines' builds to need); the glue test works in build/ and cleans up	2	11	6
+Leviidev/Henge	8819a0a87e97a29a47f6a01d356e6ca15eced82e	2026-11-11	Add microphone input and camera sharing for iPhone and iPad	25	2335	58
+Leviidev/Henge	337424bb8d2e9346b4ce782be50e87fccd67705a	2026-11-11	Add optional two-way clipboard sync for virtual Macs	3	53	22
+Leviidev/Henge	bd5236963fcfc7fb4159fe9fe655c4450f8e4b42	2026-11-11	Apply scroll sensitivity to touch and physical input	5	100	35
 Leviidev/Henge	0fa98dbb010dfeccf44387aff336862d369bea1d	2026-11-11	Display refresh events (HV_PVG_VBLANK=1, off until checked on a phone): macOS asks for event 8 and a dynamic wallpaper stops updating without it; devstate shows the display page and each channel	3	51	0
 Leviidev/Henge	738e899ca98beb359ff184314b2b0d6e6e14f8de	2026-11-11	Mac runner: devstate and dis input commands, for finding what a stalled guest waits on	1	64	0
 Leviidev/Henge	f512e8d9ff2d7c4b0ac1e4d609d38ccf7725de48	2026-11-11	macOS 12 Monterey boots to Setup: SCTLR_EL1 reads ITD and SED as 1 and CP15BEN as 0 (no AArch32), as Monterey checks on its way to user mode and spun for ever otherwise	2	4	1
@@ -78,6 +455,10 @@ Leviidev/Henge	3b753897216394cfa5116d223a3d8af65df2389b	2026-11-11	Instant resum
 Leviidev/Henge	2595e10e8e950a37cdd1e4f54662dc424dc030b6	2026-11-10	6 GB devices: a 512 MB code cache (about 0.9 GB with its records instead of 1.75) where the memory limit is under 3.5 GB, and 3 GB Macs suggested there (#70)	3	18	8
 Leviidev/Henge	e23c95c205e4207c284678b8cafa36fe8d71c12b	2026-11-10	Instant resume: the Mac's clock moves on by the wall-clock time it was away, then the pointer is nudged so macOS doesn't take the time away as idle (display off)	3	36	8
 Leviidev/Henge	9b2eabc5a898a5e16b02f666442a033cec60c561	2026-11-10	Merge #94 (BlackStar-95): iOS 17 draws again, the relabelled library's bitcode target saying iOS too	0	0	0
+Leviidev/Henge	0e0a6ed1100010101b80a5c9bbc126e1db7c58b2	2026-11-11	Build bundled Mac samples before Xcode packaging	2	4	1
+Leviidev/Henge	430d1ed2b0dde72ea4a2da5e834d39c82029fb70	2026-11-11	Show build failure context when packaging an IPA	1	1	1
+Leviidev/Henge	f406685a9610d8a06bfcb072bf5940847f8f4435	2026-11-11	Merge upstream Mac Apps while retaining isolated Rosetta engines	0	0	0
+Leviidev/Henge	7e8f5500d1db85135c6e984022c6a9ccf7300450	2026-11-11	Merge upstream Instant Resume and preserve Rosetta engine state	0	0	0
 Leviidev/Henge	074b253eb97880c94ac6d2e1c6bac34e90fb8625	2026-11-10	Autopilot: tlsamples and tl NAME, for trying Mac programs on a phone	1	19	0
 Leviidev/Henge	853baf6bfc89c2b60f8a8110556fc2e0f88d34fc	2026-11-10	Mac apps without macOS (experimental, Settings, off by default): bring in a .dmg or .app, see what it needs, run programs through the translation layer	16	780	6
 Leviidev/Henge	fb4307a5feceb3ec559cce011ffb69d7ed78a01c	2026-11-10	Instant resume: decompress a batch of RAM while the next is read (restore 1.8 s -> 1.2 s for a 4 GB Mac)	1	32	14
@@ -93,25 +474,97 @@ Leviidev/Henge	945c39128bd31c155c98742c0b1fb8db49ce65d9	2026-11-10	Source: 0.3 n
 Leviidev/Henge	2257cb2474b3b1a6824ffbacb1ee47c3a8949f9d	2026-11-10	Source: Henge 0.3.0 (101)	1	11	1
 Leviidev/Henge	3956a9fe0a641a77e75b10cb21a0ec8faac1fb69	2026-11-10	Sonoma's login screen and account picture are right after a fresh setup on the iPhone: the green note is gone from the Install tab and README	2	3	3
 Leviidev/Henge	3ff5cfe64e580fb31ec62b20755a1c0e5e5da73d	2026-11-10	Install tab and README: Tahoe and macOS 27.2 described by what ran on the iPhone, not as untested; Ventura tested on an iPhone	2	3	3
+Leviidev/Henge	d55f48831388d36ed7a2d4327609546b7685fd7b	2026-11-11	Bind AGX journal events to the Henge executable UUID	2	39	13
 Leviidev/Henge	c2642c5094bc36f4058daff50a29616d9a4e49eb	2026-11-10	Light theme: Settings › Appearance (System, Light, Dark), every Desk colour has a light value; a running Mac's session stays dark	5	81	17
+Leviidev/Henge	e003ea89436251d7ed538d1dbb63b4d3a38154f1	2026-11-11	Preserve packed RGB IOSurface pixels across Metal views	1	59	13
+Leviidev/Henge	d4f58c3cae9c65c9f7596e12e4dfc18bcfc319f9	2026-11-11	Decode PVG surfaces using the negotiated mapper layout	6	41	34
 Leviidev/Henge	ee4e61c9d838a1d2d16908d19630e2a03eacdc69	2026-11-10	Version 0.3.0 (101); the source lists the camera permission the trackpad's volume-button clicks need	3	6	5
 Leviidev/Henge	4b1d59c08eed47bdd4caacb9f246802c131b489a	2026-11-10	iOS 17 draws again (issue 44): a relabelled library's bitcode target triple says iOS too, read from the module's bit-packed TRIPLE record, so pipelines no longer fail "Target OS is incompatible"	3	568	51
+Leviidev/Henge	4b52999ec492017b034c94f2e3dac89d961963c2	2026-11-10	Validate latest VM lifecycle event despite later UI log messages	1	2	1
+Leviidev/Henge	8617fa66d63e621170e4366092ebf80256950f97	2026-11-10	Recognize clean guest shutdown receipts from lifecycle bridge	1	1	1
+Leviidev/Henge	dbf941346ae1e4d4dbd012b2df77e8a21e92768f	2026-11-10	Share lifecycle gates with standalone device tools and verify boot timer origin	4	13	6
+Leviidev/Henge	b4c46bf3efb47589632ea4d58fa6a2c3737ec632	2026-11-10	hengevm-ref: Hypervisor.framework's virtual counter gets the machine's CNTVOFF too	1	2	0
+Leviidev/Henge	8091ab59f253f6e871a8b7c0f766c2ea99dc2c79	2026-11-10	Guest virtual counter starts at 0 with the machine (CNTVOFF), as on a Mac: macOS no longer boots with days of uptime and user idle time; Mac tool grepall	6	24	7
+Leviidev/Henge	b08573b332eee6061bf8b183745a67f8973eb8b6	2026-11-10	Fix Sonoma renderer stalls and compile shaders on device	58	2959	152
 Leviidev/Henge	cf0b231ccfb9f0a916659839264938dc70fb9cca	2026-11-10	hengevm-ref: Hypervisor.framework's virtual counter gets the machine's CNTVOFF too	1	2	0
 Leviidev/Henge	8bde8134e012966c5968c3e71baedcc1985ace59	2026-11-10	Guest virtual counter starts at 0 with the machine (CNTVOFF), as on a Mac: macOS no longer boots with days of uptime and user idle time; Mac tool grepall	6	24	7
+Leviidev/Henge	2f0a787422220dd00fb7d9f762c88c9f85a43d74	2026-11-10	Pan and zoom the guest view so the active input stays visible above the on-screen keyboard	7	774	7
 Leviidev/Henge	4892fa1fad04dc4131d1e50a240c9bbd72f1c636	2026-11-10	README and Install tab: Sonoma's menu bar is fixed; a green login screen or account picture goes away when chosen again	2	2	2
+Leviidev/Henge	084232e337e88b3a691bbc88d71ac47d540ffeb9	2026-11-10	Exec-prep upload-validity honesty	1	106	17
+Leviidev/Henge	0a5dbaa968f245649723f769a498e7698001f55d	2026-11-10	Full-hash change detection for sync_iosurface	1	90	4
+Leviidev/Henge	1a08edca27acd5f0c5df664666a0f90c06bc4b70	2026-11-10	Per-machine display profiles instead of one fixed guest size, with the guest size derived from the live scene	4	195	9
+Leviidev/Henge	0f357b4a1a1a43affd40e7b6de56c7cdf1518b73	2026-11-10	Add an absolute USB digitizer so a tap or Pencil click lands where the user points, with the relative trackpad kept as a mode (+570/-20, 11 files)	11	570	20
+Leviidev/Henge	414d55893e6c9b2bd5017e360f5f34ef5f67e233	2026-11-10	Add an absolute USB digitizer so a tap or Pencil click lands where the user points, with the relative trackpad kept as a mode (+570/-20, 11 files)	11	570	20
 Leviidev/Henge	ce2b938adb3f1d4e72d6f261dcd81865e09ed1cb	2026-11-10	Sonoma video: textures start at each plane's first visible pixel, and processes sharing a surface share what was copied into it (green menu bar, left strip and login screen)	1	46	14
+Leviidev/Henge	e67b3e2f0922a4594d90c6b0330f06150c68a56a	2026-11-10	Wire the adoption guard into the machine scan and surface the picked-folder states in Settings	2	36	0
+Leviidev/Henge	ca381e5fdb8718ead291767e7b56c1c613d0266c	2026-11-10	Let the person using Henge pick the folder the Mac is served, and hold back automatic imports that would adopt the served folder	2	313	3
+Leviidev/Henge	80337e9fab16d7e1f11bccd3e293b1deb3711fc8	2026-11-10	Resolve every guest path to a real path inside the served folder before touching the disk, and never serve the device's own working files by name	1	253	9
+Leviidev/Henge	7db7f9963fc87d37c0b97027844f5a5df0a43c06	2026-11-10	Raise the engine JIT fallback to 1536 MB: ~0.96M retranslations at 1024 MB, zero flushes at 1536 MB	2	2	2
+Leviidev/Henge	c422f3b6f30bea3601910fdff4a8b919dfdf8231	2026-11-10	Trackpad clicks from a gesture engine: tap clicks, a stationary hold is a true secondary press, and a double-tap-and-hold grabs	4	671	43
+Leviidev/Henge	4a5c2925a1fbfb37bcf6e67eaa98cccb73dba824	2026-11-10	Per-machine display profiles instead of one fixed guest size, with the guest size derived from the live scene	4	193	7
+Leviidev/Henge	4c30a9c47c10ea43c0f92ee793ec5be4e582834f	2026-11-10	Generalize HV_NET_FWD from a single forward to a comma list of host-to-guest forwards, every forward bound to host loopback and TCP only	2	36	7
+Leviidev/Henge	f738da60b24e6b4d4ba4876b5e6f6a89b07ee2fd	2026-11-10	Give the guest IPv6 autoconfiguration and the host's DNS search domains: an fd00::/64 address with a v6 resolver, and bare hostnames resolve through the search domains, with IPv4 behavior unchanged	2	58	0
+Leviidev/Henge	8ddd360a3daaf248192176108e22848f1cf95148	2026-11-10	Make the WebDAV share restartable: no-op same-root start, clean listener swap on a changed root, guest agent remounts	4	84	8
+Leviidev/Henge	ccc7049a4d9f6e29fe661b485cfc3fb9c9c534cd	2026-11-10	Draw the pointer at a scale computed from the live layer instead of a fixed per-device table, so it sits at its natural size at any guest size and at exactly 1 at native size, and remove the Pointer Size setting	2	37	30
+Leviidev/Henge	0b58f58f6574c5372659f45392a4e6a645a12b6c	2026-11-10	Add the LE extended advertising model: per-set parameter state stored verbatim for the extended setter family, verified by seven suites (747 checks; postinit 324)	3	640	9
+Leviidev/Henge	134d78f77757c43758773ae97ba99c107803bdcb	2026-11-10	Derive the controller address and the device-tree plant identity from the machine UUID (FNV-1a, low 24 bits, guarded); seedless controller behavior unchanged, 51 derivation checks passing	12	408	26
+Leviidev/Henge	f20eac94edbf72221decd0072628910ecc3525cc	2026-11-10	Add a 360-byte synthetic ADT fixture generated from the dtplant format definition; test_dtplant passes against it	2	52	0
+Leviidev/Henge	e5a9bb474ae5f7c9e96f975df38e193609a1ef39	2026-11-10	Add a USB Bluetooth device model: HCI core, xHCI transport, and bind plumbing, verified by seven suites (553 checks)	18	3681	17
+Leviidev/Henge	fc28d264b17b9c57622ab78b78250e32a696c82c	2026-11-10	Superblocks on by default, so a conditional branch no longer has to end a translation block: -1.9 s on cold boot to the hello screen (median 34.2 s against 36.1 s, three runs each), directional, not proven, at this size on a shared host	2	3	2
+Leviidev/Henge	69fed130221d4a631e050c40ed3cabc3530380d6	2026-11-10	Evaluate conditional requests, stop caching share responses, and store PROPPATCH properties, cutting guest file visibility from 69 s to 5 s	1	283	8
+Leviidev/Henge	777e92849b4fc8f8333824f8e8644adf6c5c6f92	2026-11-10	vCPU threads default to the user-interactive quality-of-service class on iOS: -1.6 s on cold boot to the hello screen (median 34.5 s against 36.1 s, three runs each), directional, not proven, at this size on a shared host	1	8	1
+Leviidev/Henge	1e4cfa68d2b2b51e5298fe0ff8c8e93f314e722b	2026-11-10	Make advertised WebDAV locks exclude: non-owner writes get 423 Locked, the owner's token passes, and UNLOCK releases, with tokens expiring at the advertised 3600 s	1	133	4
+Leviidev/Henge	66c3950a969d6b6b752d1de0d8bb534bafbca594	2026-11-10	Give the guest IPv6 autoconfiguration and the host's DNS search domains: an fd00::/64 address with a v6 resolver, and bare hostnames resolve through the search domains, with IPv4 behavior unchanged	2	58	0
+Leviidev/Henge	ac000fb1873c6cd2d9684287e58508965d4f6a40	2026-11-10	Derive the controller address and the device-tree plant identity from the machine UUID (FNV-1a, low 24 bits, guarded); seedless controller behavior unchanged, 51 derivation checks passing	12	408	26
+Leviidev/Henge	03fa8b5b5279efa13e9a30cbe322812a7c9cf294	2026-11-10	Add a 360-byte synthetic ADT fixture generated from the dtplant format definition; test_dtplant passes against it	2	52	0
+Leviidev/Henge	f605017128cc1f022a6919e422eb62dae5c6f3b2	2026-11-10	Add a USB Bluetooth device model: HCI core, xHCI transport, and bind plumbing, verified by seven suites (553 checks)	18	3681	17
+Leviidev/Henge	76d19172ada8fc1d8623ec7066e0a615e67f7513	2026-11-10	Seed the vPMU SRAM header at auxiliary storage creation so macOS 27.2 installs proceed	1	11	1
+Leviidev/Henge	e42cb61ea9259d05ba93baaef01786965e6b52ab	2026-11-10	Microphone: the Mac gets the device's microphone (opt-in)	9	389	30
+Leviidev/Henge	e6aef6aa75581bb65528dac892527c0fceca7193	2026-11-10	Select macOS SDK explicitly for portable OpenGL helper builds	2	6	4
+Leviidev/Henge	16056ad02068dde1aad214e05759ad7615d47843	2026-11-10	Package separate VLC Hardware app with exact-child activation and guarded install	11	444	11
+Leviidev/Henge	efbc4677edaec6ab4e789d150fe9bb0e423f1e2a	2026-11-10	Document exact source mirrors for FileProvider-free sequential builds	1	32	0
+Leviidev/Henge	903f430e255634b6517c89f46d6ea426e3cab843	2026-11-10	Clarify protocol activation order and separate matrix coverage from cache state	5	61	37
+Leviidev/Henge	0327b6054fc9e99acfe3b6e394141bb52fe0f03e	2026-11-10	Pair verified OpenGL position profiles with viewport replay and protocol3 compilation	24	1424	16
+Leviidev/Henge	6827e0465b09ea72705d0bfeb28dbfe729becfce	2026-11-10	Bound ordinary texture record decoding while preserving upstream table selection	6	246	16
+Leviidev/Henge	f925619ca36495d6c758de5217a9ce54a4b00be5	2026-11-10	Review collected dynamic guest outputs against authored raw-value formulas	3	260	0
+Leviidev/Henge	fa50463af619dc49effa873fe31e156b6989bbc1	2026-11-10	Record independent injected dynamic guest cold and offline runtime gates	2	16	7
+Leviidev/Henge	5a5c63924db4701484f46a416a5086217adba308	2026-11-10	Invalidate replay objects across direct-ID task destruction and creation epochs	9	229	13
+Leviidev/Henge	1ca28657671cd6ec9d091aa39fc7ed8ba0b07fb8	2026-11-10	Preserve authored resampler EOF regression against original source	3	86	0
+Leviidev/Henge	54c32497d723135ec8d45ca530b04670ae72de1c	2026-11-10	Document patch series application and qualification boundaries	2	59	0
+Leviidev/Henge	28d63a3ffc6779e07c532a084eadabdc4f79f9fa	2026-11-10	Record bounded ordinary guest pipeline journal qualification	1	8	0
+Leviidev/Henge	3b09b18e1db064315d64734c9902dc8da989fe0c	2026-11-10	Preserve upstream native relabel controls beside iOS conversion selection	1	18	7
+Leviidev/Henge	7ea6391dbf50ac392d28a9b21dff47df84da5f16	2026-11-10	Record external compiler and SDK identities separately from runtime recipes	2	78	1
+Leviidev/Henge	35ddfc07f40c848e5e9f5102bdd7e3ac679d2e53	2026-11-10	Package opt-in stateless dynamic-library compiler and guest transport	30	2522	3
+Leviidev/Henge	04315aa141e3e809920e7fa4ece62610f02238c1	2026-11-10	Support VLC promotion and rollback with stock guest macOS tools	3	63	4
+Leviidev/Henge	af01649a284e948a51ae863c87ad92f215c1b34f	2026-11-10	Export auditable source series with clean-application verification	1	28	0
+Leviidev/Henge	d7485c0eb4622005fa62697affbf398c02015586	2026-11-10	Provide native macOS launcher without guest Python dependency	3	43	6
+Leviidev/Henge	049c613edc0a8a8e61d61d6218a03aa7bdfc1a8f	2026-11-10	Package opt-in CGL discovery launcher and authored draw controls	8	275	12
+Leviidev/Henge	37462670d5122b9ba097bbc4ad81aff99f535883	2026-11-10	Package pinned VLC export source patches and guarded reproduction workflow	26	4240	0
+Leviidev/Henge	2b113124cdd4d5bddf2dc94d7c782344c3105ee5	2026-11-10	Record opt-in selected shader bytes and pipeline attempt provenance	7	289	5
+Leviidev/Henge	28a96122e1c93875ae3b5de9143ca198595173ab	2026-11-10	Apply late render attachment store actions and cover encoder readback	5	137	1
+Leviidev/Henge	7f9f5af3a0900889da35c8249f30c026448fe19a	2026-11-10	Add read-only deployment health receipts and pin host test dependencies	4	28	2
+Leviidev/Henge	391453420d5210d089d259090d6d5dfac0251466	2026-11-10	Compile shared surface identity checks on both Apple platforms	1	1	3
+Leviidev/Henge	5b3812f436bee0ec8f1b3135ff64d176b70c23b4	2026-11-10	Make compatibility builds and in-place iPad updates configurable and auditable	9	521	5
+Leviidev/Henge	038605f813bd5bde7cf8ee5393e3574df062e7aa	2026-11-10	Add source-only shader conversion, inventory, and graphics validation tools	104	8216	0
+Leviidev/Henge	1b2b4925b4b1fd12cf22e6b133b295fd71173ea3	2026-11-10	Support Sonoma GPU records, shader fallback, and mapped surface copyback	11	1337	212
+Leviidev/Henge	12b4f99a608645c4401fba53b5303354bf69c566	2026-11-10	Handle auxiliary DISCARD and retain bounded guest panic evidence	7	369	28
+Leviidev/Henge	c848bc098384bb6322bbba9b6bdb372a81cb3af6	2026-11-10	Separate trackpad scrolling from pointer movement on iPad	3	47	15
+Leviidev/Henge	66956b6fbc5ec20eef1e653d578c918df6ceac31	2026-11-10	Allocate and verify the JIT region before reporting iOS readiness	1	15	16
 Leviidev/Henge	0a1e6a5b8f53a6faf2b274a0a75fa87e47f17e50	2026-11-10	README and Install tab: Sonoma's green login screen and menu bar, dynamic-wallpaper stall, Ventura's Calendar icon	2	2	1
 Leviidev/Henge	b633a9b1ad4095bbac1d73645a158368e7bed4c8	2026-11-10	Merge pull request #68 from Symplicityy/main	0	0	0
 Leviidev/Henge	18f63c4f54ce1c860ba14a2f9ca695243d53acbe	2026-11-10	Mac tool: vdump input command dumps guest memory by virtual address	1	20	0
 Leviidev/Henge	c7f42798275024edf5d84af19f8526e593c9c720	2026-11-10	JIT: read TCR_EL1, PAR_EL1 and PAN inline at EL1 (MRS helper exits at a Sonoma login 42-79K/s -> 8K/s)	2	15	2
 Leviidev/Henge	54b18a87425fbc7c092a4fb537d4266c204c1158	2026-11-10	GPU trace: compute pipelines, textures and dispatches	1	10	0
+Leviidev/Henge	11f9ea49ecbe6b5d26bfee9467a3b6f5f09e9c0e	2026-11-10	Merge upstream shutdown integration and resumable downloads	0	0	0
 Leviidev/Henge	538df5d734931b7a199b52ff5f59d5925c0f51ea	2026-11-10	Install tab and README: Sonoma and Ventura described by what was measured (smaller downloads), not as lighter	2	3	3
 Leviidev/Henge	d5b8502c3c7da84462086935fa43a9c4f4f792bd	2026-11-10	README: Sonoma 14.6.1 and Ventura 13.6 in the Install tab; Monterey not yet	1	1	1
 Leviidev/Henge	8567b1282f54ca0de4f3ed954a0e9466f5a8de35	2026-11-10	macOS downloads go into a .part file with HTTP range requests, so they go on after Henge is closed or killed; Install shows a partial one and its trash button deletes it; old builds' stray temporary downloads are removed (#58)	4	189	71
 Leviidev/Henge	0743045a8774aaa6d9141a24c59784e8f7a09cf2	2026-11-09	Merge #50 (liukaixiang817): macOS shuts down and restarts properly, and a Mac can start again without reopening Henge	0	0	0
 Leviidev/Henge	86076a1df3bcb7ca5c0f552f3c67282a34a14fa6	2026-11-09	Install tab: Monterey left out until its GPU driver works under Henge (it installs and boots, but WindowServer never starts drawing)	1	3	4
+Leviidev/Henge	596a176c00277a19845e295dc7a3c20c0e4b6ccc	2026-11-10	Merge upstream compatibility updates into Rosetta	0	0	0
 Leviidev/Henge	26865794835775f9bb46c987098a9ef45ccd4fe5	2026-11-09	Install tab: Sonoma and Ventura need about 26 and 23 GB for the Mac itself (measured), not Sequoia's 24	1	4	3
 Leviidev/Henge	3df3887638adb4c4e43287967acbedc2453226c0	2026-11-09	Merge branch 'main' into test/pr50	0	0	0
+Leviidev/Henge	764479128f804d41197d9a5b721f1584230369ff	2026-11-10	Fix guest shutdown and allow restarting without relaunching Henge	33	1453	208
 Leviidev/Henge	623d9f119c3efc59fbb69c60eae6dd5ad692dd7e	2026-11-09	Graphics for macOS 13's GPU driver: its work command 0x37 (24-byte resource entries) is replayed as 0x43, and its texture objects (type 3) are made as type 2	1	16	1
 Leviidev/Henge	73a9315a70e1eea53bcee77186804b130653b605	2026-11-09	macOS 14's video surfaces (x420, 420f): its compact two-plane descriptions become a real IOSurface, so its moving wallpaper draws	1	19	3
 Leviidev/Henge	1f0c0c601fa76fbf46a39329f6bcdf1ee9b2952a	2026-11-09	Graphics for macOS 14's GPU driver: object lists at task offset 0x4000, 0x200-byte surface descriptions, surfaces retried until described and remade when an id is reused; a pass or linear texture Metal would abort on is skipped	3	266	85
@@ -135,6 +588,7 @@ Leviidev/Henge	be027b492bac818a3bb0c76fc8bbdd7aee42cbd2	2026-11-09	Stats: what a
 Leviidev/Henge	ce01b26ffbb6194feaa717497d53408aaa58ae3f	2026-11-09	Merge branch 'main' into feat/cosmetic-info	0	0	0
 Leviidev/Henge	198a77beb8ab1513866ace73daab21083ea8db15	2026-11-09	Merge branch 'main' into feat/trackpad	0	0	0
 Leviidev/Henge	ddef6e5663f4dfc1e6ee50bec3cda1648624e269	2026-11-09	Switch-flush check on 1 in 128 skipped flushes, not 1 in 32: each walks ~4000 entries while other CPUs wait on it (the phone's login: TLBI ack waits over 1 ms halved), and none ever found an entry out of date	1	5	3
+Leviidev/Henge	c3e37760ca31d0eeda582525841f7b97453ba696	2026-11-10	Merge latest upstream and align Rosetta with related fixes	0	0	0
 Leviidev/Henge	6aefa0351297e81e1b16e67dcb3e65d6a435f105	2026-11-10	Fix guest shutdown and allow restarting without relaunching Henge	33	1424	197
 Leviidev/Henge	a47f5e114792c08390899d0b495c11750921ebef	2026-11-09	Chaining (one B rewritten as another) drops the instruction-cache line without waiting for every CPU; a placed block's hot and cold parts share one wait	4	41	4
 Leviidev/Henge	292b3d871058fd52a9bc8e73ce46cca3eeade682	2026-11-09	GPU trace switch file looked at every 100 ms, not with an access() call per command	3	21	7
@@ -146,13 +600,19 @@ Leviidev/Henge	090d60052e5df5d0ce9d60432ccb1a79eb71d82f	2026-11-09	Test normal a
 Leviidev/Henge	1f6d0ab574c7d2d689e5a49ae049d2577a98e6ee	2026-11-09	Add safe physical mouse button mapping helper	1	29	0
 Leviidev/Henge	1ac301dadd787f481d08fe8269afe2c06997f53a	2026-11-09	Add opt-in right/middle mouse button setting	1	4	0
 Leviidev/Henge	9964b5f397eabc31fb09157e122b8dc149093511	2026-11-09	Fix: add optional physical mouse right/middle swap	1	15	10
+Leviidev/Henge	fe2dba94000f302981ce8b339ab3c0d373bc9a04	2026-11-09	Merge latest upstream MMU and DNS fixes into Rosetta	0	0	0
+Leviidev/Henge	8805af960882521790ff0ff89dac98c5124f67d9	2026-11-09	Fix guest shutdown and allow restarting without relaunching Henge	33	1411	197
 Leviidev/Henge	17e9ed9de5dd2aead31468c55ad4af0cd8df7a9b	2026-11-09	DNS proxy steps aside after 8 unanswered lookups in a row; walk log entry as a release store; comment fix	3	15	7
 Leviidev/Henge	787613455c0c3baabc2aac6e10cddb6d607fa2d6	2026-11-09	Switch-flush check walks the stashes inside a walk bracket, so remote TLBIs never read the swapped TTBR0	1	4	0
 Leviidev/Henge	1ed86bdc1ee9b16ab2491ef3eec4d227f2f38cab	2026-11-09	Walk log: fence before reusing an entry, and treat the walk that reuses it as overwriting	1	6	2
-Leviidev/Henge	c8ce5d04dede4c4e95f5f156d93149203bcd46e7	2026-11-09	Block duplicate macOS installs during preflight	2	6	1
 Leviidev/Henge	49239793759786555bf914875fb2bdef7bf14c4a	2026-11-09	Prevent hvsparse from overwriting its input	1	23	4
+Leviidev/Henge	c8ce5d04dede4c4e95f5f156d93149203bcd46e7	2026-11-09	Block duplicate macOS installs during preflight	2	6	1
 Leviidev/Henge	10faaea329f693ff4328f14519ea6e691d1d8de2	2026-11-09	HV_RECHECK back on: the phone's boot sends 80-240K page-end accesses a second to the helper without it	1	4	5
 Leviidev/Henge	9b17e7e8f34e6a1eea985551148d216c20c663a8	2026-11-09	HV_RECHECK off by default: 13% less code, no measured speed difference	1	4	1
+Leviidev/Henge	cbbc65b6be9d007c31f67f76d36c145343a5d422	2026-11-09	Copy slirp headers for standalone engine builds	1	3	1
+Leviidev/Henge	dd10701a64db3511cf8dc3111f712bdd86e26086	2026-11-09	Fix CI history and required dependency downloads	1	24	4
+Leviidev/Henge	389b645b90577eb0d8da07d715f5fae2a8402aed	2026-11-09	Merge upstream updates and adapt Rosetta's 4 KB cache	0	0	0
+Leviidev/Henge	4da20e1e1edde99dcfd6659767f023bf813b282c	2026-11-09	Fix guest shutdown and allow restarting without relaunching Henge	33	1366	191
 Leviidev/Henge	b537dbb918c3220a1886cf25d1725ffa218f885e	2026-11-09	Code changes drop only the cached branch targets into their page, not every CPU's whole cache (HV_IJC_PAGES, on); HV_DNS_PROXY is a knob	7	147	15
 Leviidev/Henge	294d0178896c80291483eb77ae92295ec482bf57	2026-11-09	Prepare JIT when launched from StikDebug	1	19	4
 Leviidev/Henge	2eb9b7714f4cceb5ccb17e28ef31d8f01a6e3709	2026-11-08	Guest DNS answered through the host's resolver instead of libslirp's first IPv4 server (#34)	7	341	5
@@ -210,14 +670,25 @@ Leviidev/Henge	e2bae5b8e51fad83988d9a766585d9139f35c8d5	2026-11-08	Three volume-
 Leviidev/Henge	3ce46c71e59569d011fb45347f3df870294b578f	2026-11-08	The volume buttons are the trackpad's buttons: up left-clicks, down right-clicks, hold to drag; they're pinned so they never change volume, and the surface no longer tap-clicks or hold-drags	7	169	59
 Leviidev/Henge	8c0bf4f0d01a3d93da8da2ba24e1f1350e5e108c	2026-11-08	Autopilot snap command: the Mac's screen at full size into Documents/NAME.jpg	1	11	0
 Leviidev/Henge	6f918bd49d9071cbb0db9de459943600a063010a	2026-11-08	A finished install goes in the Macs list before the restore system is stopped, so a phone locked at that moment does not leave the Mac unlisted	1	4	1
+Leviidev/Henge	e9e1a6bd4bdbb2a8077ebdd7a67742d2f4df6a4a	2026-11-09	Remove README changes from the Rosetta PR	2	3	28
+Leviidev/Henge	02f55ab0002e65e23656057700337cbfdb26433a	2026-11-09	Update Rosetta device feedback after 4 KB cache testing	1	3	2
+Leviidev/Henge	bcf166694a20e2d1c0a85f0668a1ed60a790f65c	2026-11-09	Cache 4 KB guest mappings in the Rosetta engine	14	582	47
+Leviidev/Henge	3cee9859ad52a43dba3e41c71e6327fa248bad56	2026-11-08	Add optional Rosetta support with isolated execution engines	68	2614	486
 Leviidev/Henge	ceb01dafe9065c37c08ab3643041488b96619c16	2026-11-08	Dump each finger's id/position/state in multi-finger frames; keep report timestamps strictly increasing so no frame has a zero time delta	1	16	4
 Leviidev/Henge	67908fbf10beb3565fd0c4c8105b99131fc72f31	2026-11-08	Drop the keep-alive (it flooded the endpoint and made pointing choppy); instead batch a move so all of a gesture's fingers land in one frame together	7	27	12
 Leviidev/Henge	8ac3e6abb6fb3c3dabb7df76a7a933e012ecad47	2026-11-08	Gestures need a steady frame stream: keep reporting while fingers are down, not only on touch events; log multi-finger deliveries	2	16	0
+Leviidev/Henge	eca315a731b3c4f7e8e9c6ab709146db1ed41bc1	2026-11-08	Keep shutdown validation focused on device behavior	1	8	45
+Leviidev/Henge	2e521631c0c9a670b73b49d0a5583f1ab58d5cd0	2026-11-08	Merge pull request #2 from liukaixiang817/codex/fix-guest-shutdown	0	0	0
+Leviidev/Henge	eeeffdf3241e4e0fffc0dfe2dde0380dda696d69	2026-11-08	Record iPhone Duo shutdown and restart verification	1	3	2
+Leviidev/Henge	2295b3855770bc69281a095ea6961aa286fc805a	2026-11-08	Merge latest upstream while preserving StikDebug JIT startup	0	0	0
+Leviidev/Henge	8f0084ad0a711119e7ed287ef1c1e0bdb3d50785	2026-11-08	Allow restarting stopped guests without relaunching Henge	26	811	137
+Leviidev/Henge	ddae4efac1e5329ec32351a2e4c98dbe004357c9	2026-11-08	Fix guest shutdown wakeup, cleanup and terminal UI	15	413	81
 Leviidev/Henge	4f97af10dc73ed83d020c24c898f2d2dc1eb6e83	2026-11-08	Trackpad feel: real millisecond timestamps, one scale for both axes, and a touch is contact at once (no hover frame)	2	23	8
 Leviidev/Henge	55619faee7c358413a84c56e39c1828885af24b4	2026-11-08	The finger's x was 11 bits, not 13: its top two bits were masked off, so a drag wrapped and the pointer snapped back	1	1	1
 Leviidev/Henge	5bf69face18ab636263e7a3ab55c2cb206dd9851	2026-11-08	The guest reads the MT2's sensor registers before it will point: answer them (and GET_REPORT's report ID is the low byte, not the high one)	2	89	8
 Leviidev/Henge	ba9392e7ce13c6e80f2a635cf4a10336f27c0964	2026-11-08	Process switches put stashed TLB entries back with one memory fence instead of one per writable entry	1	22	5
 Leviidev/Henge	94ca6a94bec42333fee55ff78dd3cf1ede98697c	2026-11-08	Branch-cache ids keyed by ASID and table base; HV_SWITCH_FLUSH=2 re-walks kept TLB entries (1 in 32) before leaving a post-switch flush out, and flushes if any is stale	6	80	3
+Leviidev/Henge	21f5fc4d1ca205542f6b3649ea445570b2ef6260	2026-11-08	Prepare JIT when launched from StikDebug	1	19	4
 Leviidev/Henge	3a3a244ae011f0c9da7602d59f787f11435e7e4e	2026-11-08	Disk writes are cached again by default (uncached made 2 GB writes 2-3x slower on the Mac bench, everyday work no faster); the installer still writes uncached; {Documents} in henge-env.txt values	3	10	7
 Leviidev/Henge	123a75bac0dd890ef1294f5f6ddef226b901d5e8	2026-11-07	The restore VM gets at most 4 GB: with a 10 GB Mac the restore filled the phone's RAM with its write cache and the install died two thirds of the way through	1	4	2
 Leviidev/Henge	8d5a0a8923cb60c3d892cdc75b54cdab9808ca72	2026-11-07	Disk writes skip the host cache (F_NOCACHE) so a macOS install no longer starves iOS of memory; the install keeps running ~30 s out of the foreground; the device test makes its disks in TMPDIR	4	42	6
@@ -230,6 +701,7 @@ Leviidev/Henge	9066982d0bbb58d57315370da8bbc9498483af69	2026-11-07	Slow-path acc
 Leviidev/Henge	c20420ac53fc2618f6fb81c9997164fce8d7f9a4	2026-11-08	Stream the macOS restore ramdisk from the IPSW	7	311	147
 Leviidev/Henge	edc1719f642b1990d0e4f6529ebb4126a7922241	2026-11-08	Merge remote-tracking branch 'origin/feat/trackpad' into feat/trackpad	0	0	0
 Leviidev/Henge	66be74da797357560ade833b851b8fced46e9eb6	2026-11-08	The MT2 descriptor was invented: it is the real one now (mouse 2, vendor 0x3f/0x44); port 2 is high speed; touch delivery is logged	3	47	16
+Leviidev/Henge	8d31670b49ee4ae5cffb3abc39295e12948d26db	2026-11-07	Use temporary disks in device tests	1	30	15
 Leviidev/Henge	7a91ac3bad74d9da5fc31dc853bbee6bf44aabd6	2026-11-07	CASP runs on the host address like CAS when its pairs are plain registers (slow CASPs 80K/s -> 10K/s); 1.5 GB code cache by default where the memory limit has room	3	18	9
 Leviidev/Henge	a894cbaafbbce0ce6dda19ac59da49a84ca0618b	2026-11-08	Pointer lock log: take the scene from the notification's user info, where UIKit puts it, so a lock that took no longer logs as off	1	3	1
 Leviidev/Henge	a36c28c681ea81e2d679572deefaf38bb8b1cc5b	2026-11-08	Merge branch 'Leviidev:main' into feat/trackpad	0	0	0
@@ -248,6 +720,8 @@ Leviidev/Henge	82cfb2d4932d59305bdad1803f5a5f3612f9e806	2026-11-07	Autopilot als
 Leviidev/Henge	fd866f902ce981cc194499920b49079c112fdfc8	2026-11-07	Autopilot for testing on a phone nobody holds: HENGE_AUTOPILOT runs Documents/henge-autopilot.txt (start a Mac, type, knobs)	4	91	0
 Leviidev/Henge	061b250fa77453def6475aafa47587e553fd6e2b	2026-11-07	Whole-TLB flushes clear only what was filled since the last one (macOS 27 asks for hundreds a second), stats name what asked for each; HV_SYNC_WAIT: a CPU waiting for TLBI acknowledgements sleeps instead of yielding	6	111	11
 Leviidev/Henge	b19947c360c8b8cb1d6cd844f6256356a77b2598	2026-11-07	iOS engine build takes libslirp's headers from ios/deps/include/slirp when they are there	1	2	1
+Leviidev/Henge	115502186db441d0268a526156979f4adb2b18a9	2026-11-08	Prepare external JIT without requiring foreground callbacks	9	207	111
+Leviidev/Henge	7c8efd576e8b884eda4448f54d69a19d42c562c5	2026-11-08	Recover JIT preparation after an early attach failure	20	418	78
 Leviidev/Henge	f9c12c93620af4c4c5f5f65f9793b72f883be682	2026-11-07	Profiler: keep the code window inside the JIT region	1	6	5
 Leviidev/Henge	2050ec53ea7cbe3c3881daeb0848f48d6f6d2e60	2026-11-07	Settings > Performance > Code cache: 1 GB or 1.5 GB (experimental); the low reservation grows to 1.5 GB to fit either	3	13	2
 Leviidev/Henge	3fcc6f2d87c4a5735f8ea4ef7ec21bd558979a60	2026-11-07	HV_KVA_HIST: HV_KVA_BASE and HV_KVA_SHIFT to look across the whole kernel VA space	1	11	6
@@ -275,6 +749,7 @@ Leviidev/Henge	524219d5932996c83f6a26dfab6aedcf538d42a2	2026-11-07	JIT before th
 Leviidev/Henge	ddab1f4545528d2f420d54fee92b2ca3ef9ddf7a	2026-11-07	A do-nothing kernel for a compute pipeline whose library this OS cannot load, instead of Metal aborting the app (#12, #24)	1	22	1
 Leviidev/Henge	4676e48d724dfea036512ed7ffbce29e8f4b2b39	2026-11-07	make test: room on the stack for the tests' HvCpu	1	1	1
 Leviidev/Henge	e43b98c2513fce9b800fd622f61bf67c129fca1b	2026-11-07	Software TLB: each table's entries together (HV_TLBT, on by default), all users through one accessor	8	76	45
+Leviidev/Henge	48ffa577224fe6a16e8ab3588e3061e0a0db0b6b	2026-11-07	Two-finger scroll: slower, with a speed setting	2	26	1
 Leviidev/Henge	d5706ffd97af99535d847b968d08e610eb0fa344	2026-11-07	Choose a Mac's memory from 1 to 16 GB	5	32	12
 Leviidev/Henge	214a97964e1b88e6d0aa5dffa16c11f3a3f10f0d	2026-11-06	Profiler only on request, drop the colour toggle that no longer changes anything, correct the StikJIT licence note	4	7	9
 Leviidev/Henge	7e869f62e52a4e217c5dc361ec74000278459c4d	2026-11-06	Merge pull request #7 from lemarlab/main	0	0	0
@@ -288,8 +763,8 @@ Leviidev/Henge	a38e3075e8e27172487d32611113bd40acf20a76	2026-11-07	Changelog and
 Leviidev/Henge	19ba1c5793ba9839129726009d84bb329630ba29	2026-11-07	Display name: Henge	1	1	1
 Leviidev/Henge	85ef55532e2629054ea6e219f09224a85af895ed	2026-11-07	Hide the session controls; three fingers bring them back, with a hint the first three times	3	50	2
 Leviidev/Henge	fba0468caa3cab71b3548ce50a39341f92082a4d	2026-11-07	Performance settings (60 Hz default, fast flush, WFI spin, superblocks); version 0.2.0 (100)	5	43	16
-Leviidev/Henge	89398116bc4c0210ec0a3fba520a1aa561dfd77c	2026-11-06	Fit the Mac's screen to squarer iPhones, edge to edge	3	11	7
 Leviidev/Henge	06d2ad06f0fa498548bde53533bd104ee1efd080	2026-11-06	Show the float screen as it is: macOS has already encoded it as sRGB	1	4	6
+Leviidev/Henge	89398116bc4c0210ec0a3fba520a1aa561dfd77c	2026-11-06	Fit the Mac's screen to squarer iPhones, edge to edge	3	11	7
 Leviidev/Henge	678afc3ea6ebb41c8a3233acf7d4707215665a1c	2026-11-07	Fix ExternalMacDisplay after merge	1	0	3
 Leviidev/Henge	c4a5a320adc04f732840c9e1876439e6a80a12cc	2026-11-07	Merge AdamLovattDevOps/m4 (Retina option, 120 Hz, engine tuning), keeping Xcode 27 StikJIT helper	0	0	0
 Leviidev/Henge	c41bcb4c858f1999741d282c81c44a32cff73990	2026-11-07	Merge sonnx0868/codex/fix-ipad-color (iPad colour, Magic Keyboard, pointer)	0	0	0
@@ -468,6 +943,93 @@ Leviidev/Henge	1ac405c8da200aba9a8e269e9f91980331aff766	2026-11-01	Devices: GICv
 Leviidev/Henge	549b57d178c9ba90f07cd71e68471533c992c8a8	2026-11-01	Exceptions, system registers, PSCI, IRQ delivery, self-modifying code detection, tests	6	707	8
 Leviidev/Henge	637c1a0263d65a68a98a68e5730f1423dab449e7	2026-11-01	Memory: C slow path for every load/store form, inline TLB fast path, stage 1 walker, tests	13	1577	14
 Leviidev/Henge	5558e3f118d14dea8a7a2c637c34c2bd26eaf202	2026-11-01	Translator, block cache, dispatcher, native-vs-JIT block tests	35	2921	0
+BlkDev9/Henge	09bba4efadb6668f73bfd35c79a8f643942e0884	2026-12-13	Fix animation and pvpanic once and for all	5	62	40
+BlkDev9/Henge	57d39e5899ecaca4eeb0b234237dbfd0f9d51f89	2026-12-13	Fix engine yet again	8	391	91
+BlkDev9/Henge	f540129a0c235946154460381e97ae73ca58077b	2026-12-13	display: fit the drawable to the layer bounds, not the scanout size	1	21	5
+BlkDev9/Henge	4f273aa52aa04b48478fb52b9a4ca50e99e8506c	2026-12-13	Fix engine issues, fix tabs	6	281	125
+BlkDev9/Henge	a4e9580e9a673c3f4d6e8a63714da8d2b4622f7f	2026-12-13	Fix panic, fix animations once and for all, fix shutdown dialogue, fix fix fix	8	455	111
+BlkDev9/Henge	21afbffa38e1d5775056b4ae6183ed0a12785528	2026-12-13	Shutting-down card buttons are just Cancel and Force	1	2	2
+BlkDev9/Henge	945e9d0019962f6a5cfe2f9ff5e4994dcb491910	2026-12-13	Cancel Shut Down beside Force on the shutting-down card	3	115	25
+BlkDev9/Henge	cf7241164d452922a174a5a2db97fb99352af788	2026-12-13	Clean shutdown answers the Mac's "Are you sure?" dialog	4	122	1
+BlkDev9/Henge	b721c1efbf4aac925c96f949fe327305940bcff8	2026-12-13	Walk Cache: a walk of the page tables is remembered	8	369	21
+BlkDev9/Henge	69e0f97482c4db6a45677fdc98dc8e9a9d8e9996	2026-12-13	Merge origin/main, keeping the Other Macs spacing note	0	0	0
+BlkDev9/Henge	1377f32773f8827eff7c8f91f0c9335d71a192cf	2026-12-13	Fix header distance	2	11	1
+BlkDev9/Henge	8e0417258777ab3bcda22ef1d8b39b4190c79b07	2026-12-13	Merge branch 'main' of https://github.com/BlkDev9/Henge	0	0	0
+BlkDev9/Henge	b9eeea482b4392831d77d7e39ad6e0f05fe10b13	2026-12-13	Publish the built-in panel's BuiltIn attribute	4	67	40
+BlkDev9/Henge	8bfd5186d7813f477228c719b437ecb69f214135	2026-12-13	Fix even more animations	5	286	129
+BlkDev9/Henge	c071fe70b6a14bce2acc5861453ac7c0bffa6e26	2026-12-13	The helper is its own login item	6	150	81
+BlkDev9/Henge	f3f1b5d3d5b640dc4bb5ead30fac309253d5bc2c	2026-12-13	Fixed touchscreen and Dynamic Island (hopefully) and new animations and UI fixes	6	549	238
+BlkDev9/Henge	721264e322326cfe3ae6b6493e0a169ca38583e6	2026-12-13	Native touch: the USB setup stops gating on NSScreen.touchCapabilities	5	102	37
+BlkDev9/Henge	7fff63413c1063fe42720058fe82b4e5f5121b81	2026-12-13	Native touch: the USB touchscreen is used, not waited for	3	60	57
+BlkDev9/Henge	354daa20566e10182d39618a0f839db6f73bcf5f	2026-12-13	Native touch: open the Accessibility pane when the prompt does not appear	3	34	12
+BlkDev9/Henge	29238faa0f1534833874c05191e21a95f923ebec	2026-12-13	Merge branch 'main' of https://github.com/BlkDev9/Henge.git	0	0	0
+BlkDev9/Henge	7c080080862266c609c193ef5083fda94fe8488d	2026-12-13	Merge origin/main, with both sides' removal of the swap and the edge blur kept	0	0	0
+BlkDev9/Henge	58ffbda9b41a92b267c26140a96ad95191e53a2d	2026-12-13	Publish the built-in panel's DisplayID on the display page	9	142	26
+BlkDev9/Henge	6f525bd630ffdd5e3ac2d1253743083bd6129ddb	2026-12-12	Hold the power button press until the guest reads it, and press both key lines	7	73	12
+BlkDev9/Henge	c67d2734c973a04b860b47b655d311115ee9f660	2026-12-12	Ease the boot veil and the start's preview, and stop a Mac still starting	5	93	18
+BlkDev9/Henge	04e03194480ce1c4cd98cf76aa65b83440a55c16	2026-12-12	Dim the JIT subtext with white, and shade the tab pill	2	13	3
+BlkDev9/Henge	4b34d87e5f6c675b59847cb7453b5ff4d0b97312	2026-12-12	Keep the hero in its card when the preview's shape changes, and darken the JIT overlay	2	25	13
+BlkDev9/Henge	474ece6c9cdfcb5fd08725ff0fef14ac57ea0731	2026-12-12	Centre the upright Mac screen, and let its tools sit on the page	1	6	3
+BlkDev9/Henge	f6a9f7fdc3346a7b5b2e4e07d3c8d2393132692d	2026-12-12	Blur the JIT screen to the edges, and blur it harder	3	9	3
+BlkDev9/Henge	d5449e47bb7f3296ac1e7a7b3501ee209cf2617d	2026-12-12	Tell macOS a notched Mac's display is occluded, and name Mac17,13's real board	7	113	56
+BlkDev9/Henge	1ca83ca7a1c822af6def4174b8e5e6bbf2beb99a	2026-12-12	Grow the start's own preview, deepen the light accent, and steady the tab and Mac switches	4	119	156
+BlkDev9/Henge	fc3db9a9099bafad5acf98b8078e6a3afebce510	2026-12-12	Merge main; take the page scale out of the tab fade	0	0	0
+BlkDev9/Henge	e13b842159050d5aeaee1435e4cdc28cb20fd6cc	2026-12-12	Match the action buttons to the tab pill and keep the tab fade whole	4	33	3
+BlkDev9/Henge	b603c9483681444238704fb046730022a2c13d1c	2026-12-12	Fix top bar and failing build	5	30	136
+BlkDev9/Henge	0ebc29ae437829c70abf83cbc6ad5a308960593e	2026-12-12	display: drop the panel-native mode from the ladder	2	24	39
+BlkDev9/Henge	9e608c34a20d927f153ab62e9defbc6afdc30e46	2026-12-12	dt: write the product node's display identity for notched models	3	164	10
+BlkDev9/Henge	58e85e140725fd8cf287a2379441c3ef90674cc7	2026-12-12	docs: close the display decode — identity walks a tree node, island is userspace	1	27	16
+BlkDev9/Henge	0cd31b9daebb16517d202d66f97b91f1671fc562	2026-12-12	ci(decode): first x28 writes and the DisplayID store context only	1	15	5
+BlkDev9/Henge	83fd8c5421b4b1535147a4eb192e99de6e490c4e	2026-12-12	ci(decode): print x28/DisplayID last, stop disassembly at first ret	1	29	17
+BlkDev9/Henge	c9530e071376ba7c2d8d9f9e30e78b94d4f91a0c	2026-12-12	ci(decode): trace the x28 cursor origin and the DisplayID value	1	30	0
+BlkDev9/Henge	89582cd09f9760c513cfbe1914f69817dacf9700	2026-12-12	display: keep the selected resolution first; panel native mode second	2	26	20
+BlkDev9/Henge	95a2ac6178b27224a38c8e9cff019c6836a8f50e	2026-12-12	display: offer the model panel's native mode first for built-in machines	2	33	7
+BlkDev9/Henge	94558ca69369da0ebdbebc69076904042e81513a	2026-12-12	ci(decode): trace how the attribute-table cursor x28 is set up in createDisplayAttributes	1	16	0
+BlkDev9/Henge	98c591e0aa4e879b517a35fcc2da8293079e5612	2026-12-12	Another set of animation fixes	5	191	134
+BlkDev9/Henge	cefce0ca5d3d62a8f2359097dc0bee81c1c190bc	2026-12-12	docs: record the display-driver decode — the kernel publishes no cut-out	1	21	2
+BlkDev9/Henge	311f26dd56676aeaf426a8c01acee5039d52b7c9	2026-12-12	ci(decode): scan every AppleParavirtDisplay function for stores to the attribute ivars	1	19	11
+BlkDev9/Henge	e24ac47d4787f1cce448c5952ddb5703974c2311	2026-12-12	ci(decode): dump setupSharedState page-pointer loads and first 120 instructions raw	1	11	0
+BlkDev9/Henge	1eb475dfb2b197d6c2613dda23a07ec12478f25a	2026-12-12	ci(decode): seed x19/x20 as this in stack_pairs and propagate page origins through mov/add	1	15	4
+BlkDev9/Henge	e6579fa97b98e95c1325fcb30f4b203ad1d75508	2026-12-12	ci(decode): join setupSharedState page loads to published properties via object ivars	1	99	0
+BlkDev9/Henge	f2993003be0f9374473543ac211520e0862320e7	2026-12-12	ci(decode): record the load instruction behind each published value	1	16	5
+BlkDev9/Henge	117065122097072aad25f15171767b978fd07f59	2026-12-12	ci(decode): fix the pairing tracker (key in x1, track stack spills and all value registers)	1	44	27
+BlkDev9/Henge	87479f515957bd9be51eea7c24db0c4e836d5872	2026-12-12	ci(decode): pair each published property with the page field that feeds it	1	99	0
+BlkDev9/Henge	ade01d18851a116a5c17e13a8c51b3cc266b6e6f	2026-12-12	ci(decode): dedupe the callee list; keep the log to the histogram	1	6	6
+BlkDev9/Henge	16551874bbd73201ee6a21db5505aef4112f1a98	2026-12-12	ci(decode): histogram and callees only in the log; strings and page accesses to the artifact	1	19	15
+BlkDev9/Henge	0523eb83c2f79bf81234f7fccee7cb7ac252b4b5	2026-12-12	ci(decode): register-tracked page accesses, callees and adrp+add strings for createDisplayAttributes	1	101	12
+BlkDev9/Henge	aed10decc5981a98db976e2e5efedf0ec83d1337	2026-12-12	ci(decode): exclude stack slots, resolve the property names createDisplayAttributes publishes	1	63	8
+BlkDev9/Henge	b1d97013d6f15ed6577d88ba64fb52a98275b266	2026-12-12	ci(decode): print createDisplayAttributes' low-block instructions in the log tail	1	10	0
+BlkDev9/Henge	a7ddaf477d0cb011c0485ed78af7127e3f983667	2026-12-12	ci(decode): histogram only in the log; full disassembly to the artifact	1	11	9
+BlkDev9/Henge	00fbc00ab5ddab6188a324697755ce8a42fadd5d	2026-12-12	ci(decode): print the compact analysis last so the log tail keeps it	1	17	14
+BlkDev9/Henge	aa35aee6665c1feb3b9158e88e0f1daec1dcbd0d	2026-12-12	Decode job: the compact analysis prints first, the full disassembly goes to the artifact	1	34	22
+BlkDev9/Henge	58631d26295e62380906ecd116015b528300f54d	2026-12-12	Decode job: disassemble with capstone and the kdis.py loader, not objdump's symbols	1	52	24
+BlkDev9/Henge	aa5ff9e69a3b0fbd0dc7d4ffa48425bcecc5a920	2026-12-12	Decode job: objdump's symbol names carry one leading underscore, not nm's two	1	3	1
+BlkDev9/Henge	b6cbbda12939c438a8fa15d2b489f1cd88b85138	2026-12-12	Decode job: text symbols only, and a compact page-field analysis in the failure log	1	43	17
+BlkDev9/Henge	79c0023c1498e32d88aeb740f75a4d8974000ab7	2026-12-12	Decode job: disassemble by symbol, Apple's objdump dropped the address flags	1	5	3
+BlkDev9/Henge	4bf393d7e6700a30a9ed6d0d709017001aad2b97	2026-12-12	Decode job: link libcompression	1	1	1
+BlkDev9/Henge	f8044b298e5c502542b3d75606760a881f8d65c9	2026-12-12	kcfetch: read the zip64 extra's real offset, size and member name	1	25	4
+BlkDev9/Henge	0847de98ab78fd40e509d6ed7d7368b231ccd227	2026-12-12	Fix animations	8	375	170
+BlkDev9/Henge	a145c5c53e52d8e8d1b22c97adfbdd021cdd31d1	2026-12-12	Decode job: an empty IPSW_URL env means the default, not the empty URL	1	2	2
+BlkDev9/Henge	8cc1d66b6717534be6a7bda55397cdbc6a8ec666	2026-12-12	Decode job: quote the input description, whose inner colon broke the YAML	1	3	1
+BlkDev9/Henge	e2d18723681b85493a4865a6ff0aa34f0266555d	2026-12-12	Decode job: note the add-in-same-push trigger caveat	1	2	0
+BlkDev9/Henge	c07f35694b78c681dca130f445103a13f8872db8	2026-12-12	Decode the guest display driver from Apple's kernelcache on CI	2	198	0
+BlkDev9/Henge	6b420e4de6f653db60c413645b240ae09399bb12	2026-12-12	Display: the cut-out has no place on the page; the colour matrix stays the identity	4	73	37
+BlkDev9/Henge	63fc6bd8d890a3b7d94a6898e7d0dd4c657a2fb6	2026-12-12	New animations	5	81	8
+BlkDev9/Henge	ec93de7c238679247fa032142347b3cfeb909017	2026-12-12	Device tree: target-type and the root compatible list follow the chosen model	9	258	72
+BlkDev9/Henge	7b675e80b5bf9cc4c1d6c29b747d9ba68a473dff	2026-12-12	Bonjour/mDNS bridge to the device's network, and a calmer JIT connecting overlay	9	305	18
+BlkDev9/Henge	213a2559fb45dd49275d92341d86b4022d683020	2026-12-12	Native touch: ask for Accessibility instead of checking for it	3	79	46
+BlkDev9/Henge	e2ae5a65fa0482e00e0f0773da73a18d22b10a2a	2026-12-12	Back button visible on iPad with the new gradient	4	65	31
+BlkDev9/Henge	2bd53c6001c745dfface5998a2cbe37bba466154	2026-12-12	Native touch: emulate the ProXDR touchscreen	3	114	19
+BlkDev9/Henge	0a67f6ea8929d7b882df5aa496d12401e2ed903c	2026-12-12	Native touch: the CoreHID virtual touchscreen first, USB as the fallback	3	70	28
+BlkDev9/Henge	c32e80ddd822cd6c939f12b6d004977cea9ef018	2026-12-12	Blur gradient at the top when scrolling	4	58	7
+BlkDev9/Henge	7a76ffc0565dbcce74bb4db0dee2171458830877	2026-12-12	Start button takes the accent color	4	46	2
+BlkDev9/Henge	174df595516403aa7eeb28a4875f8741c57521bd	2026-12-12	Touch screen: Scan Time's logical maximum declared 0..-1	2	7	3
+BlkDev9/Henge	1275bd0c6f4797b2936e83d674aa09c25de499dc	2026-12-12	Fix crash	2	12	1
+BlkDev9/Henge	fe094ea65ce2f54a99ed4522599363e5b65e54cc	2026-12-12	Change glow appearance and have accent color base itself on the current glow hue	4	126	19
+BlkDev9/Henge	47d3f2187eb4d6290aaceda4a41a20aea07196b3	2026-12-12	Report SOC for full device exposure, allowing models to add features such as Dynamic Island	7	96	43
+BlkDev9/Henge	c4074896e00453dce5afe3704f6ef0d1f70b5001	2026-12-12	Native touch: DisplayIntegrated is gone, the built-in display is the open question	3	53	22
+BlkDev9/Henge	ab23a5655ce11e2ffe6d302bfc2b61d3ad0bde2f	2026-12-12	Further UI fixes and scaled resolutions stay in screen range, maintaining correct touch coordinates	5	72	14
+BlkDev9/Henge	5872bf62aea13dd16a5e6619824714ae4c724293	2026-12-12	New animations, support for dynamic island and menubar, fix for mouse scrolling with touchscreen, layout fixes, desk behavior changes and JIT enabling doesn’t freeze the app for 3 seconds	18	593	181
 BlkDev9/Henge	8a57b7249a0cc0604ee967c44f4afecea4a132b6	2026-12-12	The wheel rides the cursor's own device in touch screen mode, so mouse scrolling stays in place	4	109	5
 BlkDev9/Henge	6b81b7d58b09a5e40ed969eec19dc2fab1066465	2026-12-12	A panic on the way out no longer spins the shutdown for ever, and the card can force it	8	63	8
 BlkDev9/Henge	9ed1393eaaf7013994692df3d82e8a80bfecf3a4	2026-12-12	Merge branch 'main' of https://github.com/BlkDev9/Henge.git	0	0	0
@@ -531,7 +1093,7 @@ BlkDev9/Henge	b00a85e91663887b2bee2321f609029b6bff5c4a	2026-12-11	Homescreen hea
 BlkDev9/Henge	f2f7e6dd2193d1419378ea6b0ca314e1a8f3ece3	2026-12-11	Merge pull request #9 from BlkDev9/ui-motion	0	0	0
 BlkDev9/Henge	d0e0faea16591d6ae63d136c1f8542fdf14387ac	2026-12-11	Merge branch 'ui-motion' of https://github.com/BlkDev9/Henge.git	0	0	0
 BlkDev9/Henge	83f6744d6b53165a86c0e4fcf2112eddddb93ea4	2026-12-11	Session view: drop a stray .transition statement the reveal hint's timer left behind	1	0	1
-BlkDev9/Henge	4e2c749d1ddbdd5b74900163a78fa97c85da15f8	2026-12-11	Rename l1.png to L1.png	1	0	0
+BlkDev9/Henge	4e2c749d1ddbdd5b74900163a78fa97c85da15f8	2026-12-11	Rename l1.png to L1.png	2	0	0
 BlkDev9/Henge	7495735cbd5a279f5bc159e8688b2920c8c04a2b	2026-12-11	Merge new UI changes	0	0	0
 BlkDev9/Henge	d457e8850895f3b7da913b0eacca989c825c3bef	2026-12-11	Merge branch 'main' into ui-motion	0	0	0
 BlkDev9/Henge	cac647529cce7e4dc8f76594dcac035391885cd0	2026-12-11	Merge branch 'ui-motion' of https://github.com/BlkDev9/Henge.git	0	0	0
@@ -552,6 +1114,7 @@ BlkDev9/Henge	bfedad34bb75e021666671e346612ad28f1cfef1	2026-12-10	Display: repor
 BlkDev9/Henge	6a6d31e78a80ff0ede1cf3d01c97ec86468e9bb6	2026-12-10	Native touch: keep a setup alive across the panel, and give each USB phase its window	8	123	38
 BlkDev9/Henge	5c82f4890cf7035922346e1e429eac456b3a5ba3	2026-12-10	Write every dropped plan to the spill file again	5	59	29
 BlkDev9/Henge	02c8f7ea45a680da3fe0073eaf5b63ef07d08bfe	2026-12-10	Hold a whole TLB code in the fill lists	6	35	17
+BlkDev9/Henge	83afc2530a60f1ea784b413751a7243a81642193	2026-12-10	Run a page-end access whose next page follows it	7	89	11
 BlkDev9/Henge	84da049c0c936ef466d91c593e2efb0ea598b251	2026-12-10	Merge branch 'main' of https://github.com/BlkDev9/Henge	0	0	0
 BlkDev9/Henge	83c92b9c510d2677af53ac1a26151f5791dc6728	2026-12-10	Resume a Mac only under the identity it was saved with	2	15	1
 BlkDev9/Henge	85b9c9f4dca27593479d62d084f8fe484b891a6a	2026-12-09	Put native touch back on the helper's pipes	9	275	466
@@ -628,28 +1191,42 @@ BlkDev9/Henge	435ff98012b324d447a48b2bbc8a47e5ac0925cb	2026-12-06	Fix HV_POINTER
 BlkDev9/Henge	4a40aeb6667748d9bdf5e93c0113a5daf2bea32c	2026-12-06	Fix: cast pointer mode to Int32 for Swift	1	1	1
 BlkDev9/Henge	166457a7f8f29a74dd1bd3e17baf2e5751618aac	2026-12-06	Build: run dmg creation under sudo on CI runners	1	9	8
 BlkDev9/Henge	41de1138cdf40e5659c6629fbce1120d439cd301	2026-12-06	Touch: bring back the Mac's Pointer toggle and ease helper polling	9	84	10
+BlkDev9/Henge	dc1c524bc22c0dc773cf7c4750c522e8f29c7968	2026-12-06	Native touch: say which phase failed, and stop trusting the first match	10	200	45
 BlkDev9/Henge	02f692c2cbfc6aeb53349035b9da87193bb53bb7	2026-12-06	Native touch: say which phase failed, and stop trusting the first match	10	200	45
 BlkDev9/Henge	3f19bb43ed7204e1263e7a5b9492e4ca7924eea6	2026-12-06	Native touch: say which phase failed, and stop trusting the first match	10	200	45
+BlkDev9/Henge	d8920f6741cfc21463a9c38f3ab8a8dcb1b02d8d	2026-12-06	Machine identity: a model number in the tree, and a board serial that passes its check	8	103	15
 BlkDev9/Henge	75ca52c594c3fca3d6c0dbb7a14a88880fa24634	2026-12-06	Machine identity: a model number in the tree, and a board serial that passes its check	8	103	15
 BlkDev9/Henge	4440247ca9a8a53136ac551ffade3e66298a3e09	2026-12-06	Machine identity: a model number in the tree, and a board serial that passes its check	8	103	15
+BlkDev9/Henge	99d77eea03ba06e81615334db56bb4a2cdf38617	2026-12-06	Phase 3: the cache's init and dump in machine.c, which the conflict resolution dropped	1	35	7
+BlkDev9/Henge	4eac6a1913638719db583d815f6387fd5942cf68	2026-12-06	Translation cache: keep each block's plan, and place it again on the next boot	10	834	265
 BlkDev9/Henge	8f0eca17c3af053b0d0361797a1fa7e6178e1f7b	2026-12-06	Translation cache: keep each block's plan, and place it again on the next boot	10	869	272
 BlkDev9/Henge	47507f96a6ecca64ef0a5b33c410d9ef0c9a1901	2026-12-06	Translation cache: keep each block's plan, and place it again on the next boot	10	869	271
+BlkDev9/Henge	da2e807801f2a3fd4fce56664f85f978125c2766	2026-12-06	Sharing helper: start it when launchd will not, and say why the touch companion never starts	4	143	12
 BlkDev9/Henge	c5869264162f14bae4fa6b716f566e365a1099fc	2026-12-06	Sharing helper: start it when launchd will not, and say why the touch companion never starts	4	143	12
 BlkDev9/Henge	51db85871344b5f0d8f3259a8ffb6639c8e55792	2026-12-06	Sharing helper: start it when launchd will not, and say why the touch companion never starts	4	143	12
+BlkDev9/Henge	c328cdfdb3c9bf25ec78c1e0221db3657c170ccd	2026-12-06	Serial: replace the firmware's serial-number even when it is not a string	2	65	14
 BlkDev9/Henge	267c93792e1f50099305c0d3e2423eaa0ccca37e	2026-12-06	Serial: replace the firmware's serial-number even when it is not a string	2	65	14
 BlkDev9/Henge	9ecbaf9775b2e5359fedb634f80b2795ce5b4024	2026-12-06	Serial: replace the firmware's serial-number even when it is not a string	2	65	14
+BlkDev9/Henge	8eca673224bd2e8375cce883790943d28aec3362	2026-12-06	Install: follow an image's end record to its zip directory before a restore	1	118	13
 BlkDev9/Henge	57e04594499d992409305e28593f4c1018a9f0cb	2026-12-06	Install: follow an image's end record to its zip directory before a restore	1	118	13
 BlkDev9/Henge	a9e343b292732b8ca812aa6d892c844636def8fd	2026-12-06	Install: follow an image's end record to its zip directory before a restore	1	118	13
+BlkDev9/Henge	6441fc712958b18583b5c43f89d379621b9b8f77	2026-12-05	PVG: stop the lite device before draining and freeing it	2	32	2
 BlkDev9/Henge	07c33919dc4e0a648a6ae22785fba225df661e5b	2026-12-05	Engine settings: HV_EFFICIENCY, off by default, as a switch	1	5	0
 BlkDev9/Henge	72a82d376b0bfb3f213a5e611b72b133cb1709b3	2026-12-05	Install: copy an imported IPSW and check it before offering it	2	89	13
 BlkDev9/Henge	f1298c612e84c1eb213967e718c9b658729dcaba	2026-12-05	Serial: the board serial's digits come from their own mix of the ECID	2	11	4
+BlkDev9/Henge	21c96f27c510b3e99ae029bdddda8fdf70650356	2026-12-05	Engine settings: HV_EFFICIENCY, off by default, as a switch	1	5	0
+BlkDev9/Henge	bf48186e06634c2611ba56f331768f2d54805948	2026-12-05	Install: copy an imported IPSW and check it before offering it	2	89	13
+BlkDev9/Henge	606213a61f515e7894d4bb36c7affa328c123388	2026-12-05	Serial: the board serial's digits come from their own mix of the ECID	2	11	4
 BlkDev9/Henge	66f37d10e10900e6de4f6c87eaab383699a6a181	2026-12-05	Engine settings: HV_EFFICIENCY, off by default, as a switch	1	5	0
 BlkDev9/Henge	c610c004399a151d1a18484631f825cfb4796312	2026-12-05	Install: copy an imported IPSW and check it before offering it	2	89	13
 BlkDev9/Henge	7f3fd30267704eefadaf8dfd02ffaf88a877e231	2026-12-05	Serial: the board serial's digits come from their own mix of the ECID	2	11	4
+BlkDev9/Henge	94241731b6d19aaa31fe9fb624f7722ac503902a	2026-12-05	PVG: atomic channel/barrier state; drop a command whose copy cannot be allocated	1	56	37
 BlkDev9/Henge	52607e2e508045c2247d2bf8d17dff16c2e28ca4	2026-12-05	Engine settings: show each switch's HV_ variable under its title	1	4	0
 BlkDev9/Henge	4ee883f8190c531710f52e043c492d4d9b1172b5	2026-12-05	Engine settings: show each switch's HV_ variable under its title	1	4	0
+BlkDev9/Henge	e644c336d571ed12e546a061d792c491346e1126	2026-12-05	Engine settings: show each switch's HV_ variable under its title	1	4	0
 BlkDev9/Henge	82e606080c5e8d89b44086f2964e798f0a91bf4e	2026-12-05	Revert cfg to 0x500: 0x380 shifted serial and soc_name into scratch, leaving both empty	1	9	12
 BlkDev9/Henge	1f97d185eca2c0a4b8a834c3247f7306c39ecbdc	2026-12-05	Revert cfg to 0x500: 0x380 shifted serial and soc_name into scratch, leaving both empty	1	9	12
+BlkDev9/Henge	864d6ed3ca1a7b4d55d2f7ab915d698acae87aa2	2026-12-05	Revert cfg to 0x500: 0x380 shifted serial and soc_name into scratch, leaving both empty	1	9	12
 BlkDev9/Henge	eddad81c37a617ab3cefd77a3cd243d016235bc5	2026-12-05	Merge branch 'hv-revive-ab' into main	0	0	0
 BlkDev9/Henge	37fed459d8f11ddf9d2614d951dc285a2da7d259	2026-12-05	cfg: put the serial back at 0x380 where iBoot reads it; iOS: import an IPSW file to install	3	42	9
 BlkDev9/Henge	7e13bbc203d2f5556e9f7690d52e34954a49de88	2026-12-05	cfg: put the serial back at 0x380 where iBoot reads it; iOS: import an IPSW file to install	3	42	9
@@ -1402,6 +1979,26 @@ BlkDev9/Henge	1ac405c8da200aba9a8e269e9f91980331aff766	2026-11-01	Devices: GICv3
 BlkDev9/Henge	549b57d178c9ba90f07cd71e68471533c992c8a8	2026-11-01	Exceptions, system registers, PSCI, IRQ delivery, self-modifying code detection, tests	6	707	8
 BlkDev9/Henge	637c1a0263d65a68a98a68e5730f1423dab449e7	2026-11-01	Memory: C slow path for every load/store form, inline TLB fast path, stage 1 walker, tests	13	1577	14
 BlkDev9/Henge	5558e3f118d14dea8a7a2c637c34c2bd26eaf202	2026-11-01	Translator, block cache, dispatcher, native-vs-JIT block tests	35	2921	0
+JacobSalih/iDream	009afc01a8ce98eb12237fc645358970ca8bf6ad	2026-12-13	Enhance README with Xcode support details	1	7	1
+JacobSalih/iDream	0e097fe8d9d784e7af6f96d3e012c565c07db79a	2026-12-13	Add files via upload	1	0	0
+JacobSalih/iDream	6108f9d3f38da09d1c9d18bbda8e0357ee059a46	2026-12-13	Revise README for clarity and feature updates	1	93	43
+JacobSalih/iDream	a481611ebe6a9ef1e0bec293101a0c62468a6ba3	2026-12-13	Add files via upload	1	0	0
+JacobSalih/iDream	d6e397d00c81b564a671a6b44a52bc0d9db8639c	2026-12-13	Delete Screenshots/IMG_1010.png	1	0	1
+JacobSalih/iDream	d1df5e038bf3e187c2bb6cb264c4d2dbd6c22d59	2026-12-13	Rename to IMG_1010.png	2	1	0
+JacobSalih/iDream	68257b4bf40f34247459caea232535f57712b4bd	2026-12-13	Add files via upload	1	0	0
+JacobSalih/iDream	6c70d830263d7501013c809c4f2661c66c26ddab	2026-12-13	Read back GPU-rendered multi-plane IOSurface frames to guest memory	1	96	6
+JacobSalih/iDream	a4ccd33c0396bf943cdbd3f0fcd4c6d8e0ed869e	2026-12-12	Fix Apple ID cache reset command to target /var/db/fpsd/adi	1	1	1
+JacobSalih/iDream	ba1d373a67341e097092ffac8b79f3e77738cc25	2026-12-12	Set USB 2.0 High-Speed exclusively on UVC camera port and update Apple ID cache reset command	2	3	3
+JacobSalih/iDream	01d4a98a59ea5bbd5905bfbe6158f03ad37dde35	2026-12-12	Update release notes for version 0.0.3	1	1	1
+JacobSalih/iDream	e439c55940250d8f87991cf0ada014f76e94c3c8	2026-12-12	Revise release notes for iDream v0.0.3	1	9	8
+JacobSalih/iDream	3e4acf1848b7602ddcd46dca544fd201484b527f	2026-12-12	Repair GPT header before APFS container resize	1	1	1
+JacobSalih/iDream	6eb5e82ca7c96be5e8f310aa8b46b0da9f997031	2026-12-12	Match UVC JPEG frames to negotiated resolution and fix terminal command chains	3	35	8
+JacobSalih/iDream	88d548993335e0beaf9eca6dda6229f5e83991c7	2026-12-12	Fix UVC multi-TRB camera packets and boot_args/VMM location policy	5	59	21
+JacobSalih/iDream	52aee64a455b245870416ae8b96d9ea2683ba7a6	2026-12-12	fix(SessionView): remove leftover terminal section tail braces	1	0	26
+JacobSalih/iDream	6653891a72e9466e3734942354eceb281ec7600b	2026-12-12	fix(dt_fixup): fix fprintf newline and use Jacob Salih across repo	2	2	3
+JacobSalih/iDream	861c7e117cfa35f9de7716dfc512babce7bddb63	2026-12-12	feat(phase1): GPL-3.0, 1080p camera, GPS boot_args fix, device resolution grids, Details commands, macOS 27.2 labels	10	968	367
+JacobSalih/iDream	38f69a8162aade0715d049c27688b631741f5777	2026-12-12	fix UVC camera High-Speed port and location simulation entitlements	5	55	5
+JacobSalih/iDream	96487ad577769dd30c98d34009634602cee7393c	2026-12-12	fix: UVC camera descriptors, location repeat behavior, and recovery warm-restart persistence	3	36	15
 JacobSalih/iDream	087b3a7eeed94f7ef52d355a7b073134211f8bab	2026-12-11	Include CoreLocation framework in henge-agent	1	1	1
 JacobSalih/iDream	2bf13aee15ac31de6eeb8fb60c2840524df1dc42	2026-12-11	Update build log error handling in package_ipa.sh	1	1	1
 JacobSalih/iDream	ddae946638334e0268a08e661a0ea6616e0564fe	2026-12-11	Refactor camera push logic for better readability	1	4	1
@@ -1557,7 +2154,7 @@ JacobSalih/iDream	9a4a05dcaee5a5ae2e8bde5ac9554d647f84eac8	2026-12-06	Restore ex
 JacobSalih/iDream	52bc3912633c65d937a4de7b7f1d09a6ccac83c2	2026-12-06	Restore executable permissions for shell scripts	1	4	0
 JacobSalih/iDream	5d4636e243f339765cb8472d087aab044691fe79	2026-12-06	Enhance IDREAM_PHONE_STORAGE_PLAN with detailed guidelines	1	161	0
 JacobSalih/iDream	0d52e436d7717bf2289c847d008fc934717de22e	2026-12-06	Update and rename to IDREAM_PHONE_STORAGE_PLAN.md	2	96	257
-JacobSalih/iDream	1f316dff92dc528d149c284344647ab326e175b3	2026-12-06	Rename to IDREAM_FEATURE_PROPOSALS.md	1	0	0
+JacobSalih/iDream	1f316dff92dc528d149c284344647ab326e175b3	2026-12-06	Rename to IDREAM_FEATURE_PROPOSALS.md	2	107	107
 JacobSalih/iDream	b63b1be935371832cc7d13a403d45e4d3acf0079	2026-12-06	Rename workflow to iDream	1	13	26
 JacobSalih/iDream	69255f5070909b8aa79dc2480a8749d4e928869c	2026-12-06	Translate and update feature proposals document	1	75	75
 JacobSalih/iDream	86fc49b23b8bac91fdf87594c72ad876af051edf	2026-12-06	Rename workflow to Build iDream IPA	1	1	1
