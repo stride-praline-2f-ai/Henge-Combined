@@ -2,7 +2,7 @@
 # This workflow only republishes bytes from the two successful jobs. Never
 # rebuild or re-sign between integrity checks and release.
 set -euo pipefail
-tag=henge-combined-ultimate-2026.12.13
+tag=henge-combined-ultimate-2026.12.13-webkit
 ipa=Henge-Combined-Ultimate.ipa
 src=Henge-Combined-Ultimate-source-and-tests.tar.gz
 IFS=$'\t' read -r run commit tree expected profile pairing windows < release/ultimate.tsv
@@ -49,6 +49,11 @@ grep -Fx "engine_tree=$tree" "$rep/source.txt"
 grep -Fx "husk_commit=a1c8039673101202e96566110d407ff9408cd3a1" "$rep/source.txt"
 for log in tests.log fetch-tests.log thermal-tests.log; do test -s "$rep/$log"; done
 for log in extended.log loader.log translation.log; do test -s "$work/checks/$log"; done
+grep -F 'Metal XR pair:' "$work/checks/extended.log"
+grep -F 'Metal planar: exact aliases, two-plane GPU writes, padding, adjacent planes and fresh remap passed' "$work/checks/extended.log"
+grep -F 'Metal display: BGRA and half-float shader midtones and opaque output passed' "$work/checks/extended.log"
+grep -F 'Metal b3a8: 4096 colour and alpha pixels, producer retirement and CPU overwrite passed' "$work/checks/extended.log"
+grep -F 'Display colour: BGRA bytes and display-encoded RGhA midtones passed' "$work/checks/extended.log"
 grep -F 'Metal lifecycle: 6 cycles' "$work/checks/extended.log"
 grep -F 'drained end to end' "$work/checks/extended.log"
 grep -F '0 failures' "$work/checks/extended.log" | tail -5
@@ -85,7 +90,7 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     assert p['HengeBuildCommit']==next(s.split('=')[1].strip() for s in open("SOURCE.txt") if s.startswith("engine_commit="))[:12]
 PY
 sha256sum "$ipa" "$src" SOURCE.txt | tee SHA256SUMS.txt
-gh release create "$tag" --draft --prerelease --target "$commit" --title 'Henge Combined Ultimate · 13 December 2026' --notes-file "$work/notes.md" "$ipa" "$src" SOURCE.txt SHA256SUMS.txt
+gh release create "$tag" --draft --prerelease --target "$commit" --title 'Henge Combined Ultimate · WebKit · 13 December 2026' --notes-file "$work/notes.md" "$ipa" "$src" SOURCE.txt SHA256SUMS.txt
 gh release download "$tag" --dir "$work/received"
 (cd "$work/received" && sha256sum -c SHA256SUMS.txt && cmp SHA256SUMS.txt "$work/assets/SHA256SUMS.txt")
 gh release edit "$tag" --draft=false --prerelease --latest=false

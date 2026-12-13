@@ -23,7 +23,7 @@ Bennett5858/Henge-video			no later push recorded	-
 Bennett5858/Henge-video	main	9b4c682ebd8653438db30123fc5bfe0312518277	already in inspected histories	Mac apps: pop-up menus drawn and tracked by Henge (context menus, popUpMenuPositioningItem, pop-up buttons, <select>)
 BlackStar-95/Henge	ios17-metal-triple	4b1d59c08eed47bdd4caacb9f246802c131b489a	already in inspected histories	-
 BlackStar-95/Henge	main	cf0b231ccfb9f0a916659839264938dc70fb9cca	already in inspected histories	-
-BlkDev9/Henge	main	09bba4efadb6668f73bfd35c79a8f643942e0884	already in inspected histories	Fix animation and pvpanic once and for all
+BlkDev9/Henge	main	5d70d3b8f259253e1451439c3aa4b4c48414d725	already in inspected histories	Dump the final tree's /cpus once, for the 3-CPU Mac17,13 hang
 Buyukcaglar/Henge	feat/cosmetic-info	d1de1b9803c7fd23000ce1ef3a82a97513850938	already in inspected histories	-
 Buyukcaglar/Henge	fix/release-high-hold-for-vm	e2362c0bc676ac15e6abdec007262b44b20c28b3	already in inspected histories	-
 Buyukcaglar/Henge	main	7b557301195f130f900b1b4cd105c9ecf0fbc109	already in inspected histories	-
@@ -599,13 +599,13 @@ michicken/Henge	feat/cosmetic-info	d1de1b9803c7fd23000ce1ef3a82a97513850938	alre
 michicken/Henge	main	7b557301195f130f900b1b4cd105c9ecf0fbc109	already in inspected histories	-
 moexgeez/Henge	main	67fa2be15a62d1b29647ffbe7bf79dfe23c75e48	additional head	Increase diskBytes from 64GB to 110GB
 mohamedt1996/Henge	android-0.3.60	163930c1e6726e6e81b2cdc8f63bdeb9b8d28eb4	additional head	Android 0.3.60: the USB tablet as its own device, the primer warmed at adopt, JIT bookkeeping given back
-mohamedt1996/Henge	android-port	672c2dcb24a5d437b819b221faee263fa3bc6b77	additional head	Android 0.3.129: Device check tests the new GPU runtime's floor on each driver
+mohamedt1996/Henge	android-port	50de6fb9a2816280fac7de6fd22efcedb74b1f45	additional head	Android 0.3.130: the driver test on metal2vulkan be289d6d8, where clock calibration is optional
 mohamedt1996/Henge	android-upstream-sync	8d48a3e0ea8391c3df134fc1b290745220499967	additional head	Android 0.3.68: Settings > Give memory back: the memory balloon at run time (the screen's 🎈), its pages freed from the Mac's memfd, with Zero-copy
 mohamedt1996/Henge	applegfx-bridge	fd0ec15de286071e35d33b31cb746acf39f6acfc	additional head	Android 0.3.47: bridge vmapple's apple-gfx MMIO transport onto libapplegfx-vulkan (PCI)
 mohamedt1996/Henge	applegfx-iosfc	2e2cd5abdcc86731619e2cf446b583ce06ea8339	additional head	applegfx: model the IOSFC window (PGIOSurfaceHostDevice) for the bridge
 mohamedt1996/Henge	cpu-gpu-speed	31888c3ade579073d0c582311493d354acab3f37	additional head	Android 0.3.112: Shut Down asks macOS (power button), taken-back Mac shuts down cleanly, sound buffer, GPU hole diagnostics
 mohamedt1996/Henge	frame-path	a54de6e54fa109264dae69eabd7a4d44d073f49f	additional head	Android 0.3.54: a variable named twice in the settings screen stopped the build
-mohamedt1996/Henge	ipados-build	ae92c6d3e258b465ca94d9c5202b241f398dee13	additional head	Install iPadOS gets its files itself: os.img and systemos.img from Apple's restore image on the tablet, firmware built from source
+mohamedt1996/Henge	ipados-build	c7f9ff7303f21f221b2d14ed1739177a434c6d76	additional head	iPadOS card: Build the Data seed button
 mohamedt1996/Henge	jit-lock	18e03920a23921e49751c737c4048824c984b79d	additional head	Android 0.3.56: a fast core of its own for each of the Mac's CPUs; Android's background kept off them; swap and idle settings while the Mac runs
 mohamedt1996/Henge	main	4711bad643efc4fa5df8cac97b03e8cc2f27c433	already in inspected histories	HV_PVG_HOST_DUMP: a multi-plane surface's host pixels just before the guest's are copied over them
 mohamedt1996/Henge	perf-pass	5c05843343e545cb068304695462bf11a4a3c6b8	additional head	Android 0.3.52: Turnip no longer dies on the Mac's memory, and may use it in place; the JIT cache gives its memory back
@@ -621,7 +621,7 @@ muns5965/Henge	research/android-port-i3	faff0fb34f7a52316d39605f23b1ded01ebaf402
 muns5965/Henge	research/android-port-i45	68a5d83ff5989d90b86365ac5ba5eaf15a4c8050	additional head	tests: I4/I5 (T4 concurrent restored_send, T15/T8/T18 registration/references, fd reuse), tools/i45-test.sh
 muns5965/Henge	research/android-port-i6	d62d3f8291927097e170c26c54a769345f2b1ae2	additional head	I6: reverse proxy thread/socket lifetime (per-connection handles, registered tasks, stop flag, join-confirmed free), cancellable proxy connect, atomic global_quit_flag, atomic registry terminate flag
 muns5965/Henge	research/android-port-integ	a0d3f58b6998cb0323b3c453f93300176e09898d	additional head	G1: dead sensitive-line counter removed; the log filter is one function and is tested directly on boundary inputs
-muns5965/Henge	research/capture-window	df8b92d7a400cae9ec7706e8d0299d62afda0b96	additional head	docs: ledger 519 (regression scan vs the 02:41 run, gap sequence of the 23:27 run)
+muns5965/Henge	research/capture-window	bfc98fb102bf69886e087fb98075e35605f200f0	additional head	docs: ledger 520 (host A/B of 117 real device A2Xghfc configs: specialised vs original), data files
 muns5965/Henge	research/g7-boot-research	00b802ea4e830aedc1f9298aa0bb08cabc934900	additional head	diag: g7-boot-fb logs boot_args machineType, device-tree words and kernel command line (log only)
 muns5965/Henge	research/g7-followup1	d9b112c996ff495df53c7ee19d74cafeae89beb6	additional head	G7RunVerdict: optional root/AUX disk counters (old formats parse unchanged)
 muns5965/Henge	research/g7-graphics	3acc1968231f52bd88097111b1fd2ee8517fa95a	additional head	g7exec: 'macOS 설치용' preset (no run limit, internet + GPU exec + Compute ON, diagnostics OFF; Vulkan driver, JIT, RAM untouched)

@@ -1,8 +1,8 @@
 # Henge Combined Ultimate
 
-**[Download Henge-Combined-Ultimate.ipa](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/download/henge-combined-ultimate-2026.12.13/Henge-Combined-Ultimate.ipa)** · [Prerelease, source and checksums](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/tag/henge-combined-ultimate-2026.12.13) · [Test results](DEVELOPMENT_STATUS.md)
+**[Download Henge-Combined-Ultimate.ipa](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/download/henge-combined-ultimate-2026.12.13-webkit/Henge-Combined-Ultimate.ipa)** · [Prerelease, source and checksums](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/tag/henge-combined-ultimate-2026.12.13-webkit) · [Test results](DEVELOPMENT_STATUS.md)
 
-This prerelease requires personal re-signing and JIT. The ARM64 build and automated checks passed. Installation, guest compatibility and thermal performance on iOS and iPadOS 27.2.1 still need physical device validation.
+This WebKit update changes how Metal shares and returns colour and alpha planes. It requires personal re-signing and JIT. The ARM64 build and automated checks passed. Installation, guest compatibility and thermal performance on iOS and iPadOS 27.2.1 still need physical device validation.
 
 An ARM64 iOS build of Henge for running a virtual Mac or individual supported Mac programs. This repository pins the source and applies reviewable patches in order. The [development record](DEVELOPMENT_STATUS.md) identifies the build and its verification status. The [release list](https://github.com/stride-praline-2f-ai/Henge-Combined/releases) holds published builds.
 

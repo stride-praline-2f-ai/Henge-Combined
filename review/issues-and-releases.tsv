@@ -1,4 +1,5 @@
 Repository	Type	ID	Status	Date	Title	URL	Attachments or comment count
+stride-praline-2f-ai/Henge-Combined	release	henge-combined-ultimate-2026.12.13	preview	2026-12-13T16:00:51Z	Henge Combined Ultimate · 13 December 2026	https://github.com/stride-praline-2f-ai/Henge-Combined/releases/tag/henge-combined-ultimate-2026.12.13	Henge-Combined-Ultimate-source-and-tests.tar.gz, Henge-Combined-Ultimate.ipa, SHA256SUMS.txt, SOURCE.txt
 stride-praline-2f-ai/Henge-Combined	release	henge-combined-ultimate-2026.12.12	preview	2026-12-12T02:06:39Z	Henge Combined Ultimate · 12 December 2026	https://github.com/stride-praline-2f-ai/Henge-Combined/releases/tag/henge-combined-ultimate-2026.12.12	Henge-Combined-Ultimate-source-and-tests.tar.gz, Henge-Combined-Ultimate.ipa, SHA256SUMS.txt, SOURCE.txt
 stride-praline-2f-ai/Henge-Combined	release	henge-combined-2026.12.11-preview.1	preview	2026-12-11T23:28:25Z	Henge Combined build preview 1	https://github.com/stride-praline-2f-ai/Henge-Combined/releases/tag/henge-combined-2026.12.11-preview.1	Henge-baseline-reports-and-source.tar.gz, Henge-baseline.ipa, Henge-experimental-reports-and-source.tar.gz, Henge-experimental.ipa, Henge-upstream-candidate-reports-and-source.tar.gz, Henge-upstream-candidate.ipa, SHA256SUMS.txt, SOURCE-REVISIONS.tsv
 Leviidev/Henge	release	0.3	released	2026-11-10T23:53:38Z	0.3	https://github.com/Leviidev/Henge/releases/tag/0.3	Henge.ipa, Henge.tipa
@@ -94,6 +95,7 @@ Leviidev/Henge	issue	9	closed	2026-11-07T01:18:06Z	Livecontainer Support	https:/
 JacobSalih/iDream	release	v0.0.3	released	2026-12-13T09:25:53Z	iDream v0.0.3	https://github.com/JacobSalih/iDream/releases/tag/v0.0.3	iDream-v0.0.3.ipa
 JacobSalih/iDream	release	v0.0.2	released	2026-12-11T07:53:45Z	iDream v0.0.2	https://github.com/JacobSalih/iDream/releases/tag/v0.0.2	iDream-v0.0.2.ipa
 JacobSalih/iDream	release	v0.0.1	released	2026-12-08T14:44:40Z	iDream v0.0.1	https://github.com/JacobSalih/iDream/releases/tag/v0.0.1	iDream-v0.0.1.ipa
-JacobSalih/iDream	issue	3	open	2026-12-13T15:23:20Z	Unable to download the installer	https://github.com/JacobSalih/iDream/issues/3	2
-JacobSalih/iDream	issue	2	open	2026-12-13T14:50:28Z	LiveContainer + StikDebug doesn't work	https://github.com/JacobSalih/iDream/issues/2	1
+JacobSalih/iDream	issue	4	open	2026-12-13T16:37:40Z	[BUG] Download interrupted but never was - can't get past first step	https://github.com/JacobSalih/iDream/issues/4	2
+JacobSalih/iDream	issue	3	open	2026-12-13T15:23:20Z	Unable to download the installer	https://github.com/JacobSalih/iDream/issues/3	3
+JacobSalih/iDream	issue	2	closed	2026-12-13T14:50:28Z	LiveContainer + StikDebug doesn't work	https://github.com/JacobSalih/iDream/issues/2	2
 JacobSalih/iDream	issue	1	open	2026-12-13T06:47:45Z	[Bug] Apple Account sign-in fails with "Verification Failed: An unknown error occurred" on fresh macOS 27.2 VM	https://github.com/JacobSalih/iDream/issues/1	1

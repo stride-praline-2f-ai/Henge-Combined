@@ -943,6 +943,12 @@ Leviidev/Henge	1ac405c8da200aba9a8e269e9f91980331aff766	2026-11-01	Devices: GICv
 Leviidev/Henge	549b57d178c9ba90f07cd71e68471533c992c8a8	2026-11-01	Exceptions, system registers, PSCI, IRQ delivery, self-modifying code detection, tests	6	707	8
 Leviidev/Henge	637c1a0263d65a68a98a68e5730f1423dab449e7	2026-11-01	Memory: C slow path for every load/store form, inline TLB fast path, stage 1 walker, tests	13	1577	14
 Leviidev/Henge	5558e3f118d14dea8a7a2c637c34c2bd26eaf202	2026-11-01	Translator, block cache, dispatcher, native-vs-JIT block tests	35	2921	0
+BlkDev9/Henge	5d70d3b8f259253e1451439c3aa4b4c48414d725	2026-12-13	Dump the final tree's /cpus once, for the 3-CPU Mac17,13 hang	1	146	1
+BlkDev9/Henge	fa4708d895b11eeb4a0b1bde6f9d582545c28267	2026-12-13	Presenter clears its running flag on the bounds-wait exit	2	75	0
+BlkDev9/Henge	19a3e2881cd3ba6e4dca3aaaa84d3ac9d1924384	2026-12-13	display: wait for layer bounds instead of falling back to scanout size	1	15	5
+BlkDev9/Henge	7beed3c248420f807f318af45a177af6155b628d	2026-12-13	Changelog: helper autostart fix and CoreHID removal	1	41	0
+BlkDev9/Henge	7350162b4ef15fcc97260e0c35d661297da1e609	2026-12-13	Sharing helper starts at login; CoreHID virtual touchscreen removed	12	127	368
+BlkDev9/Henge	6a4d1b11418d1b0b0fa4e6597f0db63e6ffdcc8f	2026-12-13	Bazalright	3	37	10
 BlkDev9/Henge	09bba4efadb6668f73bfd35c79a8f643942e0884	2026-12-13	Fix animation and pvpanic once and for all	5	62	40
 BlkDev9/Henge	57d39e5899ecaca4eeb0b234237dbfd0f9d51f89	2026-12-13	Fix engine yet again	8	391	91
 BlkDev9/Henge	f540129a0c235946154460381e97ae73ca58077b	2026-12-13	display: fit the drawable to the layer bounds, not the scanout size	1	21	5
