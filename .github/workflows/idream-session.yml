@@ -55,12 +55,9 @@ jobs:
           bash ../integration/ci/idream-apply.sh
           git diff --stat 6c70d83 HEAD
           {
-            printf 'integration_commit=%s
-' "$GITHUB_SHA"
-            printf 'engine_commit=%s
-' "$(git rev-parse HEAD)"
-            printf 'engine_tree=%s
-' "$(git rev-parse HEAD^{tree})"
+            printf 'integration_commit=%s\n' "$GITHUB_SHA"
+            printf 'engine_commit=%s\n' "$(git rev-parse HEAD)"
+            printf 'engine_tree=%s\n' "$(git rev-parse HEAD^{tree})"
             echo idream_base=6c70d830263d7501013c809c4f2661c66c26ddab
           } > "$GITHUB_WORKSPACE/reports/source.txt"
           find . -name '*.sh' -exec chmod +x {} +
@@ -176,12 +173,9 @@ jobs:
           bash ../integration/ci/idream-apply.sh
           git diff --stat 6c70d83 HEAD
           {
-            printf 'integration_commit=%s
-' "$GITHUB_SHA"
-            printf 'engine_commit=%s
-' "$(git rev-parse HEAD)"
-            printf 'engine_tree=%s
-' "$(git rev-parse HEAD^{tree})"
+            printf 'integration_commit=%s\n' "$GITHUB_SHA"
+            printf 'engine_commit=%s\n' "$(git rev-parse HEAD)"
+            printf 'engine_tree=%s\n' "$(git rev-parse HEAD^{tree})"
             echo idream_base=6c70d830263d7501013c809c4f2661c66c26ddab
           } > "$GITHUB_WORKSPACE/reports/source.txt"
           find . -name '*.sh' -exec chmod +x {} +
