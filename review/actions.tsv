@@ -1,4 +1,5 @@
 Run	Commit	Started	Result	Job results	Failing steps	Artifacts	Log archive SHA256	Log entries
+49137815810	d3e3a3c40e4bed76afdd7cb3a8a0a39b39970c71	2026-12-13T17:02:03Z	success	publish success			a9c189bf40bfee485f6cd9579b6c205fd8db0d7099ad3d24fe24fdefa47c362a	7
 49136751605	45e2370ad997b43c03b765d8707a109f413a95c2	2026-12-13T16:51:56Z	success	windows success		Henge-window-checks	1936f8674185a9332f537ecf1133c23de8453a2ad8c1fa3b6de2cc2f97420624	10
 49136751598	45e2370ad997b43c03b765d8707a109f413a95c2	2026-12-13T16:51:56Z	success	combined success		Henge-production-checks	b3384c7c6590b1855399839ae7e06eacb1c977391737f75d1374b0cc4b03851c	10
 49136751434	45e2370ad997b43c03b765d8707a109f413a95c2	2026-12-13T16:51:56Z	success	Combined ARM64 success, SDK and lifecycle checks success		Henge-Combined-Ultimate-ipa, Henge-Combined-checks, Henge-Combined-Ultimate-reports	d9e1f42412bad1a5b7da32ec45065335911bfa5910cf961e52bc6a0d24a0f439	47

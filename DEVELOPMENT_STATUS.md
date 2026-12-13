@@ -38,3 +38,11 @@ No physical M4 iPad, Duo, guest macOS image, signing identity or firmware was us
 ## Continue from this build
 
 Use the [rebuild instructions](README.md#rebuild) and check the tree above. The release manifest selects one build and three matching regression runs. The publication workflow verifies the signed package and source, challenges the verifier with three altered copies, checks draft downloads and publishes a prerelease. For a later revision use a fresh tag and pin the new runs, engine tree and IPA digest. Keep previously published bytes unchanged.
+
+## Public verification · 13 December 2026 UTC
+
+[Publication 49137815810](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/49137815810) passed. The [public IPA](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/download/henge-combined-ultimate-2026.12.13-webkit/Henge-Combined-Ultimate.ipa) is 9,048,479 bytes. The draft and unauthenticated public downloads both matched the build digest above. The verifier rejected modified JavaScript, CPU architecture and engine stamps. Independent verification of the published application confirmed 32 ZIP entries, 21 resource seals, ARM64, the expected build stamp and entitlements.
+
+All four public assets matched GitHub's recorded sizes and SHA-256 hashes. The [source and test archive](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/download/henge-combined-ultimate-2026.12.13-webkit/Henge-Combined-Ultimate-source-and-tests.tar.gz) has SHA-256 `7295c892f69f94a89176c7ce45221ca7b1f8ed0acf7e817379d25c2124e0645e`. Its 1,134 engine files, 55 integration files, 3,602 Husk files and 25 StikJIT files matched local archives from the pinned Git revisions, including executable flags and symlink targets. The release tag resolves to the integration commit above.
+
+For a hardware follow-up, start the guest from a full shutdown, check Safari text and images after scrolling and switching windows, then compare a grey ramp and saturated patches with the same macOS profile, brightness and display settings. Record the GPU path and whether a blank tile reappears after remapping. Do not infer hardware performance from host-only tests.
