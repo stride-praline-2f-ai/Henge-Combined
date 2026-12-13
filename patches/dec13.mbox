@@ -1,7 +1,7 @@
 From 3797625114c0da3367e0183e2e5ba0e942793364 Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Sun, 13 Dec 2026 15:35:36 +0000
-Subject: [PATCH 1/4] Adapt Leviidev #250 dense page-end checks and exercise
+Subject: [PATCH 1/6] Adapt Leviidev #250 dense page-end checks and exercise
  exact and straddling vectors
 
 ---
@@ -71,7 +71,7 @@ index b4486e3..8c8423c 100644
 From 831dd9b1d61bf513346cc262ca00a256800051fa Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Sun, 13 Dec 2026 15:36:38 +0000
-Subject: [PATCH 2/4] Handle chained camera payloads and correct USB speed and
+Subject: [PATCH 2/6] Handle chained camera payloads and correct USB speed and
  Scan Time reporting
 
 Based on JacobSalih/iDream 88d5489 and ba1d373 and BlkDev9/Henge 174df59. Keep HID on port 4, snapshot chains before transfer and use Logical Maximum 0x27.
@@ -342,7 +342,7 @@ index 58e9218..0b17e6a 100644
 From f85f2688fffbc09ff0c6c6cc2f0ad0ef2c62b284 Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Sun, 13 Dec 2026 15:37:09 +0000
-Subject: [PATCH 3/4] Coalesce equal-stride IOSurface uploads with checked
+Subject: [PATCH 3/6] Coalesce equal-stride IOSurface uploads with checked
  source and destination bounds
 
 Adapt the row-copy idea from diegocbv11/iDreamtest 2cc07b5d. Keep Combined page validation and per-submit sync.
@@ -442,7 +442,7 @@ index 7635497..73cb9a7 100644
 From 65c91d4611910c85d22483617584290b7b780bc0 Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Sun, 13 Dec 2026 15:37:12 +0000
-Subject: [PATCH 4/4] Skip JPEG encoding while the guest is busy and fit
+Subject: [PATCH 4/6] Skip JPEG encoding while the guest is busy and fit
  fallback capture to the advertised frame
 
 Adapt fixed-size capture from JacobSalih/iDream 6eb5e82, preserving thermal limits and front-only permission policy.
@@ -594,6 +594,218 @@ index 0b17e6a..e8c406e 100644
         endpoint 0 has to return all of it: a 512-byte reply was a short packet with the
         descriptor cut mid-collection, and the guest's HID driver then had nothing to
         parse - neither the contacts nor the absolute-mouse face declared after them. */
+-- 
+2.56.1
+
+
+From 2a2cc42e028e283f5107e0a9e011520477b6baa2 Mon Sep 17 00:00:00 2001
+From: Henge Combined CI <henge-combined@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 15:39:35 +0000
+Subject: [PATCH 5/6] Honor copy-only final rows and bound mapped textures to
+ the guest allocation and plane
+
+Follow up on Leviidev/Henge #252 and #241.
+---
+ devices/pvg_metal.m            | 27 ++++++++++++---------------
+ tests/test_pvg_linear_layout.c |  5 +++++
+ 2 files changed, 17 insertions(+), 15 deletions(-)
+
+diff --git a/devices/pvg_metal.m b/devices/pvg_metal.m
+index e52dc7d..49716c0 100644
+--- a/devices/pvg_metal.m
++++ b/devices/pvg_metal.m
+@@ -319,14 +319,6 @@ static HvPvgLinearLayout checked_rows(MTLTextureDescriptor *t, uint64_t offset,
+     return hv_pvg_linear_layout(t.width, rows, pixel_bytes(t.pixelFormat), offset, row, length, 0);
+ }
+ 
+-static BOOL linear_rows_fit(MTLTextureDescriptor *t, uint64_t offset, uint64_t row, NSUInteger length) {
+-    return pixel_bytes(t.pixelFormat) ? checked_rows(t, offset, row, length) != HV_PVG_LINEAR_INVALID : offset < length;
+-}
+-
+-static BOOL linear_rows_whole(MTLTextureDescriptor *t, uint64_t offset, uint64_t row, NSUInteger length) {
+-    return checked_rows(t, offset, row, length) == HV_PVG_LINEAR_VIEW;
+-}
+-
+ /* The host's row alignment for this format: a linear texture whose rows are on another alignment is refused. */
+ static BOOL linear_rows_aligned(id<MTLDevice> device, MTLTextureDescriptor *t, uint64_t offset, uint64_t row) {
+     if (!pixel_bytes(t.pixelFormat)) return YES;
+@@ -338,7 +330,9 @@ static BOOL linear_rows_aligned(id<MTLDevice> device, MTLTextureDescriptor *t, u
+    says what it did instead (makeLinearTexture gives it a private copy, the scanout and mapped-texture paths say why
+    they have none). */
+ static BOOL linear_texture_fits(id<MTLDevice> device, MTLTextureDescriptor *t, uint64_t offset, uint64_t row, NSUInteger length) {
+-    return linear_rows_fit(t, offset, row, length) && linear_rows_aligned(device, t, offset, row);
++    if (!pixel_bytes(t.pixelFormat)) return offset < length;
++    return checked_rows(t, offset, row, length) == HV_PVG_LINEAR_VIEW &&
++           linear_rows_aligned(device, t, offset, row);
+ }
+ 
+ static double now_seconds(void) {
+@@ -1557,8 +1551,8 @@ static const void *surface_read(void *lite, uint64_t pa, uint64_t len) {
+                                            deallocator:^(void *at, NSUInteger size) { vm_deallocate(mach_task_self(), (vm_address_t)at, size); }];
+     surface->mapping_in_buffer = surface->object != nil;
+     surfaces[key] = surface;
++    surface->alloc = alloc;
+     if (planes >= 2) {
+-        surface->alloc = alloc;
+         surface->planar_compact = compact;
+         surface->planar_desc = [NSData dataWithBytes:desc length:compact ? 0x200 : 0x400]; /* the whole slot */
+         surface->planar_want = [NSString stringWithFormat:@"%x/%08x/%llux%llu/%llu", first_page, surface->fourcc,
+@@ -1645,7 +1639,8 @@ static const void *surface_read(void *lite, uint64_t pa, uint64_t len) {
+         }
+         uint64_t at_plane = surface->first + surface->plane_from[plane];
+         id<MTLBuffer> pages = surface->object;
+-        if (plane_bytes(surface, plane) && linear_texture_fits(device, t, at_plane, surface->plane_row[plane], pages.length))
++        uint64_t available = plane_bytes(surface, plane);
++        if (available && linear_texture_fits(device, t, at_plane, surface->plane_row[plane], MIN(at_plane + available, pages.length)))
+             o->object = [pages newTextureWithDescriptor:t offset:at_plane bytesPerRow:surface->plane_row[plane]];
+         if (o->object) {
+             static int told;
+@@ -1669,6 +1664,8 @@ static const void *surface_read(void *lite, uint64_t pa, uint64_t len) {
+         if (told++ < 8) fprintf(stderr, "hengevm: pvg-metal: surface %llu: texture %lux%lu format %lu on plane %u\n", h.mapping,
+                                 (unsigned long)t.width, (unsigned long)t.height, (unsigned long)t.pixelFormat, plane);
+     }
++    // The remap is rounded to whole pages. Its tail is outside the guest allocation.
++    uint64_t limit = MIN(surface->first + surface->alloc, ((id<MTLBuffer>)surface->object).length);
+     if (surface->iosurface) {
+         o->object = [device newTextureWithDescriptor:t iosurface:surface->iosurface plane:plane];
+         if (!o->object) { /* video formats cannot be drawn into */
+@@ -1676,16 +1673,16 @@ static const void *surface_read(void *lite, uint64_t pa, uint64_t len) {
+             o->object = [device newTextureWithDescriptor:t iosurface:surface->iosurface plane:plane];
+         }
+     }
+-    else if (linear_texture_fits(device, t, surface->first, surface->row, ((id<MTLBuffer>)surface->object).length))
++    else if (!surface->planar_desc && linear_texture_fits(device, t, surface->first, surface->row, limit))
+         o->object = [(id<MTLBuffer>)surface->object newTextureWithDescriptor:t offset:surface->first bytesPerRow:surface->row];
+     /* The guest lays a surface's rows out on ITS device's 16-byte alignment; this host's Metal asks for 64 or 256.
+        The desktop picture is exactly this: 3842x3842 BGRA on 15696-byte rows in a 60 MB surface, refused as "not
+        possible" and bound as an empty texture, so the wallpaper drew as the guest's magenta clear (purple). Its
+        rows fit the surface, so it gets a private texture and the rows travel to and from the surface's own buffer
+        (rows_from) the way a heap's do: in before the GPU reads them, back after a pass draws them. */
+-    else if (!surface->iosurface && ((id<MTLBuffer>)surface->object).length && t.sampleCount <= 1 && t.mipmapLevelCount <= 1 &&
++    if (!o->object && !surface->iosurface && !surface->planar_desc && t.arrayLength == 1 && t.sampleCount <= 1 && t.mipmapLevelCount <= 1 &&
+              t.textureType == MTLTextureType2D && t.depth <= 1 &&
+-             linear_rows_whole(t, surface->first, surface->row, ((id<MTLBuffer>)surface->object).length)) {
++             checked_rows(t, surface->first, surface->row, limit) != HV_PVG_LINEAR_INVALID) {
+         MTLTextureDescriptor *m = [t copy];
+         m.storageMode = MTLStorageModePrivate;
+         o->object = [device newTextureWithDescriptor:m];
+@@ -1701,7 +1698,7 @@ static const void *surface_read(void *lite, uint64_t pa, uint64_t len) {
+             memcpy(o->tex_layout + 0x1c, &th, 4);
+             memcpy(o->tex_layout + 0x20, &one, 4);
+             o->rows_from = (id<MTLBuffer>)surface->object;
+-            o->length = o->rows_from.length;
++            o->length = limit;
+             o->guest_backed = YES;
+             o->host_valid = NO;
+             o->copied_rows = YES;
+diff --git a/tests/test_pvg_linear_layout.c b/tests/test_pvg_linear_layout.c
+index 546e6a9..26e25d5 100644
+--- a/tests/test_pvg_linear_layout.c
++++ b/tests/test_pvg_linear_layout.c
+@@ -25,6 +25,11 @@ int main(void) {
+     assert(hv_pvg_linear_layout(UINT64_MAX, 2, 4, 0, UINT64_MAX - 3, UINT64_MAX, 64) == HV_PVG_LINEAR_INVALID);
+     assert(hv_pvg_linear_layout(1, UINT64_MAX, 1, 0, 16, UINT64_MAX, 64) == HV_PVG_LINEAR_INVALID);
+     assert(hv_pvg_linear_layout(1, 0, 4, 0, 64, 16384, 64) == HV_PVG_LINEAR_INVALID);
++    /* Wallpaper geometry, including an allocation ending at the last pixel. */
++    uint64_t end = 15696ull * 3841 + 3842 * 4;
++    assert(hv_pvg_linear_layout(3842, 3842, 4, 0, 15696, 15696ull * 3842, 256) == HV_PVG_LINEAR_COPY);
++    assert(hv_pvg_linear_layout(3842, 3842, 4, 0, 15696, end, 0) == HV_PVG_LINEAR_COPY);
++    assert(hv_pvg_linear_layout(3842, 3842, 4, 0, 15696, end - 1, 0) == HV_PVG_LINEAR_INVALID);
+     puts("PVG linear texture layouts: passed");
+     return 0;
+ }
+-- 
+2.56.1
+
+
+From 6b52e30441b13cd42e1b1284261b1384c2a9662f Mon Sep 17 00:00:00 2001
+From: Henge Combined CI <henge-combined@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 15:39:35 +0000
+Subject: [PATCH 6/6] Require sustained recovery below each thermal threshold
+ before restoring CPU and refresh budgets
+
+---
+ ios/Henge/ThermalRefreshPolicy.swift | 35 ++++++++++++++++++----------
+ tests/test_thermal_refresh.swift     |  8 +++++++
+ 2 files changed, 31 insertions(+), 12 deletions(-)
+
+diff --git a/ios/Henge/ThermalRefreshPolicy.swift b/ios/Henge/ThermalRefreshPolicy.swift
+index 40efca6..26b54e9 100644
+--- a/ios/Henge/ThermalRefreshPolicy.swift
++++ b/ios/Henge/ThermalRefreshPolicy.swift
+@@ -14,12 +14,16 @@ struct ThermalRefreshPolicy {
+     private static let recoverySeconds: TimeInterval = 45
+ 
+     private var currentLimit: UInt32 = 0
+-    private var coolSince: TimeInterval?
++    // Time below critical and time below serious are distinct. A single
++    // nominal sample after a long serious period must not clear both caps.
++    private var belowCritical: TimeInterval?
++    private var belowSerious: TimeInterval?
+ 
+     mutating func update(enabled: Bool, state: ProcessInfo.ThermalState, now: TimeInterval) -> UInt32 {
+         guard enabled else {
+             currentLimit = 0
+-            coolSince = nil
++            belowCritical = nil
++            belowSerious = nil
+             return 0
+         }
+         let requested: UInt32
+@@ -29,17 +33,24 @@ struct ThermalRefreshPolicy {
+         case .critical: requested = 20
+         @unknown default: requested = 30
+         }
+-        if requested != 0 && (currentLimit == 0 || requested < currentLimit) {
+-            currentLimit = requested
+-            coolSince = nil
+-        } else if requested == currentLimit {
+-            coolSince = nil
++        if requested == 20 {
++            currentLimit = 20
++            belowCritical = nil
++            belowSerious = nil
+         } else {
+-            let started = coolSince ?? now
+-            coolSince = started
+-            if now - started >= Self.recoverySeconds {
+-                currentLimit = requested
+-                coolSince = nil
++            if requested == 30 {
++                belowSerious = nil
++                if currentLimit == 0 { currentLimit = 30 }
++            } else if belowSerious == nil {
++                belowSerious = now
++            }
++            if currentLimit == 20 {
++                let since = belowCritical ?? now
++                belowCritical = since
++                if now - since >= Self.recoverySeconds { currentLimit = 30 }
++            }
++            if currentLimit == 30, let since = belowSerious, now - since >= Self.recoverySeconds {
++                currentLimit = 0
+             }
+         }
+         return currentLimit
+diff --git a/tests/test_thermal_refresh.swift b/tests/test_thermal_refresh.swift
+index 8da5c55..01e52ca 100644
+--- a/tests/test_thermal_refresh.swift
++++ b/tests/test_thermal_refresh.swift
+@@ -20,6 +20,14 @@ struct ThermalRefreshTests {
+         precondition(ThermalRefreshPolicy.cpuLimit(for: 0) == 0)
+         precondition(ThermalRefreshPolicy.cpuLimit(for: 30) == 1)
+         precondition(ThermalRefreshPolicy.cpuLimit(for: 20) == 2)
++        precondition(policy.update(enabled: true, state: .critical, now: 160) == 20)
++        precondition(policy.update(enabled: true, state: .serious, now: 161) == 20)
++        precondition(policy.update(enabled: true, state: .nominal, now: 206) == 30)
++        precondition(policy.update(enabled: true, state: .fair, now: 250) == 30)
++        precondition(policy.update(enabled: true, state: .nominal, now: 251) == 0)
++        precondition(policy.update(enabled: true, state: .critical, now: 252) == 20)
++        precondition(policy.update(enabled: true, state: .fair, now: 253) == 20)
++        precondition(policy.update(enabled: true, state: .nominal, now: 298) == 0)
+         print("Thermal refresh and CPU policy: passed")
+     }
+ }
 -- 
 2.56.1
 

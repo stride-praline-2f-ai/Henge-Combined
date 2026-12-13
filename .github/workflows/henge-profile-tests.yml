@@ -45,6 +45,10 @@ jobs:
               echo "Running $t"
               "build/test_$t"
             done
+            echo "Exact page-end checks with production grouping and chaining"
+            HV_RECHECK=1 build/test_mem
+            HV_RECHECK=1 build/test_trans_cache
+            HV_RECHECK=1 build/density build/test_bench
             echo "Combined synthetic workload"
             build/test_bench
             build/density build/test_bench

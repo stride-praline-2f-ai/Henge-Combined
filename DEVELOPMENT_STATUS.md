@@ -1,8 +1,10 @@
 # Henge Combined Ultimate
 
-## 13 December 2026 UTC · integration in progress
+## 13 December 2026 UTC · integration and ARM64 validation
 
 Reconstructed the 12 December engine at 0ee5dbaa and applied patches/dec13.mbox. The new engine tree is pinned in ci/engine-tree. Review includes 20 later iDream commits through 009afc0, 87 BlkDev9 commits through 09bba4e, upstream #249 and #250, and updated fork heads. Changes include ARM64 page-end branches, bounds-checked Metal plane copies, USB descriptors, chained camera transfers, capture sizing and backpressure. Portable sanitizer checks passed for 33 surface tests and the USB test with a Linux memory and PCI fixture. The full ARM64 build, production configuration, standalone and pairing reports must pass before publication. Earlier results below apply only to the previous package.
+
+The first production CPU suite, pairing tests and standalone checks passed on bff8ab8. Superseding that revision to enforce separate recovery intervals for serious and critical temperatures and to correct mapped texture bounds and copy-only layouts from issue 252. Engine 6b52e30441b13cd42e1b1284261b1384c2a9662f reproduced locally from a clean checkout. The exact page-end recheck is also exercised under the production configuration.
 
 ## Validated ARM64 build · 12 December 2026
 
