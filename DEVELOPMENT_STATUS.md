@@ -37,3 +37,11 @@ No physical M4 iPad, Duo, guest macOS image, signing identity or firmware was us
 ## Continue from this build
 
 Use the [rebuild instructions](README.md#rebuild) and check the tree above. The release manifest selects one build and three matching regression runs. The publication workflow verifies the signed package and source, challenges the verifier with three altered copies, checks draft downloads and publishes a prerelease. For a later revision use a fresh tag and pin the new runs, engine tree and IPA digest. Keep previously published bytes unchanged.
+
+## Publication verified · 13 December 2026 UTC
+
+[Publication job 49131203972](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/49131203972) verified the package and draft, then published the [IPA](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/download/henge-combined-ultimate-2026.12.13/Henge-Combined-Ultimate.ipa) and [corresponding source and reports](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/download/henge-combined-ultimate-2026.12.13/Henge-Combined-Ultimate-source-and-tests.tar.gz). The tag resolves to 3cb80fec00ac8c644d1a354b042b048f9efc3bcf.
+
+The local GitHub CLI encountered HTTP 403 following an Actions storage redirect during the earlier build. The runner downloaded the selected artifacts successfully. A separate unauthenticated download of all four public assets matched GitHub's digests and the published checksum list. The IPA was 9,041,926 bytes. The source archive was 83,805,261 bytes with SHA-256 `3738c61e851e81436da99d86595b0e6e47a549bfaf8cfad6c4c3200f3945b76b`. All 32 ZIP entries and 21 signed resource hashes passed. The verification suite rejected changed JavaScript, a changed ARM64 header and a changed engine stamp.
+
+Compared public source archive contents, executable flags and links with fresh Git archives. All 1,133 Henge files, 44 integration files, 3,602 Husk files and 25 StikJIT files matched. The [Actions inventory](review/actions.tsv) now covers 43 runs through publication. The source branches were checked again during final compilation. Physical device validation and access to the unavailable fork remain outstanding.
