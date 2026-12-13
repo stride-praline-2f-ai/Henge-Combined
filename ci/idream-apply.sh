@@ -9,8 +9,8 @@ git diff --check "$base" HEAD
 git diff --exit-code "$base" HEAD -- devices host core ios/Henge/BootDisplay.swift ios/Henge/Native
 while read -r path; do
   case "$path" in
-    ios/Henge/HomeView.swift|ios/Henge/InstantResume.swift|ios/Henge/SessionView.swift|ios/Henge/ManualSessionAction.swift) ;;
-    tests/test_manual_session.swift|tests/test_vm_lifecycle.c) ;;
+    ios/Henge/LaunchResume.swift|ios/Henge/SettingsView.swift|ios/Henge/HengeApp.swift|ios/Henge/MacLaunchScreen.swift|ios/Henge/HomeView.swift|ios/Henge/InstantResume.swift|ios/Henge/SessionView.swift|ios/Henge/ManualSessionAction.swift) ;;
+    tests/test_sill_controls.swift|tests/test_platform.c|tests/test_virtual_mac_memory.swift|tests/test_manual_session.swift|tests/test_vm_lifecycle.c) ;;
     *) echo "Unexpected change to $path" >&2; exit 1 ;;
   esac
 done < <(git diff --name-only "$base" HEAD)

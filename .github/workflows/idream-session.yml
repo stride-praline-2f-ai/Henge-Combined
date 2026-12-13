@@ -104,6 +104,21 @@ jobs:
         run: |
           mkdir -p "$HOME/Desktop"
           HENGE_IPA_OUT="$HOME/Desktop/Henge-Combined-Ultimate.ipa" zsh ios/scripts/package_ipa.sh
+      - name: Verify device compilation and type checking with resolved Swift packages
+        working-directory: Henge/ios
+        run: |
+          set -euo pipefail
+          grep -F '** BUILD SUCCEEDED **' build/DerivedData.buildlog
+          files=build/DerivedData/Build/Intermediates.noindex/Henge.build/Release-iphoneos/Henge.build/Objects-normal/arm64/Henge.SwiftFileList
+          for source in LaunchResume MacLaunchScreen ManualSessionAction SessionView SettingsView InstantResume HengeApp HomeView; do
+            grep -F "/$source.swift" "$files"
+          done
+          packages=build/DerivedData/SourcePackages
+          dest="$GITHUB_WORKSPACE/reports/dependencies"
+          mkdir -p "$dest"
+          test "$(git -C "$packages/checkouts/StosSign" rev-parse HEAD)" = 01dd7bc4f5084ade9e2ebbc7e338dc2e3f454d77
+          cp Henge.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved "$dest/"
+          tar -C "$packages" --exclude='.git' -czf "$dest/swift-package-sources.tar.gz" checkouts
       - name: Validate packaged IPA
         shell: bash
         run: bash integration/ci/validate_idream.sh "$HOME/Desktop/Henge-Combined-Ultimate.ipa" | tee reports/package.txt
@@ -184,18 +199,16 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p build
-          swiftc ios/Henge/ManualSessionAction.swift tests/test_manual_session.swift -o build/test_manual_session
+          swiftc ios/Henge/LaunchResume.swift ios/Henge/ManualSessionAction.swift tests/test_manual_session.swift -o build/test_manual_session
           build/test_manual_session | tee ../reports/manual.log
-      - name: Typecheck iOS application
+      - name: Parse all iOS Swift files before dependency resolution
         working-directory: Henge
         shell: bash
         run: |
           set -euo pipefail
           sources=()
           while IFS= read -r f; do sources+=("$f"); done < <(find ios/Henge -name '*.swift' | sort)
-          xcrun swiftc -typecheck -swift-version 5 -target arm64-apple-ios17.0 -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" \
-            -import-objc-header ios/Henge/HengeBridge.h -Ihost -Icore -Idevices -Xcc -Iios/compat/include \
-            "${sources[@]}" ios/HengeJITHelper/HengeJITMessages.swift
+          xcrun swiftc -frontend -parse "${sources[@]}" ios/HengeJITHelper/HengeJITMessages.swift
       - name: Install native checks
         if: success() || failure()
         run: brew install pkg-config libslirp

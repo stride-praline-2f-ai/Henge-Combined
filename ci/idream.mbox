@@ -1,7 +1,7 @@
 From 901338167897a5a4a57b73d646b0028dce46bfc3 Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Sun, 13 Dec 2026 17:44:16 +0000
-Subject: [PATCH] Add manual pause, resume and verified Save & Close to
+Subject: [PATCH 1/2] Add manual pause, resume and verified Save & Close to
  official iDream 0.0.3
 
 ---
@@ -452,6 +452,484 @@ index 35b867c..0931b11 100644
          henge_vm_stop();
          check("a paused Mac stops", henge_vm_state() == 2 && hv_vm_board()->ram == NULL);
          uint64_t bytes = 0;
+-- 
+2.56.1
+
+
+From 0d14690f46d26116320d9db345db99346b77e21d Mon Sep 17 00:00:00 2001
+From: Henge Combined CI <henge-combined@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 17:50:40 +0000
+Subject: [PATCH 2/2] Reopen a verified saved Mac at launch with a macOS-style
+ loading screen and test official iDream fixtures
+
+---
+ ios/Henge/HengeApp.swift            | 40 +++++++++++++++++++++-
+ ios/Henge/InstantResume.swift       | 30 +++++++++++++++++
+ ios/Henge/LaunchResume.swift        | 26 +++++++++++++++
+ ios/Henge/MacLaunchScreen.swift     | 51 +++++++++++++++++++++++++++++
+ ios/Henge/SessionView.swift         | 29 +++++++++-------
+ ios/Henge/SettingsView.swift        |  5 +++
+ tests/test_manual_session.swift     | 28 +++++++++++++++-
+ tests/test_platform.c               | 11 ++++---
+ tests/test_sill_controls.swift      | 17 ++++++----
+ tests/test_virtual_mac_memory.swift |  3 ++
+ tests/test_vm_lifecycle.c           |  5 ++-
+ 11 files changed, 219 insertions(+), 26 deletions(-)
+ create mode 100644 ios/Henge/LaunchResume.swift
+ create mode 100644 ios/Henge/MacLaunchScreen.swift
+
+diff --git a/ios/Henge/HengeApp.swift b/ios/Henge/HengeApp.swift
+index 5398e9e..8ad681a 100644
+--- a/ios/Henge/HengeApp.swift
++++ b/ios/Henge/HengeApp.swift
+@@ -45,6 +45,41 @@ struct RootView: View {
+     @Environment(\.scenePhase) private var scenePhase
+     @State private var running: VirtualMac?
+     @State private var tab = Tab.macs
++    @State private var launchMacID: UUID?
++    @State private var autoSession = false
++
++    @MainActor private func attemptLaunch() async {
++        if launchMacID == nil { launchMacID = LaunchResume.claimLaunch() }
++        guard let id = launchMacID else { return }
++        guard let mac = machines.all.first(where: { $0.id == id }),
++              !machines.isBusy, running == nil, tab == .macs,
++              InstantResume.canReopen(mac) else {
++            launchMacID = nil
++            return
++        }
++        // Allow an already-authorized JIT attachment to finish. A cancelled
++        // scene task leaves this selection pending for the JIT app round trip.
++        for tick in 0...100 {
++            guard !Task.isCancelled, scenePhase == .active, launchMacID == id else { return }
++            let eligible = running == nil && tab == .macs && !machines.isBusy &&
++                henge_vm_can_start() != 0 && UserDefaults.standard.bool(forKey: LaunchResume.enabledKey)
++            switch LaunchResume.decide(eligible: eligible, ready: JITBootstrap.ready,
++                                       setupVisible: jit.showSetup || jit.busy || moreRam.showSheet, expired: tick == 100) {
++            case .wait:
++                do { try await Task.sleep(nanoseconds: 100_000_000) } catch { return }
++            case .home:
++                launchMacID = nil
++                return
++            case .resume:
++                launchMacID = nil
++                guard let current = machines.all.first(where: { $0.id == id }), InstantResume.canReopen(current) else { return }
++                autoSession = true
++                running = current
++                return
++            }
++        }
++    }
++
+     @AppStorage(DeskAppearance.key) private var appearance = DeskAppearance.system
+ 
+     var body: some View {
+@@ -63,9 +98,11 @@ struct RootView: View {
+             }
+             .tint(Desk.accentLight)
+             if let running {
+-                SessionView(mac: running) { self.running = nil }
++                SessionView(mac: running, resumeOnly: autoSession) { self.running = nil; autoSession = false }
+                     .environment(\.colorScheme, .dark) // still dark while it fades out over a light page
+                     .transition(.opacity)
++            } else if launchMacID != nil {
++                MacLaunchScreen { launchMacID = nil }
+             }
+         }
+         .background(WindowStyle(style: running != nil ? .dark : appearance.style))
+@@ -79,6 +116,7 @@ struct RootView: View {
+             ExternalInstallStorage.shared.cleanupEmptyStagingIfUnused()
+             Task { await moreRam.autoUnlockOnLaunchIfNeeded() }
+             jit.enableAtLaunchIfAsked()
++            await attemptLaunch()
+             // StikDebug can launch Henge before it attaches. A task also runs
+             // on the first appearance, when there may be no phase change.
+             for _ in 0..<100 {
+diff --git a/ios/Henge/InstantResume.swift b/ios/Henge/InstantResume.swift
+index 8fad73b..57d4e22 100644
+--- a/ios/Henge/InstantResume.swift
++++ b/ios/Henge/InstantResume.swift
+@@ -28,6 +28,34 @@ enum InstantResume {
+             + "host \(Device.modelIdentifier) phys \(ProcessInfo.processInfo.physicalMemory >> 20)"
+     }
+ 
++    static func bootCPUs(for mac: VirtualMac) -> Int {
++        let active = mac.effectiveCPUs
++        if Device.physicalMemoryGB <= 8 && ProcessInfo.processInfo.environment["HV_ALLOW_ALL_CPUS"] == nil {
++            return min(active, Device.maxSafeCPUs)
++        }
++        return active
++    }
++
++    static func canReopen(_ mac: VirtualMac) -> Bool {
++        guard mac.isAvailable, (try? snapshotExists(for: mac)) == true,
++              let ram = UInt64(exactly: mac.effectiveRAMMB) else { return false }
++        return saved(for: mac, ramMB: ram, cpus: bootCPUs(for: mac)) != nil
++    }
++
++    /// Reading a large snapshot must not block the launch screen or UIKit.
++    static func restore(_ mac: VirtualMac, ramMB: UInt64, cpus: Int) async -> (Int32, String) {
++        let rom = mac.rom.path, disk = mac.disk.path, aux = mac.aux.path
++        let path = file(for: mac).path, id = ident(for: mac, ramMB: ramMB, cpus: cpus)
++        return await withCheckedContinuation { continuation in
++            queue.async {
++                var message = [CChar](repeating: 0, count: 512)
++                let rc = henge_vm_resume(rom, disk, aux, mac.ecid, mac.seed, ramMB, Int32(cpus),
++                                         path, id, &message, message.count)
++                continuation.resume(returning: (rc, String(cString: message)))
++            }
++        }
++    }
++
+     /// A whole saved Mac for these settings, and when it was saved.
+     static func saved(for mac: VirtualMac, ramMB: UInt64, cpus: Int) -> Date? {
+         var at: Int64 = 0
+@@ -124,6 +152,7 @@ enum InstantResume {
+             if rc == 0 { rc = henge_vm_save(path, id, &buffer, buffer.count) }
+             let took = String(format: "%.1f", Date().timeIntervalSince(t0))
+             if rc == 0 {
++                UserDefaults.standard.set(mac.id.uuidString, forKey: LaunchResume.lastSavedKey)
+                 let bytes = (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? Int64) ?? 0
+                 HengeLog.log("resume", "saved the Mac in \(took) s (\(ByteText.string(UInt64(max(bytes, 0)))))")
+             } else {
+@@ -182,6 +211,7 @@ enum InstantResume {
+                     var bytes: UInt64 = 0
+                     return henge_vm_saved_ok(path, identity, &bytes, nil) == 0 && bytes > 0
+                 }, close: {
++                    UserDefaults.standard.set(mac.id.uuidString, forKey: LaunchResume.lastSavedKey)
+                     henge_vm_stop()
+                     return henge_vm_can_start() != 0 && henge_vm_state() == 2 &&
+                         henge_vm_exit_outcome() == Int32(HENGE_VM_OUTCOME_HOST_STOP.rawValue)
+diff --git a/ios/Henge/LaunchResume.swift b/ios/Henge/LaunchResume.swift
+new file mode 100644
+index 0000000..99bb79a
+--- /dev/null
++++ b/ios/Henge/LaunchResume.swift
+@@ -0,0 +1,26 @@
++import Foundation
++
++/// One launch attempt per process. The return from JIT setup may make the
++/// scene active again. Returning to My Macs must never reopen a session.
++struct LaunchResume {
++    static let enabledKey = "idream.resumeSavedMacOnLaunch"
++    static let lastSavedKey = "idream.lastSavedMac"
++    @MainActor private static var claimed = false
++
++    @MainActor static func claimLaunch() -> UUID? {
++        guard !claimed else { return nil }
++        claimed = true
++        let defaults = UserDefaults.standard
++        guard defaults.bool(forKey: enabledKey),
++              ProcessInfo.processInfo.environment["HENGE_AUTOPILOT"] == nil,
++              let id = defaults.string(forKey: lastSavedKey) else { return nil }
++        return UUID(uuidString: id)
++    }
++
++    enum Decision: Equatable { case wait, resume, home }
++    static func decide(eligible: Bool, ready: Bool, setupVisible: Bool, expired: Bool) -> Decision {
++        guard eligible else { return .home }
++        if ready && !setupVisible { return .resume }
++        return expired ? .home : .wait
++    }
++}
+diff --git a/ios/Henge/MacLaunchScreen.swift b/ios/Henge/MacLaunchScreen.swift
+new file mode 100644
+index 0000000..d934a6c
+--- /dev/null
++++ b/ios/Henge/MacLaunchScreen.swift
+@@ -0,0 +1,51 @@
++import SwiftUI
++
++/// An indeterminate track while iDream prepares a session. Once a cold boot
++/// hands off, the guest's own framebuffer provides its real progress bar.
++struct MacLaunchScreen: View {
++    @Environment(\.accessibilityReduceMotion) private var reduceMotion
++    @State private var moving = false
++    var cancel: (() -> Void)? = nil
++
++    var body: some View {
++        GeometryReader { proxy in
++            let side = min(proxy.size.width, proxy.size.height)
++            let logo = min(94, max(54, side * 0.115))
++            let width = min(248, max(154, side * 0.32))
++            ZStack {
++                Color.black
++                Image(systemName: "apple.logo")
++                    .resizable().scaledToFit()
++                    .frame(width: logo, height: logo)
++                    .foregroundStyle(.white)
++                    .offset(y: -logo * 0.27)
++                    .accessibilityHidden(true)
++                Capsule()
++                    .fill(.white.opacity(0.24))
++                    .frame(width: width, height: 4)
++                    .overlay(alignment: .leading) {
++                        Capsule().fill(.white)
++                            .frame(width: width * 0.35)
++                            .offset(x: reduceMotion ? width * 0.325 : moving ? width * 0.65 : 0)
++                    }
++                    .offset(y: logo * 0.98)
++                    .accessibilityLabel("Starting Mac")
++                    .onAppear {
++                        if !reduceMotion {
++                            withAnimation(.easeInOut(duration: 1.3).repeatForever(autoreverses: true)) { moving = true }
++                        }
++                    }
++                if let cancel {
++                    VStack {
++                        Spacer()
++                        Button("My Macs", action: cancel)
++                            .font(.callout).foregroundStyle(.white.opacity(0.85))
++                            .padding(.bottom, max(28, proxy.safeAreaInsets.bottom + 8))
++                    }
++                }
++            }
++        }
++        .background(.black).ignoresSafeArea()
++        .statusBarHidden(true)
++    }
++}
+diff --git a/ios/Henge/SessionView.swift b/ios/Henge/SessionView.swift
+index 9056fa0..7e70327 100644
+--- a/ios/Henge/SessionView.swift
++++ b/ios/Henge/SessionView.swift
+@@ -7,6 +7,7 @@ import GameController
+ struct SessionView: View {
+     @Environment(\.locale) private var interfaceLocale
+     let mac: VirtualMac
++    var resumeOnly = false
+     let close: () -> Void
+ 
+     @StateObject private var display = DisplayRouter()
+@@ -252,6 +253,7 @@ struct SessionView: View {
+             .onAppear { shown = layout.shown }
+             .onChange(of: layout.shown) { shown = $0 }
+         }
++        .overlay { if state == 0 && error == nil { MacLaunchScreen() } }
+         .overlay { if manuallyPaused || busy != nil { manualControls } }
+         .alert("Mac session", isPresented: Binding(get: { manualError != nil }, set: { if !$0 { manualError = nil } })) {
+             Button("OK") { manualError = nil }
+@@ -1038,21 +1040,20 @@ struct SessionView: View {
+             self.error = L10n.format("Could not verify snapshot, VM not started: %@", error.localizedDescription)
+             return
+         }
++        if resumeOnly && bootAttempt == 0 && !hasSnapshot {
++            // A removable drive or file may disappear after the launch check.
++            close()
++            return
++        }
+         let wantRecovery = recoveryBootHops > 0
+         if recoveryBootHops > 0 {
+             recoveryBootHops -= 1
+         }
+         henge_vm_set_recovery(wantRecovery ? 1 : 0)
+         let rc: Int32
+-        let bootCPUCount: Int
+-        let safeCap = Device.maxSafeCPUs
+-        if Device.physicalMemoryGB <= 8,
+-           ProcessInfo.processInfo.environment["HV_ALLOW_ALL_CPUS"] == nil,
+-           activeCPUs > safeCap {
+-            bootCPUCount = safeCap
+-            HengeLog.log("session", "balancing vCPUs \(activeCPUs) -> \(safeCap) cores to reserve host headroom for Metal GPU & I/O")
+-        } else {
+-            bootCPUCount = activeCPUs
++        let bootCPUCount = InstantResume.bootCPUs(for: configuredMac)
++        if bootCPUCount != activeCPUs {
++            HengeLog.log("session", "balancing vCPUs \(activeCPUs) -> \(bootCPUCount) cores to reserve host headroom for Metal GPU & I/O")
+         }
+         if hasSnapshot && !wantRecovery {
+             // The background preference controls automatic writes. A manual
+@@ -1064,12 +1065,12 @@ struct SessionView: View {
+             }
+             HengeLog.log("resume", "picking up the Mac saved \(Int(Date().timeIntervalSince(at))) s ago")
+             let t0 = Date()
+-            rc = henge_vm_resume(configuredMac.rom.path, configuredMac.disk.path, configuredMac.aux.path, configuredMac.ecid, configuredMac.seed, ram, Int32(bootCPUCount),
+-                                 InstantResume.file(for: configuredMac).path, InstantResume.ident(for: configuredMac, ramMB: ram, cpus: bootCPUCount), &buffer, buffer.count)
++            let restored = await InstantResume.restore(configuredMac, ramMB: ram, cpus: bootCPUCount)
++            rc = restored.0
+             if rc == 0 {
+                 HengeLog.log("resume", String(format: "resumed in %.1f s", Date().timeIntervalSince(t0)))
+             } else {
+-                let reason = String(cString: buffer)
++                let reason = restored.1
+                 HengeLog.log("resume", "could not resume (\(reason)); snapshot retained")
+                 retainedSnapshot = true
+                 error = L10n.format("Snapshot retained. Resume failed: %@", reason)
+@@ -1086,6 +1087,10 @@ struct SessionView: View {
+             return
+         }
+         bootRAM = ram
++        if scenePhase != .active {
++            InstantResume.pause()
++            if scenePhase == .background { InstantResume.suspend(configuredMac, ramMB: ram, cpus: bootCPUCount) }
++        }
+         if hasSnapshot && !wantRecovery { bootCPUs = bootCPUCount }
+         ramMode = henge_vm_ram_mode()
+         henge_vm_set_cursor_style(Int32(cursorScale), sharpCursor ? 1 : 0)
+diff --git a/ios/Henge/SettingsView.swift b/ios/Henge/SettingsView.swift
+index 0067280..87073b2 100644
+--- a/ios/Henge/SettingsView.swift
++++ b/ios/Henge/SettingsView.swift
+@@ -29,6 +29,7 @@ struct SettingsView: View {
+     @AppStorage(EngineTuning.compactJitMetadataKey) private var compactJitMetadata = (ProcessInfo.processInfo.physicalMemory < (10_000 << 20))
+     @AppStorage(JITBootstrap.codeCacheKey) private var codeCacheMB = JITBootstrap.defaultCodeCacheMB
+     @AppStorage(DeskAppearance.key) private var appearance = DeskAppearance.system
++    @AppStorage(LaunchResume.enabledKey) private var resumeOnLaunch = false
+     @AppStorage(InstantResume.key) private var instantResume = false
+     @AppStorage(MacAppsFeature.key) private var macApps = false
+     @State private var pickingExternalFolder = false
+@@ -176,6 +177,10 @@ struct SettingsView: View {
+                 }
+                 .listRowBackground(Desk.card)
+                 Section(L10n.text("Instant Resume (Background State Freeze)")) {
++                    Toggle("Resume Last Saved Mac on Launch", isOn: $resumeOnLaunch)
++                        .accessibilityIdentifier("resume-saved-mac-on-launch")
++                    Text("Open the last saved session when iDream starts and JIT is ready. Use Save & Close in Details or enable automatic background saves below.")
++                        .font(.footnote).foregroundStyle(.secondary)
+                     Toggle(L10n.text("Auto-Save State on Background"), isOn: $instantResume)
+                     Text(L10n.text("Compresses and saves the running Mac state when backgrounded so you can resume in seconds even if iOS terminates iDream (experimental)."))
+                         .font(.footnote).foregroundStyle(.secondary)
+diff --git a/tests/test_manual_session.swift b/tests/test_manual_session.swift
+index 1c5f4bf..09ccb78 100644
+--- a/tests/test_manual_session.swift
++++ b/tests/test_manual_session.swift
+@@ -1,3 +1,5 @@
++import Foundation
++
+ @main
+ enum ManualSessionTests {
+     final class Machine {
+@@ -36,7 +38,31 @@ enum ManualSessionTests {
+         }
+     }
+ 
+-    static func main() {
++    @MainActor static func main() {
++        let defaults = UserDefaults.standard
++        let originalID = defaults.object(forKey: LaunchResume.lastSavedKey)
++        let originalToggle = defaults.object(forKey: LaunchResume.enabledKey)
++        defer {
++            defaults.set(originalID, forKey: LaunchResume.lastSavedKey)
++            defaults.set(originalToggle, forKey: LaunchResume.enabledKey)
++        }
++        let saved = UUID()
++        defaults.set(saved.uuidString, forKey: LaunchResume.lastSavedKey)
++        defaults.set(true, forKey: LaunchResume.enabledKey)
++        precondition(LaunchResume.claimLaunch() == saved)
++        precondition(LaunchResume.claimLaunch() == nil)
++        for eligible in [false, true] {
++            for ready in [false, true] {
++                for shown in [false, true] {
++                    for expired in [false, true] {
++                        let d = LaunchResume.decide(eligible: eligible, ready: ready, setupVisible: shown, expired: expired)
++                        precondition((d == .resume) == (eligible && ready && !shown))
++                        precondition((d == .wait) == (eligible && (!ready || shown) && !expired))
++                    }
++                }
++            }
++        }
++        print("Auto resume: one launch and 16 JIT, eligibility, setup and timeout combinations passed")
+         let vm = Machine()
+         precondition(vm.run(.pause) == .paused && vm.calls == ["pause"])
+         precondition(vm.run(.pause) == .paused && vm.calls.isEmpty)
+diff --git a/tests/test_platform.c b/tests/test_platform.c
+index 2f53e71..2300c53 100644
+--- a/tests/test_platform.c
++++ b/tests/test_platform.c
+@@ -41,10 +41,11 @@ static void test_shape(void) {
+     CHECK(apple_chars(id.serial, 10));
+     CHECK(apple_chars(id.mlb, 17));
+     CHECK(mlb_valid(id.mlb)); /* the last character is the check character, not a digit */
+-    /* The model number: eleven characters, a build-to-order part number's leading Z. */
+-    CHECK(strlen(id.model_number) == 11);
++    /* The model number: iDream uses a Z followed by four base-32 characters. */
++    CHECK(strlen(id.model_number) == 5);
++    CHECK(strcmp(id.model_number, "Z2PSR") == 0);
+     CHECK(id.model_number[0] == 'Z');
+-    CHECK(apple_chars(id.model_number, 11));
++    CHECK(apple_chars(id.model_number, 5));
+     /* A Mac Apple shipped: a desktop profile, with the name and chip that go with it. */
+     static const char *const models[] = {"iMac21,1", "Mac13,1", "Macmini9,1"};
+     int known = 0;
+@@ -93,7 +94,7 @@ static void test_stable(void) {
+     hv_platform_from_ecid(&b, 0, mac, NULL);
+     CHECK(strlen(b.serial) == 10 && strlen(b.mlb) == 17);
+     CHECK(apple_chars(b.serial, 10) && apple_chars(b.mlb, 17));
+-    CHECK(mlb_valid(b.mlb) && strlen(b.model_number) == 11); /* ECID 0 too */
++    CHECK(mlb_valid(b.mlb) && strlen(b.model_number) == 5); /* ECID 0 too */
+ }
+ 
+ static void test_spread(void) {
+@@ -104,7 +105,7 @@ static void test_spread(void) {
+         CHECK(strlen(seen[i].serial) == 10 && strlen(seen[i].mlb) == 17);
+         CHECK(apple_chars(seen[i].serial, 10) && apple_chars(seen[i].mlb, 17));
+         CHECK(mlb_valid(seen[i].mlb)); /* a thousand of them pass the check, not one in 34 */
+-        CHECK(strlen(seen[i].model_number) == 11 && seen[i].model_number[0] == 'Z');
++        CHECK(strlen(seen[i].model_number) == 5 && seen[i].model_number[0] == 'Z');
+         for (int j = i + 1; j < 1000; j++)
+             if (!strcmp(seen[i].serial, seen[j].serial) || !memcmp(seen[i].uuid, seen[j].uuid, 16) ||
+                 !strcmp(seen[i].model_number, seen[j].model_number)) {
+diff --git a/tests/test_sill_controls.swift b/tests/test_sill_controls.swift
+index 06b2102..c222a55 100644
+--- a/tests/test_sill_controls.swift
++++ b/tests/test_sill_controls.swift
+@@ -29,12 +29,17 @@ struct SillControlsTests {
+                 expect(code > 0 && code < 256, "Shortcut code \(code) valid")
+             }
+         }
+-        expect(SillKeyboardLayout.zhuyinMap.count == 41, "All 41 standard Taiwan Zhuyin keys mapped")
+-        expect(SillKeyboardLayout.zhuyinLegend(for: SillLinuxKey.q) == "ㄆ"
+-               && SillKeyboardLayout.zhuyinLegend(for: SillLinuxKey.one) == "ㄅ"
+-               && SillKeyboardLayout.zhuyinLegend(for: SillLinuxKey.slash) == "ㄥ",
+-               "Zhuyin legends match standard Apple Taiwan keyboard")
+-        expect(SillKeyboardInputMode.zhuyin != SillKeyboardInputMode.english, "Input modes distinguish Zhuyin and English")
++        // Check the actual US layout shipped by iDream, including physical scan codes.
++        let keys = SillKeyboardLayout.rows.flatMap { $0 }
++        for (base, labels) in [(2, "1234567890-="), (16, "qwertyuiop[]"), (30, "asdfghjkl;'"), (44, "zxcvbnm,./")] {
++            for (offset, label) in labels.enumerated() {
++                let matching = keys.filter { $0.code == UInt16(base + offset) }
++                expect(matching.count == 1 && matching[0].label == String(label), "US key \(label) maps exactly once")
++            }
++        }
++        for (code, shifted) in [(2, "!"), (13, "+"), (26, "{"), (39, ":"), (53, "?")] {
++            expect(keys.first { $0.code == UInt16(code) }?.shiftedLabel == shifted, "Shifted US legend \(shifted)")
++        }
+ 
+         // 2. Sticky modifiers, Caps Lock, hold-repeat, shortcut isolation, and releaseAll.
+         var keyEvents: [(UInt16, Bool)] = []
+diff --git a/tests/test_virtual_mac_memory.swift b/tests/test_virtual_mac_memory.swift
+index 7235a88..8aa8837 100644
+--- a/tests/test_virtual_mac_memory.swift
++++ b/tests/test_virtual_mac_memory.swift
+@@ -2,6 +2,9 @@ import Darwin
+ import Foundation
+ 
+ enum Device {
++    static let marketingName = "iPad Pro"
++    static let chipName: String? = "Apple M4"
++    static func snappedModelIdentifier(forOS os: String?) -> String { "iPad16,5" }
+     static var maxCPUCount = 8
+     static let maxEngineCPUs = 8
+     static let maxSafeCPUs = 4
+diff --git a/tests/test_vm_lifecycle.c b/tests/test_vm_lifecycle.c
+index 0931b11..7f353bc 100644
+--- a/tests/test_vm_lifecycle.c
++++ b/tests/test_vm_lifecycle.c
+@@ -95,10 +95,13 @@ int main(void) {
+     pthread_t reader;
+     if (pthread_create(&reader, NULL, read_ui, NULL)) return 1;
+     /* Warm the process-wide pointer queue before counting worker threads. */
+-    hv_vm_mouse_move(0, 0);
++    /* Zero motion returns without scheduling. A release goes through the
++       queue and is discarded while input_stopping is set. */
++    hv_vm_mouse_button(0, 0);
+     usleep(100000);
+     int initial_fds = fds();
+     unsigned initial_threads = threads();
++    check("counted the main and reader threads", initial_threads >= 2);
+     unsigned initial_dead_ports = dead_ports();
+     /* Missing ROM fails after disks, RAM and device workers were created. */
+     for (int i = 0; i < 3; i++) {
 -- 
 2.56.1
 
