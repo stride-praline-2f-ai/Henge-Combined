@@ -84,7 +84,7 @@ jobs:
         working-directory: Henge
         run: |
           set -euo pipefail
-          make -k -j4 test-vm-lifecycle test-session-power test-storage-safety test-sill-controls test-core 2>&1 | tee ../reports/session.log
+          make -k -j4 test-vm-lifecycle test-session-power test-storage-safety test-sill-controls test-memory-config test-input-delivery test-display-routing test-boot-frame test-core 2>&1 | tee ../reports/session.log
       - name: Archive tests
         if: always()
         uses: actions/upload-artifact@v4
