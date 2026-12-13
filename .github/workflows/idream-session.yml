@@ -7,7 +7,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: idream-session-${{ github.ref }}
+  group: idream-session-${{ github.sha }}
   cancel-in-progress: true
 env:
   HUSK: ${{ github.workspace }}/Husk
@@ -103,7 +103,12 @@ jobs:
         working-directory: Henge
         run: |
           mkdir -p "$HOME/Desktop"
-          HENGE_IPA_OUT="$HOME/Desktop/Henge-Combined-Ultimate.ipa" zsh ios/scripts/package_ipa.sh
+          if ! HENGE_IPA_OUT="$HOME/Desktop/Henge-Combined-Ultimate.ipa" zsh ios/scripts/package_ipa.sh; then
+            if [[ -f ios/build/DerivedData.buildlog ]]; then
+              grep -E 'error:|Undefined symbols|fatal error' ios/build/DerivedData.buildlog
+            fi
+            exit 1
+          fi
       - name: Verify device compilation and type checking with resolved Swift packages
         working-directory: Henge/ios
         run: |
@@ -217,7 +222,7 @@ jobs:
         working-directory: Henge
         run: |
           set -euo pipefail
-          make -k -j4 test-vm-lifecycle test-session-power test-storage-safety test-sill-controls test-core 2>&1 | tee ../reports/session.log
+          make -k -j4 test-vm-lifecycle test-session-power test-storage-safety test-sill-controls test-memory-config test-input-delivery test-display-routing test-boot-frame test-core 2>&1 | tee ../reports/session.log
       - name: Archive tests
         if: always()
         uses: actions/upload-artifact@v4
