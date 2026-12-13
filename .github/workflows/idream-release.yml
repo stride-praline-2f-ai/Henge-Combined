@@ -1,0 +1,25 @@
+name: Publish iDream manual sessions
+on:
+  push:
+    branches: [main]
+    paths: [release/idream.tsv]
+permissions:
+  contents: read
+concurrency:
+  group: idream-prerelease
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: bash ci/publish_idream.sh

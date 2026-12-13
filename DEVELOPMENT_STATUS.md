@@ -1,48 +1,48 @@
-# Henge Combined Ultimate
+# iDream session build
 
-## 13 December 2026 UTC
+## Scope on 13 December 2026
 
-[GitHub Actions build](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/49136751434) produced a single [IPA artifact](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/49136751434/artifacts/16686645073). [Distribution page](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/tag/henge-combined-ultimate-2026.12.13-webkit) · [Installation](README.md) · [Engineering](ENGINEERING.md) · [Review](review/README.md) · [Previous record](review/status-before-webkit.md)
+The requested change of base supersedes the previous Combined graphics work. The [earlier engineering record](review/status-webkit.md) is historical. Use only the [iDream workflow](.github/workflows/idream-session.yml) and its matching patch series for this version.
 
-| Item | Value |
+The official [v0.0.3 release](https://github.com/JacobSalih/iDream/releases/tag/v0.0.3) IPA has SHA-256 `387e42770f757ba54dfea933f949093a2f567722b8eb8ae83b3168d1d2ed183f`. Its Info.plist stamps build 212 at `6c70d830263d`. The [official run](https://github.com/JacobSalih/iDream/actions/runs/49083553680) identifies `6c70d830263d7501013c809c4f2661c66c26ddab`. Use this revision because the tag points to older code. Main `009afc01a8ce98eb12237fc645358970ca8bf6ad` adds documentation and screenshots. The upstream app used the 27.1 SDK.
+
+The only production changes are eight Swift files in ios/Henge. The workflow checks an allowlist and rejects changes to the native bridge, devices, engine, host, Metal and boot framebuffer. This keeps the official iDream rendering implementation for comparison on real devices. No previous Combined patches are applied. Apple SDK, signing and build stamps differ from upstream.
+
+## Session behavior
+
+- **Pause Mac** freezes the live VM until Resume Mac. A paused VM still needs memory. Manual pause stays paused across app switches. **Save & Close** also works directly on a running VM.
+- The existing serial queue orders pause, save, verification, close and restore. Save checks the native snapshot metadata before releasing the VM. Errors leave the paused VM available when possible. A different VM generation invalidates stale work. Restore uses the original native disk checks and consumes the snapshot only after a successful start. It now runs off the main thread.
+- Launch is off by default. After enabling it, each new process can claim the last saved Mac once. Automatic background saves and manual saves both record the Mac UUID. Storage, identity, host settings, display and CPU configuration must match. The same iDream CPU limit for smaller hosts now applies to both boot and restore. The launch path cannot silently switch to cold boot when a save disappears.
+- iDream retains its own JIT setup. The active scene waits up to about ten seconds for readiness, with a My Macs escape. It returns to the list if unavailable. A restore error preserves the file for investigation. The in-app loading screen uses the system Apple symbol and an indeterminate track with Reduce Motion support. The original guest framebuffer takes over on boot.
+- No physical-device tests are available. Installation, JIT attachment, automatic launch through a real helper, guest applications, colour, Safari page visibility, display transitions, battery, performance and heat remain unverified on both requested devices. Background saves are experimental and iOS can interrupt them. Shut down the guest and back up its disks before updating. Old snapshots depend on the exact original build and settings.
+
+## Validation record
+
+The standalone Swift invocation lacked iDream’s StosSign modules. CI now parses the sources first, then checks compilation of all changed files in the actual iOS Release target with resolved dependencies. Upstream host tests referenced an absent Zhuyin layout, an eleven-character model number, old translated diagnostics and incomplete device stubs. Tests now check the shipped US layout and scan codes, the five-character Z model with a fixed ECID, and the actual error messages. The thread test warms the dispatch queue with a real button release because zero motion exits before scheduling. It still requires return to the same thread count.
+
+Additional fixtures verify that an iDream trackpad hold begins with the delayed HID contact, that both scrolling contacts lift at their final positions, and that all five absolute pointer reports contain the correct ID, button transitions and packed 12-bit axes. These changes are confined to tests. The shipping input implementation is unchanged.
+
+## Revisions for build 216
+
+| Component | Revision |
 | --- | --- |
-| Filename | `Henge-Combined-Ultimate.ipa` |
-| IPA SHA-256 after extraction | `35da8c11da78752b4c846bbee0c51e2fea817bda7903fd9f7e0635b99b8d741b` |
-| Integration | [`45e2370ad997b43c03b765d8707a109f413a95c2`](https://github.com/stride-praline-2f-ai/Henge-Combined/commit/45e2370ad997b43c03b765d8707a109f413a95c2) |
-| Engine | `e519b561f332b5a88b0a400bbed234871df3c468` |
-| Engine tree | `7591f4ac2b518ff9a11a10e86926a4cab55be324` |
+| Integration | `6f75315e14660671f91e1caf8d4c70bf697ebd50` |
+| Reconstructed iDream | `18de75956fa67d6e74d44010dfd9823af95e4845` |
+| Effective source tree | `5c4e0c903c6fa7c0c86bf26fa7f22912d1a58c28` |
 | Husk | `a1c8039673101202e96566110d407ff9408cd3a1` |
-| StikJIT 1.9.0 | `32287268fa5824f9edce4cb359f5833ce0cf7b00` |
-| Toolchain | GitHub ARM64 macOS, Xcode 27.2 (27B52), iPhoneOS SDK 27.2 |
-| Installation | Ad-hoc signed, com.henge.app, iOS 17 deployment target. Personal re-signing and JIT required. |
+| StosSign | `01dd7bc4f5084ade9e2ebbc7e338dc2e3f454d77` |
+| StikJIT | `32287268fa5824f9edce4cb359f5833ce0cf7b00` |
 
-## What changed
+The source archive includes `build/reports/dependencies/Package.resolved` for transitive Swift revisions. See the [installation instructions and attribution](README.md), [GPL](release/COPYING-GPL-3.0.txt), and [patches](ci/idream.mbox). The [ARM64 build](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/49143558336) includes host checks and a separately packaged device app.
 
-The [preceding release](review/status-before-webkit.md) reproduced from its pinned base. The [WebKit patch series](patches/webkit.mbox) follows all of its engine changes. The [comparison](review/README.md#webkit-and-colour-follow-up) covers the current four projects, including six newer BlkDev9 commits. The inventories cover 55 branches, 2,648 repository history entries and 175 pull requests. One of the 290 listed forks remained inaccessible. These are inventory counts. They do not imply a manual line review of every historical change.
+## ARM64 results
 
-The renderer selects one backing for each exact guest layout and page vector. On GPUs supporting Apple9, both b3a8 plane views must pass preflight together for direct access. Otherwise the renderer uses one shared IOSurface. A completed Metal transfer can survive the last mapping disappearing. Guest writes invalidate old hashes and retired texture objects cannot copy back into recycled memory. The boot image declares sRGB and the full-brightness live layer is opaque. The existing display transfer curve is retained.
+Both jobs and every step passed on GitHub-hosted ARM64 macOS with Xcode 27.2 and iPhoneOS SDK 27.2. The [IPA artifact](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/49143558336/artifacts/16688797572) contains one `Henge-Combined-Ultimate.ipa`. SHA-256 is `d4a601e938325ae310d0d8ca184ead4790634b40772ff05e9078dbf08a6243a4`.
 
-## Build and validation
+- Swift launch logic passed one-shot selection and all 16 readiness, eligibility, setup and timeout combinations. The manual session transaction passed 12 checks including failed pause, disk and verification errors, close failure and stale VM generation.
+- Native VM lifecycle passed 12 power cycles, three failed boots and suspend/restore with zero failures. Tests cover counter progress, paused execution, disk flush faults, a failed replacement write, changed disk refusal, preserving a rejected snapshot and consuming a successful one.
+- All session power combinations, 123 storage safety checks, 73 virtual Mac and guest memory checks, 32 external storage checks, RAM advice and 260 Sill control checks passed. Input delivery passed with logging off and on.
+- Display routing, external screen plans, scene manifest, page runs and boot-frame tests passed. The core suite passed, including JIT, MMU, exceptions, devices, shutdown, platform and legacy VMM. These are synthetic host checks and cannot establish macOS guest or device performance.
+- The iOS target compiled all eight changed Swift files with resolved packages. Package checks passed for the app, JIT helper, StikJIT framework, ARM64 slices, deep ad-hoc signature, entitlements, bundle IDs, privacy prompts, SDK, resources and archive CRC. No installer, firmware or private signing material was detected in the IPA.
 
-* Run 49135797042 passed the host and extended regressions before the added retirement checks and shader fixtures superseded it. Its queued pairing and CPU runs were cancelled. Build 49136161588 tested ordered writeback before the final change to the BGR10_XR fast path. The release uses all four successful workflows at the new commit.
-* Metal validation exercised 4,096 packed colour pixels and their separate alpha bytes, producer retirement, a CPU clearing alpha, two-plane video, changed physical pages and strides, missing backing, padding, remap and fresh upload. The offscreen shaders and CPU capture each checked BGRA channels and half-float midtones. The runner reported `host selected shared IOSurface`. The path selected on either target still requires device confirmation.
-* The final engine reproduced with 1,134 tracked files, no merge markers and no duplicate definitions in the scanned C and Swift files. The eight [portable sanitizer programs](tests/portable/run.sh) passed, including all eight injected mandatory RAM allocation failures and a successful retry. [Linux log](review/linux-sanitizers.log). The revised USB controller and surface helper passed GCC analysis.
-* The main build passed the 26 native regression executables, including 504 device, 227 MMU, 100 exception, 166 legacy VMM, 33 surface and 36 mapper checks. The alternate fetch configuration, touch, disk preparation, pressure, display routing, keyboard, guest communication and thermal policy checks passed. The lifecycle job exercised 12 power cycles, three failed boots, suspend and resume, DNS teardown, six Metal cycles, 768 executions and 192 mapper unmaps.
-* [Production CPU](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/49136751598) tested grouping, superblocks, local reclamation, revival and both page-end policies. [Pairing](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/49136750925) and [window checks](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/49136751605) passed at the same integration commit. The SwiftUI window check uses the macOS host's New Window action. Standalone SwiftUI and Catalyst apps still require a Mac guest.
-* The application passed SDK type checking, selected Clang analyses, ZIP and nested signature validation, ARM64 and linked library inspection, entitlement comparison, resource checks and privacy metadata checks. Swift 5 mode retains concurrency and deprecation warnings. The tests do not prove absence of races, mapping faults or memory pressure termination.
-
-## Verification still requiring devices
-
-No physical M4 iPad, Duo, guest macOS image, signing identity or firmware was used. Installation, JIT activation, guest startup, real Safari output, shadows, icons, live folding, laptop posture, external screens, input and sensors, temperature, battery and Speedometer remain unverified on 27.2.1. The host exercised the IOSurface path. Its GPU did not select direct BGR10_XR rendering. The direct path requires both texture probes on the actual device. See [engineering notes](ENGINEERING.md) for profile choices and measurement conditions.
-
-## Continue from this build
-
-Use the [rebuild instructions](README.md#rebuild) and check the tree above. The release manifest selects one build and three matching regression runs. The publication workflow verifies the signed package and source, challenges the verifier with three altered copies, checks draft downloads and publishes a prerelease. For a later revision use a fresh tag and pin the new runs, engine tree and IPA digest. Keep previously published bytes unchanged.
-
-## Public verification · 13 December 2026 UTC
-
-[Publication 49137815810](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/49137815810) passed. The [public IPA](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/download/henge-combined-ultimate-2026.12.13-webkit/Henge-Combined-Ultimate.ipa) is 9,048,479 bytes. The draft and unauthenticated public downloads both matched the build digest above. The verifier rejected modified JavaScript, CPU architecture and engine stamps. Independent verification of the published application confirmed 32 ZIP entries, 21 resource seals, ARM64, the expected build stamp and entitlements.
-
-All four public assets matched GitHub's recorded sizes and SHA-256 hashes. The [source and test archive](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/download/henge-combined-ultimate-2026.12.13-webkit/Henge-Combined-Ultimate-source-and-tests.tar.gz) has SHA-256 `7295c892f69f94a89176c7ce45221ca7b1f8ed0acf7e817379d25c2124e0645e`. Its 1,134 engine files, 55 integration files, 3,602 Husk files and 25 StikJIT files matched local archives from the pinned Git revisions, including executable flags and symlink targets. The release tag resolves to the integration commit above.
-
-For a hardware follow-up, start the guest from a full shutdown, check Safari text and images after scrolling and switching windows, then compare a grey ramp and saturated patches with the same macOS profile, brightness and display settings. Record the GPU path and whether a blank tile reappears after remapping. Do not infer hardware performance from host-only tests.
+[Distribution and checksums](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/tag/idream-0.0.3-session-216) · [Publishing workflow](.github/workflows/idream-release.yml)

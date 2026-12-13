@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+set -euo pipefail
+IFS=$'\t' read -r run commit tree expected tag < release/idream.tsv
+[[ $tag =~ ^idream-0\.0\.3-session-[0-9]+$ && $run =~ ^[0-9]+$ && $commit =~ ^[0-9a-f]{40}$ && $tree =~ ^[0-9a-f]{40}$ && $expected =~ ^[0-9a-f]{64}$ ]]
+test "$(cat ci/idream-tree)" = "$tree"
+ipa=Henge-Combined-Ultimate.ipa
+src=Henge-Combined-Ultimate-source-and-tests.tar.gz
+work=$(mktemp -d)
+mkdir "$work"/{assets,received}
+gh api "repos/$GH_REPO/actions/runs/$run" | jq -e --arg sha "$commit" '
+  .head_sha == $sha and .path == ".github/workflows/idream-session.yml" and
+  .head_branch == "codex/idream-session" and .status == "completed" and .conclusion == "success"'
+gh api "repos/$GH_REPO/actions/runs/$run/jobs" | jq -e '
+  ([.jobs[].name]|sort == ["package","session-tests"]) and all(.jobs[]; .conclusion == "success" and
+  all(.steps[]; .conclusion == "success"))'
+gh run download "$run" --name iDream-session-ipa --dir "$work/assets"
+gh run download "$run" --name iDream-session-reports --dir "$work/build"
+gh run download "$run" --name iDream-session-tests --dir "$work/checks"
+test "$(find "$work/assets" -type f | wc -l)" -eq 1
+rep="$work/build/reports"
+for receipt in "$rep/source.txt" "$work/checks/source.txt"; do
+    grep -Fx "integration_commit=$commit" "$receipt"
+    grep -Fx "engine_tree=$tree" "$receipt"
+    grep -Fx idream_base=6c70d830263d7501013c809c4f2661c66c26ddab "$receipt"
+done
+grep -Fx husk_commit=a1c8039673101202e96566110d407ff9408cd3a1 "$rep/source.txt"
+grep -F 'Manual session: 12 pause, resume, save, verification, failure and generation checks passed' "$work/checks/manual.log"
+grep -F 'Auto resume: one launch and 16 JIT, eligibility, setup and timeout combinations passed' "$work/checks/manual.log"
+grep -F 'VM lifecycle: 12 power cycles, 3 failed boots and a suspend/resume, 0 failures' "$work/checks/session.log"
+test "$(head -1 "$rep/package.txt"|awk '{print $1}')" = "$expected"
+gh run view "$run" --log > "$work/full-build.log"
+test -s "$work/full-build.log"
+stik=32287268fa5824f9edce4cb359f5833ce0cf7b00
+git clone --quiet --no-checkout --depth 1 --branch 1.9.0 https://github.com/StikDebug/StikJIT.git "$work/stik"
+test "$(git -C "$work/stik" rev-parse HEAD)" = "$stik"
+git -C "$work/stik" archive --format=tar.gz --prefix=StikJIT/ HEAD > "$rep/dependencies/stikjit-source.tar.gz"
+for source in "$rep"/*-source.tar.gz "$rep"/dependencies/*.tar.gz; do gzip -t "$source"; done
+for source in henge husk integration; do test -s "$rep/$source-source.tar.gz"; done
+test -s "$rep/dependencies/network-sources.tar.gz"
+test -s "$rep/dependencies/rust-sources.tar.gz"
+test -s "$rep/dependencies/swift-package-sources.tar.gz"
+test -s "$rep/dependencies/Package.resolved"
+PYTHONDONTWRITEBYTECODE=1 python3 tests/test_verify_archive.py "$work/assets/$ipa" "$rep/source.txt" "$rep/henge-source.tar.gz"
+cp "$rep/source.txt" "$work/assets/SOURCE.txt"
+cp -r ci tests release .github README.md DEVELOPMENT_STATUS.md LICENSE "$work/"
+tar -C "$work" -czf "$work/assets/$src" build checks full-build.log ci tests release .github README.md DEVELOPMENT_STATUS.md LICENSE
+cp release/IDREAM.md "$work/notes.md"
+cd "$work/assets"
+printf '%s  %s\n' "$expected" "$ipa" | sha256sum -c -
+unzip -tq "$ipa"
+sha256sum "$ipa" "$src" SOURCE.txt | tee SHA256SUMS.txt
+gh release create "$tag" --draft --prerelease --target "$commit" --title 'iDream 0.0.3 · Pause and Save · Community build' --notes-file "$work/notes.md" "$ipa" "$src" SOURCE.txt SHA256SUMS.txt
+gh release download "$tag" --dir "$work/received"
+(cd "$work/received" && sha256sum -c SHA256SUMS.txt && cmp SHA256SUMS.txt "$work/assets/SHA256SUMS.txt")
+gh release edit "$tag" --draft=false --prerelease --latest=false
+gh release view "$tag" --json url,isDraft,isPrerelease,assets
