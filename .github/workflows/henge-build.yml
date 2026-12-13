@@ -268,8 +268,9 @@ jobs:
             make -k test-display-routing test-native-touch test-guest-connection test-scroll test-jit-advice test-identity test-hardware-shortcuts
             make -k build/test_dns_lifecycle test-vm-lifecycle
             build/test_dns_lifecycle
-            make build/test_pvg_replay_cost build/test_pvg_lifecycle
+            make build/test_pvg_replay_cost build/test_pvg_lifecycle build/test_pvg_planar
             if swift -e 'import Metal; import Darwin; exit(MTLCreateSystemDefaultDevice() == nil ? 77 : 0)'; then
+              MTL_DEBUG_LAYER=1 build/test_pvg_planar
               build/test_pvg_lifecycle
               build/test_pvg_replay_cost
             else
