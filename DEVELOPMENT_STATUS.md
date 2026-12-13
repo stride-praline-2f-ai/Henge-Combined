@@ -1,5 +1,9 @@
 # Henge Combined Ultimate
 
+## 13 December 2026 UTC · integration in progress
+
+Reconstructed the 12 December engine at 0ee5dbaa and applied patches/dec13.mbox. The new engine tree is pinned in ci/engine-tree. Review includes 20 later iDream commits through 009afc0, 87 BlkDev9 commits through 09bba4e, upstream #249 and #250, and updated fork heads. Changes include ARM64 page-end branches, bounds-checked Metal plane copies, USB descriptors, chained camera transfers, capture sizing and backpressure. Portable sanitizer checks passed for 33 surface tests and the USB test with a Linux memory and PCI fixture. The full ARM64 build, production configuration, standalone and pairing reports must pass before publication. Earlier results below apply only to the previous package.
+
 ## Validated ARM64 build · 12 December 2026
 
 The selected [build](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/48915836520) passed both jobs. [Download the Actions artifact](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/48915836520/artifacts/16592050186) or use the [prerelease](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/tag/henge-combined-ultimate-2026.12.12). The Actions ZIP wraps the IPA. The checksum below applies to the extracted IPA. See [installation](README.md), [technical notes](ENGINEERING.md) and the [provenance record](review/README.md).

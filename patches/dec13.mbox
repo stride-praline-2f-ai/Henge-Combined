@@ -1,0 +1,599 @@
+From 3797625114c0da3367e0183e2e5ba0e942793364 Mon Sep 17 00:00:00 2001
+From: Henge Combined CI <henge-combined@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 15:35:36 +0000
+Subject: [PATCH 1/4] Adapt Leviidev #250 dense page-end checks and exercise
+ exact and straddling vectors
+
+---
+ core/translate.c     | 15 ++++++++++-----
+ tests/mem_programs.S |  4 ++++
+ 2 files changed, 14 insertions(+), 5 deletions(-)
+
+diff --git a/core/translate.c b/core/translate.c
+index 39614b7..23db3dc 100644
+--- a/core/translate.c
++++ b/core/translate.c
+@@ -30,6 +30,13 @@
+ #define MAX_RELS 8192
+ #define JIT_CHUNK_WORDS (256u * 1024) /* 1 MB: CBZ, B.cond and LDR (literal) reach both ways from anywhere in it */
+ 
++/* The out-of-line exact recheck ends in a cbz back into the hot part, and that cbz
++   reaches imm19 words: -1 MB .. +1 MB. The cold part sits at the far end of a chunk
++   and the access it resumes at near the start of one, so the worst case is
++   JIT_CHUNK_WORDS - 2 words back (see emit_ool and the cross-part patch in
++   hv_translate_place, which writes a 19-bit field without a range check). */
++_Static_assert(JIT_CHUNK_WORDS - 2 <= (1u << 18), "the out-of-line recheck's cbz must reach the hot part");
++
+ enum { FIX_LDR, FIX_ADR };
+ 
+ typedef struct {
+@@ -1180,9 +1187,8 @@ static void translate_mem(Emit *e, uint32_t insn, uint64_t pc) {
+     /* hv_tlb_refill's flags: bit 9 set (so never 0), bit 0 write, bits 2..1 the table, 8..3 bytes - 1 */
+     uint32_t rflags = can_refill ? 1u << 9 | (uint32_t)(op.store ? 1 : 0) | (uint32_t)el_idx << 1 | (op.bytes - 1) << 3 : 0;
+     put_ool(e, (Ool){.kind = OOL_SLOW, .pc = pc, .insn = insn, .nrestore = 3, .restore = {A, T, U},
+-                     /* The exact recheck for a page's last 15 bytes costs 6 words in every access's slow path (on by default,
+-                        see machine.c); with HV_RECHECK=0 such an access takes the refill, which sends it to the helper. */
+-                     .recheck = hv_knob[HV_K_RECHECK] && !(op.align && op.bytes > 1) && op.bytes <= HV_TLB_ADJ + 1, .addr = (uint8_t)addr,
++                     /* The fast tag already checks the full span for 16-byte accesses. */
++                     .recheck = hv_knob[HV_K_RECHECK] && !(op.align && op.bytes > 1) && op.bytes <= HV_TLB_ADJ, .addr = (uint8_t)addr,
+                      .t = (uint8_t)T, .u = (uint8_t)U, .bytes = (uint8_t)op.bytes,
+                      .tag_off = tlb + (op.store ? 8 : 0), .retry = retry, .rflags = rflags,
+                      .reload = (uint8_t)(live_base && !role ? A + 1 : 0), .reload_slot = slot_of(op.rn)});
+@@ -2292,8 +2298,7 @@ static void emit_ool(Emit *e) {
+             put(e, SUB_X(o->u, o->addr, o->u));
+             put_add_imm(e, o->u, o->u, (int64_t)o->bytes - 1 - HV_TLB_ADJ);
+             put(e, UBFM_X(o->u, o->u, HV_TLB_PAGE_BITS, 63));
+-            put(e, CBNZ_X(o->u) | 2u << 5); /* cbnz u, +2: a real miss */
+-            put(e, B_OP);
++            put(e, CBZ_X(o->u));
+             plink(e, e->n - 1, 1, o->at + 1, 0);
+         }
+         if (o->kind == OOL_GROUP) {
+diff --git a/tests/mem_programs.S b/tests/mem_programs.S
+index b4486e3..8c8423c 100644
+--- a/tests/mem_programs.S
++++ b/tests/mem_programs.S
+@@ -330,6 +330,10 @@ PROGRAM pageend
+     ldr x2, [x1, #56]
+     ldr w3, [x1, #60]
+     ldrb w4, [x1, #63]
++    ldr q0, [x1, #48]
++    ldur q1, [x1, #49]
++    str q0, [x1, #48]
++    stur q1, [x1, #49]
+     ldp x5, x8, [x1, #48]
+     ldp x9, x10, [x1, #56]
+     ldur x11, [x1, #60]
+-- 
+2.56.1
+
+
+From 831dd9b1d61bf513346cc262ca00a256800051fa Mon Sep 17 00:00:00 2001
+From: Henge Combined CI <henge-combined@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 15:36:38 +0000
+Subject: [PATCH 2/4] Handle chained camera payloads and correct USB speed and
+ Scan Time reporting
+
+Based on JacobSalih/iDream 88d5489 and ba1d373 and BlkDev9/Henge 174df59. Keep HID on port 4, snapshot chains before transfer and use Logical Maximum 0x27.
+---
+ devices/xhci.c               | 101 ++++++++++++++++++++++++-----------
+ tests/test_usb_touchscreen.c |  33 +++++++++++-
+ 2 files changed, 102 insertions(+), 32 deletions(-)
+
+diff --git a/devices/xhci.c b/devices/xhci.c
+index 2ce2ea4..e48208a 100644
+--- a/devices/xhci.c
++++ b/devices/xhci.c
+@@ -43,7 +43,7 @@ enum { CC_SUCCESS = 1, CC_TRB_ERROR = 5, CC_STALL = 6, CC_SLOTS_FULL = 9, CC_SLO
+ #define PORT_CEC (1u << 23)
+ #define PORT_CHANGES (PORT_CSC | PORT_PEC | PORT_WRC | PORT_OCC | PORT_PRC | PORT_PLC | PORT_CEC)
+ #define SPEED_FULL 1
+-#define SPEED_HIGH 2
++#define SPEED_HIGH 3 /* xHCI speed ID 2 is low speed */
+ 
+ /* ---- the devices' descriptors ---- */
+ 
+@@ -142,7 +142,7 @@ static const uint8_t pt_report_desc[] = {
+     0x85, 0x0a, 0x09, 0x55, 0x15, 0x00, 0x25, HV_PT_CONTACTS, 0x75, 0x08, 0x95, 0x01, 0xb1, 0x02,
+     0x85, 0x0d,
+     0x09, 0x54, 0x15, 0x00, 0x25, HV_PT_CONTACTS, 0x75, 0x08, 0x95, 0x01, 0x81, 0x02,
+-    0x09, 0x56, 0x16, 0x00, 0x00, 0x26, 0xff, 0xff, 0x75, 0x10, 0x95, 0x01, 0x81, 0x02,
++    0x09, 0x56, 0x16, 0x00, 0x00, 0x27, 0xff, 0xff, 0x00, 0x00, 0x75, 0x10, 0x95, 0x01, 0x81, 0x02,
+     TS_FINGER_PT, TS_FINGER_PT, TS_FINGER_PT, TS_FINGER_PT, TS_FINGER_PT,
+     TS_FINGER_PT, TS_FINGER_PT, TS_FINGER_PT, TS_FINGER_PT, TS_FINGER_PT,
+     0xc0,
+@@ -292,6 +292,17 @@ static void cam_notify_state(int active) {
+     if (cb) cb(active);
+ }
+ 
++/* Serialize teardown with the camera producer. Do not call into the app while holding mu. */
++static void camera_stop(HvXhci *x) {
++    pthread_mutex_lock(&x->mu);
++    int active = x->uvc_streaming;
++    x->uvc_streaming = 0;
++    x->cam_len = x->cam_off = 0;
++    x->cam_fid = 0;
++    pthread_mutex_unlock(&x->mu);
++    if (active) cam_notify_state(0);
++}
++
+ static void uvc_init_probe(uint8_t p[34]) {
+     memset(p, 0, 34);
+     p[0] = 0x01; p[1] = 0x00; /* bmHint = dwFrameInterval */
+@@ -321,7 +332,7 @@ static const struct HvXhciDev pointer_dev = {ptr_strings, ptr_device_desc, ptr_c
+ static const struct HvXhciDev port4_ts_dev = {ts_strings, ts_device_desc, ts_config_desc, sizeof ts_config_desc, ts_report_desc, sizeof ts_report_desc};
+ static const struct HvXhciDev port2_ts_dev = {pt_strings, pt_device_desc, pt_config_desc, sizeof pt_config_desc, pt_report_desc, sizeof pt_report_desc};
+ /* A HID report descriptor comes back through endpoint 0 in one transfer and macOS asks
+-   for all of it: the port-2 digitizer's is 675 bytes. The reply buffer used to be 512,
++   for all of it: the port-2 digitizer's is 677 bytes. The reply buffer used to be 512,
+    so the guest received a short packet with the descriptor cut mid-collection, and a HID
+    driver cannot parse that. Nothing on the port-2 touch screen worked, not even the
+    absolute-mouse face, whose report 0x08 is declared after the tenth finger. Every
+@@ -808,31 +819,63 @@ static void run_ep_in(HvXhci *x, int slot) {
+             transfer_event(x, at, n < want ? CC_SHORT_PACKET : CC_SUCCESS, want - n, slot, dci);
+         }
+     } else if (s->dev == 4) {
+-        while (x->uvc_streaming && x->cam_off < x->cam_len && ring_peek(x, r, trb, &at)) {
+-            int type = (trb[3] >> 10) & 0x3f;
+-            ring_advance(r);
+-            if (type != TRB_NORMAL) continue;
+-            uint64_t buf = (uint64_t)trb[1] << 32 | trb[0];
+-            uint32_t want = trb[2] & 0x1ffff;
+-            if (want <= 2) {
+-                transfer_event(x, at, CC_SUCCESS, want, slot, dci);
++        /* One header per bulk payload, even when the guest splits it over
++           noncontiguous Normal TRBs. Snapshot a complete TD before DMA so
++           an unpublished tail cannot leave a half-consumed JPEG. Bound the
++           chain and the work per doorbell, including cyclic guest rings. */
++        for (unsigned budget = 256; budget && x->uvc_streaming && x->cam_off < x->cam_len;) {
++            struct { uint64_t buf, at; uint32_t len, flags; } part[64];
++            HvXhciRing next = *r;
++            unsigned n = 0, capacity = 0;
++            do {
++                if (n == 64 || !budget || !ring_peek(x, &next, trb, &at)) goto camera_done;
++                budget--;
++                if (((trb[3] >> 10) & 63) != TRB_NORMAL) goto camera_done;
++                part[n].buf = (uint64_t)trb[1] << 32 | trb[0];
++                part[n].at = at;
++                part[n].len = trb[2] & 0x1ffff;
++                part[n].flags = trb[3];
++                capacity += part[n++].len;
++                ring_advance(&next);
++            } while (trb[3] & 16);
++            *r = next;
++            if (capacity <= 2) {
++                transfer_event(x, at, CC_TRB_ERROR, capacity, slot, dci);
+                 continue;
+             }
+-            uint32_t rem = x->cam_len - x->cam_off;
+-            uint32_t chunk = want - 2;
+-            if (chunk > rem) chunk = rem;
+-            int eof = (x->cam_off + chunk == x->cam_len);
+-            uint8_t hdr[2] = {0x02, (uint8_t)(0x80 | (eof ? 0x02 : 0x00) | (x->cam_fid & 1))};
+-            wr(x, buf, hdr, 2);
+-            wr(x, buf + 2, x->cam_buf + x->cam_off, chunk);
+-            x->cam_off += chunk;
++            uint32_t payload = capacity < 16384 ? capacity : 16384;
++            uint32_t left = x->cam_len - x->cam_off;
++            int eof = left <= payload - 2;
++            if (eof) payload = left + 2;
++            uint8_t hdr[] = {2, (uint8_t)(0x80 | x->cam_fid | (eof ? 2 : 0))};
++            unsigned sent = 0;
++            for (unsigned i = 0; i < n; i++) {
++                uint32_t len = part[i].len;
++                uint32_t count = len < payload - sent ? len : payload - sent;
++                uint64_t dest = part[i].buf;
++                uint32_t prefix = sent < 2 ? 2 - sent : 0;
++                if (prefix > count) prefix = count;
++                if (count && (dest > UINT64_MAX - (count - 1) ||
++                    (prefix && hv_phys_write(x->m, dest, hdr + sent, prefix)) ||
++                    (count > prefix && hv_phys_write(x->m, dest + prefix,
++                        x->cam_buf + x->cam_off + (sent + prefix - 2), count - prefix)))) {
++                    transfer_event(x, part[i].at, CC_TRB_ERROR, len, slot, dci);
++                    goto camera_done;
++                }
++                sent += count;
++                if (count < len) {
++                    transfer_event(x, part[i].at, CC_SHORT_PACKET, len - count, slot, dci);
++                    break;
++                }
++                if (part[i].flags & 32) transfer_event(x, part[i].at, CC_SUCCESS, 0, slot, dci);
++            }
++            x->cam_off += sent - 2;
+             if (eof) {
+                 x->cam_fid ^= 1;
+                 x->cam_frames++;
+             }
+-            uint32_t sent = 2 + chunk;
+-            transfer_event(x, at, sent < want ? CC_SHORT_PACKET : CC_SUCCESS, want - sent, slot, dci);
+         }
++    camera_done: ;
+     } else if (s->dev == 1) {
+         while (x->tp_rhead != x->tp_rtail && ring_peek(x, r, trb, &at)) {
+             int type = (trb[3] >> 10) & 0x3f;
+@@ -917,10 +960,12 @@ static int configure_endpoints(HvXhci *x, int slot, uint64_t input, int deconfig
+     struct HvXhciSlot *s = &x->slots[slot];
+     uint64_t out = out_ctx(x, slot);
+     if (deconfigure) {
++        if (s->dev == 4) camera_stop(x);
+         for (int dci = 2; dci < HV_XHCI_EPS; dci++) s->ep_running[dci] = 0;
+         return CC_SUCCESS;
+     }
+     uint32_t drop = rd32(x, input), add = rd32(x, input + 4);
++    if (s->dev == 4 && (drop & ~add & (1u << 3))) camera_stop(x);
+     for (int dci = 2; dci < HV_XHCI_EPS; dci++) {
+         if (drop & (1u << dci)) {
+             s->ep_running[dci] = 0;
+@@ -980,7 +1025,7 @@ static void run_commands(HvXhci *x) {
+         }
+         case TRB_DISABLE_SLOT:
+             if (slot >= 1 && slot <= HV_XHCI_SLOTS) {
+-                if (x->slots[slot].dev == 4 && x->uvc_streaming) { x->uvc_streaming = 0; cam_notify_state(0); }
++                if (x->slots[slot].dev == 4) camera_stop(x);
+                 x->slot_used[slot] = 0;
+                 x->slots[slot].dev = -1;
+                 memset(x->slots[slot].ep_running, 0, sizeof x->slots[slot].ep_running);
+@@ -1024,7 +1069,7 @@ static void run_commands(HvXhci *x) {
+             break;
+         }
+         case TRB_RESET_DEVICE: {
+-            if (x->slots[slot].dev == 4 && x->uvc_streaming) { x->uvc_streaming = 0; cam_notify_state(0); }
++            if (x->slots[slot].dev == 4) camera_stop(x);
+             for (int dci = 2; dci < HV_XHCI_EPS; dci++) x->slots[slot].ep_running[dci] = 0;
+             uint32_t dw3 = (uint32_t)1 << 27; /* default state, address 0 */
+             wr(x, out_ctx(x, slot) + 12, &dw3, 4);
+@@ -1107,17 +1152,11 @@ static void reset(HvXhci *x) {
+     x->tp_db = 0;
+     x->tp_multi_logs = 0;
+     x->tp_f1_len = 0;
+-    if (x->uvc_streaming) { x->uvc_streaming = 0; cam_notify_state(0); }
+-    pthread_mutex_lock(&x->mu);
+-    x->cam_len = x->cam_off = 0;
+-    x->cam_fid = 0;
+-    pthread_mutex_unlock(&x->mu);
++    camera_stop(x);
+     uvc_init_probe(x->uvc_probe);
+     x->pt_last_x = x->pt_last_y = HV_PT_UNITS / 2; /* a lift before any finger must not aim at a corner */
+     memset(x->ptr_report, 0, sizeof x->ptr_report);
+     x->ptr_pending = 0;
+-    for (int p = 0; p < HV_XHCI_PORTS; p++)
+-        x->portsc[p] = PORT_PP | PORT_CCS | PORT_CSC | (uint32_t)(p == 1 || p >= 3 ? SPEED_HIGH : SPEED_FULL) << PORT_SPEED_SHIFT | 7u << PORT_PLS_SHIFT;
+     x->ts_rhead = x->ts_rtail = x->ts_reqs = 0;
+     x->ts_delivered = 0;
+     x->ts_deadline_ns = 0;
+@@ -1129,7 +1168,7 @@ static void reset(HvXhci *x) {
+     memset(x->ts_device_state, 0, sizeof x->ts_device_state); x->ts_device_state[0] = 1;
+     for (int p = 0; p < HV_XHCI_PORTS; p++)
+         x->portsc[p] = (p == 3 && !x->ts_connected) || (p == 4 && !x->cam_enabled) ? PORT_PP :
+-            PORT_PP | PORT_CCS | PORT_CSC | (uint32_t)(p ? SPEED_HIGH : SPEED_FULL) << PORT_SPEED_SHIFT | 7u << PORT_PLS_SHIFT;
++            PORT_PP | PORT_CCS | PORT_CSC | (uint32_t)(p == 1 || p >= 3 ? SPEED_HIGH : SPEED_FULL) << PORT_SPEED_SHIFT | 7u << PORT_PLS_SHIFT;
+     update_irq(x);
+ }
+ 
+diff --git a/tests/test_usb_touchscreen.c b/tests/test_usb_touchscreen.c
+index 58e9218..0b17e6a 100644
+--- a/tests/test_usb_touchscreen.c
++++ b/tests/test_usb_touchscreen.c
+@@ -98,6 +98,25 @@ int main(void) {
+         pos += len;
+     }
+     assert(pos == 143);
++    assert(((camera->portsc[4] >> 10) & 15) == 3);
++    assert(((camera->portsc[2] >> 10) & 15) == 1);
++    prepare_slot(camera, 4);
++    camera->slots[3].ep[3] = (HvXhciRing){RING, 1};
++    camera->uvc_streaming = 1;
++    const uint8_t jpeg[] = {0xff, 0xd8, 4, 5, 0xff, 0xd9};
++    assert(hv_xhci_camera_push(camera, jpeg, sizeof jpeg));
++    write_trb(RING, DATA, 1, 1u << 10 | 16);
++    camera->pci.bar_write(&camera->pci, 0, 0x200c, 3, 4);
++    assert(!camera->cam_off && memory[0x5000] == 0xcc);
++    write_trb(RING + 16, DATA + 16, 4, 1u << 10 | 16);
++    write_trb(RING + 32, DATA + 32, 8, 1u << 10 | 32);
++    camera->pci.bar_write(&camera->pci, 0, 0x200c, 3, 4);
++    assert(memory[0x5000] == 2 && memory[0x5010] == 0x82);
++    assert(!memcmp(memory + 0x5011, jpeg, 3) && !memcmp(memory + 0x5020, jpeg + 3, 3));
++    assert(memory[0x5023] == 0xcc && camera->cam_frames == 1 && camera->cam_fid == 1);
++    camera->pci.bar_write(&camera->pci, 0, 0x40, 2, 4);
++    assert(!camera->uvc_streaming && !hv_xhci_camera_push(camera, jpeg, sizeof jpeg));
++    assert(((camera->portsc[4] >> 10) & 15) == 3);
+     control(x, 0x80, 6, 0x0100, 18);
+     assert(memory[0x5000] == 18 && memory[0x5001] == 1);
+     assert(memory[0x5008] == 9 && memory[0x5009] == 0x12);
+@@ -191,7 +210,7 @@ int main(void) {
+     /* A guest that stops servicing its IN ring cannot hold teardown forever. */
+     delayed->ts_release_limit_ns = 1; hv_xhci_poll(delayed);
+     assert(!hv_xhci_touchscreen_connected(delayed));
+-    /* Port 2 as a touch screen. Its digitizer's report descriptor is 675 bytes, so
++    /* Port 2 as a touch screen. Its digitizer's report descriptor is 677 bytes, so
+        endpoint 0 has to return all of it: a 512-byte reply was a short packet with the
+        descriptor cut mid-collection, and the guest's HID driver then had nothing to
+        parse - neither the contacts nor the absolute-mouse face declared after them. */
+@@ -205,6 +224,11 @@ int main(void) {
+     control_as(pt, 1, 0x81, 6, 0x2200, pt_size);
+     assert(memory[0x5000] == 0x05 && memory[0x5001] == 0x0d && memory[0x5003] == 0x04);
+     assert(memory[0x5000 + pt_size - 1] == 0xc0); /* the last collection closes */
++    const uint8_t scan_time[] = {9, 0x56, 0x16, 0, 0, 0x27, 255, 255, 0, 0};
++    int scan = 0;
++    for (unsigned i = 0; i + sizeof scan_time <= pt_size; i++)
++        if (!memcmp(memory + 0x5000 + i, scan_time, sizeof scan_time)) scan++;
++    assert(scan == 1);
+     int mouse_face = 0;
+     for (int i = 0; i + 1 < pt_size; i++) if (memory[0x5000 + i] == 0x85 && memory[0x5000 + i + 1] == 0x08) mouse_face = 1;
+     assert(mouse_face); /* report 0x08, the absolute pointer the guest can always use */
+@@ -276,6 +300,13 @@ int main(void) {
+     HvXhci *normal = hv_xhci_create(&machine, &bus);
+     assert(normal && normal->ts_enabled && !normal->ts_connected);
+     assert((normal->pci.bar_read(&normal->pci, 0, 4, 4) >> 24) == 4);
++    HvXhci *controllers[] = {off, x, camera, delayed, pt, normal};
++    for (unsigned i = 0; i < sizeof controllers / sizeof *controllers; i++) {
++        pthread_mutex_destroy(&controllers[i]->mu);
++        free(controllers[i]->cam_buf);
++        free(controllers[i]);
++    }
++    hv_machine_free(&machine);
+     puts("USB touchscreen: descriptors, transfers, lifts, validation, overflow, reset, hot-plug and watchdog passed");
+     return 0;
+ }
+-- 
+2.56.1
+
+
+From f85f2688fffbc09ff0c6c6cc2f0ad0ef2c62b284 Mon Sep 17 00:00:00 2001
+From: Henge Combined CI <henge-combined@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 15:37:09 +0000
+Subject: [PATCH 3/4] Coalesce equal-stride IOSurface uploads with checked
+ source and destination bounds
+
+Adapt the row-copy idea from diegocbv11/iDreamtest 2cc07b5d. Keep Combined page validation and per-submit sync.
+---
+ devices/pvg_metal.m      | 10 ++++++----
+ devices/pvg_surface.c    | 15 +++++++++++++++
+ devices/pvg_surface.h    |  4 ++++
+ tests/test_pvg_surface.c | 11 +++++++++++
+ 4 files changed, 36 insertions(+), 4 deletions(-)
+
+diff --git a/devices/pvg_metal.m b/devices/pvg_metal.m
+index 14224c7..e52dc7d 100644
+--- a/devices/pvg_metal.m
++++ b/devices/pvg_metal.m
+@@ -1401,13 +1401,15 @@ static BOOL sync_iosurface(HvObject *s) {
+             size_t dst_row = IOSurfaceGetBytesPerRowOfPlane(s->iosurface, i);
+             size_t rows = MIN((size_t)s->plane_h[i], IOSurfaceGetHeightOfPlane(s->iosurface, i));
+             uint64_t src_row = s->plane_row[i], src_off = s->plane_from[i];
+-            if (!dst || !dst_row || !rows || !src_row || src_off > s->alloc || rows > (s->alloc - src_off) / src_row) {
++            uintptr_t base = (uintptr_t)IOSurfaceGetBaseAddress(s->iosurface);
++            size_t size = IOSurfaceGetAllocSize(s->iosurface);
++            uintptr_t offset = (uintptr_t)dst - base;
++            if (!base || offset >= size || src_off >= s->alloc ||
++                !hv_pvg_copy_plane(dst, size - offset, dst_row, from + src_off,
++                                   s->alloc - src_off, src_row, rows)) {
+                 ready = NO;
+                 continue;
+             }
+-            size_t bytes = MIN((size_t)src_row, dst_row);
+-            for (size_t y = 0; y < rows; y++)
+-                memcpy(dst + y * dst_row, from + src_off + y * src_row, bytes);
+             have[i] = hashes[i];
+         }
+     } else {
+diff --git a/devices/pvg_surface.c b/devices/pvg_surface.c
+index 8404774..c871673 100644
+--- a/devices/pvg_surface.c
++++ b/devices/pvg_surface.c
+@@ -40,3 +40,18 @@ uint32_t *hv_pvg_surface_pages(void *opaque, HvPvgSurfaceRead read, uint32_t lis
+     }
+     return checked_leaves(out, count);
+ }
++
++int hv_pvg_copy_plane(uint8_t *dst, uint64_t dst_size, uint64_t stride,
++                      const uint8_t *src, uint64_t src_size, uint64_t pitch, uint64_t rows) {
++    if (!dst || !src || !rows || !pitch || !stride ||
++        rows > dst_size / stride || rows > src_size / pitch ||
++        rows > SIZE_MAX / pitch || rows > SIZE_MAX / stride) return 0;
++    if (pitch == stride) {
++        memcpy(dst, src, rows * pitch);
++    } else {
++        size_t width = pitch < stride ? pitch : stride;
++        for (uint64_t y = 0; y < rows; y++)
++            memcpy(dst + y * stride, src + y * pitch, width);
++    }
++    return 1;
++}
+diff --git a/devices/pvg_surface.h b/devices/pvg_surface.h
+index 9d4ae4f..78ef6d9 100644
+--- a/devices/pvg_surface.h
++++ b/devices/pvg_surface.h
+@@ -10,4 +10,8 @@ typedef const void *(*HvPvgSurfaceRead)(void *opaque, uint64_t pa, uint64_t leng
+    pages leave zero entries. NULL means an absent root or an unsupported size. */
+ uint32_t *hv_pvg_surface_pages(void *opaque, HvPvgSurfaceRead read, uint32_t list, uint64_t count);
+ 
++/* Copy non-overlapping planes. Sizes are measured from each plane base. */
++int hv_pvg_copy_plane(uint8_t *dst, uint64_t dst_size, uint64_t stride,
++                      const uint8_t *src, uint64_t src_size, uint64_t pitch, uint64_t rows);
++
+ #endif
+diff --git a/tests/test_pvg_surface.c b/tests/test_pvg_surface.c
+index 7635497..73cb9a7 100644
+--- a/tests/test_pvg_surface.c
++++ b/tests/test_pvg_surface.c
+@@ -103,6 +103,17 @@ static void test_missing(void) {
+ }
+ 
+ int main(void) {
++    uint8_t source[] = {1,2,3,4,5,6}, pixels[8] = {0};
++    check("matching strides", hv_pvg_copy_plane(pixels, 6, 3, source, 6, 3, 2) &&
++          !memcmp(source, pixels, 6) && pixels[6] == 0);
++    memset(pixels, 0, sizeof pixels);
++    check("padded destination", hv_pvg_copy_plane(pixels, 8, 4, source, 6, 3, 2) &&
++          !memcmp(pixels, (uint8_t[]){1,2,3,0,4,5,6,0}, 8));
++    check("short destination", !hv_pvg_copy_plane(pixels, 7, 4, source, 6, 3, 2));
++    check("short source", !hv_pvg_copy_plane(pixels, 8, 4, source, 5, 3, 2));
++    check("overflow", !hv_pvg_copy_plane(pixels, 8, UINT64_MAX, source, 6, 3, 2));
++    check("rejected copies never write", !memcmp(pixels, (uint8_t[]){1,2,3,0,4,5,6,0}, 8));
++
+     test_flat();
+     test_directory();
+     test_missing();
+-- 
+2.56.1
+
+
+From 65c91d4611910c85d22483617584290b7b780bc0 Mon Sep 17 00:00:00 2001
+From: Henge Combined CI <henge-combined@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 15:37:12 +0000
+Subject: [PATCH 4/4] Skip JPEG encoding while the guest is busy and fit
+ fallback capture to the advertised frame
+
+Adapt fixed-size capture from JacobSalih/iDream 6eb5e82, preserving thermal limits and front-only permission policy.
+---
+ devices/xhci.c               | 11 ++++++++++-
+ devices/xhci.h               |  1 +
+ ios/Henge/Native/henge-vm.c  |  8 ++++++++
+ ios/Henge/Native/henge-vm.h  |  1 +
+ ios/Henge/Sharing.swift      | 14 +++++++++++++-
+ tests/test_usb_touchscreen.c |  6 +++++-
+ 6 files changed, 38 insertions(+), 3 deletions(-)
+
+diff --git a/devices/xhci.c b/devices/xhci.c
+index e48208a..bb41e8f 100644
+--- a/devices/xhci.c
++++ b/devices/xhci.c
+@@ -332,7 +332,7 @@ static const struct HvXhciDev pointer_dev = {ptr_strings, ptr_device_desc, ptr_c
+ static const struct HvXhciDev port4_ts_dev = {ts_strings, ts_device_desc, ts_config_desc, sizeof ts_config_desc, ts_report_desc, sizeof ts_report_desc};
+ static const struct HvXhciDev port2_ts_dev = {pt_strings, pt_device_desc, pt_config_desc, sizeof pt_config_desc, pt_report_desc, sizeof pt_report_desc};
+ /* A HID report descriptor comes back through endpoint 0 in one transfer and macOS asks
+-   for all of it: the port-2 digitizer's is 677 bytes. The reply buffer used to be 512,
++   for all of it: the port-2 digitizer's is over 512 bytes. The reply buffer used to be 512,
+    so the guest received a short packet with the descriptor cut mid-collection, and a HID
+    driver cannot parse that. Nothing on the port-2 touch screen worked, not even the
+    absolute-mouse face, whose report 0x08 is declared after the tenth finger. Every
+@@ -1876,6 +1876,15 @@ void hv_xhci_set_native_touch(HvXhci *x, int native) {
+     pthread_mutex_unlock(&x->mu);
+ }
+ 
++/* Advisory only. The stream may close during encoding, so push rechecks. */
++int hv_xhci_camera_ready(HvXhci *x) {
++    if (!x || !x->cam_enabled) return 0;
++    pthread_mutex_lock(&x->mu);
++    int ready = x->uvc_streaming && x->cam_off == x->cam_len;
++    pthread_mutex_unlock(&x->mu);
++    return ready;
++}
++
+ int hv_xhci_camera_push(HvXhci *x, const uint8_t *jpeg, uint32_t len) {
+     if (!x || !x->cam_enabled || !jpeg || len == 0 || len > 500000) return 0;
+     pthread_mutex_lock(&x->mu);
+diff --git a/devices/xhci.h b/devices/xhci.h
+index eafad20..d22ef9f 100644
+--- a/devices/xhci.h
++++ b/devices/xhci.h
+@@ -138,6 +138,7 @@ typedef struct HvXhci {
+ 
+ typedef void (*hv_xhci_cam_cb)(int active);
+ void hv_xhci_set_cam_callback(hv_xhci_cam_cb cb);
++int hv_xhci_camera_ready(HvXhci *x);
+ int hv_xhci_camera_push(HvXhci *x, const uint8_t *jpeg, uint32_t len);
+ 
+ 
+diff --git a/ios/Henge/Native/henge-vm.c b/ios/Henge/Native/henge-vm.c
+index a425396..6eb0ea6 100644
+--- a/ios/Henge/Native/henge-vm.c
++++ b/ios/Henge/Native/henge-vm.c
+@@ -506,6 +506,14 @@ void henge_vm_set_camera_callback(henge_cam_state_cb cb) {
+     if (x) pthread_mutex_unlock(&x->mu);
+     pthread_rwlock_unlock(&api_lock);
+ }
++int henge_vm_camera_ready(void) {
++    if (!lock_running()) return 0;
++    HvVmapple *b = hv_vm_board();
++    int ready = b && hv_xhci_camera_ready(b->usb);
++    pthread_rwlock_unlock(&api_lock);
++    return ready;
++}
++
+ int henge_vm_camera_push(const uint8_t *jpeg, uint32_t len) {
+     if (!lock_running()) return 0;
+     HvVmapple *b = hv_vm_board();
+diff --git a/ios/Henge/Native/henge-vm.h b/ios/Henge/Native/henge-vm.h
+index bf2568a..18d9c2b 100644
+--- a/ios/Henge/Native/henge-vm.h
++++ b/ios/Henge/Native/henge-vm.h
+@@ -104,6 +104,7 @@ void henge_vm_set_mic_callbacks(henge_mic_start_cb start_cb, henge_mic_stop_cb s
+ uint32_t henge_vm_mic_push(const void *pcm, uint32_t len);
+ typedef void (*henge_cam_state_cb)(int active);
+ void henge_vm_set_camera_callback(henge_cam_state_cb cb);
++int henge_vm_camera_ready(void);
+ int henge_vm_camera_push(const uint8_t *jpeg, uint32_t len);
+ 
+ 
+diff --git a/ios/Henge/Sharing.swift b/ios/Henge/Sharing.swift
+index 1a2bc4d..c5c933d 100644
+--- a/ios/Henge/Sharing.swift
++++ b/ios/Henge/Sharing.swift
+@@ -690,6 +690,7 @@ final class CameraForwarder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
+         guard let input = try? AVCaptureDeviceInput(device: device) else { return }
+ 
+         let cap = AVCaptureSession()
++        cap.automaticallyConfiguresApplicationAudioSession = false
+         cap.beginConfiguration()
+         if cap.canSetSessionPreset(.vga640x480) {
+             cap.sessionPreset = .vga640x480
+@@ -726,7 +727,18 @@ final class CameraForwarder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
+         lastFrameNs = now
+ 
+         guard let pb = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+-        let ciImage = CIImage(cvPixelBuffer: pb)
++        guard henge_vm_camera_ready() != 0,
++              AVCaptureDevice.authorizationStatus(for: .video) == .authorized else { return }
++        // The USB descriptor promises VGA even if the capture device lacks a VGA preset.
++        var ciImage = CIImage(cvPixelBuffer: pb)
++        let size = ciImage.extent.size
++        guard size.width > 0, size.height > 0 else { return }
++        if size != CGSize(width: 640, height: 480) {
++            let factor = max(640 / size.width, 480 / size.height)
++            let scaled = ciImage.transformed(by: CGAffineTransform(scaleX: factor, y: factor))
++            let rect = CGRect(x: scaled.extent.midX - 320, y: scaled.extent.midY - 240, width: 640, height: 480)
++            ciImage = scaled.cropped(to: rect).transformed(by: CGAffineTransform(translationX: -rect.minX, y: -rect.minY))
++        }
+         let cs = CGColorSpaceCreateDeviceRGB()
+         guard let jpeg = ciContext.jpegRepresentation(of: ciImage, colorSpace: cs, options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: 0.65]) else { return }
+         jpeg.withUnsafeBytes { raw in
+diff --git a/tests/test_usb_touchscreen.c b/tests/test_usb_touchscreen.c
+index 0b17e6a..e8c406e 100644
+--- a/tests/test_usb_touchscreen.c
++++ b/tests/test_usb_touchscreen.c
+@@ -104,9 +104,11 @@ int main(void) {
+     camera->slots[3].ep[3] = (HvXhciRing){RING, 1};
+     camera->uvc_streaming = 1;
+     const uint8_t jpeg[] = {0xff, 0xd8, 4, 5, 0xff, 0xd9};
++    assert(hv_xhci_camera_ready(camera));
+     assert(hv_xhci_camera_push(camera, jpeg, sizeof jpeg));
+     write_trb(RING, DATA, 1, 1u << 10 | 16);
+     camera->pci.bar_write(&camera->pci, 0, 0x200c, 3, 4);
++    assert(!hv_xhci_camera_ready(camera));
+     assert(!camera->cam_off && memory[0x5000] == 0xcc);
+     write_trb(RING + 16, DATA + 16, 4, 1u << 10 | 16);
+     write_trb(RING + 32, DATA + 32, 8, 1u << 10 | 32);
+@@ -114,7 +116,9 @@ int main(void) {
+     assert(memory[0x5000] == 2 && memory[0x5010] == 0x82);
+     assert(!memcmp(memory + 0x5011, jpeg, 3) && !memcmp(memory + 0x5020, jpeg + 3, 3));
+     assert(memory[0x5023] == 0xcc && camera->cam_frames == 1 && camera->cam_fid == 1);
++    assert(hv_xhci_camera_ready(camera));
+     camera->pci.bar_write(&camera->pci, 0, 0x40, 2, 4);
++    assert(!hv_xhci_camera_ready(camera));
+     assert(!camera->uvc_streaming && !hv_xhci_camera_push(camera, jpeg, sizeof jpeg));
+     assert(((camera->portsc[4] >> 10) & 15) == 3);
+     control(x, 0x80, 6, 0x0100, 18);
+@@ -210,7 +214,7 @@ int main(void) {
+     /* A guest that stops servicing its IN ring cannot hold teardown forever. */
+     delayed->ts_release_limit_ns = 1; hv_xhci_poll(delayed);
+     assert(!hv_xhci_touchscreen_connected(delayed));
+-    /* Port 2 as a touch screen. Its digitizer's report descriptor is 677 bytes, so
++    /* Port 2 as a touch screen. Its digitizer's report descriptor is over 512 bytes, so
+        endpoint 0 has to return all of it: a 512-byte reply was a short packet with the
+        descriptor cut mid-collection, and the guest's HID driver then had nothing to
+        parse - neither the contacts nor the absolute-mouse face declared after them. */
+-- 
+2.56.1
+
