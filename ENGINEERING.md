@@ -81,3 +81,9 @@ Copy `tools/thermal/trial.template.json` for each trial. Use one log excerpt per
 The loader now checks RAM registration for the firmware and guest. A failed metadata allocation frees all tables it acquired, including the optional code hash, before returning an error. The machine retains its earlier RAM count, preferred region and overlap flags. The Linux fault-injection test compiles the two relevant functions directly from the reconstructed machine.c, fails each mandatory allocation, and retries with overlapping physical ranges.
 
 If a required controller cannot be created, board initialization fails before installing the CPU tick callbacks. The normal failed-start path releases resources. Input, networking, sound, balloon, disk, installer USB and xHCI devices release their private state when the PCI bus is full. The ARM64 suite exercises these seven failures. Optional RAM prefaulting can be skipped when its worker arguments cannot be allocated. These checks do not prevent the operating system from terminating an app under pressure.
+
+## Compatibility reports reviewed on 13 December
+
+[iDream issue 2](https://github.com/JacobSalih/iDream/issues/2) reports LiveContainer difficulty. A maintainer suggested 512 MB for that build. Combined's 512 MB cap limits use inside the reserved region. It cannot guarantee a smaller initial debugger mapping. The built-in helper requires a separately installed app. LiveContainer users need a compatible external JIT route.
+
+[iDream issue 3](https://github.com/JacobSalih/iDream/issues/3) shows an interrupted 27.2 restore download after a resume. The log does not establish a cause. Keep integrity checks enabled. A successful sparse disk or loader test does not validate an Apple CDN download. No installer or uploaded user log is included in this distribution.
