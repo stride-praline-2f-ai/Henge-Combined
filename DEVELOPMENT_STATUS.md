@@ -6,6 +6,8 @@ Reconstructed the 12 December engine at 0ee5dbaa and applied patches/dec13.mbox.
 
 The first production CPU suite, pairing tests and standalone checks passed on bff8ab8. Superseding that revision to enforce separate recovery intervals for serious and critical temperatures and to correct mapped texture bounds and copy-only layouts from issue 252. Engine 6b52e30441b13cd42e1b1284261b1384c2a9662f reproduced locally from a clean checkout. The exact page-end recheck is also exercised under the production configuration.
 
+Build 49129097864 completed successfully. A separate GCC analyzer pass found an unchecked allocation in the USB controller. The next revision also handles PCI capacity, partial device construction, failed RAM table allocation, and metadata cleanup. The device tests cover rejected RAM ranges and seven full-bus failures. The earlier IPA is excluded from publication.
+
 ## Validated ARM64 build · 12 December 2026
 
 The selected [build](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/48915836520) passed both jobs. [Download the Actions artifact](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/48915836520/artifacts/16592050186) or use the [prerelease](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/tag/henge-combined-ultimate-2026.12.12). The Actions ZIP wraps the IPA. The checksum below applies to the extracted IPA. See [installation](README.md), [technical notes](ENGINEERING.md) and the [provenance record](review/README.md).

@@ -1,7 +1,7 @@
 From 3797625114c0da3367e0183e2e5ba0e942793364 Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Sun, 13 Dec 2026 15:35:36 +0000
-Subject: [PATCH 1/6] Adapt Leviidev #250 dense page-end checks and exercise
+Subject: [PATCH 1/7] Adapt Leviidev #250 dense page-end checks and exercise
  exact and straddling vectors
 
 ---
@@ -71,7 +71,7 @@ index b4486e3..8c8423c 100644
 From 831dd9b1d61bf513346cc262ca00a256800051fa Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Sun, 13 Dec 2026 15:36:38 +0000
-Subject: [PATCH 2/6] Handle chained camera payloads and correct USB speed and
+Subject: [PATCH 2/7] Handle chained camera payloads and correct USB speed and
  Scan Time reporting
 
 Based on JacobSalih/iDream 88d5489 and ba1d373 and BlkDev9/Henge 174df59. Keep HID on port 4, snapshot chains before transfer and use Logical Maximum 0x27.
@@ -342,7 +342,7 @@ index 58e9218..0b17e6a 100644
 From f85f2688fffbc09ff0c6c6cc2f0ad0ef2c62b284 Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Sun, 13 Dec 2026 15:37:09 +0000
-Subject: [PATCH 3/6] Coalesce equal-stride IOSurface uploads with checked
+Subject: [PATCH 3/7] Coalesce equal-stride IOSurface uploads with checked
  source and destination bounds
 
 Adapt the row-copy idea from diegocbv11/iDreamtest 2cc07b5d. Keep Combined page validation and per-submit sync.
@@ -442,7 +442,7 @@ index 7635497..73cb9a7 100644
 From 65c91d4611910c85d22483617584290b7b780bc0 Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Sun, 13 Dec 2026 15:37:12 +0000
-Subject: [PATCH 4/6] Skip JPEG encoding while the guest is busy and fit
+Subject: [PATCH 4/7] Skip JPEG encoding while the guest is busy and fit
  fallback capture to the advertised frame
 
 Adapt fixed-size capture from JacobSalih/iDream 6eb5e82, preserving thermal limits and front-only permission policy.
@@ -601,7 +601,7 @@ index 0b17e6a..e8c406e 100644
 From 2a2cc42e028e283f5107e0a9e011520477b6baa2 Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Sun, 13 Dec 2026 15:39:35 +0000
-Subject: [PATCH 5/6] Honor copy-only final rows and bound mapped textures to
+Subject: [PATCH 5/7] Honor copy-only final rows and bound mapped textures to
  the guest allocation and plane
 
 Follow up on Leviidev/Henge #252 and #241.
@@ -721,7 +721,7 @@ index 546e6a9..26e25d5 100644
 From 6b52e30441b13cd42e1b1284261b1384c2a9662f Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Sun, 13 Dec 2026 15:39:35 +0000
-Subject: [PATCH 6/6] Require sustained recovery below each thermal threshold
+Subject: [PATCH 6/7] Require sustained recovery below each thermal threshold
  before restoring CPU and refresh budgets
 
 ---
@@ -806,6 +806,559 @@ index 8da5c55..01e52ca 100644
          print("Thermal refresh and CPU policy: passed")
      }
  }
+-- 
+2.56.1
+
+
+From ae50a96ac24763a0aed1dfbf3610ecb23e727d04 Mon Sep 17 00:00:00 2001
+From: Henge Combined CI <henge-combined@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 15:47:35 +0000
+Subject: [PATCH 7/7] Reject incomplete RAM mappings and unwind peripheral
+ startup failures before publishing a VM
+
+---
+ core/machine.c           | 59 ++++++++++++++++++++++++----------------
+ devices/aes.c            |  1 +
+ devices/bdif.c           |  1 +
+ devices/cfg.c            |  7 ++++-
+ devices/gicv3.c          |  3 +-
+ devices/pcie.c           |  1 +
+ devices/pl011.c          |  1 +
+ devices/pl031.c          |  1 +
+ devices/pl061.c          |  1 +
+ devices/pvg_lite.c       |  1 +
+ devices/virtio_balloon.c |  5 +++-
+ devices/virtio_blk.c     | 23 ++++++++++++----
+ devices/virtio_input.c   |  8 ++++--
+ devices/virtio_net.c     |  6 +++-
+ devices/virtio_snd.c     |  6 +++-
+ devices/virtio_usb.c     |  6 ++--
+ devices/vmapple.c        | 34 +++++++++++++++++++----
+ devices/xhci.c           |  4 ++-
+ tests/test_devices.c     | 19 +++++++++++++
+ 19 files changed, 143 insertions(+), 44 deletions(-)
+
+diff --git a/core/machine.c b/core/machine.c
+index bc3e915..d6eb307 100644
+--- a/core/machine.c
++++ b/core/machine.c
+@@ -881,18 +881,21 @@ int hv_machine_trans_cache_save(HvMachine *m, const char *path) {
+     return 0;
+ }
+ 
++static void free_ram_metadata(HvRam *r) {
++    free(r->code_pages);
++    free(r->page_gen);
++    free(r->code_mask);
++    free(r->xlating);
++    free(r->code_quiet);
++    free(r->whint);
++    free(r->ijc_va);
++    free(r->xhead);
++    free(r->code_hash);
++}
++
+ void hv_machine_free(HvMachine *m) {
+     hv_jit_region_close(&m->jit);
+-    for (int i = 0; i < m->nram; i++) {
+-        free(m->ram[i].code_pages);
+-        free(m->ram[i].page_gen);
+-        free(m->ram[i].code_mask);
+-        free(m->ram[i].xlating);
+-        free(m->ram[i].code_quiet);
+-        free(m->ram[i].whint);
+-        free(m->ram[i].ijc_va);
+-        free(m->ram[i].xhead);
+-    }
++    for (int i = 0; i < m->nram; i++) free_ram_metadata(&m->ram[i]);
+     free(m->blocks);
+     free(m->chunk_len);
+     free(m->chunk_seg);
+@@ -948,17 +951,36 @@ void hv_machine_free(HvMachine *m) {
+ }
+ 
+ int hv_machine_add_ram(HvMachine *m, uint64_t pa, uint64_t size, void *host, int readonly) {
+-    if (m->nram == HV_MAX_RAM) return -1;
+-    HvRam *r = &m->ram[m->nram++];
++    if (m->nram >= HV_MAX_RAM || !size || !host ||
++        size - 1 > UINT64_MAX - pa || size - 1 > UINTPTR_MAX - (uintptr_t)host) return -1;
++    /* Publish only after every mandatory table exists. A failure must leave
++       the previous lookup priority and disjointness flags intact. */
++    HvRam *r = &m->ram[m->nram];
+     r->pa = pa;
+     r->size = size;
+     r->host = host;
+     r->readonly = readonly;
+-    size_t pages = (size + (1u << HV_TLB_PAGE_BITS) - 1) >> HV_TLB_PAGE_BITS;
++    size_t pages = 1 + ((size - 1) >> HV_TLB_PAGE_BITS);
+     r->pages_log2 = 0;
+     while ((1ull << r->pages_log2) < pages) r->pages_log2++;
+     /* A power of two, so translated code bounds-checks a page index with one shift (IC IVAU). */
+     r->code_pages = calloc((size_t)1 << r->pages_log2, 1);
++    r->page_gen = calloc(pages, sizeof *r->page_gen);
++    r->npages = pages;
++    r->whint = calloc(pages * HV_MAX_CPUS, sizeof *r->whint);
++    r->ijc_va = calloc(pages, sizeof *r->ijc_va);
++    r->xhead = calloc(pages, sizeof *r->xhead);
++    r->code_mask = calloc(pages, sizeof *r->code_mask);
++    r->xlating = calloc(pages, sizeof *r->xlating);
++    r->code_quiet = calloc(pages, sizeof *r->code_quiet);
++    r->code_hash = getenv("HV_CODE_CHECK") ? calloc(pages, sizeof *r->code_hash) : NULL;
++    if (!r->code_pages || !r->page_gen || !r->code_mask || !r->xlating || !r->code_quiet ||
++        !r->whint || !r->ijc_va || !r->xhead) {
++        free_ram_metadata(r);
++        memset(r, 0, sizeof *r);
++        return -1;
++    }
++    m->nram++;
+     if (!m->main_ram || size > m->main_ram->size) m->main_ram = r;
+     HvRam *main = m->main_ram;
+     uint64_t base_pa = main->pa;
+@@ -973,16 +995,7 @@ int hv_machine_add_ram(HvMachine *m, uint64_t pa, uint64_t size, void *host, int
+         if (other_host - base_host < main->size || base_host - other_host < other->size)
+             m->main_ram_host_disjoint = 0;
+     }
+-    r->page_gen = calloc(pages, sizeof *r->page_gen);
+-    r->npages = pages;
+-    r->whint = calloc(pages * HV_MAX_CPUS, sizeof *r->whint);
+-    r->ijc_va = calloc(pages, sizeof *r->ijc_va);
+-    r->xhead = calloc(pages, sizeof *r->xhead);
+-    r->code_mask = calloc(pages, sizeof *r->code_mask);
+-    r->xlating = calloc(pages, sizeof *r->xlating);
+-    r->code_quiet = calloc(pages, sizeof *r->code_quiet);
+-    r->code_hash = getenv("HV_CODE_CHECK") ? calloc(pages, sizeof *r->code_hash) : NULL;
+-    return r->code_pages && r->page_gen && r->code_mask && r->xlating && r->code_quiet && r->whint && r->ijc_va && r->xhead ? 0 : -1;
++    return 0;
+ }
+ 
+ int hv_machine_add_mmio(HvMachine *m, uint64_t pa, uint64_t size, void *opaque,
+diff --git a/devices/aes.c b/devices/aes.c
+index 4516bd4..812b012 100644
+--- a/devices/aes.c
++++ b/devices/aes.c
+@@ -182,6 +182,7 @@ static void aes2_write(void *opaque, uint64_t off, uint64_t v, unsigned size) {
+ 
+ HvAes *hv_aes_create(HvMachine *m, HvGic *gic, uint64_t pa1, uint64_t pa2, int intid) {
+     HvAes *a = calloc(1, sizeof *a);
++    if (!a) return NULL;
+     a->m = m;
+     a->gic = gic;
+     a->intid = intid;
+diff --git a/devices/bdif.c b/devices/bdif.c
+index 1f12ea2..1e53bff 100644
+--- a/devices/bdif.c
++++ b/devices/bdif.c
+@@ -200,6 +200,7 @@ static void bdif_write(void *opaque, uint64_t off, uint64_t v, unsigned size) {
+ 
+ HvBdif *hv_bdif_create(HvMachine *m, uint64_t pa, HvDisk *root, HvDisk *aux) {
+     HvBdif *b = calloc(1, sizeof *b);
++    if (!b) return NULL;
+     b->m = m;
+     b->root = root;
+     b->aux = aux;
+diff --git a/devices/cfg.c b/devices/cfg.c
+index 7e7d8cc..b373c40 100644
+--- a/devices/cfg.c
++++ b/devices/cfg.c
+@@ -87,6 +87,7 @@ static void put_str(char *dst, const char *src) {
+ uint8_t *hv_cfg_create(HvMachine *m, uint64_t pa, const HvCfgParams *p) {
+     rng_state = p->seed;
+     uint8_t *mem = aligned_alloc(16384, CFG_WINDOW);
++    if (!mem) return NULL;
+     memset(mem, 0, CFG_WINDOW);
+     VMAppleCfg *c = (VMAppleCfg *)mem;
+     c->version = 2;
+@@ -127,7 +128,11 @@ uint8_t *hv_cfg_create(HvMachine *m, uint64_t pa, const HvCfgParams *p) {
+         e = *end == ',' ? end + 1 : end;
+         if (*end != ',') break;
+     }
++    if (m->nmmio >= HV_MAX_MMIO ||
++        hv_machine_add_ram(m, pa + CFG_SIZE, CFG_WINDOW - CFG_SIZE, mem + CFG_SIZE, 0) != 0) {
++        free(mem);
++        return NULL;
++    }
+     hv_machine_add_mmio(m, pa, CFG_SIZE, mem, cfg_read, cfg_write, "cfg");
+-    hv_machine_add_ram(m, pa + CFG_SIZE, CFG_WINDOW - CFG_SIZE, mem + CFG_SIZE, 0);
+     return mem;
+ }
+diff --git a/devices/gicv3.c b/devices/gicv3.c
+index 52967e8..9f0b8a4 100644
+--- a/devices/gicv3.c
++++ b/devices/gicv3.c
+@@ -500,7 +500,8 @@ static void redist_write(void *opaque, uint64_t off, uint64_t v, unsigned size)
+ 
+ HvGic *hv_gicv3_create(HvMachine *m, uint64_t dist_pa, uint64_t redist_pa) {
+     HvGic *g = calloc(1, sizeof *g);
+-    pthread_mutex_init(&g->mu, NULL);
++    if (!g) return NULL;
++    if (pthread_mutex_init(&g->mu, NULL)) { free(g); return NULL; }
+     g->m = m;
+     for (int c = 0; c < HV_MAX_CPUS; c++) {
+         g->cpu[c].waker = 6; /* ProcessorSleep and ChildrenAsleep until the guest wakes it */
+diff --git a/devices/pcie.c b/devices/pcie.c
+index b7fe317..c9c5fbb 100644
+--- a/devices/pcie.c
++++ b/devices/pcie.c
+@@ -145,6 +145,7 @@ int hv_pcie_attach(HvPcie *p, HvPciDev *d) {
+ HvPcie *hv_pcie_create(HvMachine *m, HvGic *gic, uint64_t ecam_pa, uint64_t ecam_size, uint64_t mmio_pa,
+                        uint64_t mmio_size, int intx_intid) {
+     HvPcie *p = calloc(1, sizeof *p);
++    if (!p) return NULL;
+     p->m = m;
+     p->gic = gic;
+     p->intx_base = intx_intid;
+diff --git a/devices/pl011.c b/devices/pl011.c
+index 57bbb01..4bf8c5d 100644
+--- a/devices/pl011.c
++++ b/devices/pl011.c
+@@ -89,6 +89,7 @@ int hv_pl011_receive(HvPl011 *u, uint8_t c) {
+ 
+ HvPl011 *hv_pl011_create(HvMachine *m, HvGic *gic, uint64_t pa, int intid) {
+     HvPl011 *u = calloc(1, sizeof *u);
++    if (!u) return NULL;
+     u->gic = gic;
+     u->intid = intid;
+     u->cr = 0x300;  /* TXE, RXE: QEMU's reset value */
+diff --git a/devices/pl031.c b/devices/pl031.c
+index 82fbd09..c4dbb88 100644
+--- a/devices/pl031.c
++++ b/devices/pl031.c
+@@ -54,6 +54,7 @@ static void pl031_write(void *opaque, uint64_t off, uint64_t v, unsigned size) {
+ 
+ HvPl031 *hv_pl031_create(HvMachine *m, HvGic *gic, uint64_t pa, int intid) {
+     HvPl031 *r = calloc(1, sizeof *r);
++    if (!r) return NULL;
+     r->gic = gic;
+     r->intid = intid;
+     hv_machine_add_mmio(m, pa, 0x1000, r, pl031_read, pl031_write, "pl031");
+diff --git a/devices/pl061.c b/devices/pl061.c
+index 81be82b..3706361 100644
+--- a/devices/pl061.c
++++ b/devices/pl061.c
+@@ -70,6 +70,7 @@ void hv_pl061_set_input(HvPl061 *g, int pin, int level) {
+ 
+ HvPl061 *hv_pl061_create(HvMachine *m, HvGic *gic, uint64_t pa, int intid) {
+     HvPl061 *g = calloc(1, sizeof *g);
++    if (!g) return NULL;
+     g->gic = gic;
+     g->intid = intid;
+     hv_machine_add_mmio(m, pa, 0x1000, g, pl061_read, pl061_write, "pl061");
+diff --git a/devices/pvg_lite.c b/devices/pvg_lite.c
+index fda778a..1e35551 100644
+--- a/devices/pvg_lite.c
++++ b/devices/pvg_lite.c
+@@ -1009,6 +1009,7 @@ static void iosfc_write(void *opaque, uint64_t off, uint64_t v, unsigned size) {
+ 
+ HvPvgLite *hv_pvg_lite_create(HvMachine *m, HvGic *gic, uint64_t gfx_pa, uint64_t iosfc_pa, int gfx_irq, int iosfc_irq) {
+     HvPvgLite *p = calloc(1, sizeof *p);
++    if (!p) return NULL;
+     p->mode_lock = OS_UNFAIR_LOCK_INIT;
+     p->layer_lock = OS_UNFAIR_LOCK_INIT;
+     atomic_init(&p->metal, NULL);
+diff --git a/devices/virtio_balloon.c b/devices/virtio_balloon.c
+index 823feb5..f9fd895 100644
+--- a/devices/virtio_balloon.c
++++ b/devices/virtio_balloon.c
+@@ -126,7 +126,10 @@ HvVirtioBalloon *hv_virtio_balloon_create(HvMachine *m, HvPcie *bus, uint8_t *ra
+     v->config_write = config_write;
+     v->config_len = 8;
+     b->ram = ram, b->ram_pa = ram_pa, b->ram_size = ram_size, b->ram_fd = ram_fd;
+-    hv_pcie_attach(bus, &v->pci);
++    if (hv_pcie_attach(bus, &v->pci) < 0) {
++        free(b);
++        return NULL;
++    }
+     return b;
+ }
+ 
+diff --git a/devices/virtio_blk.c b/devices/virtio_blk.c
+index 13b8c54..1a33615 100644
+--- a/devices/virtio_blk.c
++++ b/devices/virtio_blk.c
+@@ -306,10 +306,20 @@ HvVirtioBlk *hv_virtio_blk_create(HvMachine *m, HvPcie *bus, HvDisk *disk, int a
+     v->notify = notify;
+     b->disk = disk;
+     b->ring = calloc(HV_VBLK_RING, sizeof *b->ring);
+-    pthread_mutex_init(&b->mu, NULL);
+-    pthread_cond_init(&b->cv, NULL);
+-    pthread_cond_init(&b->done_cv, NULL);
+-    if (!b->ring) { hv_virtio_blk_destroy(b); return NULL; }
++    if (!b->ring || pthread_mutex_init(&b->mu, NULL)) { free(b->ring); free(b); return NULL; }
++    if (pthread_cond_init(&b->cv, NULL)) {
++        pthread_mutex_destroy(&b->mu);
++        free(b->ring);
++        free(b);
++        return NULL;
++    }
++    if (pthread_cond_init(&b->done_cv, NULL)) {
++        pthread_cond_destroy(&b->cv);
++        pthread_mutex_destroy(&b->mu);
++        free(b->ring);
++        free(b);
++        return NULL;
++    }
+     for (int i = 0; i < HV_VBLK_WORKERS; i++) {
+         if (pthread_create(&b->worker[i], NULL, worker, b) != 0) break;
+         b->workers_started++;
+@@ -354,6 +364,9 @@ HvVirtioBlk *hv_virtio_blk_create(HvMachine *m, HvPcie *bus, HvDisk *disk, int a
+         memset(cap + 6, 0, 8);
+         cap[6] = 1; /* not inline-encrypted */
+     }
+-    hv_pcie_attach(bus, &v->pci);
++    if (hv_pcie_attach(bus, &v->pci) < 0) {
++        hv_virtio_blk_destroy(b);
++        return NULL;
++    }
+     return b;
+ }
+diff --git a/devices/virtio_input.c b/devices/virtio_input.c
+index e19ff27..96b7b73 100644
+--- a/devices/virtio_input.c
++++ b/devices/virtio_input.c
+@@ -185,6 +185,7 @@ void hv_virtio_input_counts(HvVirtioInput *d, uint64_t *queued, uint64_t *delive
+ 
+ HvVirtioInput *hv_virtio_input_create(HvMachine *m, HvPcie *bus, int kind) {
+     HvVirtioInput *d = calloc(1, sizeof *d);
++    if (!d) return NULL;
+     HvVirtio *v = &d->vio;
+     hv_virtio_init(v, m, 18, 0x098000, 2, 0); /* input device, "other" subclass */
+     v->dev = d;
+@@ -192,8 +193,11 @@ HvVirtioInput *hv_virtio_input_create(HvMachine *m, HvPcie *bus, int kind) {
+     v->config_write = config_write;
+     v->config_len = 8 + 128;
+     d->kind = kind;
+-    pthread_mutex_init(&d->mu, NULL);
++    if (pthread_mutex_init(&d->mu, NULL)) { free(d); return NULL; }
+     answer(d);
+-    hv_pcie_attach(bus, &v->pci);
++    if (hv_pcie_attach(bus, &v->pci) < 0) {
++        pthread_mutex_destroy(&d->mu); free(d);
++        return NULL;
++    }
+     return d;
+ }
+diff --git a/devices/virtio_net.c b/devices/virtio_net.c
+index a149417..0578e7a 100644
+--- a/devices/virtio_net.c
++++ b/devices/virtio_net.c
+@@ -251,6 +251,7 @@ int hv_virtio_net_receive_batch(HvVirtioNet *n, const uint8_t *const *frames,
+ 
+ HvVirtioNet *hv_virtio_net_create(HvMachine *m, HvPcie *bus, const uint8_t mac[6]) {
+     HvVirtioNet *n = calloc(1, sizeof *n);
++    if (!n) return NULL;
+     HvVirtio *v = &n->vio;
+     /* HV_NET_NO_OFFLOAD=1: the guest checksums and cuts up what it sends itself, as before build 156. */
+     uint64_t send = getenv("HV_NET_NO_OFFLOAD") ? 0 : F_CSUM | F_HOST_TSO4;
+@@ -262,7 +263,10 @@ HvVirtioNet *hv_virtio_net_create(HvMachine *m, HvPcie *bus, const uint8_t mac[6
+     memcpy(v->config + 6, &status, 2);
+     memcpy(v->config + 8, &pairs, 2);
+     v->config_len = 12;
+-    hv_pcie_attach(bus, &v->pci);
++    if (hv_pcie_attach(bus, &v->pci) < 0) {
++        free(n);
++        return NULL;
++    }
+     return n;
+ }
+ 
+diff --git a/devices/virtio_snd.c b/devices/virtio_snd.c
+index 734b110..6a76ae9 100644
+--- a/devices/virtio_snd.c
++++ b/devices/virtio_snd.c
+@@ -458,6 +458,7 @@ static void notify(HvVirtio *v, int q) {
+ 
+ HvVirtioSnd *hv_virtio_snd_create(HvMachine *m, HvPcie *bus) {
+     HvVirtioSnd *d = calloc(1, sizeof *d);
++    if (!d) return NULL;
+     HvVirtio *v = &d->vio;
+     hv_virtio_init(v, m, 25, 0x040100, 4, 0);
+     v->dev = d;
+@@ -471,7 +472,10 @@ HvVirtioSnd *hv_virtio_snd_create(HvMachine *m, HvPcie *bus) {
+     v->config_len = 12;
+     d->ring = calloc(1, HV_VSND_RING);
+     atomic_init(&d->wake_at, UINT64_MAX);
+-    hv_pcie_attach(bus, &v->pci);
++    if (!d->ring || hv_pcie_attach(bus, &v->pci) < 0) {
++        free(d->rx_ring); free(d->ring); free(d);
++        return NULL;
++    }
+     return d;
+ }
+ 
+diff --git a/devices/virtio_usb.c b/devices/virtio_usb.c
+index d1fa8d4..a48dd05 100644
+--- a/devices/virtio_usb.c
++++ b/devices/virtio_usb.c
+@@ -151,10 +151,12 @@ HvVirtioUsb *hv_virtio_usb_create(HvMachine *m, HvPcie *bus) {
+     d->vio.dev = d;
+     d->vio.notify = notify;
+     d->log = getenv("HV_VUSB_LOG") != NULL;
+-    pthread_mutex_init(&d->mu, NULL);
+-    pthread_cond_init(&d->cv, NULL);
++    if (pthread_mutex_init(&d->mu, NULL)) { free(d); return NULL; }
++    if (pthread_cond_init(&d->cv, NULL)) { pthread_mutex_destroy(&d->mu); free(d); return NULL; }
+     int slot = hv_pcie_attach(bus, &d->vio.pci);
+     if (slot < 0) {
++        pthread_cond_destroy(&d->cv);
++        pthread_mutex_destroy(&d->mu);
+         free(d);
+         return NULL;
+     }
+diff --git a/devices/vmapple.c b/devices/vmapple.c
+index 25d3b8a..59b29df 100644
+--- a/devices/vmapple.c
++++ b/devices/vmapple.c
+@@ -142,6 +142,7 @@ static void avp_regs_create(HvVmapple *b, uint64_t ram_size) {
+     HvMachine *m = b->m;
+     AvpRegs *ctrr = calloc(1, sizeof *ctrr), *sealed = calloc(1, sizeof *sealed);
+     b->ctrr = ctrr, b->sealed = sealed;
++    if (!ctrr || !sealed) return;
+     ctrr->name = "avp-ctrr", sealed->name = "avp-sealed-registers";
+     ctrr->log = sealed->log = getenv("HV_AVP_LOG") != NULL;
+     avp_put(ctrr, 0x00, 0x63747272, 4);
+@@ -324,9 +325,11 @@ int hv_vmapple_create(HvVmapple *b, HvMachine *m, HvCpu *cpu, uint64_t ram_size,
+             fprintf(stderr, "hengevm: guest RAM (%llu MB) is backed by a file\n", (unsigned long long)(ram_size >> 20));
+             if (!getenv("HV_RAM_NO_PREFAULT")) {
+                 struct PrefaultArgs *a = malloc(sizeof *a);
+-                a->ram = b->ram, a->size = ram_size;
+-                if (pthread_create(&b->prefault_thread, NULL, prefault_thread, a) == 0) b->prefault_started = 1;
+-                else free(a);
++                if (a) {
++                    a->ram = b->ram, a->size = ram_size;
++                    if (pthread_create(&b->prefault_thread, NULL, prefault_thread, a) == 0) b->prefault_started = 1;
++                    else free(a);
++                }
+             }
+         }
+     }
+@@ -335,46 +338,65 @@ int hv_vmapple_create(HvVmapple *b, HvMachine *m, HvCpu *cpu, uint64_t ram_size,
+     b->rom = mmap(NULL, ROM_SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+     if (b->rom == MAP_FAILED) return -1;
+     /* QEMU maps the firmware as RAM, and so do we. */
+-    hv_machine_add_ram(m, VMAPPLE_FIRMWARE, ROM_SIZE, b->rom, 0);
+-    hv_machine_add_ram(m, VMAPPLE_MEM, ram_size, b->ram, 0);
++    if (hv_machine_add_ram(m, VMAPPLE_FIRMWARE, ROM_SIZE, b->rom, 0) != 0 ||
++        hv_machine_add_ram(m, VMAPPLE_MEM, ram_size, b->ram, 0) != 0) return -1;
+ 
+     b->gic = hv_gicv3_create(m, VMAPPLE_GIC_DIST, VMAPPLE_GIC_REDIST);
++    if (!b->gic) return -1;
+     hv_machine_add_mmio(m, VMAPPLE_GIC_MSI, 0x10000, b, gic_msi_read, gic_msi_write, "gic-msi");
+     b->uart = hv_pl011_create(m, b->gic, VMAPPLE_UART, 32 + VMAPPLE_IRQ_UART);
++    if (!b->uart) return -1;
+     b->rtc = hv_pl031_create(m, b->gic, VMAPPLE_RTC, 32 + VMAPPLE_IRQ_RTC);
++    if (!b->rtc) return -1;
+     b->gpio = hv_pl061_create(m, b->gic, VMAPPLE_GPIO, 32 + VMAPPLE_IRQ_GPIO);
++    if (!b->gpio) return -1;
+     b->bdif = hv_bdif_create(m, VMAPPLE_BDOOR, root, aux);
++    if (!b->bdif) return -1;
+     b->aes = hv_aes_create(m, b->gic, VMAPPLE_AES_1, VMAPPLE_AES_2, 32 + VMAPPLE_IRQ_AES);
++    if (!b->aes) return -1;
+     hv_machine_add_mmio(m, VMAPPLE_PVPANIC, 2, b, pvpanic_read, pvpanic_write, "pvpanic");
+     b->pvg = hv_pvg_lite_create(m, b->gic, VMAPPLE_GFX, VMAPPLE_IOSFC, 32 + 0x11, 32 + 0x10);
++    if (!b->pvg) return -1;
+     hv_machine_add_mmio(m, VMAPPLE_RTC_SELECT, 0x4000, b, rtc_select_read, rtc_select_write, "rtc-select");
+     avp_regs_create(b, ram_size);
++    if (!b->ctrr || !b->sealed) return -1;
+     HvCfgParams p = *cfg;
+     p.ram_size = ram_size;
+     b->cfg = hv_cfg_create(m, VMAPPLE_CONFIG, &p);
++    if (!b->cfg) return -1;
+     b->pcie = hv_pcie_create(m, b->gic, VMAPPLE_PCIE_ECAM, 0x10000000, VMAPPLE_PCIE_MMIO, 0x1fff0000,
+                              32 + VMAPPLE_IRQ_PCIE);
++    if (!b->pcie) return -1;
+     /* Same order as QEMU's documented command line: aux, root, then the NIC. */
+     if (aux) b->aux_blk = hv_virtio_blk_create(m, b->pcie, aux, HV_VBLK_AUX);
+     if (root) b->root_blk = hv_virtio_blk_create(m, b->pcie, root, HV_VBLK_ROOT);
+     if (mac) b->net = hv_virtio_net_create(m, b->pcie, mac);
+     b->usb = hv_xhci_create(m, b->pcie);
++    if (!b->usb) return -1;
+     /* HV_TOUCHSCREEN: the Mac sees a touch screen instead of a Magic Trackpad 2. */
+     if (getenv("HV_TOUCHSCREEN")) hv_xhci_set_pointer_mode(b->usb, HV_XHCI_POINTER_TOUCHSCREEN);
+     /* HV_INPUT_ORDER (experiment): "keyboard" = keyboard only, "swap" = mouse first. */
+     const char *order = getenv("HV_INPUT_ORDER");
+     if (order && !strcmp(order, "swap")) b->mouse = hv_virtio_input_create(m, b->pcie, HV_VINPUT_MOUSE);
+     b->keyboard = hv_virtio_input_create(m, b->pcie, HV_VINPUT_KEYBOARD);
++    if (!b->keyboard) return -1;
+     if (!order) b->mouse = hv_virtio_input_create(m, b->pcie, HV_VINPUT_MOUSE);
+-    if (!cfg->omit_sound_device && !getenv("HV_NO_SOUND")) b->snd = hv_virtio_snd_create(m, b->pcie);
++    if ((!order || !strcmp(order, "swap")) && !b->mouse) return -1;
++    if (!cfg->omit_sound_device && !getenv("HV_NO_SOUND")) {
++        b->snd = hv_virtio_snd_create(m, b->pcie);
++        if (!b->snd) return -1;
++    }
++    if (mac && !b->net) return -1;
+     if ((aux && !b->aux_blk) || (root && !b->root_blk)) return -1;
+     if (getenv("HV_BALLOON")) {
+         b->balloon = hv_virtio_balloon_create(m, b->pcie, b->ram, VMAPPLE_MEM, ram_size, b->ram_fd);
++        if (!b->balloon) return -1;
+         hv_virtio_balloon_set_target(b->balloon, (uint64_t)atoll(getenv("HV_BALLOON")) << 20);
+     }
+     /* Installer boots (the ROM goes to DFU) get the USB device port, as VZ gives it. */
+     if (cfg->run_installer1 || cfg->run_installer2) {
+         b->vusb = hv_virtio_usb_create(m, b->pcie);
++        if (!b->vusb) return -1;
+         b->bdif->usb = b->vusb;
+     }
+ 
+diff --git a/devices/xhci.c b/devices/xhci.c
+index bb41e8f..9d63f1f 100644
+--- a/devices/xhci.c
++++ b/devices/xhci.c
+@@ -1819,6 +1819,7 @@ void hv_xhci_poll(HvXhci *x) {
+ 
+ HvXhci *hv_xhci_create(HvMachine *m, HvPcie *bus) {
+     HvXhci *x = calloc(1, sizeof *x);
++    if (!x) return NULL;
+     x->m = m;
+     const char *touchscreen = getenv("HV_USB_TOUCHSCREEN");
+     const char *opt_hv_camera = getenv("HV_CAMERA");
+@@ -1828,7 +1829,7 @@ HvXhci *hv_xhci_create(HvMachine *m, HvPcie *bus) {
+        Research runs can still request immediate attachment explicitly. */
+     x->ts_unmanaged = touchscreen && !strcmp(touchscreen, "1") && !getenv("HV_USB_TOUCHSCREEN_DELAYED");
+     x->ts_connected = x->ts_wanted = x->ts_unmanaged;
+-    pthread_mutex_init(&x->mu, NULL);
++    if (pthread_mutex_init(&x->mu, NULL)) { free(x); return NULL; }
+     /* QEMU's xHCI IDs. Class 0x0c0330 with revision 0: macOS's IOPCIClassMatch compares all 32 bits. */
+     hv_pci_init(&x->pci, 0x1b36, 0x000d, 0x0c033000, 0x1af4, 0x1100);
+     x->pci.opaque = x;
+@@ -1838,6 +1839,7 @@ HvXhci *hv_xhci_create(HvMachine *m, HvPcie *bus) {
+     x->pci.config[0x60] = 0x30; /* SBRN: USB 3.0 controller */
+     x->pci.config[0x61] = 0x20; /* FLADJ default */
+     if (hv_pcie_attach(bus, &x->pci) < 0) {
++        pthread_mutex_destroy(&x->mu);
+         free(x);
+         return NULL;
+     }
+diff --git a/tests/test_devices.c b/tests/test_devices.c
+index 5213ccb..abf8475 100644
+--- a/tests/test_devices.c
++++ b/tests/test_devices.c
+@@ -1236,6 +1236,25 @@ int main(void) {
+     setenv("HV_RAM_NO_PREFAULT", "1", 1);
+     static const uint8_t mac[6] = {2, 0, 0, 0x12, 0x34, 0x56};
+     if (hv_vmapple_create(&board, &m, &cpu, RAM_SIZE, &root, &aux, &cfg, mac) != 0) return 1;
++    /* Failed registration must not change the live RAM lookup or publish
++       a peripheral without a PCI slot. The block device starts workers
++       before attachment and must join them on the failure path. */
++    int regions = m.nram;
++    HvRam *primary = m.main_ram;
++    check("reject wrapping guest range", hv_machine_add_ram(&m, UINT64_MAX, 2, board.ram, 0) < 0, 1);
++    check("reject missing backing", hv_machine_add_ram(&m, 0, 4096, NULL, 0) < 0, 1);
++    check("reject empty range", hv_machine_add_ram(&m, 0, 0, board.ram, 0) < 0, 1);
++    check("unchanged RAM after rejection", m.nram == regions && m.main_ram == primary, 1);
++    static HvPcie full;
++    full.m = &m;
++    for (int slot = 0; slot < HV_PCI_SLOTS; slot++) full.dev[slot] = &full.bridge;
++    check("full PCI bus rejects USB", !hv_xhci_create(&m, &full), 1);
++    check("full PCI bus rejects installer", !hv_virtio_usb_create(&m, &full), 1);
++    check("full PCI bus rejects input", !hv_virtio_input_create(&m, &full, HV_VINPUT_KEYBOARD), 1);
++    check("full PCI bus rejects sound", !hv_virtio_snd_create(&m, &full), 1);
++    check("full PCI bus rejects network", !hv_virtio_net_create(&m, &full, mac), 1);
++    check("full PCI bus rejects disk", !hv_virtio_blk_create(&m, &full, &root, HV_VBLK_ROOT), 1);
++    check("full PCI bus rejects balloon", !hv_virtio_balloon_create(&m, &full, board.ram, VMAPPLE_MEM, RAM_SIZE, -1), 1);
+     hv_vmapple_reset_cpu(&board);
+     check("reset pc", cpu.pc, VMAPPLE_FIRMWARE);
+     check("aux disk skips its 16 KB header", aux.size, (256 << 10) - 16384);
 -- 
 2.56.1
 
