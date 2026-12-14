@@ -76,3 +76,9 @@ build/test_web_tile
 ```
 
 Run the [IOSurface workflow](.github/workflows/webkit-validation.yml) for the additional real GPU completion test. It expects this integration repo in a directory named `integration` beside the reconstructed `Henge` checkout.
+
+## Published verification
+
+[Publication 49401398073](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/49401398073) published [build 225](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/tag/idream-0.0.3-session-225). The tag points to the tested integration revision. After publication, the four public downloads matched GitHub sizes and digests. The 13,726,742-byte IPA matched its Actions artifact byte for byte. The app and JIT helper both identify as build 225 on SDK 27.2. The 52 ZIP entries, 33 resource seals, entitlement and ARM64 checks passed. Altered copies failed verification as expected.
+
+The corresponding archives matched 1,142 application files, 78 integration files, 3,602 Husk files and 25 StikJIT files against the recorded revisions. The released test log reports a sampled RGBA value of (1, 0, 0, 0.5020) and successful checks across all 123,904 pixels. On-device guest Safari is still unverified. If the page stays blank, the next evidence needed is the host log from build 225 immediately after reproduction.
