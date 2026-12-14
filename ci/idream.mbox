@@ -1,7 +1,7 @@
 From 901338167897a5a4a57b73d646b0028dce46bfc3 Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Sun, 13 Dec 2026 17:44:16 +0000
-Subject: [PATCH 1/6] Add manual pause, resume and verified Save & Close to
+Subject: [PATCH 1/7] Add manual pause, resume and verified Save & Close to
  official iDream 0.0.3
 
 ---
@@ -459,7 +459,7 @@ index 35b867c..0931b11 100644
 From 0d14690f46d26116320d9db345db99346b77e21d Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Sun, 13 Dec 2026 17:50:40 +0000
-Subject: [PATCH 2/6] Reopen a verified saved Mac at launch with a macOS-style
+Subject: [PATCH 2/7] Reopen a verified saved Mac at launch with a macOS-style
  loading screen and test official iDream fixtures
 
 ---
@@ -937,7 +937,7 @@ index 0931b11..7f353bc 100644
 From a30ac8118210ad02f23252771e83b8eb36c082a8 Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Sun, 13 Dec 2026 17:54:00 +0000
-Subject: [PATCH 3/6] Check deferred HID contact before drag and exact iDream
+Subject: [PATCH 3/7] Check deferred HID contact before drag and exact iDream
  storage errors, exercise display and memory tests
 
 ---
@@ -1002,7 +1002,7 @@ index 8aa8837..489dbfa 100644
 From 18de75956fa67d6e74d44010dfd9823af95e4845 Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Sun, 13 Dec 2026 17:55:59 +0000
-Subject: [PATCH 4/6] Verify iDream HID axis packing, release coordinates, and
+Subject: [PATCH 4/7] Verify iDream HID axis packing, release coordinates, and
  full iOS app compilation
 
 ---
@@ -1074,7 +1074,7 @@ index c64f59f..1a32834 100644
 From a116786dc54019e1731b6d920bee10ad9f073fa2 Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Mon, 14 Dec 2026 11:40:10 +0000
-Subject: [PATCH 5/6] Match the centered Mac startup reference and test the
+Subject: [PATCH 5/7] Match the centered Mac startup reference and test the
  SwiftUI artwork at eight sizes
 
 ---
@@ -1431,7 +1431,7 @@ index 0000000..6915f3d
 From 6b8aef96637dbec269c3d710e1443cc4c1a0c76c Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Mon, 14 Dec 2026 16:03:13 +0000
-Subject: [PATCH 6/6] Stream the running Mac to a paired client and rearm host
+Subject: [PATCH 6/7] Stream the running Mac to a paired client and rearm host
  resume on foreground activation
 
 ---
@@ -3320,6 +3320,363 @@ index 0000000..daf9d93
 +        dispatchMain()
 +    }
 +}
+-- 
+2.56.1
+
+
+From 4b44860d77990c4e854b0d49447d495a80044abf Mon Sep 17 00:00:00 2001
+From: Henge Combined CI <henge-combined@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 16:07:02 +0000
+Subject: [PATCH 7/7] Handle interrupted video and pointer streams and isolate
+ discovery callbacks on main
+
+---
+ ios/Henge/Remote/RemoteHost.swift     | 44 ++++++++++++++++++---------
+ ios/Henge/Remote/RemoteMedia.h        |  1 +
+ ios/Henge/Remote/RemoteMedia.m        | 21 ++++++++++---
+ ios/Henge/Remote/RemoteSettings.swift |  8 ++---
+ ios/Henge/Remote/RemoteViewer.swift   | 41 +++++++++++++++++++------
+ ios/Henge/Remote/RemoteWire.swift     |  6 ++--
+ tests/test_remote_wire.swift          |  5 ++-
+ 7 files changed, 90 insertions(+), 36 deletions(-)
+
+diff --git a/ios/Henge/Remote/RemoteHost.swift b/ios/Henge/Remote/RemoteHost.swift
+index 98fe78e..30b3ab4 100644
+--- a/ios/Henge/Remote/RemoteHost.swift
++++ b/ios/Henge/Remote/RemoteHost.swift
+@@ -60,10 +60,17 @@ enum HRSettings {
+     private var audioPending = 0
+     private var nextAttempt = 0.0
+     private var sound = false
++    private var suspendedGeneration: UInt64?
+     private var alive: Bool { generation == henge_vm_generation() && henge_vm_state() == 1 }
+ 
+-    func start() {
+-        guard HRSettings.isHost, henge_vm_state() == 1 else { return }
++    func suspendHosting() {
++        suspendedGeneration=henge_vm_generation()
++        stop()
++    }
++    func start(manual: Bool = false) {
++        if manual { suspendedGeneration=nil }
++        guard HRSettings.isHost, henge_vm_state() == 1, UIApplication.shared.applicationState == .active,
++              suspendedGeneration != henge_vm_generation() else { return }
+         if listener != nil && alive { return }
+         stop()
+         guard let pair = HRSettings.read(true) else { status="Create a pairing key in Settings"; return }
+@@ -79,18 +86,22 @@ enum HRSettings {
+             if address.isEmpty { service.service = NWListener.Service(name:pair.name,type:HRPair.service) }
+             status="Starting host…"
+             service.stateUpdateHandler = { [weak self, weak service] state in
+-                guard let self, let service, self.listener === service else { return }
+-                switch state {
+-                case .ready: self.status="Waiting for paired device"
+-                case .failed: self.stop(); self.status="Cannot listen. Check Local Network access or VPN."
+-                case .waiting: self.status="Waiting for network access"
+-                default: break
++                MainActor.assumeIsolated {
++                    guard let self, let service, self.listener === service else { return }
++                    switch state {
++                    case .ready: self.status="Waiting for paired device"
++                    case .failed: self.stop(); self.status="Cannot listen. Check Local Network access or VPN."
++                    case .waiting: self.status="Waiting for network access"
++                    default: break
++                    }
+                 }
+             }
+             service.newConnectionHandler = { [weak self, weak service] connection in
+-                guard let self, let service, self.listener === service, self.link == nil, self.alive,
+-                      ProcessInfo.processInfo.systemUptime >= self.nextAttempt else { connection.cancel(); return }
+-                self.accept(connection,pair:pair)
++                MainActor.assumeIsolated {
++                    guard let self, let service, self.listener === service, self.link == nil, self.alive,
++                          ProcessInfo.processInfo.systemUptime >= self.nextAttempt else { connection.cancel(); return }
++                    self.accept(connection,pair:pair)
++                }
+             }
+             service.start(queue:.main)
+         } catch { status="Unable to start host" }
+@@ -100,13 +111,13 @@ enum HRSettings {
+         let remote = HRLink(connection,host:true,pair:pair)
+         link=remote
+         remote.onReceive = { [weak self, weak remote] kind, data in
+-            guard let self, let remote, self.link === remote, self.alive else { return }
++            guard let self, let remote, self.link === remote, self.alive, UIApplication.shared.applicationState == .active else { return }
+             switch kind {
+             case .ready: self.begin(remote)
+             case .input:
+                 if self.connected, let event = HRInput(data) { self.apply(event) }
+                 else { remote.cancel() }
+-            case .refresh: self.refresh()
++            case .refresh: hr_keyframe(); self.refresh()
+             default: remote.cancel()
+             }
+         }
+@@ -133,7 +144,11 @@ enum HRSettings {
+         let cap = [1280,1920,2560,3840].contains(prefs.integer(forKey:HRSettings.edge)) ? prefs.integer(forKey:HRSettings.edge) : 1920
+         let rate = prefs.integer(forKey:HRSettings.fps) == 60 ? 60 : 30
+         hr_begin(Int32(cap),Int32(rate),sound) { [weak remote] data, release in
+-            guard let remote, let data else { remote?.cancel(); return }
++            guard let remote else { return }
++            guard let data else {
++                remote.send(.close) { [weak remote] in remote?.cancel() }
++                return
++            }
+             remote.send(.video,data,completion:release)
+         }
+         if prefs.bool(forKey:HRSettings.curtain) { darken() }
+@@ -191,6 +206,7 @@ enum HRSettings {
+             if event.y==1 { buttons.insert(event.x) } else { buttons.remove(event.x) }
+             henge_vm_mouse_button(event.x,event.y)
+         case .release: releaseInput()
++        case .cancelPointer: henge_vm_absolute_cancel()
+         }
+     }
+     private func releaseInput() {
+diff --git a/ios/Henge/Remote/RemoteMedia.h b/ios/Henge/Remote/RemoteMedia.h
+index 5301a6f..492dbcb 100644
+--- a/ios/Henge/Remote/RemoteMedia.h
++++ b/ios/Henge/Remote/RemoteMedia.h
+@@ -6,6 +6,7 @@
+ void hr_begin(int edge, int fps, BOOL sound, void (^sink)(NSData *, void (^)(void)));
+ void hr_end(void);
+ void hr_rate(int fps);
++void hr_keyframe(void);
+ BOOL hr_needs_redraw(void);
+ NSData *hr_audio(void);
+ @interface HRDecoder : NSObject
+diff --git a/ios/Henge/Remote/RemoteMedia.m b/ios/Henge/Remote/RemoteMedia.m
+index 345f400..93ec982 100644
+--- a/ios/Henge/Remote/RemoteMedia.m
++++ b/ios/Henge/Remote/RemoteMedia.m
+@@ -29,7 +29,7 @@
+ @public
+     int edge;
+     _Atomic int fps;
+-    _Atomic bool stopped, redraw;
++    _Atomic bool stopped, redraw, keyframe;
+     double last;
+     CVMetalTextureCacheRef cache;
+     CVPixelBufferPoolRef pool;
+@@ -86,6 +86,10 @@ void hr_rate(int fps) {
+     HREncoder *e = currentEncoder();
+     if (e) e->fps = MIN(60, MAX(fps, 15));
+ }
++void hr_keyframe(void) {
++    HREncoder *e = currentEncoder();
++    if (e) e->keyframe = true;
++}
+ BOOL hr_needs_redraw(void) {
+     HREncoder *e = currentEncoder();
+     return e && atomic_exchange(&e->redraw, false);
+@@ -168,14 +172,22 @@ static NSData *hr_packet(CMSampleBufferRef sample) {
+     unsigned W = (unsigned)CVPixelBufferGetWidth(frame->pixels), H = (unsigned)CVPixelBufferGetHeight(frame->pixels);
+     if (!codec || encodedW != W || encodedH != H) {
+         if (codec) { VTCompressionSessionInvalidate(codec); CFRelease(codec); codec = NULL; }
+-        NSDictionary *spec = @{(id)kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder:@YES};
++        NSDictionary *spec;
++        if (@available(iOS 17.4, *)) {
++            spec = @{(id)kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder:@YES};
++        } else {
++            sink(nil, ^{}); return;
++        }
+         if (VTCompressionSessionCreate(NULL,W,H,kCMVideoCodecType_HEVC,(__bridge CFDictionaryRef)spec,
+                                        NULL,NULL,NULL,NULL,&codec)) {
+             sink(nil, ^{}); return;
+         }
+         encodedW = W; encodedH = H;
+         VTSessionSetProperty(codec,kVTCompressionPropertyKey_RealTime,kCFBooleanTrue);
+-        VTSessionSetProperty(codec,kVTCompressionPropertyKey_AllowFrameReordering,kCFBooleanFalse);
++        if (VTSessionSetProperty(codec,kVTCompressionPropertyKey_AllowFrameReordering,kCFBooleanFalse)) {
++            sink(nil, ^{}); return;
++        }
++        VTSessionSetProperty(codec,kVTCompressionPropertyKey_MaxFrameDelayCount,(__bridge CFNumberRef)@1);
+         VTSessionSetProperty(codec,kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration,(__bridge CFNumberRef)@2);
+         NSNumber *bitrate = @(MIN(22000000u,MAX(2500000u,W*H*4u)));
+         VTSessionSetProperty(codec,kVTCompressionPropertyKey_AverageBitRate,(__bridge CFNumberRef)bitrate);
+@@ -183,7 +195,7 @@ static NSData *hr_packet(CMSampleBufferRef sample) {
+         VTCompressionSessionPrepareToEncodeFrames(codec);
+     }
+     int64_t now = (int64_t)(CACurrentMediaTime()*1000000);
+-    BOOL afterIdle = now-pts > 1500000;
++    BOOL afterIdle = atomic_exchange(&keyframe,false) || now-pts > 1500000;
+     pts = MAX(now,pts+1);
+     NSDictionary *options = afterIdle ? @{(id)kVTEncodeFrameOptionKey_ForceKeyFrame:@YES} : nil;
+     __weak HREncoder *weak = self;
+@@ -195,6 +207,7 @@ static NSData *hr_packet(CMSampleBufferRef sample) {
+             NSData *packet = status || !sample ? nil : hr_packet(sample);
+             strong->sink(packet, ^{ (void)frame->pixels; });
+         });
++    if (!rc && afterIdle) rc = VTCompressionSessionCompleteFrames(codec, CMTimeMake(pts,1000000));
+     if (rc) sink(nil, ^{});
+ }
+ @end
+diff --git a/ios/Henge/Remote/RemoteSettings.swift b/ios/Henge/Remote/RemoteSettings.swift
+index 6e395c0..c1fa736 100644
+--- a/ios/Henge/Remote/RemoteSettings.swift
++++ b/ios/Henge/Remote/RemoteSettings.swift
+@@ -137,7 +137,7 @@ struct RemoteHostOverlay: View {
+                             Image(systemName:"rectangle.connected.to.line.below").foregroundStyle(.green)
+                             Text("Remote")
+                             Button("Dim") { host.darken() }
+-                            Button("Stop") { host.stop() }
++                            Button("Stop") { host.suspendHosting() }
+                         }
+                     }.font(.footnote.bold()).padding(10).background(.ultraThinMaterial,in:Capsule())
+                     Spacer()
+@@ -159,10 +159,10 @@ struct RemoteHostDetails: View {
+     var body: some View {
+         Section("Henge Remote") {
+             Text(host.status)
+-            if host.connected { Button("Disconnect and Stop Hosting") { host.stop() } }
++            if host.connected { Button("Disconnect and Stop Hosting") { host.suspendHosting() } }
+             else {
+-                Button("Start Hosting") { host.start() }
+-                Button("Stop Hosting") { host.stop() }
++                Button("Start Hosting") { host.start(manual:true) }
++                Button("Stop Hosting") { host.suspendHosting() }
+             }
+         }
+     }
+diff --git a/ios/Henge/Remote/RemoteViewer.swift b/ios/Henge/Remote/RemoteViewer.swift
+index a90caa4..4f23ccc 100644
+--- a/ios/Henge/Remote/RemoteViewer.swift
++++ b/ios/Henge/Remote/RemoteViewer.swift
+@@ -62,6 +62,7 @@ import AVFoundation
+     private var retry: Task<Void,Never>?
+     private var deadline=0.0
+     private var waiting=true
++    private var firstFrame: Task<Void,Never>?
+ 
+     func open() {
+         close()
+@@ -91,19 +92,23 @@ import AVFoundation
+         let b=NWBrowser(for:.bonjour(type:HRPair.service,domain:nil),using:params)
+         browser=b
+         b.browseResultsChangedHandler = { [weak self, weak b] results,_ in
+-            guard let self, let b, self.browser === b else { return }
+-            for result in results {
+-                if case let .service(name,_,_,_)=result.endpoint, name==pair.name {
+-                    self.dial(result.endpoint,pair:pair,wifi:true)
+-                    break
++            MainActor.assumeIsolated {
++                guard let self, let b, self.browser === b else { return }
++                for result in results {
++                    if case let .service(name,_,_,_)=result.endpoint, name==pair.name {
++                        self.dial(result.endpoint,pair:pair,wifi:true)
++                        break
++                    }
+                 }
+             }
+         }
+         b.stateUpdateHandler = { [weak self, weak b] state in
+-            guard let self, let b, self.browser === b else { return }
+-            switch state {
+-            case .failed, .waiting: self.status="Check Wi-Fi and Local Network permission"
+-            default: break
++            MainActor.assumeIsolated {
++                guard let self, let b, self.browser === b else { return }
++                switch state {
++                case .failed, .waiting: self.status="Check Wi-Fi and Local Network permission"
++                default: break
++                }
+             }
+         }
+         b.start(queue:.main)
+@@ -123,7 +128,20 @@ import AVFoundation
+             switch kind {
+             case .ready:
+                 self.connected=true; self.status="Waiting for the Mac display…"
++                self.firstFrame=Task { [weak self,weak remote] in
++                    for _ in 0..<3 {
++                        do { try await Task.sleep(nanoseconds:4_000_000_000) } catch { return }
++                        guard let self, let remote, self.link === remote, self.aspect==0 else { return }
++                        remote.send(.refresh)
++                    }
++                    self?.close()
++                    self?.status="No video from the Mac. Check the iPad display and try a lower resolution."
++                }
++            case .close:
++                self.close()
++                self.status="The host could not encode video. Try a lower resolution or restart the session."
+             case .video:
++                self.firstFrame?.cancel(); self.firstFrame=nil
+                 guard let sample=self.decoder.decode(data), let fmt=CMSampleBufferGetFormatDescription(sample) else { remote.cancel(); return }
+                 let d=CMVideoFormatDescriptionGetDimensions(fmt)
+                 let ratio=CGFloat(d.width)/CGFloat(d.height)
+@@ -178,6 +196,7 @@ import AVFoundation
+         }
+     }
+     private func clearDisplay() {
++        firstFrame?.cancel(); firstFrame=nil
+         aspect=0; connected=false
+         layer.flushAndRemoveImage(); decoder=HRDecoder()
+         speaker.reset()
+@@ -253,7 +272,9 @@ private final class HRPad: UIView, UIKeyInput, UIGestureRecognizerDelegate {
+     private func point(_ g: UIGestureRecognizer, buttons: UInt8) {
+         if let event=HRInput.point(g.location(in:self),in:bounds.size,aspect:viewer.aspect,buttons:buttons) {
+             viewer.input(event)
+-        } else if buttons==0 { viewer.input(HRInput(.release)) }
++        } else if buttons==0 && (g.state == .ended || g.state == .cancelled) {
++            viewer.input(HRInput(.cancelPointer))
++        }
+     }
+     @objc private func tap(_ g: UITapGestureRecognizer) {
+         let right=g.numberOfTouchesRequired==2 || g.buttonMaskRequired.contains(.secondary)
+diff --git a/ios/Henge/Remote/RemoteWire.swift b/ios/Henge/Remote/RemoteWire.swift
+index 216bcab..9bdc722 100644
+--- a/ios/Henge/Remote/RemoteWire.swift
++++ b/ios/Henge/Remote/RemoteWire.swift
+@@ -16,7 +16,7 @@ struct HRPair {
+     init() { secret = SymmetricKey(size: .bits128).withUnsafeBytes { Data($0) } }
+     init?(_ text: String) {
+         let bytes = text.utf8.filter { ![32, 9, 10, 13, 45].contains($0) }
+-        guard bytes.count == 32 else { return nil }
++        guard bytes.count == 32, bytes.allSatisfy({ (48...57).contains($0) || (65...70).contains($0) || (97...102).contains($0) }) else { return nil }
+         var key = Data()
+         for i in stride(from: 0, to: 32, by: 2) {
+             guard let v = UInt8(String(decoding: bytes[i...i+1], as: UTF8.self), radix: 16) else { return nil }
+@@ -76,7 +76,7 @@ struct HRCipher {
+ 
+ // A fixed-width event allows validation without untrusted object decoding.
+ struct HRInput: Equatable {
+-    enum Action: UInt8 { case absolute, move, scroll, key, button, release }
++    enum Action: UInt8 { case absolute, move, scroll, key, button, release, cancelPointer }
+     var action: Action
+     var x: Int32
+     var y: Int32
+@@ -99,7 +99,7 @@ struct HRInput: Equatable {
+         case .key: guard (4...231).contains(x), (0...1).contains(y) else { return nil }
+         case .button: guard (0...2).contains(x), (0...1).contains(y) else { return nil }
+         case .move,.scroll: guard (-4096...4096).contains(x), (-4096...4096).contains(y) else { return nil }
+-        case .release: break
++        case .release,.cancelPointer: guard x==0, y==0, b==0 else { return nil }
+         }
+         self.init(action,x,y,b)
+     }
+diff --git a/tests/test_remote_wire.swift b/tests/test_remote_wire.swift
+index daf9d93..d7dd2b8 100644
+--- a/tests/test_remote_wire.swift
++++ b/tests/test_remote_wire.swift
+@@ -6,6 +6,9 @@ import Network
+         let pair = HRPair()
+         precondition(pair.secret.count == 16 && HRPair(pair.code)?.secret == pair.secret)
+         precondition(HRPair("123") == nil && HRPair.tailnet("100.64.0.1") && !HRPair.tailnet("1.1.1.1"))
++        precondition(HRPair("+1"+String(repeating:"0",count:30)) == nil)
++        precondition(HRInput(HRInput(.cancelPointer).packet) == HRInput(.cancelPointer))
++        precondition(HRInput(HRInput(.release,0,1).packet) == nil)
+         let a = HRHello(), b = HRHello()
+         var host = try HRCipher(host:true,pair:pair,local:a,peer:b.bytes)
+         var client = try HRCipher(host:false,pair:pair,local:b,peer:a.bytes)
+@@ -24,7 +27,7 @@ import Network
+         precondition(HRInput(HRInput(.key,1000,1).packet) == nil)
+         precondition(HRInput(HRInput(.move,Int32.min,0).packet) == nil)
+         let size=CGSize(width:400,height:800)
+-        precondition(HRInput.point(.zero,in:size,aspect:2,buttons:0) == nil)
++        precondition(HRInput.point(CGPoint(x:0,y:0),in:size,aspect:2,buttons:0) == nil)
+         precondition(HRInput.point(CGPoint(x:200,y:400),in:size,aspect:2,buttons:0) == HRInput(.absolute,16384,16384))
+         precondition(HRInput.point(CGPoint(x:400,y:500),in:size,aspect:2,buttons:1) == HRInput(.absolute,32767,32767,1))
+         print("Remote protocol: identity, tamper, replay, bounds and letterbox tests passed")
 -- 
 2.56.1
 
