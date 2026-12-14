@@ -1,10 +1,24 @@
 # Henge Combined Ultimate
 
-**[Download Henge-Combined-Ultimate.ipa](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/download/idream-0.0.3-session-217/Henge-Combined-Ultimate.ipa)** · [Prerelease, source and checksums](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/tag/idream-0.0.3-session-217) · [Test results](DEVELOPMENT_STATUS.md)
+**[Download Henge-Combined-Ultimate.ipa](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/download/idream-0.0.3-session-221/Henge-Combined-Ultimate.ipa)** · [Prerelease, source and checksums](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/tag/idream-0.0.3-session-221) · [Test results](DEVELOPMENT_STATUS.md)
 
-This community build starts from **iDream v0.0.3 build 212**. It keeps iDream’s renderer, Metal and VM engine. It adds manual pause, save, automatic reopen and an in-app startup screen. The earlier Combined graphics and tuning changes are excluded.
+This community build starts from **iDream v0.0.3 build 212**. It keeps the iDream VM engine and original guest drawing commands. It adds manual pause, save, automatic reopen, an in-app startup screen and optional **Henge Remote**. The earlier Combined graphics and tuning changes are excluded.
 
 [Preview the startup screen](review/launch-1280x832.png) · SwiftUI render at 1280 × 832 from the ARM64 test job.
+
+## Control your iPad Mac from your phone
+
+**Before updating**, resume an old save in its original build, shut down macOS normally and back up its disk and auxiliary storage. Install the same new IPA on both devices. Only the iPad needs the Mac and JIT. Create a fresh save in the new version.
+
+1. **On iPad** open **Settings → Henge Remote → Host**. Choose **Create Pairing Key**. Turn on **Reopen Saved Mac on Activation** and **Save & Close After Disconnect** for unattended use. The black screen and guest audio are separate options. Leave the network field empty on both devices for Wi-Fi.
+2. **On the phone** choose **Settings → Henge Remote → Client**, enter the 32-character key, tap **Save Pairing Key** and turn on **Connect on Activation**. Anyone with that key can view and control any Mac run on this host. Keep it private. **Replace Key** on the iPad revokes it.
+3. **Test locally first.** Run the Mac on the iPad and tap **Remote** on the phone. Allow Local Network access. Use the same Wi-Fi network without client isolation. Tap to click, hold to drag, use two fingers to scroll or right-click. Tap the laptop icon for a trackpad below the picture. The keyboard button shows the software keyboard. Physical keyboard keys use HID codes.
+4. **Use your Focus automation.** Keep Share Across Devices enabled. On iPad, set the personal automation for turning on your chosen Focus to run immediately and open iDream. On the phone, use **Set Focus → On** followed by **Open App → iDream**. Start with the Focus off and switch it off before the next wake. The app does not change Focus. The iPad must have power, network, working JIT and permission to open the app. iPadOS controls whether an unlock is required.
+5. **Disconnect** with ×. With automatic saving enabled, the iPad allows 60 seconds to reconnect. A Mac reopened automatically also has a 150-second first-connection timeout. Tap **Keep Open** to cancel a countdown. After a successful save, iPadOS can use its normal Auto-Lock timer. Set a finite Auto-Lock interval. Keep the host app active through the save. A failure may require attention on the iPad.
+
+Local mode is the default. The host stays in the foreground during streaming. Double-tap a blacked-out iPad to reveal it. **Stop** ends hosting for this VM run until manually restarted in Details. Blackout provides no physical access protection. A switched-off iPad cannot receive Focus. This design needs no idle streaming server after Save & Close.
+
+For privacy, network limits, thermal policy and troubleshooting, see the [Remote notes](release/REMOTE.md).
 
 ## Pause and reopen a Mac
 

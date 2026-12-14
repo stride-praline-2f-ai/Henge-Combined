@@ -26,12 +26,22 @@ done
 grep -Fx husk_commit=a1c8039673101202e96566110d407ff9408cd3a1 "$rep/source.txt"
 grep -F 'Manual session: 12 pause, resume, save, verification, failure and generation checks passed' "$work/checks/manual.log"
 grep -F 'Auto resume: one launch and 16 JIT, eligibility, setup and timeout combinations passed' "$work/checks/manual.log"
+grep -Fx 'Warm resume: 16 activation states and malformed identity passed' "$work/checks/manual.log"
+grep -Fx 'Remote standby: 8 timeout policies, 16 save guards and click bounds passed' "$work/checks/remote.log"
+grep -Fx 'Remote sound: PCM conversion, ring limit and session isolation passed' "$work/checks/remote.log"
+grep -Fx 'Remote protocol: identity, tamper, replay, bounds and letterbox tests passed' "$work/checks/remote.log"
+grep -Fx 'Remote loopback: authenticated frame and input round trip passed' "$work/checks/remote.log"
+grep -Fx 'Remote HEVC: truncation, packet round trip and red pixel decode passed' "$work/checks/hevc.log"
 grep -F 'Launch artwork: 8 SwiftUI renders, centered logo, anchored fill and stage order passed' "$work/checks/launch.log"
 cmp "$work/checks/launch-1280x832.png" review/launch-1280x832.png
 grep -F 'VM lifecycle: 12 power cycles, 3 failed boots and a suspend/resume, 0 failures' "$work/checks/session.log"
 test "$(head -1 "$rep/package.txt"|awk '{print $1}')" = "$expected"
-gh run view "$run" --log > "$work/full-build.log"
-test -s "$work/full-build.log"
+attempts=$(gh api "repos/$GH_REPO/actions/runs/$run" --jq '.run_attempt')
+for attempt in $(seq 1 "$attempts"); do
+    gh run view "$run" --attempt "$attempt" --log >> "$work/full-build.log"
+done
+grep -F "$expected  " "$work/full-build.log"
+grep -F 'Remote loopback: authenticated frame and input round trip passed' "$work/full-build.log"
 stik=32287268fa5824f9edce4cb359f5833ce0cf7b00
 git clone --quiet --no-checkout --depth 1 --branch 1.9.0 https://github.com/StikDebug/StikJIT.git "$work/stik"
 test "$(git -C "$work/stik" rev-parse HEAD)" = "$stik"
@@ -51,7 +61,7 @@ cd "$work/assets"
 printf '%s  %s\n' "$expected" "$ipa" | sha256sum -c -
 unzip -tq "$ipa"
 sha256sum "$ipa" "$src" SOURCE.txt | tee SHA256SUMS.txt
-gh release create "$tag" --draft --prerelease --target "$commit" --title 'iDream 0.0.3 · Mac startup screen · Community build' --notes-file "$work/notes.md" "$ipa" "$src" SOURCE.txt SHA256SUMS.txt
+gh release create "$tag" --draft --prerelease --target "$commit" --title 'iDream 0.0.3 · Henge Remote · Community build' --notes-file "$work/notes.md" "$ipa" "$src" SOURCE.txt SHA256SUMS.txt
 gh release download "$tag" --dir "$work/received"
 (cd "$work/received" && sha256sum -c SHA256SUMS.txt && cmp SHA256SUMS.txt "$work/assets/SHA256SUMS.txt")
 gh release edit "$tag" --draft=false --prerelease --latest=false

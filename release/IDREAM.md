@@ -1,20 +1,18 @@
-# iDream v0.0.3 · Mac startup screen · Build 217
+# Henge Remote · iDream 0.0.3 · Build 221
 
-This independent community build uses the source stamped inside JacobSalih’s official iDream v0.0.3 build 212. The iDream renderer, Metal path, input code and virtual machine engine are unchanged. Earlier Combined graphics patches are excluded.
+This independent build adds a paired phone viewer and iPad host to the saved Mac experience. It uses the source shipped in JacobSalih’s iDream v0.0.3 build 212. Local mode remains the default.
 
-- Tap **ⓘ Details → Pause Mac** for an in-memory pause. Choose **Resume Mac** to continue.
-- Choose **Save & Close** to write a session to storage. Wait until My Macs appears before leaving. Each restore consumes one save.
-- Enable **Settings → Instant Resume → Resume Last Saved Mac on Launch** to reopen the last valid save on the next launch. It is off by default and independent of automatic background saves. JIT must be available. During the wait, tap anywhere to reveal **My Macs**, then tap it to cancel.
-- The startup screen now has a centered white Apple logo on black and a slim bar near the bottom. It fills from the left as the app prepares and restores a session. These are milestones without a percentage estimate. Reduce Motion removes the animation. The guest controls the display once its first frame arrives.
+**Before updating**, resume any previous save in its original build, shut down macOS and back up the virtual disks and auxiliary storage. Snapshots are build-specific. The ad-hoc IPA needs personal re-signing with the app, JIT helper and embedded framework. The bundle ID is com.henge.app. Installing can replace the previous version. Supply your own licensed guest software. No Apple firmware, installation image or personal signing credential is included.
 
-[Startup preview at 1280 × 832](https://github.com/stride-praline-2f-ai/Henge-Combined/blob/main/review/launch-1280x832.png) · SwiftUI render from the ARM64 test job.
+1. Install the same IPA on both devices. On iPad, open Settings → Henge Remote → Host. Create a private pairing key. Enable Reopen Saved Mac on Activation and Save & Close After Disconnect. Enable the black screen or guest audio if desired. Only the host needs JIT.
+2. On the phone, select Client, enter the key and enable Connect on Activation. Allow Local Network access. Use the same Wi-Fi with the network fields blank. Tap Remote while the Mac is running to test pairing.
+3. Save a fresh Mac with Details → Save & Close. Keep your existing iPad automation that opens iDream when your shared Focus turns on. On the phone, turn that Focus on and open iDream. Switch Focus off before triggering again.
+4. Disconnect with ×. With automatic saving enabled, the host allows 60 seconds for reconnection or 150 seconds after automatic reopen without a viewer. The iPad must stay active during streaming and saving. Normal Auto-Lock can resume after saving. A powered-off iPad cannot wake this way.
 
-**Before installing**, shut down the guest in the old version and back up its disks. Previous saves are build-specific. The bundle ID is `com.henge.app` and installation may replace another copy. The ad-hoc IPA requires personal re-signing with the helper extension and framework, compatible provisioning, and working JIT. Supply your own licensed guest software. No Apple firmware, macOS installation image or personal credentials are included.
+Remote is experimental. The ARM64 checks cover authentication, encrypted loopback, input bounds, audio, HEVC packet handling and decoding, launch decisions and VM state transitions. Physical-device wake, JIT, end-to-end streaming, colour, Safari, battery and thermals on this build remain unverified. The optional private VPN mode needs a pre-existing network.
 
-This is a prerelease. Real-device installation, Safari page rendering, colour accuracy, guest resume, speed and thermals remain unverified. Background saving is experimental. Keep independent backups.
+[Setup](https://github.com/stride-praline-2f-ai/Henge-Combined/blob/main/README.md) · [Controls and privacy](https://github.com/stride-praline-2f-ai/Henge-Combined/blob/main/release/REMOTE.md) · [Development record](https://github.com/stride-praline-2f-ai/Henge-Combined/blob/main/DEVELOPMENT_STATUS.md) · [Build](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/49336505675)
 
-[Installation and rebuild instructions](https://github.com/stride-praline-2f-ai/Henge-Combined/blob/main/README.md) · [Build and test record](https://github.com/stride-praline-2f-ai/Henge-Combined/blob/main/DEVELOPMENT_STATUS.md) · [GitHub Actions](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/49277836414)
+The source archive contains app source, dependencies, checks, logs and licenses. Credit to JacobSalih, Leviidev and the Henge, iDream, Husk, StikJIT and StosSign contributors. Distributed under GPLv3 with individual third-party terms retained. No warranty.
 
-The companion source archive includes the modified iDream source, integration scripts, dependency sources, logs, tests, and licenses. Credit to JacobSalih, Leviidev and the Henge, iDream, Husk, StikJIT and StosSign contributors. Distributed under GPLv3 with individual third-party terms retained. No warranty.
-
-IPA SHA-256 is `f1afc19048daca4cd49cf724e9dff15e0c3c7933e7b4d3fd1702c11d71d676ce`.
+IPA SHA-256 is `c7d246b359c2e3286096376485e68c9695bc9b911eeb733ec0ffde658d58c3f7`.

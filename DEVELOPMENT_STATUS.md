@@ -1,63 +1,40 @@
-# iDream session build
+# Henge Remote · Build 221
 
-## Scope on 14 December 2026
+The [previous build record](review/status-session-217.md) covers the startup artwork, pause, save and launch work. [Setup and licensing](README.md) and [Remote notes](release/REMOTE.md) cover installation, pairing, controls, operating limits and device checks.
 
-The requested change of base supersedes the previous Combined graphics work. The [earlier engineering record](review/status-webkit.md) is historical. Use only the [iDream workflow](.github/workflows/idream-session.yml) and its matching patch series for this version.
+## Revisions
 
-The official [v0.0.3 release](https://github.com/JacobSalih/iDream/releases/tag/v0.0.3) IPA has SHA-256 `387e42770f757ba54dfea933f949093a2f567722b8eb8ae83b3168d1d2ed183f`. Its Info.plist stamps build 212 at `6c70d830263d`. The [official run](https://github.com/JacobSalih/iDream/actions/runs/49083553680) identifies `6c70d830263d7501013c809c4f2661c66c26ddab`. Use this revision because the tag points to older code. Main `009afc01a8ce98eb12237fc645358970ca8bf6ad` adds documentation and screenshots. The upstream app used the 27.1 SDK.
+| Component | Revision |
+| --- | --- |
+| Integration | `3ae927bd21abb79d207b8b042eb9f0104e0b8dec` |
+| Reconstructed iDream | `4fdc7e0d152359d7931873dddb98a0ec2a60b030` |
+| Effective source tree | `5a390d3cde6280aa02c710f53cfe6760ccb64ba5` |
+| Official iDream 0.0.3 build 212 | `6c70d830263d7501013c809c4f2661c66c26ddab` |
+| Husk | `a1c8039673101202e96566110d407ff9408cd3a1` |
+| StosSign | `01dd7bc4f5084ade9e2ebbc7e338dc2e3f454d77` |
+| StikJIT | `32287268fa5824f9edce4cb359f5833ce0cf7b00` |
 
-The only production changes are nine Swift files in ios/Henge. The workflow checks an allowlist and rejects changes to the native bridge, devices, engine, host, Metal presentation and native boot framebuffer. This keeps the official iDream rendering implementation for comparison on real devices. No previous Combined patches are applied. Apple SDK, signing and build stamps differ from upstream.
+The [official build](https://github.com/JacobSalih/iDream/actions/runs/49083553680) matches the release IPA build stamp. Its SHA-256 is `387e42770f757ba54dfea933f949093a2f567722b8eb8ae83b3168d1d2ed183f`. The tag alone points to older code. Reviewed the upstream nightly through `64b428917445b899bad6ed4abcfe0f356fc3f2aa`. Its installer and JIT diagnostic changes are outside this remote session update. Its migration to Documents can skip a conflicting or failed image move and then delete the old folder. This release keeps existing storage paths and the original IPSW manifest limits. Large new restore manifests may still fail validation. Earlier Combined graphics patches remain excluded.
+
+## Changes and validation on 14 December 2026
+
+- [GitHub Actions](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/49336505675) built an ARM64 iOS Release app using Xcode 27.2 and iPhoneOS SDK 27.2. The [IPA artifact](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/49336505675/artifacts/16782747915) contains one Henge-Combined-Ultimate.ipa with SHA-256 `c7d246b359c2e3286096376485e68c9695bc9b911eeb733ec0ffde658d58c3f7`. Verification included ZIP integrity, strict signature checks, privacy declarations, entitlements, framework and helper, ARM64, video encoder linkage and screening for bundled Apple restore assets and signing material.
+- The [patch series](ci/idream.mbox) applies on the stamped upstream source. CI checks the exact tree and compares the original Metal drawing commands, guest CPU, native VM, input and snapshot code. Changes include a second iOS render target when connected and an optional guest output audio tap. The remote encoder has no guest memory mapping. Normal guest rendering is still required.
+- Private pairing, Wi-Fi discovery, HEVC display, optional PCM sound, touch, relative trackpad and HID keys use one app. Remote mode starts off. Generation checks guard UI input and automatic saves. A timer after an unattended automatic launch prevents a missed client leaving the guest running indefinitely when disconnect saving is enabled. Saving is best effort and requires foreground execution.
+- The first remote tests caught Swift actor isolation in network discovery and an unavailable CoreGraphics shorthand. The iOS app target also required a separate SwiftUI State declaration for each setting. Network callbacks now enter main actor isolation on their assigned main queue. The pointer fixture uses explicit coordinates. The final tests include 8 timeout policies, 16 save guards, 16 warm activation cases, malformed keys and events, letterboxing, authenticated TCP loopback with input return, tampering, replay, wrong key rejection, bounded PCM conversion and audio session isolation. A synthetic HEVC access unit was checked at every truncated length, repackaged and decoded with VideoToolbox to verify red pixels. This exercises receiver code separately from a real iPad encoder.
+- The suite also ran 12 manual session checks, 16 launch conditions, 8 SwiftUI startup renders, 12 power cycles, three failed boots, a native save/restore and storage, memory, display, input, boot capture and core regressions. Logs are in the corresponding source archive under checks and build. Device evidence for an actual M4-to-Duo stream, battery drain, speed and temperatures is still required. No per-device benchmark claims are made.
+- For continued work use the release manifest, reconstruct the tree with ci/idream-apply.sh and run the two-device checks in release/REMOTE.md first. Source archives include dependency pins and upstream notices. Do not reuse incompatible snapshots.
 
 ## Session behavior
 
 - **Pause Mac** freezes the live VM until Resume Mac. A paused VM still needs memory. Manual pause stays paused across app switches. **Save & Close** also works directly on a running VM.
 - The existing serial queue orders pause, save, verification, close and restore. Save checks the native snapshot metadata before releasing the VM. Errors leave the paused VM available when possible. A different VM generation invalidates stale work. Restore uses the original native disk checks and consumes the snapshot only after a successful start. It now runs off the main thread.
-- Launch is off by default. After enabling it, each new process can claim the last saved Mac once. Automatic background saves and manual saves both record the Mac UUID. Storage, identity, host settings, display and CPU configuration must match. The same iDream CPU limit for smaller hosts now applies to both boot and restore. The launch path cannot silently switch to cold boot when a save disappears.
+- Launch is off by default. After enabling it, each new process can claim the last saved Mac once. The optional Host mode can also select it after a return from the background. Automatic background saves and manual saves both record the Mac UUID. Storage, identity, host settings, display and CPU configuration must match. The same iDream CPU limit for smaller hosts now applies to both boot and restore. The launch path cannot silently switch to cold boot when a save disappears.
 - iDream retains its own JIT setup. The active scene waits up to about ten seconds for readiness, with a My Macs escape. It returns to the list if unavailable. A restore error preserves the file for investigation. The in-app loading screen uses the system Apple symbol and a left-anchored progress bar with Reduce Motion support. The original guest framebuffer takes over on boot.
-- No physical-device tests are available. Installation, JIT attachment, automatic launch through a real helper, guest applications, colour, Safari page visibility, display transitions, battery, performance and heat remain unverified on both requested devices. Background saves are experimental and iOS can interrupt them. Shut down the guest and back up its disks before updating. Old snapshots depend on the exact original build and settings.
+- The user observed a Focus-triggered launch and saved Mac restore in an earlier build. The new streaming build has no physical-device evidence. Installation, JIT attachment, automatic launch through a real helper, guest applications, colour, Safari page visibility, display transitions, battery, performance and heat remain unverified on both requested devices. Background saves are experimental and iOS can interrupt them. Shut down the guest and back up its disks before updating. Old snapshots depend on the exact original build and settings.
 
 ## Validation record
 
 The standalone Swift invocation lacked iDream’s StosSign modules. CI now parses the sources first, then checks compilation of all changed files in the actual iOS Release target with resolved dependencies. Upstream host tests referenced an absent Zhuyin layout, an eleven-character model number, old translated diagnostics and incomplete device stubs. Tests now check the shipped US layout and scan codes, the five-character Z model with a fixed ECID, and the actual error messages. The thread test warms the dispatch queue with a real button release because zero motion exits before scheduling. It still requires return to the same thread count.
 
 Additional fixtures verify that an iDream trackpad hold begins with the delayed HID contact, that both scrolling contacts lift at their final positions, and that all five absolute pointer reports contain the correct ID, button transitions and packed 12-bit axes. These changes are confined to tests. The shipping input implementation is unchanged.
-
-## Revisions for build 217
-
-| Component | Revision |
-| --- | --- |
-| Integration | `34bc18bdc38a5597cd906e030a17e682b39ce6d8` |
-| Reconstructed iDream | `a116786dc54019e1731b6d920bee10ad9f073fa2` |
-| Effective source tree | `9e0e9ced0ad0f9b622cdbff782c5749e78d81642` |
-| Husk | `a1c8039673101202e96566110d407ff9408cd3a1` |
-| StosSign | `01dd7bc4f5084ade9e2ebbc7e338dc2e3f454d77` |
-| StikJIT | `32287268fa5824f9edce4cb359f5833ce0cf7b00` |
-
-The source archive includes `build/reports/dependencies/Package.resolved` for transitive Swift revisions. See the [installation instructions and attribution](README.md), [GPL](release/COPYING-GPL-3.0.txt), and [patches](ci/idream.mbox). The [ARM64 build](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/49277836414) includes host checks and a separately packaged device app.
-
-## Startup screen revision
-
-The [build 216 record](review/status-session-216.md) describes the preceding version. This change applies to the in-app startup and restore screen. The operating system controls the initial app launch view. The running guest controls its own framebuffer.
-
-- The reference at 1280 × 832 has a 76 × 93 white Apple symbol at (640, 416) and a 234 × 6 progress track at (523, 745). The light fill reaches x = 667 during restore. The black background extends to the edges. The thin outer border in the reference is treated as window chrome.
-- The symbol and bar scale together with the shorter screen dimension. The bar stays near 90% of the screen height and leaves clearance in short windows. Startup advances at JIT, preparation, restoration and display milestones without a repeating timer. The restore API provides no byte counter. Reduce Motion uses discrete updates.
-- Tapping during JIT setup reveals My Macs. VoiceOver escape is also supported. Once running, the first boot or GPU frame dismisses the loading overlay. A tap or an eight-second fallback restores access to controls if the guest fails to draw. This timeout only applies after the VM has started.
-- BootDisplay has a first-frame callback, with the Metal presentation and original pixel handling retained. The base, save format, disk checks, native engine, input and CPU configuration are unchanged from the previous session build. Session saves are still tied to their original build.
-
-## Build 217 checks
-
-The ARM64 test job passed on Xcode 27.2 (27B52). SwiftUI rendered the same artwork used by the iOS app at 1280 × 832, 1376 × 1032, 1032 × 1376, 390 × 844, 844 × 390, 744 × 744, 320 × 256 and 600 × 300. Tests check a black field, white center, unobstructed track, left fill, dark remainder and stage ordering. The [reference-size PNG](review/launch-1280x832.png) is the renderer output. Visible glyph bounds can vary with the OS version. The preview is a macOS SwiftUI render, with no device screenshot or window border.
-
-The same run passed one-shot selection and 16 launch conditions, 12 manual session checks, 12 native power cycles, three failed boots and a save/restore cycle. It also passed the session power, disk safety, guest memory, external storage, display routing, boot capture, Sill controls, input delivery and core suites. Detailed logs and eight PNGs are in the companion archive under `checks/`.
-
-The device build passed on GitHub-hosted ARM64 with Xcode 27.2 and iPhoneOS 27.2 SDK. The [IPA artifact](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/49277836414/artifacts/16749020034) contains one `Henge-Combined-Ultimate.ipa`. SHA-256 is `f1afc19048daca4cd49cf724e9dff15e0c3c7933e7b4d3fd1702c11d71d676ce`. The package passed ZIP integrity, signature and entitlement checks, ARM64 checks for app, helper and framework, bundle and privacy description checks, and firmware and credentials screening.
-
-The optional [macOS 26 comparison](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/49278321943) received no hosted runner due to capacity. Both jobs in the Xcode 27.2 release workflow completed successfully.
-
-[Distribution and checksums](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/tag/idream-0.0.3-session-217) · [Publishing workflow](.github/workflows/idream-release.yml)
-
-## Publication verified on 14 December 2026
-
-[Publication](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/49281105989) passed. Independent unauthenticated downloads matched the published SHA-256 digests. The 13,550,594-byte IPA matched the runner checksum. Verification covered 52 ZIP entries, 33 resource seals, ARM64 binaries, entitlements, both build numbers and the app revision. The public PNG matched the test artifact and the image inside the source archive. The release check also rejected altered copies of the JavaScript, executable architecture and build stamp.
-
-The source archive SHA-256 is `ff9957a1cd99c611224470ce801be8f9a686c26f1d52d5d176b7a92740d2a1db`. Git comparisons matched 1,128 iDream files, 66 integration files, 3,602 Husk files and 25 StikJIT files. All eight Swift package checkouts were present. The release tag points at the tested integration commit. The subsequent distribution notes, preview and this verification record are on main.
