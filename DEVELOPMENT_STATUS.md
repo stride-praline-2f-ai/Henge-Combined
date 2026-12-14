@@ -64,3 +64,11 @@ Run the [IOSurface workflow](.github/workflows/webkit-validation.yml) for the ad
 ## Device verification still needed
 
 Resume any old save on its original build, shut down macOS normally and back up the disks and auxiliary storage before updating. Re-sign and install as described in the README. Cold boot, load a text page and an image-heavy page in Safari, scroll and switch tabs. Repeat after Save & Close and reopen on this same build. If either is blank, collect the host log from Settings immediately and note the display mode and whether it was a resume. JIT, guest Safari, colour accuracy, Remote on physical devices, power, battery life and thermals remain unverified on this build.
+
+## Public verification
+
+[Publisher run 49385521679](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/49385521679) published [build 223](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/tag/idream-0.0.3-session-223) at the tested integration commit. All four public assets were downloaded and matched the GitHub sizes and digests. The 13,721,095-byte IPA matched the Actions artifact byte for byte. All 52 ZIP entries and 33 resource seals passed verification. The app and helper carry build 223 and iPhoneOS 27.2. The verifier rejected test copies with altered JavaScript, architecture or engine stamp.
+
+The public source archive matched 1,142 application files, 72 integration files, 3,602 Husk files and 25 StikJIT files at the listed revisions. It includes the fallback test result. Relative to official iDream 212, the app entitlements, packaged filenames, JIT JavaScript and StikJIT binary matched. The regenerated sample image and compressed guest agent differ in bytes. A duplicate macOS 15 check was cancelled while still queued once the Xcode 27 fallback job passed.
+
+The next evidence needed is a physical iPad Safari retest. If pages still disappear, compare the limited `WebKit b3a8` and `WebKit plane` records with whether the failure occurs after cold startup, resume or both. Keep raw device logs out of source control.
