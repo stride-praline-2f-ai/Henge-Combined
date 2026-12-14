@@ -1,0 +1,36 @@
+name: Inspect Mac launch artwork
+on:
+  push:
+    branches: [codex/launch-render]
+permissions:
+  contents: read
+jobs:
+  render:
+    runs-on: macos-26
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: integration
+      - uses: actions/checkout@v4
+        with:
+          repository: JacobSalih/iDream
+          ref: 6c70d830263d7501013c809c4f2661c66c26ddab
+          path: Henge
+          persist-credentials: false
+      - working-directory: Henge
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          bash ../integration/ci/idream-apply.sh
+          mkdir -p ../reports
+          swiftc -parse-as-library -swift-version 5 -target arm64-apple-macosx14.0 ios/Henge/MacLaunchScreen.swift tests/test_launch_screen.swift -o test_launch_screen
+          ./test_launch_screen
+          shasum -a 256 ../reports/launch-1280x832.png
+          base64 -i ../reports/launch-1280x832.png -b 1000 | sed 's/^/ref-png /'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: artwork
+          path: reports/
