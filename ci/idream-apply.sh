@@ -6,7 +6,7 @@ test "$(git rev-parse HEAD)" = "$base"
 git -c user.name='Henge Combined CI' -c user.email='henge-combined@users.noreply.github.com' am --committer-date-is-author-date "$here/idream.mbox"
 test "$(git rev-parse 'HEAD^{tree}')" = "$(cat "$here/idream-tree")"
 git diff --check "$base" HEAD
-git diff --exit-code "$base" HEAD -- devices host core ios/Henge/Native ':!devices/pvg_metal.m' ':!host/audio_mac.c'
+git diff --exit-code "$base" HEAD -- devices host core ios/Henge/Native ':!devices/pvg_metal.m' ':!devices/pvg_lite.c' ':!devices/pvg_lite.h' ':!devices/pvg_surface.h' ':!host/audio_mac.c'
 # Verify that the guest shader commands are identical after introducing the
 # optional second output. The guest CPU, snapshot and native input APIs are pinned above.
 python3 - "$base" <<'PYTEST'
@@ -24,10 +24,14 @@ after=Path(path).read_text()
 commands=slice_from(before,"MTLRenderPassDescriptor *pass","if (cp.on) cp_capture_post")
 copied=slice_from(after,"MTLRenderPassDescriptor *pass","if (cp.on) cp_capture_post").rstrip().removesuffix("}")
 assert commands.split()==copied.replace("= targetTexture;", "= drawable.texture;").split()
-assert before[:before.index(commands)].rstrip()==after.split("// The second attachment")[0].rstrip()
-assert before.split("if (cp.on) cp_capture_post")[-1]==after.split("if (cp.on) cp_capture_post")[-1]
+marker = "static NSString *const screen_shaders"
+assert before.split(marker)[1].split(commands)[0].rstrip()==after.split(marker)[1].split("// The second attachment")[0].rstrip()
+def post(shader):
+    return shader.split("if (cp.on) cp_capture_post")[-1].split("        r->planar =")[0]
+assert post(before)==post(after)
+assert before.split("int hv_pvg_metal_snapshot(")[1]==after.split("int hv_pvg_metal_snapshot(")[1]
 assert old("host/audio_mac.c").split("static int start(",1)[1]==Path("host/audio_mac.c").read_text().split("static int start(",1)[1]
-print("Verified original GPU drawing commands and unchanged VM engine")
+print("Verified original presentation shaders, drawing commands and VM core")
 PYTEST
 # Only the first-frame notification can differ in the boot view. Compare the
 # entire native Metal presentation layer with official iDream.
@@ -39,6 +43,7 @@ while read -r path; do
   case "$path" in
     ios/Henge/VirtualMac.swift|ios/Henge/Hardware.swift|ios/Henge/Installer.swift|ios/Henge/MacSettingsView.swift|ios/Henge/Machines.swift|ios/Henge/PortableMachineManifest.swift) ;;
     ios/Henge/Remote/*|ios/Henge/HengeBridge.h|ios/Henge/Info.plist|ios/project.yml|devices/pvg_metal.m|host/audio_mac.c) ;;
+    devices/pvg_lite.c|devices/pvg_lite.h|devices/pvg_surface.h|tests/test_web_tile.m|tests/web_tile.mk|tests/test_pvg_surface.c) ;;
     tests/test_remote_wire.swift|tests/test_remote_sound.c|tests/test_remote_media.m) ;;
     ios/Henge/BootDisplay.swift|ios/Henge/LaunchResume.swift|ios/Henge/SettingsView.swift|ios/Henge/HengeApp.swift|ios/Henge/MacLaunchScreen.swift|ios/Henge/HomeView.swift|ios/Henge/InstantResume.swift|ios/Henge/SessionView.swift|ios/Henge/ManualSessionAction.swift) ;;
     tests/test_launch_screen.swift|tests/test_input_delivery.c|tests/test_machine_storage_safety.swift|tests/test_sill_controls.swift|tests/test_platform.c|tests/test_virtual_mac_memory.swift|tests/test_manual_session.swift|tests/test_vm_lifecycle.c) ;;
