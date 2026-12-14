@@ -1,0 +1,26 @@
+name: Identify WebKit pixel layout
+on:
+  push:
+    branches: [codex/webkit-validation]
+    paths: ['tests/inspect_web_format.m', '.github/workflows/inspect-web.yml']
+permissions:
+  contents: read
+jobs:
+  measure:
+    runs-on: xcode-27
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compare WebKit and standard XR views
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          grep -E '550|55[1-5]|BGR10' "$(xcrun --sdk iphoneos --show-sdk-path)/System/Library/Frameworks/Metal.framework/Headers/MTLPixelFormat.h"
+          xcrun clang -fobjc-arc -Wall -Wextra tests/inspect_web_format.m -framework Foundation -framework Metal -framework IOSurface -o /tmp/measure
+          /tmp/measure 554 0
+          /tmp/measure 550 0
+      - name: Check IOSurface layout
+        if: success() || failure()
+        run: /tmp/measure 550 1
