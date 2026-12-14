@@ -8,7 +8,7 @@ permissions:
   contents: read
 jobs:
   fallback:
-    runs-on: xcode-27
+    runs-on: macos-26
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -31,5 +31,6 @@ jobs:
           bash ../integration/ci/idream-apply.sh
           git rev-parse HEAD 'HEAD^{tree}'
           python3 ../integration/tests/test_mapper_lifetime.py .
-          make -j4 -f Makefile -f ../integration/tests/web_fallback.mk build/test_web_fallback
+          make -j4 -f Makefile -f tests/web_tile.mk -f ../integration/tests/web_fallback.mk build/test_web_fallback build/test_web_tile
+          build/test_web_tile
           build/test_web_fallback
