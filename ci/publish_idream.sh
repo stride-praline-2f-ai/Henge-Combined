@@ -38,16 +38,10 @@ grep -Fx 'PVG surface pages: 33 checks, 0 failures' "$work/checks/webkit.log"
 grep -Fx 'WebKit: colour, opacity, CPU edit, producer retirement and mapping reuse passed' "$work/checks/webkit.log"
 grep -Fx 'Desktop Retina: panel, viewport, density, settings, cold boot and saved geometry passed' "$work/checks/session.log"
 grep -F 'VM lifecycle: 12 power cycles, 3 failed boots and a suspend/resume, 0 failures' "$work/checks/session.log"
-# Bind the separate Metal fallback run to the same reconstructed application.
-fallback=$(cat release/webkit-run)
-[[ $fallback =~ ^[0-9]+$ ]]
-gh api "repos/$GH_REPO/actions/runs/$fallback" | jq -e '
-  .path == ".github/workflows/webkit-validation.yml" and .head_branch == "codex/webkit-validation"
-  and .status == "completed" and .conclusion == "success"'
-gh api "repos/$GH_REPO/actions/runs/$fallback/logs" > "$work/fallback.zip"
-unzip -tq "$work/fallback.zip"
-unzip -p "$work/fallback.zip" '0_*.txt' > "$work/checks/fallback.log"
-grep -F "$tree" "$work/checks/fallback.log"
+# Both Metal suites now run in session-tests against the same reconstructed tree.
+grep -Fx 'WebKit compositor: paired XR sampling after remap passed' "$work/checks/webkit.log"
+grep -Fx 'WebKit 550: 352x352, five attachments, 123904 colour and alpha pixels, padding and remap passed' "$work/checks/webkit.log"
+grep -F 'WebKit XR 352x352 format 550 record 56 plane 0' "$work/checks/webkit.log" | grep -F 'paired IOSurface'
 grep -F 'PASS mapper: deferred ACK' "$work/checks/fallback.log"
 grep -F 'PASS IOSurface: shared opacity' "$work/checks/fallback.log"
 test "$(head -1 "$rep/package.txt"|awk '{print $1}')" = "$expected"
@@ -69,6 +63,8 @@ PYLOG
 done
 grep -F "$expected  " "$work/full-build.log"
 grep -F 'Remote loopback: authenticated frame and input round trip passed' "$work/full-build.log"
+grep -F 'WebKit 550: 352x352, five attachments, 123904 colour and alpha pixels, padding and remap passed' "$work/full-build.log"
+grep -F 'PASS IOSurface: shared opacity' "$work/full-build.log"
 stik=32287268fa5824f9edce4cb359f5833ce0cf7b00
 git clone --quiet --no-checkout --depth 1 --branch 1.9.0 https://github.com/StikDebug/StikJIT.git "$work/stik"
 test "$(git -C "$work/stik" rev-parse HEAD)" = "$stik"
@@ -88,7 +84,7 @@ cd "$work/assets"
 printf '%s  %s\n' "$expected" "$ipa" | sha256sum -c -
 unzip -tq "$ipa"
 sha256sum "$ipa" "$src" SOURCE.txt | tee SHA256SUMS.txt
-gh release create "$tag" --draft --prerelease --target "$commit" --title 'iDream 0.0.3 · Safari page rendering · Community build' --notes-file "$work/notes.md" "$ipa" "$src" SOURCE.txt SHA256SUMS.txt
+gh release create "$tag" --draft --prerelease --target "$commit" --title 'iDream 0.0.3 · Safari XR page tiles · Community build' --notes-file "$work/notes.md" "$ipa" "$src" SOURCE.txt SHA256SUMS.txt
 gh release download "$tag" --dir "$work/received"
 (cd "$work/received" && sha256sum -c SHA256SUMS.txt && cmp SHA256SUMS.txt "$work/assets/SHA256SUMS.txt")
 gh release edit "$tag" --draft=false --prerelease --latest=false
