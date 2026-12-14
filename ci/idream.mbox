@@ -1,7 +1,7 @@
 From 901338167897a5a4a57b73d646b0028dce46bfc3 Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Sun, 13 Dec 2026 17:44:16 +0000
-Subject: [PATCH 1/5] Add manual pause, resume and verified Save & Close to
+Subject: [PATCH 1/6] Add manual pause, resume and verified Save & Close to
  official iDream 0.0.3
 
 ---
@@ -459,7 +459,7 @@ index 35b867c..0931b11 100644
 From 0d14690f46d26116320d9db345db99346b77e21d Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Sun, 13 Dec 2026 17:50:40 +0000
-Subject: [PATCH 2/5] Reopen a verified saved Mac at launch with a macOS-style
+Subject: [PATCH 2/6] Reopen a verified saved Mac at launch with a macOS-style
  loading screen and test official iDream fixtures
 
 ---
@@ -937,7 +937,7 @@ index 0931b11..7f353bc 100644
 From a30ac8118210ad02f23252771e83b8eb36c082a8 Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Sun, 13 Dec 2026 17:54:00 +0000
-Subject: [PATCH 3/5] Check deferred HID contact before drag and exact iDream
+Subject: [PATCH 3/6] Check deferred HID contact before drag and exact iDream
  storage errors, exercise display and memory tests
 
 ---
@@ -1002,7 +1002,7 @@ index 8aa8837..489dbfa 100644
 From 18de75956fa67d6e74d44010dfd9823af95e4845 Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Sun, 13 Dec 2026 17:55:59 +0000
-Subject: [PATCH 4/5] Verify iDream HID axis packing, release coordinates, and
+Subject: [PATCH 4/6] Verify iDream HID axis packing, release coordinates, and
  full iOS app compilation
 
 ---
@@ -1074,7 +1074,7 @@ index c64f59f..1a32834 100644
 From a116786dc54019e1731b6d920bee10ad9f073fa2 Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Mon, 14 Dec 2026 11:40:10 +0000
-Subject: [PATCH 5/5] Match the centered Mac startup reference and test the
+Subject: [PATCH 5/6] Match the centered Mac startup reference and test the
  SwiftUI artwork at eight sizes
 
 ---
@@ -1422,6 +1422,1902 @@ index 0000000..6915f3d
 +            print("Rendered \(w)x\(h) logo \(layout.logo) track \(track) fill edge \(fillEdge)")
 +        }
 +        print("Launch artwork: 8 SwiftUI renders, centered logo, anchored fill and stage order passed")
++    }
++}
+-- 
+2.56.1
+
+
+From 6b8aef96637dbec269c3d710e1443cc4c1a0c76c Mon Sep 17 00:00:00 2001
+From: Henge Combined CI <henge-combined@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 16:03:13 +0000
+Subject: [PATCH 6/6] Stream the running Mac to a paired client and rearm host
+ resume on foreground activation
+
+---
+ devices/pvg_metal.m                   |  64 +++--
+ host/audio_mac.c                      |   7 +-
+ ios/Henge/HengeApp.swift              |  31 +-
+ ios/Henge/HengeBridge.h               |   1 +
+ ios/Henge/Info.plist                  |   3 +-
+ ios/Henge/LaunchResume.swift          |   5 +
+ ios/Henge/Remote/RemoteHost.swift     | 245 ++++++++++++++++
+ ios/Henge/Remote/RemoteMedia.h        |  13 +
+ ios/Henge/Remote/RemoteMedia.m        | 264 +++++++++++++++++
+ ios/Henge/Remote/RemoteSettings.swift | 169 +++++++++++
+ ios/Henge/Remote/RemoteSound.h        |  57 ++++
+ ios/Henge/Remote/RemoteViewer.swift   | 394 ++++++++++++++++++++++++++
+ ios/Henge/Remote/RemoteWire.swift     | 231 +++++++++++++++
+ ios/Henge/SessionView.swift           |   9 +
+ ios/Henge/SettingsView.swift          |   5 +
+ ios/project.yml                       |   2 +
+ tests/test_manual_session.swift       |   7 +
+ tests/test_remote_media.m             |  36 +++
+ tests/test_remote_sound.c             |  27 ++
+ tests/test_remote_wire.swift          |  63 ++++
+ 20 files changed, 1603 insertions(+), 30 deletions(-)
+ create mode 100644 ios/Henge/Remote/RemoteHost.swift
+ create mode 100644 ios/Henge/Remote/RemoteMedia.h
+ create mode 100644 ios/Henge/Remote/RemoteMedia.m
+ create mode 100644 ios/Henge/Remote/RemoteSettings.swift
+ create mode 100644 ios/Henge/Remote/RemoteSound.h
+ create mode 100644 ios/Henge/Remote/RemoteViewer.swift
+ create mode 100644 ios/Henge/Remote/RemoteWire.swift
+ create mode 100644 tests/test_remote_media.m
+ create mode 100644 tests/test_remote_sound.c
+ create mode 100644 tests/test_remote_wire.swift
+
+diff --git a/devices/pvg_metal.m b/devices/pvg_metal.m
+index e8e592f..a6cfc01 100644
+--- a/devices/pvg_metal.m
++++ b/devices/pvg_metal.m
+@@ -2688,35 +2688,45 @@ static NSString *const screen_shaders = @"#include <metal_stdlib>\n"
+             continue;
+         }
+         id<MTLCommandBuffer> cb = [queue commandBuffer];
+-        MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+-        pass.colorAttachments[0].texture = drawable.texture;
+-        pass.colorAttachments[0].loadAction = MTLLoadActionDontCare;
+-        pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+-        id<MTLRenderCommandEncoder> e = [cb renderCommandEncoderWithDescriptor:pass];
+-        [e setRenderPipelineState:half ? linear_pipe : screen_pipe];
+-        float rect[4] = {-1, -1, 2, 2};
+-        [e setVertexBytes:rect length:sizeof rect atIndex:0];
+-        [e setFragmentTexture:tex atIndex:0];
+-        [e setFragmentSamplerState:screen_sampler atIndex:0];
+-        if (half) {
+-            uint32_t half_mode = (uint32_t)hv_half_mode_get();
+-            [e setFragmentBytes:&half_mode length:sizeof half_mode atIndex:0];
+-        }
+-        [e drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
+-        const uint8_t *page = hv_pvg_lite_display_page(lite);
+-        uint32_t where = page ? __atomic_load_n((const uint32_t *)(page + 0xe00), __ATOMIC_ACQUIRE) : 0xffffffff;
+-        if (ctex && where != 0xffffffff && (shown || page[0xe04])) {
+-            const float scale = cursor_scale();
+-            float x = (float)(where & 0xffff) - hx * scale, y = (float)(where >> 16) - hy * scale;
+-            float cw = cw0 * scale, ch = ch0 * scale;
+-            float r[4] = {x / W * 2 - 1, 1 - (y + ch) / H * 2, cw / W * 2, ch / H * 2};
+-            [e setRenderPipelineState:cursor_pipe];
+-            [e setVertexBytes:r length:sizeof r atIndex:0];
+-            [e setFragmentTexture:ctex atIndex:0];
+-            [e setFragmentSamplerState:cursor_sharp() ? cursor_sampler : screen_sampler atIndex:0];
++        // The second attachment is a separate, bounded encoder surface. No
++        // changes to layer usage, presentation synchronization or guest RAM.
++        id<MTLTexture> remote = nil;
++#if TARGET_OS_IPHONE
++        extern id<MTLTexture> hr_target(id<MTLCommandBuffer>, unsigned, unsigned);
++        remote = hr_target(cb, W, H);
++#endif
++        for (int output = 0; output < (remote ? 2 : 1); ++output) {
++            id<MTLTexture> targetTexture = output ? remote : drawable.texture;
++            MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
++            pass.colorAttachments[0].texture = targetTexture;
++            pass.colorAttachments[0].loadAction = MTLLoadActionDontCare;
++            pass.colorAttachments[0].storeAction = MTLStoreActionStore;
++            id<MTLRenderCommandEncoder> e = [cb renderCommandEncoderWithDescriptor:pass];
++            [e setRenderPipelineState:half ? linear_pipe : screen_pipe];
++            float rect[4] = {-1, -1, 2, 2};
++            [e setVertexBytes:rect length:sizeof rect atIndex:0];
++            [e setFragmentTexture:tex atIndex:0];
++            [e setFragmentSamplerState:screen_sampler atIndex:0];
++            if (half) {
++                uint32_t half_mode = (uint32_t)hv_half_mode_get();
++                [e setFragmentBytes:&half_mode length:sizeof half_mode atIndex:0];
++            }
+             [e drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
++            const uint8_t *page = hv_pvg_lite_display_page(lite);
++            uint32_t where = page ? __atomic_load_n((const uint32_t *)(page + 0xe00), __ATOMIC_ACQUIRE) : 0xffffffff;
++            if (ctex && where != 0xffffffff && (shown || page[0xe04])) {
++                const float scale = cursor_scale();
++                float x = (float)(where & 0xffff) - hx * scale, y = (float)(where >> 16) - hy * scale;
++                float cw = cw0 * scale, ch = ch0 * scale;
++                float r[4] = {x / W * 2 - 1, 1 - (y + ch) / H * 2, cw / W * 2, ch / H * 2};
++                [e setRenderPipelineState:cursor_pipe];
++                [e setVertexBytes:r length:sizeof r atIndex:0];
++                [e setFragmentTexture:ctex atIndex:0];
++                [e setFragmentSamplerState:cursor_sharp() ? cursor_sampler : screen_sampler atIndex:0];
++                [e drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
++            }
++            [e endEncoding];
+         }
+-        [e endEncoding];
+         if (cp.on) cp_capture_post(self, drawable.texture, W, H, cb);
+ #if !TARGET_OS_IPHONE
+         if (getenv("HV_PVG_GPU_TEST")) { /* the same pixels for a screenshot: this is the path a phone runs */
+diff --git a/host/audio_mac.c b/host/audio_mac.c
+index b8d29ea..5595ad3 100644
+--- a/host/audio_mac.c
++++ b/host/audio_mac.c
+@@ -8,6 +8,7 @@
+ 
+ /* The Mac's default output device, or the iOS app's own output (the app sets its audio session to playback). */
+ #if TARGET_OS_IPHONE
++#include "../ios/Henge/Remote/RemoteSound.h"
+ #define HV_OUTPUT_UNIT kAudioUnitSubType_RemoteIO
+ #else
+ #define HV_OUTPUT_UNIT kAudioUnitSubType_DefaultOutput
+@@ -22,8 +23,12 @@ static OSStatus render(void *ref, AudioUnitRenderActionFlags *flags, const Audio
+                        UInt32 frames, AudioBufferList *io) {
+     (void)flags, (void)ts, (void)bus, (void)frames;
+     HvVirtioSnd *d = ref;
+-    for (UInt32 i = 0; i < io->mNumberBuffers; i++)
++    for (UInt32 i = 0; i < io->mNumberBuffers; i++) {
+         hv_virtio_snd_pull(d, io->mBuffers[i].mData, io->mBuffers[i].mDataByteSize);
++#if TARGET_OS_IPHONE
++        hr_sound_copy(io->mBuffers[i].mData, io->mBuffers[i].mDataByteSize, cur_channels, cur_format, cur_rate);
++#endif
++    }
+     return noErr;
+ }
+ 
+diff --git a/ios/Henge/HengeApp.swift b/ios/Henge/HengeApp.swift
+index b7f0c2a..442ed33 100644
+--- a/ios/Henge/HengeApp.swift
++++ b/ios/Henge/HengeApp.swift
+@@ -37,7 +37,7 @@ struct HengeApp: App {
+ 
+ struct RootView: View {
+     @Environment(\.locale) private var interfaceLocale
+-    enum Tab: Hashable { case macs, install, settings }
++    enum Tab: Hashable { case macs, install, settings, remote }
+ 
+     @ObservedObject private var machines = Machines.shared
+     @ObservedObject private var jit = JITCoordinator.shared
+@@ -47,6 +47,10 @@ struct RootView: View {
+     @State private var tab = Tab.macs
+     @State private var launchMacID: UUID?
+     @State private var autoSession = false
++    @State private var showRemote = false
++    @State private var fromBackground = false
++    @State private var firstActivation = true
++    @AppStorage(HRSettings.role) private var remoteRole = "local"
+ 
+     @MainActor private func attemptLaunch() async {
+         if launchMacID == nil { launchMacID = LaunchResume.claimLaunch() }
+@@ -92,6 +96,9 @@ struct RootView: View {
+                 InstallView()
+                     .tabItem { Label(L10n.text("Install"), systemImage: "arrow.down.circle") }
+                     .tag(Tab.install)
++                if remoteRole == "client" {
++                    Color.clear.tabItem { Label("Remote",systemImage:"desktopcomputer") }.tag(Tab.remote)
++                }
+                 SettingsView()
+                     .tabItem { Label(L10n.text("Settings"), systemImage: "gearshape") }
+                     .tag(Tab.settings)
+@@ -106,10 +113,32 @@ struct RootView: View {
+             }
+         }
+         .background(WindowStyle(style: running != nil ? .dark : appearance.style))
++        .fullScreenCover(isPresented:$showRemote) { RemoteViewer() }
++        .onChange(of:tab) { _,new in
++            if new == .remote { tab = .macs; showRemote = true }
++        }
++        .onChange(of:scenePhase) { _,new in
++            if new == .background { fromBackground=true }
++        }
+         .sheet(isPresented: $jit.showSetup) { JITSetupFlow() }
+         .sheet(isPresented: $moreRam.showSheet) { MoreRamView() }
+         .task(id: scenePhase) {
+             guard scenePhase == .active else { return }
++            let returned=fromBackground
++            let activate=returned || firstActivation
++            firstActivation=false
++            fromBackground=false
++            if running == nil && HRSettings.isClient {
++                if activate && HRSettings.openClient && HRSettings.read(false) != nil { showRemote=true }
++                return
++            }
++            if returned && launchMacID == nil, let id=LaunchResume.warmSelection(
++                returnedFromBackground:returned, host:HRSettings.isHost,
++                enabled:UserDefaults.standard.bool(forKey:LaunchResume.enabledKey), idle:running==nil && !machines.isBusy,
++                saved:UserDefaults.standard.string(forKey:LaunchResume.lastSavedKey)) {
++                tab = .macs
++                launchMacID=id
++            }
+             machines.collectImports()
+             ExternalInstallStorage.shared.refreshConnection()
+             machines.refreshExternalMachines()
+diff --git a/ios/Henge/HengeBridge.h b/ios/Henge/HengeBridge.h
+index eb1fd5e..a42ccd6 100644
+--- a/ios/Henge/HengeBridge.h
++++ b/ios/Henge/HengeBridge.h
+@@ -4,3 +4,4 @@
+ #include "Native/HuskRPPairing.h"
+ #include "hvsparse.h"
+ #include "ipsw_validate.h"
++#import "Remote/RemoteMedia.h"
+diff --git a/ios/Henge/Info.plist b/ios/Henge/Info.plist
+index d534b99..fa1d07e 100644
+--- a/ios/Henge/Info.plist
++++ b/ios/Henge/Info.plist
+@@ -66,11 +66,12 @@
+ 	<array>
+ 		<string>_remotepairing-pairable-host._tcp</string>
+ 		<string>_remotepairing._tcp</string>
++		<string>_henge-vm._tcp</string>
+ 	</array>
+ 	<key>NSCameraUsageDescription</key>
+ 	<string>iDream uses the front camera to forward video into your virtual Mac and can also intercept volume buttons as mouse clicks.</string>
+ 	<key>NSLocalNetworkUsageDescription</key>
+-	<string>iDream needs Local Network access to pair with this device and enable computer-free JIT acceleration.</string>
++	<string>iDream needs Local Network access for JIT pairing and to find and connect your paired devices in Remote mode.</string>
+ 	<key>NSLocationWhenInUseUsageDescription</key>
+ 	<string>iDream needs Location access to forward your iPad GPS coordinates to Find My and Maps in your virtual Mac.</string>
+ 	<key>NSMicrophoneUsageDescription</key>
+diff --git a/ios/Henge/LaunchResume.swift b/ios/Henge/LaunchResume.swift
+index 99bb79a..58315a9 100644
+--- a/ios/Henge/LaunchResume.swift
++++ b/ios/Henge/LaunchResume.swift
+@@ -7,6 +7,11 @@ struct LaunchResume {
+     static let lastSavedKey = "idream.lastSavedMac"
+     @MainActor private static var claimed = false
+ 
++    static func warmSelection(returnedFromBackground: Bool, host: Bool, enabled: Bool, idle: Bool, saved: String?) -> UUID? {
++        guard returnedFromBackground, host, enabled, idle, let saved else { return nil }
++        return UUID(uuidString:saved)
++    }
++
+     @MainActor static func claimLaunch() -> UUID? {
+         guard !claimed else { return nil }
+         claimed = true
+diff --git a/ios/Henge/Remote/RemoteHost.swift b/ios/Henge/Remote/RemoteHost.swift
+new file mode 100644
+index 0000000..98fe78e
+--- /dev/null
++++ b/ios/Henge/Remote/RemoteHost.swift
+@@ -0,0 +1,245 @@
++import Foundation
++import Network
++import Security
++import UIKit
++import Combine
++
++enum HRSettings {
++    static let role = "hr.role", automatic = "hr.openClient", curtain = "hr.curtain"
++    static let save = "hr.save", sound = "hr.sound", fps = "hr.fps", edge = "hr.edge"
++    static let address = "hr.tailnetAddress"
++    static var mode: String { UserDefaults.standard.string(forKey:role) ?? "local" }
++    static var isHost: Bool { mode == "host" }
++    static var isClient: Bool { mode == "client" }
++    static var direct: String { UserDefaults.standard.string(forKey:address) ?? "" }
++    static var openClient: Bool { isClient && UserDefaults.standard.bool(forKey:automatic) }
++
++    private static func query(_ host: Bool) -> [String:Any] {
++        [kSecClass as String:kSecClassGenericPassword,
++         kSecAttrService as String:(Bundle.main.bundleIdentifier ?? "iDream") + ".remote.v1",
++         kSecAttrAccount as String:host ? "host" : "client"]
++    }
++    static func read(_ host: Bool) -> HRPair? {
++        var q = query(host)
++        q[kSecReturnData as String] = true
++        var result: CFTypeRef?
++        guard SecItemCopyMatching(q as CFDictionary,&result) == errSecSuccess,
++              let d = result as? Data else { return nil }
++        return HRPair(String(decoding:d,as:UTF8.self))
++    }
++    static func store(_ pair: HRPair?, host: Bool) -> Bool {
++        let q = query(host)
++        guard let pair else {
++            let status = SecItemDelete(q as CFDictionary)
++            return status == errSecSuccess || status == errSecItemNotFound
++        }
++        let values = [kSecValueData as String:Data(pair.code.utf8) as Any,
++                      kSecAttrAccessible as String:kSecAttrAccessibleWhenUnlockedThisDeviceOnly as Any]
++        let status = SecItemUpdate(q as CFDictionary, values as CFDictionary)
++        if status == errSecItemNotFound {
++            return SecItemAdd(q.merging(values){ _,new in new } as CFDictionary,nil) == errSecSuccess
++        }
++        return status == errSecSuccess
++    }
++}
++
++@MainActor final class HRHost: ObservableObject {
++    static let shared = HRHost()
++    @Published private(set) var status = "Offline"
++    @Published private(set) var connected = false
++    @Published private(set) var hidden = false
++    @Published private(set) var remaining = 0
++    let requestSave = PassthroughSubject<UInt64,Never>()
++    private var listener: NWListener?
++    private var link: HRLink?
++    private var generation: UInt64 = 0
++    private var pressed = Set<UInt8>()
++    private var buttons = Set<Int32>()
++    private var work: Task<Void,Never>?, grace: Task<Void,Never>?
++    private var previousBrightness: CGFloat?
++    private var audioPending = 0
++    private var nextAttempt = 0.0
++    private var sound = false
++    private var alive: Bool { generation == henge_vm_generation() && henge_vm_state() == 1 }
++
++    func start() {
++        guard HRSettings.isHost, henge_vm_state() == 1 else { return }
++        if listener != nil && alive { return }
++        stop()
++        guard let pair = HRSettings.read(true) else { status="Create a pairing key in Settings"; return }
++        let address = HRSettings.direct
++        guard address.isEmpty || HRPair.tailnet(address) else { status="Check the private VPN address"; return }
++        generation = henge_vm_generation()
++        do {
++            let params = HRLink.parameters(wifi:address.isEmpty)
++            let port = NWEndpoint.Port(rawValue:HRPair.port)!
++            if !address.isEmpty { params.requiredLocalEndpoint = .hostPort(host:NWEndpoint.Host(address),port:port) }
++            let service = try NWListener(using:params,on:address.isEmpty ? port : .any)
++            listener=service
++            if address.isEmpty { service.service = NWListener.Service(name:pair.name,type:HRPair.service) }
++            status="Starting host…"
++            service.stateUpdateHandler = { [weak self, weak service] state in
++                guard let self, let service, self.listener === service else { return }
++                switch state {
++                case .ready: self.status="Waiting for paired device"
++                case .failed: self.stop(); self.status="Cannot listen. Check Local Network access or VPN."
++                case .waiting: self.status="Waiting for network access"
++                default: break
++                }
++            }
++            service.newConnectionHandler = { [weak self, weak service] connection in
++                guard let self, let service, self.listener === service, self.link == nil, self.alive,
++                      ProcessInfo.processInfo.systemUptime >= self.nextAttempt else { connection.cancel(); return }
++                self.accept(connection,pair:pair)
++            }
++            service.start(queue:.main)
++        } catch { status="Unable to start host" }
++    }
++
++    private func accept(_ connection: NWConnection, pair: HRPair) {
++        let remote = HRLink(connection,host:true,pair:pair)
++        link=remote
++        remote.onReceive = { [weak self, weak remote] kind, data in
++            guard let self, let remote, self.link === remote, self.alive else { return }
++            switch kind {
++            case .ready: self.begin(remote)
++            case .input:
++                if self.connected, let event = HRInput(data) { self.apply(event) }
++                else { remote.cancel() }
++            case .refresh: self.refresh()
++            default: remote.cancel()
++            }
++        }
++        remote.onClose = { [weak self, weak remote] reason in
++            guard let self, let remote, self.link === remote else { return }
++            self.link=nil
++            if self.connected {
++                self.disconnect()
++                self.status="Waiting for reconnection"
++                if UserDefaults.standard.bool(forKey:HRSettings.save) { self.startGrace() }
++            } else {
++                self.nextAttempt=ProcessInfo.processInfo.systemUptime+0.5
++                self.status=reason
++            }
++        }
++        remote.start()
++    }
++    private func begin(_ remote: HRLink) {
++        cancelGrace()
++        connected=true
++        status="Sharing with paired device"
++        let prefs = UserDefaults.standard
++        sound = prefs.bool(forKey:HRSettings.sound)
++        let cap = [1280,1920,2560,3840].contains(prefs.integer(forKey:HRSettings.edge)) ? prefs.integer(forKey:HRSettings.edge) : 1920
++        let rate = prefs.integer(forKey:HRSettings.fps) == 60 ? 60 : 30
++        hr_begin(Int32(cap),Int32(rate),sound) { [weak remote] data, release in
++            guard let remote, let data else { remote?.cancel(); return }
++            remote.send(.video,data,completion:release)
++        }
++        if prefs.bool(forKey:HRSettings.curtain) { darken() }
++        refresh()
++        work = Task { [weak self,weak remote] in
++            var next = 0.0
++            while !Task.isCancelled {
++                guard let self, let remote, self.link === remote, self.alive else { return }
++                if self.sound {
++                    for _ in 0..<HRHost.audioBatch {
++                        guard let pcm = hr_audio() else { break }
++                        if self.audioPending >= 6 { continue }
++                        self.audioPending+=1
++                        remote.send(.audio,pcm) { [weak self,weak remote] in
++                            DispatchQueue.main.async {
++                                if let self, let remote, self.link === remote { self.audioPending-=1 }
++                            }
++                        }
++                    }
++                }
++                let now=ProcessInfo.processInfo.systemUptime
++                if now >= next {
++                    next=now+0.1
++                    let p=ProcessInfo.processInfo
++                    let thermal=p.thermalState
++                    if thermal == .critical {
++                        self.stop()
++                        self.requestSave.send(self.generation)
++                        return
++                    }
++                    let limit = thermal == .serious || p.isLowPowerModeEnabled ? 15 : thermal == .fair ? min(30,rate) : rate
++                    hr_rate(Int32(limit))
++                    if hr_needs_redraw() { self.refresh() }
++                }
++                do { try await Task.sleep(nanoseconds:self.sound ? 16_000_000 : 100_000_000) } catch { return }
++            }
++        }
++    }
++    private static let audioBatch = 8
++    private func refresh() {
++        guard alive else { return }
++        let d=UserDefaults.standard
++        henge_vm_set_cursor_style(0,(d.object(forKey:"henge.cursor.sharp") as? Bool ?? true) ? 1 : 0)
++    }
++    private func apply(_ event: HRInput) {
++        switch event.action {
++        case .absolute: henge_vm_absolute_pointer(event.x,event.y,Int32(event.buttons))
++        case .move: henge_vm_mouse_move(event.x,event.y)
++        case .scroll: henge_vm_mouse_scroll(event.x,event.y)
++        case .key:
++            let key=UInt8(event.x)
++            if event.y==1 { pressed.insert(key) } else { pressed.remove(key) }
++            henge_vm_key_hid(key,event.y)
++        case .button:
++            if event.y==1 { buttons.insert(event.x) } else { buttons.remove(event.x) }
++            henge_vm_mouse_button(event.x,event.y)
++        case .release: releaseInput()
++        }
++    }
++    private func releaseInput() {
++        if alive {
++            for key in pressed { henge_vm_key_hid(key,0) }
++            for b in buttons { henge_vm_mouse_button(b,0) }
++            henge_vm_absolute_cancel()
++        }
++        pressed.removeAll(); buttons.removeAll()
++    }
++    func darken() {
++        guard connected, !hidden else { return }
++        previousBrightness=UIScreen.main.brightness
++        UIScreen.main.brightness=0
++        hidden=true
++    }
++    func reveal() {
++        if let value=previousBrightness { UIScreen.main.brightness=value }
++        previousBrightness=nil; hidden=false
++    }
++    func cancelGrace() {
++        grace?.cancel(); grace=nil; remaining=0
++    }
++    private func startGrace() {
++        cancelGrace()
++        let gen=generation
++        remaining=60
++        grace=Task { [weak self] in
++            for seconds in (0...59).reversed() {
++                do { try await Task.sleep(nanoseconds:1_000_000_000) } catch { return }
++                guard let self, !self.connected, self.alive, gen==self.generation else { return }
++                self.remaining=seconds
++                if seconds==0 {
++                    self.stop()
++                    self.requestSave.send(gen)
++                }
++            }
++        }
++    }
++    private func disconnect() {
++        work?.cancel(); work=nil
++        if connected { hr_end(); releaseInput() }
++        reveal()
++        connected=false; audioPending=0
++    }
++    func stop() {
++        listener?.cancel(); listener=nil
++        link?.cancel(); link=nil
++        cancelGrace(); disconnect()
++        status="Offline"
++    }
++}
+diff --git a/ios/Henge/Remote/RemoteMedia.h b/ios/Henge/Remote/RemoteMedia.h
+new file mode 100644
+index 0000000..5301a6f
+--- /dev/null
++++ b/ios/Henge/Remote/RemoteMedia.h
+@@ -0,0 +1,13 @@
++#import <Foundation/Foundation.h>
++#import <CoreMedia/CoreMedia.h>
++
++// Only guest output is forwarded. The consumer releases the frame's slot
++// after the bounded network send (or immediately if the link was closed).
++void hr_begin(int edge, int fps, BOOL sound, void (^sink)(NSData *, void (^)(void)));
++void hr_end(void);
++void hr_rate(int fps);
++BOOL hr_needs_redraw(void);
++NSData *hr_audio(void);
++@interface HRDecoder : NSObject
++- (CMSampleBufferRef)decodePacket:(NSData *)packet CF_RETURNS_RETAINED NS_SWIFT_NAME(decode(_:));
++@end
+diff --git a/ios/Henge/Remote/RemoteMedia.m b/ios/Henge/Remote/RemoteMedia.m
+new file mode 100644
+index 0000000..345f400
+--- /dev/null
++++ b/ios/Henge/Remote/RemoteMedia.m
+@@ -0,0 +1,264 @@
++#import "RemoteMedia.h"
++#import <arpa/inet.h>
++#import <Metal/Metal.h>
++#import <VideoToolbox/VideoToolbox.h>
++#import <AVFoundation/AVFoundation.h>
++#import <stdatomic.h>
++#import <os/lock.h>
++#import <QuartzCore/QuartzCore.h>
++#include "RemoteSound.h"
++
++// One encoder per authenticated connection. Never reference a guest pointer
++// from a completion. CVMetalTexture and its pixel buffer live through the GPU.
++@interface HRBuffer : NSObject {
++@public
++    CVPixelBufferRef pixels;
++    CVMetalTextureRef texture;
++    dispatch_semaphore_t slots;
++}
++@end
++@implementation HRBuffer
++- (void)dealloc {
++    if (texture) CFRelease(texture);
++    if (pixels) CFRelease(pixels);
++    if (slots) dispatch_semaphore_signal(slots);
++}
++@end
++
++@interface HREncoder : NSObject {
++@public
++    int edge;
++    _Atomic int fps;
++    _Atomic bool stopped, redraw;
++    double last;
++    CVMetalTextureCacheRef cache;
++    CVPixelBufferPoolRef pool;
++    unsigned width, height;
++    dispatch_semaphore_t slots;
++    dispatch_queue_t worker;
++    VTCompressionSessionRef codec;
++    unsigned encodedW, encodedH;
++    int64_t pts;
++    void (^sink)(NSData *, void (^)(void));
++}
++- (void)encode:(HRBuffer *)frame;
++@end
++
++static os_unfair_lock encoderLock = OS_UNFAIR_LOCK_INIT;
++static HREncoder *active;
++static _Atomic bool enabled;
++static HREncoder *currentEncoder(void) {
++    if (!atomic_load(&enabled)) return nil;
++    os_unfair_lock_lock(&encoderLock);
++    HREncoder *result = active;
++    os_unfair_lock_unlock(&encoderLock);
++    return result;
++}
++void hr_end(void) {
++    atomic_store(&enabled, false);
++    hr_sound_enable(false);
++    os_unfair_lock_lock(&encoderLock);
++    HREncoder *old = active;
++    active = nil;
++    os_unfair_lock_unlock(&encoderLock);
++    if (old) {
++        atomic_store(&old->stopped, true);
++        dispatch_async(old->worker, ^{
++            if (old->codec) VTCompressionSessionInvalidate(old->codec);
++        });
++    }
++}
++void hr_begin(int edge, int fps, BOOL sound, void (^sink)(NSData *, void (^)(void))) {
++    hr_end();
++    HREncoder *e = [HREncoder new];
++    e->edge = MIN(3840, MAX(edge, 640));
++    e->fps = MIN(60, MAX(fps, 15));
++    e->slots = dispatch_semaphore_create(2);
++    e->sink = [sink copy];
++    e->worker = dispatch_queue_create("idream.remote.hevc", DISPATCH_QUEUE_SERIAL);
++    os_unfair_lock_lock(&encoderLock);
++    active = e;
++    os_unfair_lock_unlock(&encoderLock);
++    hr_sound_enable(sound);
++    atomic_store(&enabled, true);
++}
++void hr_rate(int fps) {
++    HREncoder *e = currentEncoder();
++    if (e) e->fps = MIN(60, MAX(fps, 15));
++}
++BOOL hr_needs_redraw(void) {
++    HREncoder *e = currentEncoder();
++    return e && atomic_exchange(&e->redraw, false);
++}
++
++// Called by the serial presenter. Render the same shaders to an independent
++// IOSurface, including the cursor. The normal drawable remains framebuffer-only.
++id<MTLTexture> hr_target(id<MTLCommandBuffer> cb, unsigned w, unsigned h) {
++    HREncoder *e = currentEncoder();
++    if (!e || !w || !h || !cb) return nil;
++    double now = CACurrentMediaTime();
++    if (now - e->last < 0.94 / e->fps || dispatch_semaphore_wait(e->slots, DISPATCH_TIME_NOW)) {
++        e->redraw = true;
++        return nil;
++    }
++    HRBuffer *frame = [HRBuffer new];
++    frame->slots = e->slots;
++    double ratio = MIN(1., (double)e->edge / MAX(w,h));
++    unsigned W = MAX(2u, ((unsigned)(w * ratio)) & ~1u);
++    unsigned H = MAX(2u, ((unsigned)(h * ratio)) & ~1u);
++    if (!e->cache && CVMetalTextureCacheCreate(NULL, NULL, cb.device, NULL, &e->cache)) return nil;
++    if (!e->pool || W != e->width || H != e->height) {
++        if (e->pool) { CFRelease(e->pool); e->pool = NULL; }
++        NSDictionary *attrs = @{(id)kCVPixelBufferWidthKey:@(W), (id)kCVPixelBufferHeightKey:@(H),
++            (id)kCVPixelBufferPixelFormatTypeKey:@(kCVPixelFormatType_32BGRA),
++            (id)kCVPixelBufferMetalCompatibilityKey:@YES, (id)kCVPixelBufferIOSurfacePropertiesKey:@{}};
++        if (CVPixelBufferPoolCreate(NULL, NULL, (__bridge CFDictionaryRef)attrs, &e->pool)) return nil;
++        e->width = W; e->height = H;
++    }
++    NSDictionary *limit = @{(id)kCVPixelBufferPoolAllocationThresholdKey:@4};
++    if (CVPixelBufferPoolCreatePixelBufferWithAuxAttributes(NULL, e->pool, (__bridge CFDictionaryRef)limit, &frame->pixels)) {
++        e->redraw = true;
++        return nil;
++    }
++    NSDictionary *usage = @{(id)kCVMetalTextureUsage:@(MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead)};
++    if (CVMetalTextureCacheCreateTextureFromImage(NULL, e->cache, frame->pixels, (__bridge CFDictionaryRef)usage,
++                                                MTLPixelFormatBGRA8Unorm, W, H, 0, &frame->texture)) return nil;
++    id<MTLTexture> target = CVMetalTextureGetTexture(frame->texture);
++    if (!target) return nil;
++    e->last = now;
++    e->redraw = false;
++    [cb addCompletedHandler:^(id<MTLCommandBuffer> done) {
++        if (done.status == MTLCommandBufferStatusCompleted && !e->stopped)
++            dispatch_async(e->worker, ^{ @autoreleasepool { [e encode:frame]; } });
++    }];
++    return target;
++}
++
++static NSData *hr_packet(CMSampleBufferRef sample) {
++    CMBlockBufferRef bytes = CMSampleBufferGetDataBuffer(sample);
++    if (!bytes) return nil;
++    size_t size = CMBlockBufferGetDataLength(bytes);
++    if (!size || size > 8 * 1024 * 1024) return nil;
++    // Send format with every access unit so a receiver can reconfigure on resize.
++    NSMutableData *out = [NSMutableData dataWithCapacity:size+256];
++    CMFormatDescriptionRef fmt = CMSampleBufferGetFormatDescription(sample);
++    for (size_t i = 0; i < 3; i++) {
++        const uint8_t *p = NULL;
++        size_t n = 0;
++        int prefix = 0;
++        if (CMVideoFormatDescriptionGetHEVCParameterSetAtIndex(fmt,i,&p,&n,NULL,&prefix) || !n || n>65535 || prefix!=4) return nil;
++        uint16_t be = htons((uint16_t)n);
++        [out appendBytes:&be length:2];
++        [out appendBytes:p length:n];
++    }
++    NSUInteger offset = out.length;
++    out.length += size;
++    if (CMBlockBufferCopyDataBytes(bytes, 0, size, (uint8_t *)out.mutableBytes + offset)) return nil;
++    return out;
++}
++
++@implementation HREncoder
++- (void)dealloc {
++    if (codec) { VTCompressionSessionInvalidate(codec); CFRelease(codec); }
++    if (pool) CFRelease(pool);
++    if (cache) CFRelease(cache);
++}
++- (void)encode:(HRBuffer *)frame {
++    if (stopped) return;
++    unsigned W = (unsigned)CVPixelBufferGetWidth(frame->pixels), H = (unsigned)CVPixelBufferGetHeight(frame->pixels);
++    if (!codec || encodedW != W || encodedH != H) {
++        if (codec) { VTCompressionSessionInvalidate(codec); CFRelease(codec); codec = NULL; }
++        NSDictionary *spec = @{(id)kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder:@YES};
++        if (VTCompressionSessionCreate(NULL,W,H,kCMVideoCodecType_HEVC,(__bridge CFDictionaryRef)spec,
++                                       NULL,NULL,NULL,NULL,&codec)) {
++            sink(nil, ^{}); return;
++        }
++        encodedW = W; encodedH = H;
++        VTSessionSetProperty(codec,kVTCompressionPropertyKey_RealTime,kCFBooleanTrue);
++        VTSessionSetProperty(codec,kVTCompressionPropertyKey_AllowFrameReordering,kCFBooleanFalse);
++        VTSessionSetProperty(codec,kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration,(__bridge CFNumberRef)@2);
++        NSNumber *bitrate = @(MIN(22000000u,MAX(2500000u,W*H*4u)));
++        VTSessionSetProperty(codec,kVTCompressionPropertyKey_AverageBitRate,(__bridge CFNumberRef)bitrate);
++        VTSessionSetProperty(codec,kVTCompressionPropertyKey_ExpectedFrameRate,(__bridge CFNumberRef)@(atomic_load(&fps)));
++        VTCompressionSessionPrepareToEncodeFrames(codec);
++    }
++    int64_t now = (int64_t)(CACurrentMediaTime()*1000000);
++    BOOL afterIdle = now-pts > 1500000;
++    pts = MAX(now,pts+1);
++    NSDictionary *options = afterIdle ? @{(id)kVTEncodeFrameOptionKey_ForceKeyFrame:@YES} : nil;
++    __weak HREncoder *weak = self;
++    OSStatus rc = VTCompressionSessionEncodeFrameWithOutputHandler(codec,frame->pixels,CMTimeMake(pts,1000000),
++        kCMTimeInvalid,(__bridge CFDictionaryRef)options,NULL,^(OSStatus status, VTEncodeInfoFlags flags, CMSampleBufferRef sample) {
++            HREncoder *strong = weak;
++            if (!strong || strong->stopped) return;
++            if (flags & kVTEncodeInfo_FrameDropped) { strong->redraw = true; return; }
++            NSData *packet = status || !sample ? nil : hr_packet(sample);
++            strong->sink(packet, ^{ (void)frame->pixels; });
++        });
++    if (rc) sink(nil, ^{});
++}
++@end
++
++// A receiver only ever sees complete, authenticated packets. Validate the three
++// HEVC parameter sets and every length-prefixed NAL before submitting to AVKit.
++CMSampleBufferRef hr_sample(NSData *packet, CMVideoFormatDescriptionRef *format) {
++    const uint8_t *p = packet.bytes, *sets[3];
++    size_t lengths[3], n = packet.length;
++    if (!format || n > 9 * 1024 * 1024) return NULL;
++    for (int i=0; i<3; ++i) {
++        if (n < 2) return NULL;
++        size_t size = ((size_t)p[0]<<8) | p[1]; p+=2; n-=2;
++        if (size < 2 || size > n || ((p[0] >> 1) & 63) != 32+i) return NULL;
++        lengths[i]=size; sets[i]=p; p+=size; n-=size;
++    }
++    if (!n) return NULL;
++    for (size_t i=0; i<n;) {
++        if (n-i < 4) return NULL;
++        uint32_t len; memcpy(&len,p+i,4); i+=4;
++        len=ntohl(len);
++        if (len<2 || len>n-i) return NULL;
++        i+=len;
++    }
++    BOOL same = *format != NULL;
++    for (size_t i=0; same && i<3; i++) {
++        const uint8_t *old; size_t l;
++        same = !CMVideoFormatDescriptionGetHEVCParameterSetAtIndex(*format,i,&old,&l,NULL,NULL)
++            && l==lengths[i] && memcmp(old,sets[i],l)==0;
++    }
++    if (!same) {
++        CMVideoFormatDescriptionRef fresh = NULL;
++        if (CMVideoFormatDescriptionCreateFromHEVCParameterSets(NULL,3,sets,lengths,4,NULL,&fresh)) return NULL;
++        CMVideoDimensions d = CMVideoFormatDescriptionGetDimensions(fresh);
++        if (d.width<2 || d.height<2 || d.width>3840 || d.height>3840) { CFRelease(fresh); return NULL; }
++        if (*format) CFRelease(*format);
++        *format = fresh;
++    }
++    CMBlockBufferRef block = NULL;
++    if (CMBlockBufferCreateWithMemoryBlock(NULL,NULL,n,NULL,NULL,0,n,0,&block)) return NULL;
++    CMSampleBufferRef sample = NULL;
++    CMSampleTimingInfo timing = {kCMTimeInvalid, CMTimeMake((int64_t)(CACurrentMediaTime()*1000000),1000000), kCMTimeInvalid};
++    if (!CMBlockBufferReplaceDataBytes(p,block,0,n))
++        CMSampleBufferCreateReady(NULL,block,*format,1,1,&timing,1,&n,&sample);
++    CFRelease(block);
++    if (sample) {
++        CFArrayRef list = CMSampleBufferGetSampleAttachmentsArray(sample,true);
++        CFDictionarySetValue((CFMutableDictionaryRef)CFArrayGetValueAtIndex(list,0),kCMSampleAttachmentKey_DisplayImmediately,kCFBooleanTrue);
++    }
++    return sample;
++}
++
++HRAudioRing hr_ring;
++NSData *hr_audio(void) {
++    uint8_t data[HR_PCM+5];
++    unsigned n=hr_sound_read(data);
++    return n ? [NSData dataWithBytes:data length:n] : nil;
++}
++
++@implementation HRDecoder {
++    CMVideoFormatDescriptionRef _format;
++}
++- (CMSampleBufferRef)decodePacket:(NSData *)packet {
++    return hr_sample(packet,&_format);
++}
++- (void)dealloc { if (_format) CFRelease(_format); }
++@end
+diff --git a/ios/Henge/Remote/RemoteSettings.swift b/ios/Henge/Remote/RemoteSettings.swift
+new file mode 100644
+index 0000000..6e395c0
+--- /dev/null
++++ b/ios/Henge/Remote/RemoteSettings.swift
+@@ -0,0 +1,169 @@
++import SwiftUI
++
++struct RemoteSettings: View {
++    @AppStorage(HRSettings.role) private var mode="local"
++    @AppStorage(HRSettings.automatic) private var autoClient=false
++    @AppStorage(HRSettings.curtain) private var curtain=false
++    @AppStorage(HRSettings.sound) private var audio=false
++    @AppStorage(HRSettings.save) private var save=false
++    @AppStorage(HRSettings.fps) private var fps=30
++    @AppStorage(HRSettings.edge) private var edge=1920
++    @AppStorage(HRSettings.address) private var address=""
++    @AppStorage("idream.resumeSavedMacOnLaunch") private var reopen=false
++    @State private var code="", message="", network=""
++    @State private var error=false, showing=false, paired=false, rotate=false
++    @State private var hostKey: HRPair?
++    @Environment(\.scenePhase) private var scenePhase
++
++    var body: some View {
++        Form {
++            Section {
++                Picker("This device",selection:$mode) {
++                    Text("Local").tag("local")
++                    Text("Host").tag("host")
++                    Text("Client").tag("client")
++                }.pickerStyle(.segmented)
++                Text(mode=="host" ? "A paired device can see and control any Mac you run while this app is active. Keep the pairing key private." : mode=="client" ? "Connect to your iPad over Wi-Fi. The client does not need JIT or a copy of the Mac." : "Run a Mac here without advertising or accepting remote connections.")
++                    .font(.footnote).foregroundStyle(.secondary)
++            } header: { Text("Remote • Experimental") }
++            if mode=="host" { hostOptions }
++            if mode=="client" { clientOptions }
++            if mode != "local" {
++                Section {
++                    TextField("Optional host VPN address",text:$network).keyboardType(.numbersAndPunctuation)
++                    Button("Apply Network") {
++                        let a=network.trimmingCharacters(in:.whitespacesAndNewlines)
++                        guard a.isEmpty || HRPair.tailnet(a) else { report("Use a 100.64–100.127 private VPN IPv4 address.",true); return }
++                        address=a
++                        report(a.isEmpty ? "Local Wi-Fi selected." : "Private VPN selected.",false)
++                    }
++                } header: { Text(address.isEmpty ? "Local Wi-Fi" : "Private VPN • "+address) }
++                footer: { Text("Leave blank on both devices for nearby discovery. For an existing private VPN, set the iPad’s 100.x address on both devices. The VPN must already be connected. JIT setup may use a different VPN.") }
++            }
++            if !message.isEmpty { Text(message).foregroundStyle(error ? Color.red : Color.secondary) }
++        }
++        .navigationTitle("Henge Remote")
++        .navigationBarTitleDisplayMode(.inline)
++        .onAppear { load() }
++        .onChange(of:mode) { _,_ in load() }
++        .onChange(of:scenePhase) { _,new in if new != .active { showing=false; code="" } }
++        .confirmationDialog("Replace the pairing key? Previous clients will lose access.",isPresented:$rotate,titleVisibility:.visible) {
++            Button("Replace Key",role:.destructive) { newKey() }
++        }
++    }
++    private func report(_ text:String,_ failed:Bool) { message=text; error=failed }
++    private func load() {
++        code=""; message=""; showing=false; network=address
++        hostKey=HRSettings.read(true); paired=HRSettings.read(false) != nil
++    }
++    private func newKey() {
++        let new=HRPair()
++        guard HRSettings.store(new,host:true) else { report("Unable to store the pairing key. Check signing and Keychain access.",true); return }
++        hostKey=new; showing=true
++    }
++    @ViewBuilder private var hostOptions: some View {
++        Section {
++            if let hostKey {
++                LabeledContent("Name",value:hostKey.name)
++                if showing {
++                    Text(hostKey.code).font(.system(.body,design:.monospaced)).textSelection(.enabled).privacySensitive()
++                }
++                Button(showing ? "Hide Pairing Key" : "Show Pairing Key") { showing.toggle() }
++                Button("Replace Key",role:.destructive) { rotate=true }
++            } else { Button("Create Pairing Key",action:newKey) }
++        } header: { Text("Pair your phone") }
++        footer: { Text("Enter this key once in Client settings. Anyone with the key can control this Mac, including typing and viewing private content. Replace it to revoke access.") }
++        Section {
++            Toggle("Reopen Saved Mac on Activation",isOn:$reopen)
++            Toggle("Save & Close After Disconnect",isOn:$save)
++            Toggle("Black Out Host While Connected",isOn:$curtain)
++            Toggle("Share Guest Audio",isOn:$audio)
++        } header: { Text("Session") }
++        footer: { Text("Use a Focus automation to open this app. Host mode can reopen a saved Mac after returning from the background. Reconnect within 60 seconds to cancel automatic saving. Double-tap the black screen to reveal the Mac. Audio also plays locally.") }
++        Section {
++            Picker("Maximum long edge",selection:$edge) {
++                ForEach([1280,1920,2560,3840],id:\.self) { Text("\($0) px").tag($0) }
++            }
++            Picker("Frame limit",selection:$fps) {
++                Text("30 fps").tag(30)
++                Text("60 fps").tag(60)
++            }
++        } header: { Text("HEVC video") }
++        footer: { Text("Frames are sent when the display changes. Low Power Mode or serious heat reduces the limit to 15 fps. Critical heat triggers Save & Close while streaming.") }
++    }
++    @ViewBuilder private var clientOptions: some View {
++        Section {
++            if paired, let pair=HRSettings.read(false) { LabeledContent("Paired host",value:pair.name) }
++            SecureField("Host pairing key",text:$code).textInputAutocapitalization(.never).autocorrectionDisabled()
++            Button("Save Pairing Key") {
++                guard let key=HRPair(code) else { report("Enter the 32 hexadecimal characters from your iPad.",true); return }
++                guard HRSettings.store(key,host:false) else { report("Unable to store the key. Check Keychain access.",true); return }
++                paired=true; code=""; report("Paired with "+key.name,false)
++            }
++            if paired {
++                Toggle("Connect on Activation",isOn:$autoClient)
++                Button("Forget Host",role:.destructive) {
++                    if HRSettings.store(nil,host:false) { paired=false; autoClient=false; message="" }
++                }
++            }
++        } header: { Text("Connect to a Mac") }
++        footer: { Text("Tap Remote in the tab bar to connect. For one-tap use, create a Shortcut that enables Remote Mac Focus and opens iDream. The host must be running the Mac. Touch to click, hold to drag and use two fingers to scroll or right-click.") }
++    }
++}
++
++struct RemoteHostOverlay: View {
++    @ObservedObject private var host=HRHost.shared
++    let state: Int32
++    let pausedOrBusy: Bool
++    let save: () -> Void
++    @Environment(\.scenePhase) private var phase
++    private var available: Bool { phase == .active && state == 1 && !pausedOrBusy }
++    var body: some View {
++        ZStack {
++            if host.hidden {
++                Color.black.ignoresSafeArea().contentShape(Rectangle())
++                    .onTapGesture(count:2) { host.reveal() }
++                    .accessibilityLabel("Remote Mac active")
++                    .accessibilityAction { host.reveal() }
++                    .statusBarHidden(true)
++                    .persistentSystemOverlays(.hidden)
++            } else if host.connected || host.remaining>0 {
++                VStack {
++                    HStack {
++                        if host.remaining>0 {
++                            Text("Saving in \(host.remaining)s")
++                            Button("Keep Open") { host.cancelGrace() }
++                        } else {
++                            Image(systemName:"rectangle.connected.to.line.below").foregroundStyle(.green)
++                            Text("Remote")
++                            Button("Dim") { host.darken() }
++                            Button("Stop") { host.stop() }
++                        }
++                    }.font(.footnote.bold()).padding(10).background(.ultraThinMaterial,in:Capsule())
++                    Spacer()
++                }.padding(.top,12)
++            }
++        }
++        .onChange(of:available,initial:true) { _,on in
++            if on { host.start() } else { host.stop() }
++        }
++        .onDisappear { host.stop() }
++        .onReceive(host.requestSave) { gen in
++            if gen==henge_vm_generation() && available && henge_vm_state()==1 { save() }
++        }
++    }
++}
++
++struct RemoteHostDetails: View {
++    @ObservedObject private var host=HRHost.shared
++    var body: some View {
++        Section("Henge Remote") {
++            Text(host.status)
++            if host.connected { Button("Disconnect and Stop Hosting") { host.stop() } }
++            else {
++                Button("Start Hosting") { host.start() }
++                Button("Stop Hosting") { host.stop() }
++            }
++        }
++    }
++}
+diff --git a/ios/Henge/Remote/RemoteSound.h b/ios/Henge/Remote/RemoteSound.h
+new file mode 100644
+index 0000000..3cfac6f
+--- /dev/null
++++ b/ios/Henge/Remote/RemoteSound.h
+@@ -0,0 +1,57 @@
++#pragma once
++#include <stdint.h>
++#include <stdbool.h>
++#include <stdatomic.h>
++#include <string.h>
++// A single CoreAudio producer and one host reader. No allocation, locking,
++// networking or waiting on the realtime output thread. Drop on overflow.
++#define HR_SLOTS 32
++#define HR_PCM 8192
++typedef struct { uint64_t epoch; unsigned length; uint8_t bytes[HR_PCM+5]; } HRAudioSlot;
++typedef struct { _Atomic unsigned head, tail; _Atomic uint64_t epoch; HRAudioSlot entries[HR_SLOTS]; } HRAudioRing;
++extern HRAudioRing hr_ring;
++static inline void hr_sound_enable(bool on) {
++    uint64_t epoch = atomic_load(&hr_ring.epoch);
++    atomic_store(&hr_ring.epoch, ((epoch & ~1ull)+2) | (uint64_t)on);
++}
++static inline void hr_sound_copy(const void *buffer, unsigned size, unsigned channels, unsigned format, unsigned rate) {
++    uint64_t epoch = atomic_load(&hr_ring.epoch);
++    if (!(epoch & 1) || !buffer || !size || !channels || channels>2 || rate<8000 || rate>96000) return;
++    if (format!=5 && format!=17 && format!=19) return;
++    unsigned bytes = format==5 ? 2 : 4;
++    if (size % (bytes*channels)) return;
++    const uint8_t *src = buffer;
++    while (size) {
++        unsigned tail = atomic_load_explicit(&hr_ring.tail, memory_order_relaxed);
++        if (tail-atomic_load_explicit(&hr_ring.head, memory_order_acquire) >= HR_SLOTS) return;
++        HRAudioSlot *s = &hr_ring.entries[tail % HR_SLOTS];
++        unsigned count = size/bytes;
++        if (count > HR_PCM/2) count=HR_PCM/2;
++        s->epoch=epoch; s->length=count*2+5;
++        s->bytes[0]=channels;
++        for (int i=0;i<4;i++) s->bytes[1+i]=(uint8_t)(rate>>(8*i));
++        if (format==5) memcpy(s->bytes+5,src,count*2);
++        else for (unsigned i=0;i<count;i++) {
++            int16_t v;
++            if (format==17) memcpy(&v,src+4*i+2,2);
++            else {
++                float f; memcpy(&f,src+4*i,4);
++                v = f>=1 ? 32767 : f<=-1 ? -32768 : f==f ? (int16_t)(f*32767) : 0;
++            }
++            memcpy(s->bytes+5+2*i,&v,2);
++        }
++        atomic_store_explicit(&hr_ring.tail,tail+1,memory_order_release);
++        src+=count*bytes; size-=count*bytes;
++    }
++}
++static inline unsigned hr_sound_read(uint8_t *out) {
++    unsigned head = atomic_load_explicit(&hr_ring.head,memory_order_relaxed);
++    while (head!=atomic_load_explicit(&hr_ring.tail,memory_order_acquire)) {
++        HRAudioSlot *s=&hr_ring.entries[head%HR_SLOTS];
++        unsigned length = s->epoch==atomic_load(&hr_ring.epoch) ? s->length : 0;
++        if (length) memcpy(out,s->bytes,length);
++        atomic_store_explicit(&hr_ring.head,++head,memory_order_release);
++        if (length) return length;
++    }
++    return 0;
++}
+diff --git a/ios/Henge/Remote/RemoteViewer.swift b/ios/Henge/Remote/RemoteViewer.swift
+new file mode 100644
+index 0000000..a90caa4
+--- /dev/null
++++ b/ios/Henge/Remote/RemoteViewer.swift
+@@ -0,0 +1,394 @@
++import SwiftUI
++import Network
++import AVFoundation
++
++@MainActor private final class HRSpeaker {
++    private let engine=AVAudioEngine()
++    private let player=AVAudioPlayerNode()
++    private var format: AVAudioFormat?
++    private var queued=0
++    private var generation=0
++
++    init() { engine.attach(player) }
++    func reset() {
++        generation+=1; queued=0
++        player.stop(); engine.stop(); format=nil
++        engine.disconnectNodeOutput(player)
++    }
++    func play(_ data: Data) {
++        guard data.count > 5, data.count <= 8197, queued < 6 else { return }
++        let channels=Int(data[0])
++        let rate=data.withUnsafeBytes { UInt32(littleEndian:$0.loadUnaligned(fromByteOffset:1,as:UInt32.self)) }
++        guard (1...2).contains(channels), (8000...96000).contains(rate), (data.count-5)%(2*channels)==0 else { return }
++        if format?.sampleRate != Double(rate) || format?.channelCount != UInt32(channels) {
++            reset()
++            guard let f=AVAudioFormat(standardFormatWithSampleRate:Double(rate),channels:UInt32(channels)) else { return }
++            engine.connect(player,to:engine.mainMixerNode,format:f)
++            do { try engine.start() } catch { reset(); return }
++            format=f
++            player.play()
++        }
++        let n=(data.count-5)/(2*channels)
++        guard let format, let buf=AVAudioPCMBuffer(pcmFormat:format,frameCapacity:UInt32(n)), let samples=buf.floatChannelData else { return }
++        buf.frameLength=UInt32(n)
++        data.withUnsafeBytes { src in
++            for i in 0..<n {
++                for c in 0..<channels {
++                    let v=src.loadUnaligned(fromByteOffset:5+2*(i*channels+c),as:Int16.self)
++                    samples[c][i]=Float(Int16(littleEndian:v))/32768
++                }
++            }
++        }
++        let id=generation
++        queued+=1
++        player.scheduleBuffer(buf,completionCallbackType:.dataPlayedBack) { [weak self] _ in
++            Task { @MainActor in
++                if let self, self.generation==id { self.queued-=1 }
++            }
++        }
++    }
++}
++
++@MainActor final class HRViewer: ObservableObject {
++    @Published var status="Looking for your Mac…"
++    @Published var aspect: CGFloat = 0
++    @Published var connected=false
++    @Published var muted=false { didSet { if muted { speaker.reset() } } }
++    let layer=AVSampleBufferDisplayLayer()
++    private var decoder=HRDecoder()
++    private let speaker=HRSpeaker()
++    private var browser: NWBrowser?
++    private var link: HRLink?
++    private var retry: Task<Void,Never>?
++    private var deadline=0.0
++    private var waiting=true
++
++    func open() {
++        close()
++        guard HRSettings.isClient, let pair=HRSettings.read(false) else { status="Enter the iPad pairing key in Settings"; waiting=false; return }
++        layer.videoGravity = .resizeAspect
++        UIApplication.shared.isIdleTimerDisabled=true
++        deadline=ProcessInfo.processInfo.systemUptime+120
++        waiting=true
++        find(pair)
++    }
++    private func find(_ pair: HRPair) {
++        guard waiting,link==nil else { return }
++        guard ProcessInfo.processInfo.systemUptime < deadline else {
++            close()
++            status="Host unavailable. Check Focus, Wi-Fi, pairing and the running Mac."
++            return
++        }
++        let address=HRSettings.direct
++        status="Waiting for "+pair.name+"…"
++        if !address.isEmpty {
++            guard HRPair.tailnet(address) else { close(); status="Invalid private VPN address"; return }
++            dial(.hostPort(host:NWEndpoint.Host(address),port:NWEndpoint.Port(rawValue:HRPair.port)!),pair:pair,wifi:false)
++            return
++        }
++        let params=NWParameters.tcp
++        params.requiredInterfaceType = .wifi
++        let b=NWBrowser(for:.bonjour(type:HRPair.service,domain:nil),using:params)
++        browser=b
++        b.browseResultsChangedHandler = { [weak self, weak b] results,_ in
++            guard let self, let b, self.browser === b else { return }
++            for result in results {
++                if case let .service(name,_,_,_)=result.endpoint, name==pair.name {
++                    self.dial(result.endpoint,pair:pair,wifi:true)
++                    break
++                }
++            }
++        }
++        b.stateUpdateHandler = { [weak self, weak b] state in
++            guard let self, let b, self.browser === b else { return }
++            switch state {
++            case .failed, .waiting: self.status="Check Wi-Fi and Local Network permission"
++            default: break
++            }
++        }
++        b.start(queue:.main)
++        retry=Task { [weak self] in
++            do { try await Task.sleep(nanoseconds:10_000_000_000) } catch { return }
++            self?.browser?.cancel(); self?.browser=nil
++            self?.find(pair)
++        }
++    }
++    private func dial(_ endpoint: NWEndpoint,pair: HRPair,wifi: Bool) {
++        browser?.cancel(); browser=nil; retry?.cancel(); retry=nil
++        status="Verifying your Mac…"
++        let remote=HRLink(NWConnection(to:endpoint,using:HRLink.parameters(wifi:wifi)),host:false,pair:pair)
++        link=remote
++        remote.onReceive = { [weak self, weak remote] kind,data in
++            guard let self, let remote, self.link === remote else { return }
++            switch kind {
++            case .ready:
++                self.connected=true; self.status="Waiting for the Mac display…"
++            case .video:
++                guard let sample=self.decoder.decode(data), let fmt=CMSampleBufferGetFormatDescription(sample) else { remote.cancel(); return }
++                let d=CMVideoFormatDescriptionGetDimensions(fmt)
++                let ratio=CGFloat(d.width)/CGFloat(d.height)
++                if self.aspect != ratio { self.aspect=ratio }
++                if self.layer.status == .failed {
++                    self.layer.flushAndRemoveImage()
++                    remote.send(.refresh)
++                }
++                self.layer.enqueue(sample)
++            case .audio: if !self.muted { self.speaker.play(data) }
++            default: remote.cancel()
++            }
++        }
++        remote.onClose = { [weak self, weak remote] reason in
++            guard let self, let remote, self.link === remote else { return }
++            self.link=nil
++            if self.connected { self.deadline=ProcessInfo.processInfo.systemUptime+55 }
++            self.clearDisplay()
++            self.status=reason+" · Retrying…"
++            self.retry=Task { [weak self] in
++                do { try await Task.sleep(nanoseconds:2_000_000_000) } catch { return }
++                self?.find(pair)
++            }
++        }
++        remote.start()
++    }
++    func input(_ event: HRInput) {
++        if connected && aspect>0 { link?.send(.input,event.packet) }
++    }
++    func key(_ code: Int32) {
++        input(HRInput(.key,code,1)); input(HRInput(.key,code,0))
++    }
++    func text(_ string: String) {
++        let base=Array("abcdefghijklmnopqrstuvwxyz1234567890")
++        let normal=Array(" -=[]\\;'\u{60},./")
++        let upper=Array(" _+{}|:\"~<>?")
++        let ids:[Int32]=[44,45,46,47,48,49,51,52,53,54,55,56]
++        let numbers=Array("!@#$%^&*()")
++        for ch in string.prefix(24) where ch.isASCII {
++            var shift=false
++            let code: Int32
++            if ch=="\n" || ch=="\r" { code=40 }
++            else if ch=="\t" { code=43 }
++            else if let i=base.firstIndex(of:Character(ch.lowercased())) { code=Int32(i+4); shift=ch.isUppercase }
++            else if let i=normal.firstIndex(of:ch) { code=ids[i] }
++            else if let i=upper.firstIndex(of:ch) { code=ids[i]; shift=true }
++            else if let i=numbers.firstIndex(of:ch) { code=Int32(i+30); shift=true }
++            else { continue }
++            if shift { input(HRInput(.key,225,1)) }
++            key(code)
++            if shift { input(HRInput(.key,225,0)) }
++        }
++    }
++    private func clearDisplay() {
++        aspect=0; connected=false
++        layer.flushAndRemoveImage(); decoder=HRDecoder()
++        speaker.reset()
++    }
++    func close() {
++        waiting=false; retry?.cancel(); retry=nil
++        browser?.cancel(); browser=nil
++        link?.cancel(); link=nil
++        clearDisplay()
++        UIApplication.shared.isIdleTimerDisabled=false
++    }
++}
++
++private final class HRPad: UIView, UIKeyInput, UIGestureRecognizerDelegate {
++    let viewer: HRViewer
++    let relative: Bool
++    var hasText: Bool { true }
++    var autocorrectionType: UITextAutocorrectionType = .no
++    var autocapitalizationType: UITextAutocapitalizationType = .none
++    var smartQuotesType: UITextSmartQuotesType = .no
++    var smartDashesType: UITextSmartDashesType = .no
++    var keyboardType: UIKeyboardType = .asciiCapable
++    override var canBecomeFirstResponder: Bool { true }
++    func insertText(_ text: String) { viewer.text(text) }
++    func deleteBackward() { viewer.key(42) }
++    private var typing=false
++    private let hiddenInput=UIView(frame:.zero)
++    override var inputView: UIView? { typing ? nil : hiddenInput }
++    func setKeyboard(_ value: Bool) {
++        guard value != typing else { return }
++        typing=value
++        if value { becomeFirstResponder() }
++        reloadInputViews()
++    }
++    override func didMoveToWindow() {
++        super.didMoveToWindow()
++        if window != nil { becomeFirstResponder() }
++    }
++    private func keys(_ presses: Set<UIPress>,_ down: Int32) {
++        for p in presses {
++            if let key=p.key, (4...231).contains(key.keyCode.rawValue) {
++                viewer.input(HRInput(.key,Int32(key.keyCode.rawValue),down))
++            }
++        }
++    }
++    override func pressesBegan(_ p: Set<UIPress>,with e: UIPressesEvent?) { keys(p,1) }
++    override func pressesEnded(_ p: Set<UIPress>,with e: UIPressesEvent?) { keys(p,0) }
++    override func pressesCancelled(_ p: Set<UIPress>,with e: UIPressesEvent?) { keys(p,0) }
++    init(viewer: HRViewer, relative: Bool) {
++        self.viewer=viewer; self.relative=relative
++        super.init(frame:.zero)
++        isMultipleTouchEnabled=true
++        let click=UITapGestureRecognizer(target:self,action:#selector(tap(_:)))
++        let right=UITapGestureRecognizer(target:self,action:#selector(tap(_:)))
++        right.numberOfTouchesRequired=2
++        let secondary=UITapGestureRecognizer(target:self,action:#selector(tap(_:)))
++        secondary.buttonMaskRequired = .secondary
++        secondary.allowedTouchTypes=[NSNumber(value:UITouch.TouchType.indirectPointer.rawValue)]
++        let motion=UIPanGestureRecognizer(target:self,action:#selector(pan(_:)))
++        motion.maximumNumberOfTouches=1
++        let scroll=UIPanGestureRecognizer(target:self,action:#selector(wheel(_:)))
++        scroll.minimumNumberOfTouches=2
++        scroll.allowedScrollTypesMask = .all
++        let drag=UILongPressGestureRecognizer(target:self,action:#selector(hold(_:)))
++        drag.minimumPressDuration=0.35
++        motion.require(toFail:drag)
++        click.require(toFail:right)
++        for g in [click,right,secondary,motion,scroll,drag,UIHoverGestureRecognizer(target:self,action:#selector(hover(_:)))] as [UIGestureRecognizer] {
++            addGestureRecognizer(g)
++        }
++    }
++    required init?(coder:NSCoder) { fatalError("Programmatic view") }
++    private func point(_ g: UIGestureRecognizer, buttons: UInt8) {
++        if let event=HRInput.point(g.location(in:self),in:bounds.size,aspect:viewer.aspect,buttons:buttons) {
++            viewer.input(event)
++        } else if buttons==0 { viewer.input(HRInput(.release)) }
++    }
++    @objc private func tap(_ g: UITapGestureRecognizer) {
++        let right=g.numberOfTouchesRequired==2 || g.buttonMaskRequired.contains(.secondary)
++        if relative {
++            viewer.input(HRInput(.button,right ? 1 : 0,1))
++            viewer.input(HRInput(.button,right ? 1 : 0,0))
++        } else { point(g,buttons:right ? 2 : 1); point(g,buttons:0) }
++    }
++    private func delta(_ p: CGPoint,_ action: HRInput.Action) {
++        let factor: CGFloat=action == .scroll ? 0.35 : 1.7
++        func amount(_ x: CGFloat) -> Int32 { Int32(min(4096,max(-4096,(x*factor).rounded()))) }
++        let dx=amount(p.x), dy=amount(p.y)
++        if dx != 0 || dy != 0 { viewer.input(HRInput(action,dx,dy)) }
++    }
++    @objc private func pan(_ g: UIPanGestureRecognizer) {
++        if relative { delta(g.translation(in:self),.move); g.setTranslation(.zero,in:self) }
++        else { point(g,buttons:0) }
++    }
++    @objc private func wheel(_ g: UIPanGestureRecognizer) {
++        delta(g.translation(in:self),.scroll)
++        g.setTranslation(.zero,in:self)
++    }
++    private var prior: CGPoint = .zero
++    @objc private func hover(_ g: UIHoverGestureRecognizer) {
++        if relative {
++            let p=g.location(in:self)
++            if g.state == .changed { delta(CGPoint(x:p.x-prior.x,y:p.y-prior.y),.move) }
++            prior=p
++        } else { point(g,buttons:0) }
++    }
++    @objc private func hold(_ g: UILongPressGestureRecognizer) {
++        let p=g.location(in:self)
++        if relative {
++            if g.state == .began { viewer.input(HRInput(.button,0,1)) }
++            else if g.state == .changed { delta(CGPoint(x:p.x-prior.x,y:p.y-prior.y),.move) }
++            else { viewer.input(HRInput(.button,0,0)) }
++            prior=p
++        } else { point(g,buttons:g.state == .began || g.state == .changed ? 1 : 0) }
++    }
++}
++
++private struct HRPadView: UIViewRepresentable {
++    let viewer: HRViewer
++    var relative: Bool, typing: Bool
++    func makeUIView(context:Context) -> HRPad { HRPad(viewer:viewer,relative:relative) }
++    func updateUIView(_ view: HRPad,context:Context) { view.setKeyboard(typing) }
++    static func dismantleUIView(_ view:HRPad,coordinator:()) {
++        view.viewer.input(HRInput(.release))
++        view.resignFirstResponder()
++    }
++}
++
++private final class HRDisplay: UIView {
++    var video: AVSampleBufferDisplayLayer?
++    override func layoutSubviews() {
++        super.layoutSubviews()
++        CATransaction.begin(); CATransaction.setDisableActions(true)
++        video?.frame=bounds
++        CATransaction.commit()
++    }
++}
++private struct HRSurface: UIViewRepresentable {
++    let viewer: HRViewer
++    func makeUIView(context:Context) -> HRDisplay {
++        let v=HRDisplay()
++        v.layer.addSublayer(viewer.layer); v.video=viewer.layer
++        return v
++    }
++    func updateUIView(_ view: HRDisplay,context:Context) {}
++}
++
++struct RemoteViewer: View {
++    @StateObject private var viewer=HRViewer()
++    @Environment(\.scenePhase) private var phase
++    @Environment(\.dismiss) private var dismiss
++    @AppStorage("hr.laptop") private var laptop=false
++    @State private var keyboard=false
++    @State private var controls=true
++    var body: some View {
++        GeometryReader { geo in
++            ZStack {
++                Color.black
++                VStack(spacing:0) {
++                    HRSurface(viewer:viewer)
++                        .frame(height:laptop ? geo.size.height*0.55 : geo.size.height)
++                        .overlay { if !laptop { HRPadView(viewer:viewer,relative:false,typing:keyboard) } }
++                    if laptop {
++                        RoundedRectangle(cornerRadius:22).fill(Color(white:0.10))
++                            .overlay { Image(systemName:"hand.draw").font(.title).foregroundStyle(.quaternary) }
++                            .overlay { HRPadView(viewer:viewer,relative:true,typing:keyboard) }
++                            .padding(8)
++                    }
++                }
++                if viewer.aspect==0 {
++                    VStack(spacing:18) {
++                        Image(systemName:"desktopcomputer").font(.system(size:44))
++                        Text(viewer.status).multilineTextAlignment(.center)
++                        if !viewer.connected {
++                            Text("Open the saved Mac on your iPad using Remote Mac Focus or the host app.")
++                                .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
++                            Button("Try Again") { viewer.open() }.buttonStyle(.bordered)
++                        } else { ProgressView() }
++                        Button("Disconnect") { dismiss() }
++                    }.frame(maxWidth:360).padding()
++                }
++                VStack {
++                    Spacer()
++                    HStack(spacing:0) {
++                        button(controls ? "chevron.down" : "ellipsis","Controls") { controls.toggle() }
++                        if controls {
++                            button("keyboard","Keyboard") { keyboard.toggle() }
++                            button("escape","Escape") { viewer.key(41) }
++                            button(laptop ? "rectangle.expand.vertical":"laptopcomputer","Toggle trackpad layout") {
++                                viewer.input(HRInput(.release)); laptop.toggle()
++                            }
++                            button(viewer.muted ? "speaker.slash":"speaker.wave.2","Mute audio") { viewer.muted.toggle() }
++                            button("xmark","Disconnect") { dismiss() }
++                        }
++                    }.background(.ultraThinMaterial,in:Capsule())
++                }.padding(.bottom,max(10,geo.safeAreaInsets.bottom))
++            }
++        }
++        .background(.black).ignoresSafeArea(.container)
++        .preferredColorScheme(.dark)
++        .statusBarHidden(true)
++        .onAppear { if phase == .active { viewer.open() } }
++        .onDisappear { viewer.close() }
++        .onChange(of:phase) { _,new in
++            if new == .active { viewer.open() }
++            else { viewer.close() }
++        }
++    }
++    private func button(_ icon:String,_ name:String, _ action:@escaping ()->Void) -> some View {
++        Button(action: action) {
++            Image(systemName:icon).frame(width:44,height:44).contentShape(Rectangle())
++        }.foregroundStyle(.white).accessibilityLabel(Text(name))
++    }
++}
+diff --git a/ios/Henge/Remote/RemoteWire.swift b/ios/Henge/Remote/RemoteWire.swift
+new file mode 100644
+index 0000000..216bcab
+--- /dev/null
++++ b/ios/Henge/Remote/RemoteWire.swift
+@@ -0,0 +1,231 @@
++import Foundation
++import CryptoKit
++import Network
++
++enum HRKind: UInt8 { case ready = 1, video, audio, input, ping, pong, close, refresh }
++
++enum HRWireError: Error { case format, pairing }
++
++struct HRPair {
++    static let service = "_henge-vm._tcp"
++    static let port: UInt16 = 52731
++    let secret: Data
++    var code: String { secret.map { String(format: "%02x", $0) }.joined() }
++    var name: String { "Henge-" + SHA256.hash(data: secret).prefix(6).map { String(format: "%02x", $0) }.joined() }
++
++    init() { secret = SymmetricKey(size: .bits128).withUnsafeBytes { Data($0) } }
++    init?(_ text: String) {
++        let bytes = text.utf8.filter { ![32, 9, 10, 13, 45].contains($0) }
++        guard bytes.count == 32 else { return nil }
++        var key = Data()
++        for i in stride(from: 0, to: 32, by: 2) {
++            guard let v = UInt8(String(decoding: bytes[i...i+1], as: UTF8.self), radix: 16) else { return nil }
++            key.append(v)
++        }
++        secret = key
++    }
++
++    // A direct destination is allowed only for an existing private tailnet.
++    static func tailnet(_ address: String) -> Bool {
++        guard let ip = IPv4Address(address) else { return false }
++        return ip.rawValue[0] == 100 && (64...127).contains(ip.rawValue[1])
++    }
++}
++
++struct HRHello {
++    let key = Curve25519.KeyAgreement.PrivateKey()
++    var bytes: Data { Data("HR01".utf8) + key.publicKey.rawRepresentation }
++}
++
++struct HRCipher {
++    static let maximum = 9 * 1024 * 1024 + 64
++    let outgoing: SymmetricKey, incoming: SymmetricKey
++    private var tx: UInt64 = 0, rx: UInt64 = 0
++    init(host: Bool, pair: HRPair, local: HRHello, peer: Data) throws {
++        guard peer.count == 36, peer.prefix(4) == Data("HR01".utf8), peer != local.bytes else { throw HRWireError.format }
++        let pub = try Curve25519.KeyAgreement.PublicKey(rawRepresentation: peer.suffix(32))
++        let shared = try local.key.sharedSecretFromKeyAgreement(with: pub)
++        let transcript = host ? local.bytes + peer : peer + local.bytes
++        func derive(_ role: UInt8) -> SymmetricKey {
++            shared.hkdfDerivedSymmetricKey(using: SHA256.self, salt: pair.secret,
++                sharedInfo: transcript + Data([role]), outputByteCount: 32)
++        }
++        outgoing = derive(host ? 1 : 2)
++        incoming = derive(host ? 2 : 1)
++    }
++    private func nonce(_ n: UInt64) throws -> AES.GCM.Nonce {
++        var big = n.bigEndian
++        return try AES.GCM.Nonce(data: Data(repeating: 0, count: 4) + withUnsafeBytes(of: &big) { Data($0) })
++    }
++    mutating func seal(_ kind: HRKind, _ data: Data) throws -> Data {
++        guard data.count <= Self.maximum - 17, tx < UInt64.max else { throw HRWireError.format }
++        let box = try AES.GCM.seal(Data([kind.rawValue]) + data, using: outgoing, nonce: nonce(tx))
++        tx += 1
++        var length = UInt32(box.ciphertext.count + 16).bigEndian
++        return withUnsafeBytes(of: &length) { Data($0) } + box.ciphertext + box.tag
++    }
++    mutating func open(_ body: Data) throws -> (HRKind,Data) {
++        guard (17...Self.maximum).contains(body.count), rx < UInt64.max else { throw HRWireError.format }
++        let box = try AES.GCM.SealedBox(nonce: nonce(rx), ciphertext: body.dropLast(16), tag: body.suffix(16))
++        let clear = try AES.GCM.open(box, using: incoming)
++        guard let first = clear.first, let kind = HRKind(rawValue:first) else { throw HRWireError.format }
++        rx += 1
++        return (kind, Data(clear.dropFirst()))
++    }
++}
++
++// A fixed-width event allows validation without untrusted object decoding.
++struct HRInput: Equatable {
++    enum Action: UInt8 { case absolute, move, scroll, key, button, release }
++    var action: Action
++    var x: Int32
++    var y: Int32
++    var buttons: UInt8
++    init(_ action: Action, _ x: Int32 = 0, _ y: Int32 = 0, _ buttons: UInt8 = 0) {
++        self.action = action; self.x = x; self.y = y; self.buttons = buttons
++    }
++    var packet: Data {
++        var d = Data([action.rawValue, buttons])
++        for v in [x,y] { var be = v.bigEndian; withUnsafeBytes(of:&be) { d.append(contentsOf:$0) } }
++        return d
++    }
++    init?(_ data: Data) {
++        guard data.count == 10, let action = Action(rawValue:data[data.startIndex]) else { return nil }
++        let x = data.withUnsafeBytes { Int32(bigEndian:$0.loadUnaligned(fromByteOffset:2,as:Int32.self)) }
++        let y = data.withUnsafeBytes { Int32(bigEndian:$0.loadUnaligned(fromByteOffset:6,as:Int32.self)) }
++        let b = data[data.startIndex+1]
++        switch action {
++        case .absolute: guard (0...32767).contains(x), (0...32767).contains(y), b <= 7 else { return nil }
++        case .key: guard (4...231).contains(x), (0...1).contains(y) else { return nil }
++        case .button: guard (0...2).contains(x), (0...1).contains(y) else { return nil }
++        case .move,.scroll: guard (-4096...4096).contains(x), (-4096...4096).contains(y) else { return nil }
++        case .release: break
++        }
++        self.init(action,x,y,b)
++    }
++
++    static func point(_ p: CGPoint, in size: CGSize, aspect: CGFloat, buttons: UInt8) -> HRInput? {
++        guard size.width > 0, size.height > 0, aspect > 0, aspect.isFinite else { return nil }
++        let w = min(size.width, size.height * aspect), h = w / aspect
++        let x = (p.x - (size.width-w)/2)/w, y = (p.y - (size.height-h)/2)/h
++        guard (0...1).contains(x), (0...1).contains(y) else { return nil }
++        return HRInput(.absolute,Int32((x*32767).rounded()),Int32((y*32767).rounded()),buttons)
++    }
++}
++
++// All NWConnection and cipher state is confined to one serial queue. The next
++// packet is requested only after delivery, so a slow UI cannot queue a movie.
++final class HRLink {
++    let connection: NWConnection
++    let host: Bool
++    private let queue = DispatchQueue(label:"idream.remote.link",qos:.userInitiated)
++    private let hello = HRHello()
++    private let pair: HRPair
++    private var cipher: HRCipher?
++    private var closed = false, authenticated = false
++    private var last = ProcessInfo.processInfo.systemUptime
++    private var timer: DispatchSourceTimer?
++    private var pending = 0
++    var onReceive: ((HRKind, Data) -> Void)?
++    var onClose: ((String) -> Void)?
++
++    static func parameters(wifi: Bool) -> NWParameters {
++        let tcp = NWProtocolTCP.Options()
++        tcp.noDelay = true
++        let p = NWParameters(tls:nil, tcp:tcp)
++        if wifi { p.requiredInterfaceType = .wifi }
++        p.allowLocalEndpointReuse = true
++        return p
++    }
++    init(_ connection: NWConnection, host: Bool, pair: HRPair) {
++        self.connection=connection; self.host=host; self.pair=pair
++    }
++    func start() {
++        queue.async { [self] in
++            guard !closed else { return }
++            connection.stateUpdateHandler = { [weak self] state in
++                guard let self, !self.closed else { return }
++                switch state {
++                case .ready: self.handshake()
++                case .failed, .cancelled: self.finish("Connection lost")
++                default: break
++                }
++            }
++            connection.start(queue:queue)
++            let t = DispatchSource.makeTimerSource(queue:queue)
++            timer=t
++            t.schedule(deadline:.now()+3,repeating:3,leeway:.milliseconds(200))
++            t.setEventHandler { [weak self] in
++                guard let self else { return }
++                if ProcessInfo.processInfo.systemUptime - self.last > (self.authenticated ? 12 : 6) {
++                    self.finish("Connection timed out")
++                } else if self.authenticated { self.write(.ping,Data(),nil) }
++            }
++            t.resume()
++        }
++    }
++    func cancel() { queue.async { self.finish("Disconnected") } }
++    private func finish(_ reason: String) {
++        guard !closed else { return }
++        closed=true; timer?.cancel(); timer=nil
++        connection.stateUpdateHandler=nil; connection.cancel()
++        DispatchQueue.main.async { self.onClose?(reason) }
++    }
++    private func read(_ n: Int, _ done: @escaping (HRLink, Data)->Void) {
++        connection.receive(minimumIncompleteLength:n, maximumLength:n) { [weak self] data,_,_,error in
++            guard let self, !self.closed else { return }
++            guard error == nil, let data, data.count == n else { self.finish("Disconnected"); return }
++            done(self,data)
++        }
++    }
++    private func handshake() {
++        connection.send(content:hello.bytes,completion:.contentProcessed { _ in })
++        read(36) { link, data in
++            do {
++                link.cipher = try HRCipher(host:link.host,pair:link.pair,local:link.hello,peer:data)
++                link.write(.ready,Data(),nil)
++                link.receive()
++            } catch { link.finish("Pairing failed") }
++        }
++    }
++    private func receive() {
++        guard !closed else { return }
++        read(4) { link, header in
++            let count = header.reduce(0) { ($0<<8) | Int($1) }
++            let bound = !link.authenticated ? 17 : link.host ? 64 : HRCipher.maximum
++            guard (17...bound).contains(count) else { link.finish("Invalid frame"); return }
++            link.read(count) { peer, data in
++                do {
++                    guard let (kind,body) = try peer.cipher?.open(data),
++                          (kind == .ready) != peer.authenticated,
++                          kind != .ready || body.isEmpty else { throw HRWireError.format }
++                    peer.last=ProcessInfo.processInfo.systemUptime
++                    peer.authenticated=true
++                    if kind == .ping { peer.write(.pong,Data(),nil); peer.receive(); return }
++                    if kind == .pong { peer.receive(); return }
++                    DispatchQueue.main.async {
++                        peer.onReceive?(kind,body)
++                        peer.queue.async { peer.receive() }
++                    }
++                } catch { peer.finish("Incorrect code or damaged connection") }
++            }
++        }
++    }
++    func send(_ kind: HRKind, _ data: Data = Data(), completion: (() -> Void)? = nil) {
++        queue.async { self.write(kind,data,completion) }
++    }
++    private func write(_ kind: HRKind, _ data: Data, _ done: (() -> Void)?) {
++        guard !closed, authenticated || kind == .ready else { done?(); return }
++        guard pending < 128 else { done?(); finish("Network congested"); return }
++        do {
++            guard let packet = try cipher?.seal(kind,data) else { throw HRWireError.format }
++            pending+=1
++            connection.send(content:packet,completion:.contentProcessed { [weak self] error in
++                done?()
++                guard let self else { return }
++                self.pending-=1
++                if error != nil { self.finish("Send failed") }
++            })
++        } catch { done?(); finish("Frame too large") }
++    }
++}
+diff --git a/ios/Henge/SessionView.swift b/ios/Henge/SessionView.swift
+index c7568de..b2ae429 100644
+--- a/ios/Henge/SessionView.swift
++++ b/ios/Henge/SessionView.swift
+@@ -258,6 +258,13 @@ struct SessionView: View {
+             .onChange(of: layout.shown) { shown = $0 }
+         }
+         .overlay { launchOverlay }
++        .overlay {
++            if HRSettings.isHost {
++                RemoteHostOverlay(state:state, pausedOrBusy:busy != nil || manuallyPaused) {
++                    manualAction(.saveAndClose)
++                }
++            }
++        }
+         .overlay { if manuallyPaused || busy != nil { manualControls } }
+         .alert("Mac session", isPresented: Binding(get: { manualError != nil }, set: { if !$0 { manualError = nil } })) {
+             Button("OK") { manualError = nil }
+@@ -710,6 +717,7 @@ struct SessionView: View {
+     private func manualAction(_ action: ManualSessionAction) {
+         guard busy == nil, bootRAM > 0 else { return }
+         let currentMac = runningMac ?? mac
++        if HRSettings.isHost { HRHost.shared.stop() }
+         busy = action
+         manualError = nil
+         showDetails = false
+@@ -785,6 +793,7 @@ struct SessionView: View {
+     private var details: some View {
+         NavigationStack {
+             List {
++                if HRSettings.isHost && state == 1 && bootRAM > 0 { RemoteHostDetails() }
+                 if state == 1 && bootRAM > 0 {
+                     Section {
+                         Button { manualAction(.pause) } label: { Label("Pause Mac", systemImage: "pause.fill") }
+diff --git a/ios/Henge/SettingsView.swift b/ios/Henge/SettingsView.swift
+index 87073b2..6a0392c 100644
+--- a/ios/Henge/SettingsView.swift
++++ b/ios/Henge/SettingsView.swift
+@@ -176,6 +176,11 @@ struct SettingsView: View {
+                         .font(.footnote).foregroundStyle(.secondary)
+                 }
+                 .listRowBackground(Desk.card)
++                Section {
++                    NavigationLink { RemoteSettings() } label: {
++                        Label("Henge Remote", systemImage: "rectangle.connected.to.line.below")
++                    }
++                }.listRowBackground(Desk.card)
+                 Section(L10n.text("Instant Resume (Background State Freeze)")) {
+                     Toggle("Resume Last Saved Mac on Launch", isOn: $resumeOnLaunch)
+                         .accessibilityIdentifier("resume-saved-mac-on-launch")
+diff --git a/ios/project.yml b/ios/project.yml
+index 3c0cb74..47a7aa7 100644
+--- a/ios/project.yml
++++ b/ios/project.yml
+@@ -114,6 +114,8 @@ targets:
+           - "-framework"
+           - "CoreVideo"
+           - "-framework"
++          - "VideoToolbox"
++          - "-framework"
+           - "UniformTypeIdentifiers"
+     dependencies:
+       # Built-in StikJIT's debugger process. Embedded into PlugIns/.
+diff --git a/tests/test_manual_session.swift b/tests/test_manual_session.swift
+index 09ccb78..5055078 100644
+--- a/tests/test_manual_session.swift
++++ b/tests/test_manual_session.swift
+@@ -63,6 +63,13 @@ enum ManualSessionTests {
+             }
+         }
+         print("Auto resume: one launch and 16 JIT, eligibility, setup and timeout combinations passed")
++        for bits in 0..<16 {
++            let actual = LaunchResume.warmSelection(returnedFromBackground:bits&1 != 0, host:bits&2 != 0,
++                enabled:bits&4 != 0, idle:bits&8 != 0, saved:saved.uuidString)
++            precondition(actual == (bits==15 ? saved : nil))
++        }
++        precondition(LaunchResume.warmSelection(returnedFromBackground:true,host:true,enabled:true,idle:true,saved:"bad")==nil)
++        print("Warm resume: 16 activation states and malformed identity passed")
+         let vm = Machine()
+         precondition(vm.run(.pause) == .paused && vm.calls == ["pause"])
+         precondition(vm.run(.pause) == .paused && vm.calls.isEmpty)
+diff --git a/tests/test_remote_media.m b/tests/test_remote_media.m
+new file mode 100644
+index 0000000..0044ea0
+--- /dev/null
++++ b/tests/test_remote_media.m
+@@ -0,0 +1,36 @@
++// Synthetic 320x180 solid red IDR generated with ffmpeg/libx265. No firmware or guest pixels.
++#import "../ios/Henge/Remote/RemoteMedia.m"
++#include <assert.h>
++int main(void) {
++    @autoreleasepool {
++        const uint8_t red[] = {0,24,64,1,12,1,255,255,1,96,0,0,3,0,144,0,0,3,0,0,3,0,60,149,152,9,0,43,66,1,1,1,96,0,0,3,0,144,0,0,3,0,0,3,0,60,160,10,8,11,159,121,101,102,146,76,175,1,104,8,0,0,3,0,8,0,0,3,0,200,64,0,7,68,1,193,114,180,34,64,0,0,0,52,40,1,175,29,128,247,207,128,255,241,204,31,202,94,23,51,149,174,190,179,88,109,120,240,64,134,73,140,0,0,3,0,0,3,0,0,3,0,0,3,0,0,3,0,0,3,0,0,3,0,196,128};
++        NSData *packet=[NSData dataWithBytes:red length:sizeof red];
++        HRDecoder *decoder=[HRDecoder new];
++        for (NSUInteger n=0;n<packet.length;n++)
++            assert(![decoder decodePacket:[packet subdataWithRange:NSMakeRange(0,n)]]);
++        CMSampleBufferRef sample=[decoder decodePacket:packet];
++        assert(sample && [hr_packet(sample) isEqual:packet]);
++        CMFormatDescriptionRef fmt=CMSampleBufferGetFormatDescription(sample);
++        CMVideoDimensions d=CMVideoFormatDescriptionGetDimensions(fmt);
++        assert(d.width==320 && d.height==180);
++        VTDecompressionSessionRef session=NULL;
++        NSDictionary *attrs=@{(id)kCVPixelBufferPixelFormatTypeKey:@(kCVPixelFormatType_32BGRA)};
++        assert(!VTDecompressionSessionCreate(NULL,fmt,NULL,(__bridge CFDictionaryRef)attrs,NULL,&session));
++        __block BOOL valid=NO;
++        OSStatus rc=VTDecompressionSessionDecodeFrameWithOutputHandler(session,sample,0,NULL,
++            ^(OSStatus status, VTDecodeInfoFlags flags, CVImageBufferRef image, CMTime pts, CMTime duration) {
++                assert(!status && image);
++                CVPixelBufferLockBaseAddress(image,kCVPixelBufferLock_ReadOnly);
++                const uint8_t *p=CVPixelBufferGetBaseAddress(image);
++                valid=p && p[2]>200 && p[0]<40 && p[1]<40;
++                CVPixelBufferUnlockBaseAddress(image,kCVPixelBufferLock_ReadOnly);
++            });
++        assert(!rc);
++        VTDecompressionSessionWaitForAsynchronousFrames(session);
++        assert(valid);
++        VTDecompressionSessionInvalidate(session);
++        CFRelease(session);
++        CFRelease(sample);
++        puts("Remote HEVC: truncation, packet round trip and red pixel decode passed");
++    }
++}
+diff --git a/tests/test_remote_sound.c b/tests/test_remote_sound.c
+new file mode 100644
+index 0000000..24e5069
+--- /dev/null
++++ b/tests/test_remote_sound.c
+@@ -0,0 +1,27 @@
++#include "../ios/Henge/Remote/RemoteSound.h"
++#include <assert.h>
++#include <stdio.h>
++HRAudioRing hr_ring;
++int main(void) {
++    uint8_t buffer[HR_PCM+5];
++    int16_t s[2]={-922,32767};
++    hr_sound_copy(s,sizeof s,2,5,48000);
++    assert(hr_sound_read(buffer)==0);
++    hr_sound_enable(1);
++    for(int i=0;i<HR_SLOTS+3;i++) hr_sound_copy(s,sizeof s,2,5,48000);
++    for(int i=0;i<HR_SLOTS;i++) {
++        assert(hr_sound_read(buffer)==9 && buffer[0]==2 && buffer[1]==128 && buffer[2]==187);
++        assert(!memcmp(buffer+5,s,4));
++    }
++    assert(!hr_sound_read(buffer));
++    hr_sound_copy(s,sizeof s,2,5,48000);
++    hr_sound_enable(0); hr_sound_enable(1);
++    assert(!hr_sound_read(buffer));
++    float samples[2]={-2,2};
++    hr_sound_copy(samples,sizeof samples,2,19,44100);
++    int16_t check[2]={-32768,32767};
++    assert(hr_sound_read(buffer)==9 && !memcmp(buffer+5,check,4));
++    hr_sound_copy(samples,sizeof samples,3,19,44100);
++    assert(!hr_sound_read(buffer));
++    puts("Remote sound: PCM conversion, ring limit and session isolation passed");
++}
+diff --git a/tests/test_remote_wire.swift b/tests/test_remote_wire.swift
+new file mode 100644
+index 0000000..daf9d93
+--- /dev/null
++++ b/tests/test_remote_wire.swift
+@@ -0,0 +1,63 @@
++import Foundation
++import Network
++
++@main struct RemoteTests {
++    static func main() throws {
++        let pair = HRPair()
++        precondition(pair.secret.count == 16 && HRPair(pair.code)?.secret == pair.secret)
++        precondition(HRPair("123") == nil && HRPair.tailnet("100.64.0.1") && !HRPair.tailnet("1.1.1.1"))
++        let a = HRHello(), b = HRHello()
++        var host = try HRCipher(host:true,pair:pair,local:a,peer:b.bytes)
++        var client = try HRCipher(host:false,pair:pair,local:b,peer:a.bytes)
++        var wrong = try HRCipher(host:false,pair:HRPair(),local:b,peer:a.bytes)
++        let payload = Data(repeating:77,count:131072)
++        let body = Data(try host.seal(.video,payload).dropFirst(4))
++        var tamper = body
++        tamper[0] ^= 1
++        precondition((try? client.open(tamper)) == nil && (try? wrong.open(body)) == nil)
++        let result = try client.open(body)
++        precondition(result.0 == .video && result.1 == payload)
++        precondition((try? client.open(body)) == nil && (try? host.open(body)) == nil)
++        let key = HRInput(.key,4,1)
++        let input = try host.open(Data(try client.seal(.input,key.packet).dropFirst(4)))
++        precondition(HRInput(input.1) == key && HRInput(Data()) == nil)
++        precondition(HRInput(HRInput(.key,1000,1).packet) == nil)
++        precondition(HRInput(HRInput(.move,Int32.min,0).packet) == nil)
++        let size=CGSize(width:400,height:800)
++        precondition(HRInput.point(.zero,in:size,aspect:2,buttons:0) == nil)
++        precondition(HRInput.point(CGPoint(x:200,y:400),in:size,aspect:2,buttons:0) == HRInput(.absolute,16384,16384))
++        precondition(HRInput.point(CGPoint(x:400,y:500),in:size,aspect:2,buttons:1) == HRInput(.absolute,32767,32767,1))
++        print("Remote protocol: identity, tamper, replay, bounds and letterbox tests passed")
++        let listener = try NWListener(using:HRLink.parameters(wifi:false))
++        var server: HRLink?, viewer: HRLink?
++        listener.newConnectionHandler = { connection in
++            let s = HRLink(connection,host:true,pair:pair)
++            server=s
++            s.onReceive = { kind,body in
++                if kind == .ready { server?.send(.video,payload) }
++                if kind == .input {
++                    precondition(HRInput(body) == key)
++                    print("Remote loopback: authenticated frame and input round trip passed")
++                    exit(0)
++                }
++            }
++            s.start()
++        }
++        listener.stateUpdateHandler = { state in
++            if case .ready = state, let port=listener.port {
++                let link = HRLink(NWConnection(host:"127.0.0.1",port:port,using:HRLink.parameters(wifi:false)),host:false,pair:pair)
++                viewer=link
++                link.onReceive = { kind,body in
++                    if kind == .video {
++                        precondition(body==payload)
++                        viewer?.send(.input,key.packet)
++                    }
++                }
++                link.start()
++            }
++        }
++        listener.start(queue:.main)
++        DispatchQueue.main.asyncAfter(deadline:.now()+15){ fatalError("loopback timeout") }
++        dispatchMain()
 +    }
 +}
 -- 

@@ -43,6 +43,8 @@ import pathlib, plistlib, sys
 app = pathlib.Path(sys.argv[1])
 info = plistlib.loads((app/'Info.plist').read_bytes())
 helper = plistlib.loads((app/'PlugIns/HengeJITHelper.appex/Info.plist').read_bytes())
+assert "_henge-vm._tcp" in info["NSBonjourServices"]
+assert b"_henge-vm._tcp" in (app/"Henge").read_bytes()
 assert helper['CFBundleIdentifier'].startswith(info['CFBundleIdentifier']+'.')
 for key in ('NSCameraUsageDescription','NSMicrophoneUsageDescription','NSLocationWhenInUseUsageDescription','NSLocalNetworkUsageDescription'):
     if not info.get(key): raise SystemExit('Missing usage description '+key)

@@ -6,7 +6,29 @@ test "$(git rev-parse HEAD)" = "$base"
 git -c user.name='Henge Combined CI' -c user.email='henge-combined@users.noreply.github.com' am --committer-date-is-author-date "$here/idream.mbox"
 test "$(git rev-parse 'HEAD^{tree}')" = "$(cat "$here/idream-tree")"
 git diff --check "$base" HEAD
-git diff --exit-code "$base" HEAD -- devices host core ios/Henge/Native
+git diff --exit-code "$base" HEAD -- devices host core ios/Henge/Native ':!devices/pvg_metal.m' ':!host/audio_mac.c'
+# Verify that the guest shader commands are identical after introducing the
+# optional second output. The guest CPU, snapshot and native input APIs are pinned above.
+python3 - "$base" <<'PYTEST'
+from pathlib import Path
+from subprocess import check_output
+import sys
+def old(path):
+    return check_output(["git","show",sys.argv[1]+":"+path],text=True)
+def slice_from(s,start,end):
+    start=s.index(start,s.index('- (void)presentLoop {'))
+    return s[start:s.index(end,start)]
+path="devices/pvg_metal.m"
+before=old(path)
+after=Path(path).read_text()
+commands=slice_from(before,"MTLRenderPassDescriptor *pass","if (cp.on) cp_capture_post")
+copied=slice_from(after,"MTLRenderPassDescriptor *pass","if (cp.on) cp_capture_post").rstrip().removesuffix("}")
+assert commands.split()==copied.replace("= targetTexture;", "= drawable.texture;").split()
+assert before[:before.index(commands)].rstrip()==after.split("// The second attachment")[0].rstrip()
+assert before.split("if (cp.on) cp_capture_post")[-1]==after.split("if (cp.on) cp_capture_post")[-1]
+assert old("host/audio_mac.c").split("static int start(",1)[1]==Path("host/audio_mac.c").read_text().split("static int start(",1)[1]
+print("Verified original GPU drawing commands and unchanged VM engine")
+PYTEST
 # Only the first-frame notification can differ in the boot view. Compare the
 # entire native Metal presentation layer with official iDream.
 for rev in "$base" HEAD; do
@@ -15,6 +37,8 @@ done | awk 'NR==1 { h=$0 } NR==2 && $0!=h { exit 1 } END { if (NR!=2) exit 1 }'
 test "$(git diff --numstat "$base" HEAD -- ios/Henge/BootDisplay.swift | cut -f1-2)" = $'7\t0'
 while read -r path; do
   case "$path" in
+    ios/Henge/Remote/*|ios/Henge/HengeBridge.h|ios/Henge/Info.plist|ios/project.yml|devices/pvg_metal.m|host/audio_mac.c) ;;
+    tests/test_remote_wire.swift|tests/test_remote_sound.c|tests/test_remote_media.m) ;;
     ios/Henge/BootDisplay.swift|ios/Henge/LaunchResume.swift|ios/Henge/SettingsView.swift|ios/Henge/HengeApp.swift|ios/Henge/MacLaunchScreen.swift|ios/Henge/HomeView.swift|ios/Henge/InstantResume.swift|ios/Henge/SessionView.swift|ios/Henge/ManualSessionAction.swift) ;;
     tests/test_launch_screen.swift|tests/test_input_delivery.c|tests/test_machine_storage_safety.swift|tests/test_sill_controls.swift|tests/test_platform.c|tests/test_virtual_mac_memory.swift|tests/test_manual_session.swift|tests/test_vm_lifecycle.c) ;;
     *) echo "Unexpected change to $path" >&2; exit 1 ;;

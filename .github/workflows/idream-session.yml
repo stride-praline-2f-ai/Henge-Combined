@@ -115,7 +115,7 @@ jobs:
           set -euo pipefail
           grep -F '** BUILD SUCCEEDED **' build/DerivedData.buildlog
           files=build/DerivedData/Build/Intermediates.noindex/Henge.build/Release-iphoneos/Henge.build/Objects-normal/arm64/Henge.SwiftFileList
-          for source in LaunchResume MacLaunchScreen BootDisplay ManualSessionAction SessionView SettingsView InstantResume HengeApp HomeView; do
+          for source in RemoteHost RemoteWire RemoteViewer RemoteSettings LaunchResume MacLaunchScreen BootDisplay ManualSessionAction SessionView SettingsView InstantResume HengeApp HomeView; do
             grep -F "/$source.swift" "$files"
           done
           packages=build/DerivedData/SourcePackages
@@ -213,6 +213,32 @@ jobs:
           set -euo pipefail
           swiftc -parse-as-library -swift-version 5 -target arm64-apple-macosx14.0 ios/Henge/MacLaunchScreen.swift tests/test_launch_screen.swift -o build/test_launch_screen
           build/test_launch_screen | tee ../reports/launch.log
+      - name: Remote audio, protocol and encrypted loopback
+        working-directory: Henge
+        shell: bash
+        run: |
+          set -euo pipefail
+          clang -std=c11 -Wall -Wextra -Werror tests/test_remote_sound.c -o build/check_sound
+          build/check_sound | tee ../reports/remote.log
+          swiftc -swift-version 5 ios/Henge/Remote/RemoteWire.swift tests/test_remote_wire.swift -o build/check_wire
+          build/check_wire | tee -a ../reports/remote.log
+      - name: Decode HEVC through the real receiver
+        if: success() || failure()
+        working-directory: Henge
+        shell: bash
+        run: |
+          set -euo pipefail
+          clang -fobjc-arc -fblocks -fmodules tests/test_remote_media.m -framework Foundation -framework CoreMedia -framework VideoToolbox -framework AVFoundation -framework Metal -framework QuartzCore -framework CoreVideo -o build/check_hevc
+          build/check_hevc | tee ../reports/hevc.log
+      - name: Typecheck remote code for iOS
+        if: success() || failure()
+        working-directory: Henge
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf '#include "ios/Henge/Native/henge-vm.h"\n#import "ios/Henge/Remote/RemoteMedia.h"\n' > bridge.h
+          xcrun --sdk iphoneos clang -target arm64-apple-ios17.0 -fobjc-arc -fmodules -Wall -Wextra -fsyntax-only ios/Henge/Remote/RemoteMedia.m
+          xcrun swiftc -typecheck -swift-version 5 -target arm64-apple-ios17.0 -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" -import-objc-header bridge.h ios/Henge/Remote/*.swift
       - name: Parse all iOS Swift files before dependency resolution
         working-directory: Henge
         shell: bash
