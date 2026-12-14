@@ -115,7 +115,7 @@ jobs:
           set -euo pipefail
           grep -F '** BUILD SUCCEEDED **' build/DerivedData.buildlog
           files=build/DerivedData/Build/Intermediates.noindex/Henge.build/Release-iphoneos/Henge.build/Objects-normal/arm64/Henge.SwiftFileList
-          for source in LaunchResume MacLaunchScreen ManualSessionAction SessionView SettingsView InstantResume HengeApp HomeView; do
+          for source in LaunchResume MacLaunchScreen BootDisplay ManualSessionAction SessionView SettingsView InstantResume HengeApp HomeView; do
             grep -F "/$source.swift" "$files"
           done
           packages=build/DerivedData/SourcePackages
@@ -206,6 +206,13 @@ jobs:
           mkdir -p build
           swiftc ios/Henge/LaunchResume.swift ios/Henge/ManualSessionAction.swift tests/test_manual_session.swift -o build/test_manual_session
           build/test_manual_session | tee ../reports/manual.log
+      - name: Render and inspect launch artwork in SwiftUI
+        working-directory: Henge
+        shell: bash
+        run: |
+          set -euo pipefail
+          swiftc -parse-as-library -swift-version 5 -target arm64-apple-macosx14.0 ios/Henge/MacLaunchScreen.swift tests/test_launch_screen.swift -o build/test_launch_screen
+          build/test_launch_screen | tee ../reports/launch.log
       - name: Parse all iOS Swift files before dependency resolution
         working-directory: Henge
         shell: bash

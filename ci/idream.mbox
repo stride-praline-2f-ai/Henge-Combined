@@ -1,7 +1,7 @@
 From 901338167897a5a4a57b73d646b0028dce46bfc3 Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Sun, 13 Dec 2026 17:44:16 +0000
-Subject: [PATCH 1/4] Add manual pause, resume and verified Save & Close to
+Subject: [PATCH 1/5] Add manual pause, resume and verified Save & Close to
  official iDream 0.0.3
 
 ---
@@ -459,7 +459,7 @@ index 35b867c..0931b11 100644
 From 0d14690f46d26116320d9db345db99346b77e21d Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Sun, 13 Dec 2026 17:50:40 +0000
-Subject: [PATCH 2/4] Reopen a verified saved Mac at launch with a macOS-style
+Subject: [PATCH 2/5] Reopen a verified saved Mac at launch with a macOS-style
  loading screen and test official iDream fixtures
 
 ---
@@ -937,7 +937,7 @@ index 0931b11..7f353bc 100644
 From a30ac8118210ad02f23252771e83b8eb36c082a8 Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Sun, 13 Dec 2026 17:54:00 +0000
-Subject: [PATCH 3/4] Check deferred HID contact before drag and exact iDream
+Subject: [PATCH 3/5] Check deferred HID contact before drag and exact iDream
  storage errors, exercise display and memory tests
 
 ---
@@ -1002,7 +1002,7 @@ index 8aa8837..489dbfa 100644
 From 18de75956fa67d6e74d44010dfd9823af95e4845 Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Sun, 13 Dec 2026 17:55:59 +0000
-Subject: [PATCH 4/4] Verify iDream HID axis packing, release coordinates, and
+Subject: [PATCH 4/5] Verify iDream HID axis packing, release coordinates, and
  full iOS app compilation
 
 ---
@@ -1067,6 +1067,363 @@ index c64f59f..1a32834 100644
                 && !swipeUp.actions.contains(where: { if case .absolutePointer(_, _, buttons: 1) = $0 { return true }; return false }),
                 "Ending swipe lifts synthetic scroll contacts cleanly without stray click")
  
+-- 
+2.56.1
+
+
+From a116786dc54019e1731b6d920bee10ad9f073fa2 Mon Sep 17 00:00:00 2001
+From: Henge Combined CI <henge-combined@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 11:40:10 +0000
+Subject: [PATCH 5/5] Match the centered Mac startup reference and test the
+ SwiftUI artwork at eight sizes
+
+---
+ ios/Henge/BootDisplay.swift     |   7 ++
+ ios/Henge/HengeApp.swift        |   2 +-
+ ios/Henge/MacLaunchScreen.swift | 137 ++++++++++++++++++++++++--------
+ ios/Henge/SessionView.swift     |  26 +++++-
+ tests/test_launch_screen.swift  |  49 ++++++++++++
+ 5 files changed, 184 insertions(+), 37 deletions(-)
+ create mode 100644 tests/test_launch_screen.swift
+
+diff --git a/ios/Henge/BootDisplay.swift b/ios/Henge/BootDisplay.swift
+index 3bc0670..4f45ac1 100644
+--- a/ios/Henge/BootDisplay.swift
++++ b/ios/Henge/BootDisplay.swift
+@@ -11,6 +11,7 @@ struct BootDisplay: View {
+     let role: DisplayTargetSelection.Role
+     /// The id this view's layer connects to the router under.
+     var surface = UUID()
++    var firstFrame: ((UInt64) -> Void)? = nil
+ 
+     @State private var image: CGImage?
+     @State private var gpuLive = false
+@@ -43,6 +44,7 @@ struct BootDisplay: View {
+         }
+         .task {
+             var generation = henge_vm_generation()
++            var announced: UInt64?
+             // Keep watching the lifecycle after the GPU takes over. Removing
+             // GPUScreen clears its last frame on both device and external screens.
+             while !Task.isCancelled {
+@@ -67,6 +69,11 @@ struct BootDisplay: View {
+                         image = frame
+                     }
+                 }
++                if !Task.isCancelled, !stopped, (gpuLive || image != nil),
++                   announced != generation, generation == henge_vm_generation() {
++                    announced = generation
++                    firstFrame?(generation)
++                }
+                 try? await Task.sleep(nanoseconds: gpuLive ? 250_000_000 : 100_000_000)
+             }
+         }
+diff --git a/ios/Henge/HengeApp.swift b/ios/Henge/HengeApp.swift
+index 8ad681a..b7f0c2a 100644
+--- a/ios/Henge/HengeApp.swift
++++ b/ios/Henge/HengeApp.swift
+@@ -102,7 +102,7 @@ struct RootView: View {
+                     .environment(\.colorScheme, .dark) // still dark while it fades out over a light page
+                     .transition(.opacity)
+             } else if launchMacID != nil {
+-                MacLaunchScreen { launchMacID = nil }
++                MacLaunchScreen(cancel: { launchMacID = nil })
+             }
+         }
+         .background(WindowStyle(style: running != nil ? .dark : appearance.style))
+diff --git a/ios/Henge/MacLaunchScreen.swift b/ios/Henge/MacLaunchScreen.swift
+index d934a6c..52a2d5d 100644
+--- a/ios/Henge/MacLaunchScreen.swift
++++ b/ios/Henge/MacLaunchScreen.swift
+@@ -1,51 +1,120 @@
+ import SwiftUI
+ 
+-/// An indeterminate track while iDream prepares a session. Once a cold boot
+-/// hands off, the guest's own framebuffer provides its real progress bar.
+-struct MacLaunchScreen: View {
+-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+-    @State private var moving = false
+-    var cancel: (() -> Void)? = nil
++/// Visual milestones, not a byte count. Never cycle or imply completion before the guest draws.
++enum MacLaunchStage: CaseIterable {
++    case waitingForJIT, preparing, restoring, awaitingFrame
++
++    var fill: CGFloat {
++        switch self {
++        case .waitingForJIT: return 0.12
++        case .preparing: return 0.26
++        case .restoring: return 144.0 / 234.0
++        case .awaitingFrame: return 0.92
++        }
++    }
++
++    var label: String {
++        switch self {
++        case .waitingForJIT: return "Waiting for JIT"
++        case .preparing: return "Starting Mac"
++        case .restoring: return "Restoring Mac"
++        case .awaitingFrame: return "Waiting for Mac display"
++        }
++    }
++}
++
++struct MacLaunchLayout {
++    let center: CGPoint
++    let logo: CGSize
++    let track: CGRect
++
++    init(size: CGSize) {
++        // Reference canvas 1280 × 832. Use the shorter edge to preserve the
++        // proportions on rotation, with a legible floor for compact windows.
++        let short = min(size.width, size.height)
++        let scale = min(1.25, max(0.6, short / 832), short / 300)
++        center = CGPoint(x: size.width / 2, y: size.height / 2)
++        logo = CGSize(width: 76 * scale, height: 93 * scale)
++        let width = 234 * scale
++        let height = 6 * scale
++        let y = min(size.height * (748.0 / 832.0), size.height - min(44, size.height * 0.18))
++        track = CGRect(x: (size.width - width) / 2, y: y - height / 2, width: width, height: height)
++    }
++}
++
++/// Shared with the ARM64 SwiftUI render tests. Keep the trailing edge of the
++/// fill square by clipping the whole track only once.
++struct MacLaunchArtwork: View {
++    let fill: CGFloat
+ 
+     var body: some View {
+         GeometryReader { proxy in
+-            let side = min(proxy.size.width, proxy.size.height)
+-            let logo = min(94, max(54, side * 0.115))
+-            let width = min(248, max(154, side * 0.32))
+-            ZStack {
++            let layout = MacLaunchLayout(size: proxy.size)
++            let track = layout.track
++            ZStack(alignment: .topLeading) {
+                 Color.black
+                 Image(systemName: "apple.logo")
+-                    .resizable().scaledToFit()
+-                    .frame(width: logo, height: logo)
++                    .resizable()
++                    .renderingMode(.template)
+                     .foregroundStyle(.white)
+-                    .offset(y: -logo * 0.27)
+-                    .accessibilityHidden(true)
+-                Capsule()
+-                    .fill(.white.opacity(0.24))
+-                    .frame(width: width, height: 4)
++                    .frame(width: layout.logo.width, height: layout.logo.height)
++                    .position(layout.center)
++                Rectangle()
++                    .fill(Color(white: 0.145))
++                    .frame(width: track.width, height: track.height)
+                     .overlay(alignment: .leading) {
+-                        Capsule().fill(.white)
+-                            .frame(width: width * 0.35)
+-                            .offset(x: reduceMotion ? width * 0.325 : moving ? width * 0.65 : 0)
+-                    }
+-                    .offset(y: logo * 0.98)
+-                    .accessibilityLabel("Starting Mac")
+-                    .onAppear {
+-                        if !reduceMotion {
+-                            withAnimation(.easeInOut(duration: 1.3).repeatForever(autoreverses: true)) { moving = true }
+-                        }
+-                    }
+-                if let cancel {
+-                    VStack {
+-                        Spacer()
+-                        Button("My Macs", action: cancel)
+-                            .font(.callout).foregroundStyle(.white.opacity(0.85))
+-                            .padding(.bottom, max(28, proxy.safeAreaInsets.bottom + 8))
++                        Rectangle().fill(Color(white: 0.83))
++                            .frame(width: track.width * min(1, max(0, fill)))
+                     }
++                    .clipShape(Capsule())
++                    .overlay { Capsule().strokeBorder(.white.opacity(0.15), lineWidth: 0.6) }
++                    .position(x: track.midX, y: track.midY)
++            }
++        }
++        .environment(\.layoutDirection, .leftToRight)
++        .accessibilityHidden(true)
++    }
++}
++
++struct MacLaunchScreen: View {
++    @Environment(\.accessibilityReduceMotion) private var reduceMotion
++    @State private var appeared = false
++    @State private var showCancel = false
++    var stage: MacLaunchStage = .waitingForJIT
++    var cancel: (() -> Void)? = nil
++    var revealDisplay: (() -> Void)? = nil
++
++    var body: some View {
++        ZStack {
++            let amount = appeared || reduceMotion ? stage.fill : (stage == .waitingForJIT ? 0 : MacLaunchStage.waitingForJIT.fill)
++            MacLaunchArtwork(fill: amount)
++                .animation(reduceMotion ? nil : .easeOut(duration: stage == .restoring ? 1.4 : 0.55), value: amount)
++                .onAppear { appeared = true }
++            Color.clear.contentShape(Rectangle())
++                .onTapGesture {
++                    if cancel != nil { showCancel = true }
++                    else { revealDisplay?() }
++                }
++                .accessibilityElement()
++                .accessibilityLabel(Text(stage.label))
++                .accessibilityAction(.escape) { (cancel ?? revealDisplay)?() }
++                .accessibilityAction(named: Text("Show Controls")) {
++                    if cancel != nil { showCancel = true }
++                    else { revealDisplay?() }
++                }
++            if let cancel, showCancel {
++                GeometryReader { proxy in
++                    Button("My Macs", action: cancel)
++                        .font(.callout).foregroundStyle(.white)
++                        .frame(minWidth: 100, minHeight: 44)
++                        .position(x: proxy.size.width / 2, y: proxy.size.height * 0.72)
+                 }
+             }
+         }
+         .background(.black).ignoresSafeArea()
++        #if os(iOS)
+         .statusBarHidden(true)
++        .persistentSystemOverlays(.hidden)
++        #endif
+     }
+ }
+diff --git a/ios/Henge/SessionView.swift b/ios/Henge/SessionView.swift
+index 7e70327..c7568de 100644
+--- a/ios/Henge/SessionView.swift
++++ b/ios/Henge/SessionView.swift
+@@ -14,6 +14,8 @@ struct SessionView: View {
+     @State private var error: String?
+     @State private var state: Int32 = 0
+     @State private var bootAttempt = 0
++    @State private var launchStage: MacLaunchStage = .preparing
++    @State private var displayRevealed = false
+     @State private var recoveryBootHops = 0
+     @State private var retainedSnapshot = false
+     @State private var manuallyPaused = false
+@@ -122,7 +124,9 @@ struct SessionView: View {
+             ZStack(alignment: .topLeading) {
+                 (landscape || zoomed ? Color.black : Desk.page)
+                 // One view in every layout: it holds the layer the engine draws into.
+-                BootDisplay(display: display, role: .device)
++                BootDisplay(display: display, role: .device, firstFrame: { generation in
++                    if generation == henge_vm_generation() { displayRevealed = true }
++                })
+                     .opacity(display.isExternal ? 0 : 1)
+                     .overlay {
+                         if display.isExternal && state != 2 {
+@@ -253,7 +257,7 @@ struct SessionView: View {
+             .onAppear { shown = layout.shown }
+             .onChange(of: layout.shown) { shown = $0 }
+         }
+-        .overlay { if state == 0 && error == nil { MacLaunchScreen() } }
++        .overlay { launchOverlay }
+         .overlay { if manuallyPaused || busy != nil { manualControls } }
+         .alert("Mac session", isPresented: Binding(get: { manualError != nil }, set: { if !$0 { manualError = nil } })) {
+             Button("OK") { manualError = nil }
+@@ -689,6 +693,20 @@ struct SessionView: View {
+         }
+     }
+ 
++    @ViewBuilder private var launchOverlay: some View {
++        if error == nil && (state == 0 || (state == 1 && !displayRevealed && !display.isExternal)) {
++            MacLaunchScreen(stage: launchStage, revealDisplay: {
++                if state == 1 { displayRevealed = true }
++            })
++            .task(id: launchStage) {
++                // Keep controls reachable if a guest never presents a frame.
++                guard launchStage == .awaitingFrame else { return }
++                do { try await Task.sleep(nanoseconds: 8_000_000_000) } catch { return }
++                displayRevealed = true
++            }
++        }
++    }
++
+     private func manualAction(_ action: ManualSessionAction) {
+         guard busy == nil, bootRAM > 0 else { return }
+         let currentMac = runningMac ?? mac
+@@ -956,6 +974,8 @@ struct SessionView: View {
+ 
+     private func run() async {
+         error = nil
++        launchStage = .preparing
++        displayRevealed = false
+         retainedSnapshot = false
+         manuallyPaused = false
+         manualError = nil
+@@ -1065,6 +1085,7 @@ struct SessionView: View {
+             }
+             HengeLog.log("resume", "picking up the Mac saved \(Int(Date().timeIntervalSince(at))) s ago")
+             let t0 = Date()
++            launchStage = .restoring
+             let restored = await InstantResume.restore(configuredMac, ramMB: ram, cpus: bootCPUCount)
+             rc = restored.0
+             if rc == 0 {
+@@ -1086,6 +1107,7 @@ struct SessionView: View {
+             error = String(cString: buffer)
+             return
+         }
++        launchStage = .awaitingFrame
+         bootRAM = ram
+         if scenePhase != .active {
+             InstantResume.pause()
+diff --git a/tests/test_launch_screen.swift b/tests/test_launch_screen.swift
+new file mode 100644
+index 0000000..6915f3d
+--- /dev/null
++++ b/tests/test_launch_screen.swift
+@@ -0,0 +1,49 @@
++import AppKit
++import SwiftUI
++
++@main
++struct LaunchScreenTests {
++    @MainActor static func main() throws {
++        _ = NSApplication.shared
++        let reference = MacLaunchLayout(size: CGSize(width: 1280, height: 832))
++        precondition(reference.center == CGPoint(x: 640, y: 416))
++        precondition(reference.logo == CGSize(width: 76, height: 93))
++        precondition(reference.track == CGRect(x: 523, y: 745, width: 234, height: 6))
++        let stages = MacLaunchStage.allCases.map { $0.fill }
++        precondition(stages.allSatisfy { $0 > 0 && $0 < 1 })
++        precondition(zip(stages, stages.dropFirst()).allSatisfy { $0.0 < $0.1 })
++
++        for (w, h) in [(1280, 832), (1376, 1032), (1032, 1376), (390, 844),
++                       (844, 390), (744, 744), (320, 256), (600, 300)] {
++            let size = CGSize(width: w, height: h)
++            let layout = MacLaunchLayout(size: size)
++            let track = layout.track
++            precondition(CGRect(origin: .zero, size: size).contains(track))
++            precondition(abs(track.midX - layout.center.x) < 0.01)
++            precondition(track.minY > layout.center.y + layout.logo.height / 2)
++            let scene = MacLaunchArtwork(fill: MacLaunchStage.restoring.fill)
++                .frame(width: size.width, height: size.height)
++            let renderer = ImageRenderer(content: scene)
++            renderer.scale = 1
++            guard let image = renderer.cgImage else { fatalError("SwiftUI rendering failed") }
++            precondition(image.width == w && image.height == h)
++            guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
++                                      space: CGColorSpaceCreateDeviceRGB(),
++                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue),
++                  let data = ctx.data?.assumingMemoryBound(to: UInt8.self) else { fatalError("RGBA allocation failed") }
++            ctx.draw(image, in: CGRect(origin: .zero, size: size))
++            func red(_ x: Int, _ y: Int) -> UInt8 { data[(y * w + x) * 4] }
++            let y = Int(track.midY)
++            let left = Int(track.minX + 5), right = Int(track.maxX - 5)
++            precondition(red(0, 0) < 5 && red(w - 1, h - 1) < 5)
++            precondition(red(w / 2, h / 2) > 230, "Missing system Apple logo")
++            precondition(red(left, y) > 150 && red(right, y) > 10 && red(right, y) < 110, "Track or fill missing")
++            let fillEdge = (left...right).first { red($0, y) < 135 }!
++            precondition(abs(CGFloat(fillEdge) - (track.minX + track.width * 144 / 234)) < 2)
++            let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])!
++            try png.write(to: URL(fileURLWithPath: "../reports/launch-\(w)x\(h).png"))
++            print("Rendered \(w)x\(h) logo \(layout.logo) track \(track) fill edge \(fillEdge)")
++        }
++        print("Launch artwork: 8 SwiftUI renders, centered logo, anchored fill and stage order passed")
++    }
++}
 -- 
 2.56.1
 
