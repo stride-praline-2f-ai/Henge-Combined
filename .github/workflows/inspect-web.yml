@@ -1,5 +1,6 @@
 name: Identify WebKit pixel layout
 on:
+  workflow_dispatch:
   push:
     branches: [codex/webkit-validation]
     paths: ['tests/inspect_web_format.m', '.github/workflows/inspect-web.yml']
