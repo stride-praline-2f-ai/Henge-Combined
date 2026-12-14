@@ -1,10 +1,18 @@
 # Henge Combined Ultimate
 
-**[Download Henge-Combined-Ultimate.ipa](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/download/idream-0.0.3-session-221/Henge-Combined-Ultimate.ipa)** · [Prerelease, source and checksums](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/tag/idream-0.0.3-session-221) · [Test results](DEVELOPMENT_STATUS.md)
+**[Download Henge-Combined-Ultimate.ipa](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/download/idream-0.0.3-session-222/Henge-Combined-Ultimate.ipa)** · [Prerelease, source and checksums](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/tag/idream-0.0.3-session-222) · [Test results](DEVELOPMENT_STATUS.md)
 
-This community build starts from **iDream v0.0.3 build 212**. It keeps the iDream VM engine and original guest drawing commands. It adds manual pause, save, automatic reopen, an in-app startup screen and optional **Henge Remote**. The earlier Combined graphics and tuning changes are excluded.
+This community build starts from **iDream v0.0.3 build 212**. It keeps the iDream VM engine and original guest drawing commands. It adds Desktop Retina, manual pause, save, automatic reopen, an in-app startup screen and optional **Henge Remote**. The earlier Combined graphics and tuning changes are excluded.
 
 [Preview the startup screen](review/launch-1280x832.png) · SwiftUI render at 1280 × 832 from the ARM64 test job.
+
+## Desktop Retina
+
+In **My Macs**, tap the Mac's preview or name. Under **Display → Display Mode**, select **Desktop Retina**. Start macOS from a full shutdown. In a running Mac, open **Details** to check the guest resolution. A saved Mac keeps the display it started with until you shut down macOS and start again.
+
+The 13-inch M4 iPad gets a 2560 × 1920 display targeting a 1280 × 960 workspace at 2×. Stage Manager windows keep the panel's proportions. Desktop Retina is the default for newly installed M4 iPad Macs. Existing Macs keep their settings. **Native Retina** uses the iPad's panel resolution. **Presets & Custom** restores manual sizes, or **Fit to Device** appears when portable auto-adapt is enabled.
+
+A Mac running on a phone uses the current viewport at startup. If the phone is a Remote client, it mirrors the iPad's desktop. For full source detail, set **Settings → Henge Remote → Maximum long edge** on the host to **2560 px** before connecting. The 1920 px default uses less bandwidth.
 
 ## Control your iPad Mac from your phone
 
