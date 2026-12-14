@@ -1,7 +1,7 @@
 From 901338167897a5a4a57b73d646b0028dce46bfc3 Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Sun, 13 Dec 2026 17:44:16 +0000
-Subject: [PATCH 1/8] Add manual pause, resume and verified Save & Close to
+Subject: [PATCH 1/9] Add manual pause, resume and verified Save & Close to
  official iDream 0.0.3
 
 ---
@@ -459,7 +459,7 @@ index 35b867c..0931b11 100644
 From 0d14690f46d26116320d9db345db99346b77e21d Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Sun, 13 Dec 2026 17:50:40 +0000
-Subject: [PATCH 2/8] Reopen a verified saved Mac at launch with a macOS-style
+Subject: [PATCH 2/9] Reopen a verified saved Mac at launch with a macOS-style
  loading screen and test official iDream fixtures
 
 ---
@@ -937,7 +937,7 @@ index 0931b11..7f353bc 100644
 From a30ac8118210ad02f23252771e83b8eb36c082a8 Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Sun, 13 Dec 2026 17:54:00 +0000
-Subject: [PATCH 3/8] Check deferred HID contact before drag and exact iDream
+Subject: [PATCH 3/9] Check deferred HID contact before drag and exact iDream
  storage errors, exercise display and memory tests
 
 ---
@@ -1002,7 +1002,7 @@ index 8aa8837..489dbfa 100644
 From 18de75956fa67d6e74d44010dfd9823af95e4845 Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Sun, 13 Dec 2026 17:55:59 +0000
-Subject: [PATCH 4/8] Verify iDream HID axis packing, release coordinates, and
+Subject: [PATCH 4/9] Verify iDream HID axis packing, release coordinates, and
  full iOS app compilation
 
 ---
@@ -1074,7 +1074,7 @@ index c64f59f..1a32834 100644
 From a116786dc54019e1731b6d920bee10ad9f073fa2 Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Mon, 14 Dec 2026 11:40:10 +0000
-Subject: [PATCH 5/8] Match the centered Mac startup reference and test the
+Subject: [PATCH 5/9] Match the centered Mac startup reference and test the
  SwiftUI artwork at eight sizes
 
 ---
@@ -1431,7 +1431,7 @@ index 0000000..6915f3d
 From 6b8aef96637dbec269c3d710e1443cc4c1a0c76c Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Mon, 14 Dec 2026 16:03:13 +0000
-Subject: [PATCH 6/8] Stream the running Mac to a paired client and rearm host
+Subject: [PATCH 6/9] Stream the running Mac to a paired client and rearm host
  resume on foreground activation
 
 ---
@@ -3327,7 +3327,7 @@ index 0000000..daf9d93
 From 4b44860d77990c4e854b0d49447d495a80044abf Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Mon, 14 Dec 2026 16:07:02 +0000
-Subject: [PATCH 7/8] Handle interrupted video and pointer streams and isolate
+Subject: [PATCH 7/9] Handle interrupted video and pointer streams and isolate
  discovery callbacks on main
 
 ---
@@ -3684,7 +3684,7 @@ index daf9d93..d7dd2b8 100644
 From 691dcc8e61af1f296db17a905eb23a905ebf5cf6 Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Mon, 14 Dec 2026 16:08:52 +0000
-Subject: [PATCH 8/8] Bound unattended remote wake time and match iDream click
+Subject: [PATCH 8/9] Bound unattended remote wake time and match iDream click
  delivery
 
 ---
@@ -3954,6 +3954,40 @@ index d7dd2b8..8c98bf5 100644
          let a = HRHello(), b = HRHello()
          var host = try HRCipher(host:true,pair:pair,local:a,peer:b.bytes)
          var client = try HRCipher(host:false,pair:pair,local:b,peer:a.bytes)
+-- 
+2.56.1
+
+
+From 4fdc7e0d152359d7931873dddb98a0ec2a60b030 Mon Sep 17 00:00:00 2001
+From: Henge Combined CI <henge-combined@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 16:34:28 +0000
+Subject: [PATCH 9/9] Use individual SwiftUI State declarations for Xcode 27
+ settings bindings
+
+---
+ ios/Henge/Remote/RemoteSettings.swift | 9 +++++++--
+ 1 file changed, 7 insertions(+), 2 deletions(-)
+
+diff --git a/ios/Henge/Remote/RemoteSettings.swift b/ios/Henge/Remote/RemoteSettings.swift
+index bfdf9c8..337179d 100644
+--- a/ios/Henge/Remote/RemoteSettings.swift
++++ b/ios/Henge/Remote/RemoteSettings.swift
+@@ -10,8 +10,13 @@ struct RemoteSettings: View {
+     @AppStorage(HRSettings.edge) private var edge=1920
+     @AppStorage(HRSettings.address) private var address=""
+     @AppStorage("idream.resumeSavedMacOnLaunch") private var reopen=false
+-    @State private var code="", message="", network=""
+-    @State private var error=false, showing=false, paired=false, rotate=false
++    @State private var code = ""
++    @State private var message = ""
++    @State private var network = ""
++    @State private var error = false
++    @State private var showing = false
++    @State private var paired = false
++    @State private var rotate = false
+     @State private var hostKey: HRPair?
+     @Environment(\.scenePhase) private var scenePhase
+ 
 -- 
 2.56.1
 
