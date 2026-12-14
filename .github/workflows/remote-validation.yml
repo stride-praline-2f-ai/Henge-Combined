@@ -1,0 +1,33 @@
+name: Remote validation
+on:
+  push:
+    branches: [codex/remote-validation]
+permissions:
+  contents: read
+jobs:
+  wire:
+    runs-on: xcode-27
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Media
+        working-directory: validation
+        run: |
+          set -euo pipefail
+          clang -Wall -Wextra -std=c11 tests/test_remote_sound.c -o /tmp/audio && /tmp/audio
+          xcrun --sdk iphoneos clang -target arm64-apple-ios17.0 -fobjc-arc -fmodules -Wall -Wextra -fsyntax-only ios/Henge/Remote/RemoteMedia.m
+      - name: Wire
+        if: success() || failure()
+        working-directory: validation
+        run: |
+          set -euo pipefail
+          swiftc -swift-version 5 ios/Henge/Remote/RemoteWire.swift tests/test_remote_wire.swift -o /tmp/wire
+          /tmp/wire
+      - name: iOS
+        if: success() || failure()
+        working-directory: validation
+        run: |
+          set -euo pipefail
+          xcrun swiftc -typecheck -swift-version 5 -target arm64-apple-ios17.0 -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" -import-objc-header bridge.h ios/Henge/Remote/*.swift
