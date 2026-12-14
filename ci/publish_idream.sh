@@ -26,6 +26,8 @@ done
 grep -Fx husk_commit=a1c8039673101202e96566110d407ff9408cd3a1 "$rep/source.txt"
 grep -F 'Manual session: 12 pause, resume, save, verification, failure and generation checks passed' "$work/checks/manual.log"
 grep -F 'Auto resume: one launch and 16 JIT, eligibility, setup and timeout combinations passed' "$work/checks/manual.log"
+grep -F 'Launch artwork: 8 SwiftUI renders, centered logo, anchored fill and stage order passed' "$work/checks/launch.log"
+cmp "$work/checks/launch-1280x832.png" review/launch-1280x832.png
 grep -F 'VM lifecycle: 12 power cycles, 3 failed boots and a suspend/resume, 0 failures' "$work/checks/session.log"
 test "$(head -1 "$rep/package.txt"|awk '{print $1}')" = "$expected"
 gh run view "$run" --log > "$work/full-build.log"
@@ -49,7 +51,7 @@ cd "$work/assets"
 printf '%s  %s\n' "$expected" "$ipa" | sha256sum -c -
 unzip -tq "$ipa"
 sha256sum "$ipa" "$src" SOURCE.txt | tee SHA256SUMS.txt
-gh release create "$tag" --draft --prerelease --target "$commit" --title 'iDream 0.0.3 · Pause and Save · Community build' --notes-file "$work/notes.md" "$ipa" "$src" SOURCE.txt SHA256SUMS.txt
+gh release create "$tag" --draft --prerelease --target "$commit" --title 'iDream 0.0.3 · Mac startup screen · Community build' --notes-file "$work/notes.md" "$ipa" "$src" SOURCE.txt SHA256SUMS.txt
 gh release download "$tag" --dir "$work/received"
 (cd "$work/received" && sha256sum -c SHA256SUMS.txt && cmp SHA256SUMS.txt "$work/assets/SHA256SUMS.txt")
 gh release edit "$tag" --draft=false --prerelease --latest=false

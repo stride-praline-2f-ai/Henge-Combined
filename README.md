@@ -1,15 +1,17 @@
 # Henge Combined Ultimate
 
-**[Download Henge-Combined-Ultimate.ipa](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/download/idream-0.0.3-session-216/Henge-Combined-Ultimate.ipa)** · [Prerelease, source and checksums](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/tag/idream-0.0.3-session-216) · [Test results](DEVELOPMENT_STATUS.md)
+**[Download Henge-Combined-Ultimate.ipa](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/download/idream-0.0.3-session-217/Henge-Combined-Ultimate.ipa)** · [Prerelease, source and checksums](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/tag/idream-0.0.3-session-217) · [Test results](DEVELOPMENT_STATUS.md)
 
 This community build starts from **iDream v0.0.3 build 212**. It keeps iDream’s renderer, Metal and VM engine. It adds manual pause, save, automatic reopen and an in-app startup screen. The earlier Combined graphics and tuning changes are excluded.
+
+[Preview the startup screen](review/launch-1280x832.png) · SwiftUI render at 1280 × 832 from the ARM64 test job.
 
 ## Pause and reopen a Mac
 
 1. In the running Mac, tap **ⓘ Details**. Choose **Pause Mac** for a break, then **Resume Mac** to continue. Pause alone holds the Mac in RAM.
 2. Choose **Save & Close** and wait for My Macs before leaving the app. Allow room for a compressed memory snapshot plus temporary files. Tap **Resume** to reopen it manually.
 3. To reopen the last save on the next app launch, turn on **Settings → Instant Resume → Resume Last Saved Mac on Launch**. This is optional. **Auto-Save State on Background** is separate and experimental. Manual saving and launch resume work with background saves off.
-4. The black startup screen uses the system Apple logo and a slim activity bar while preparing the session. Tap **My Macs** to skip waiting for JIT. After about ten seconds without JIT the list opens automatically. Enable JIT, then tap **Resume**. Returning from another app does not launch a second Mac.
+4. The loading screen shows a centered white Apple logo and a thin bar near the bottom. The bar advances at startup milestones. While waiting for JIT, tap the screen to reveal **My Macs**, then tap it to cancel. After about ten seconds without JIT the list opens automatically. Enable JIT, then tap **Resume**. Returning from another app does not launch a second Mac.
 5. A successful restore consumes its save. Save again before quitting. A changed build, disk, host or VM settings can prevent restore. Keep the original files, reconnect external storage and restore the original settings before retrying. Discarding a snapshot loses its unsaved guest state.
 
 ## Install and start
