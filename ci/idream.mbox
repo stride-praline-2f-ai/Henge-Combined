@@ -1,7 +1,7 @@
 From 901338167897a5a4a57b73d646b0028dce46bfc3 Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Sun, 13 Dec 2026 17:44:16 +0000
-Subject: [PATCH 1/9] Add manual pause, resume and verified Save & Close to
+Subject: [PATCH 01/10] Add manual pause, resume and verified Save & Close to
  official iDream 0.0.3
 
 ---
@@ -459,8 +459,8 @@ index 35b867c..0931b11 100644
 From 0d14690f46d26116320d9db345db99346b77e21d Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Sun, 13 Dec 2026 17:50:40 +0000
-Subject: [PATCH 2/9] Reopen a verified saved Mac at launch with a macOS-style
- loading screen and test official iDream fixtures
+Subject: [PATCH 02/10] Reopen a verified saved Mac at launch with a
+ macOS-style loading screen and test official iDream fixtures
 
 ---
  ios/Henge/HengeApp.swift            | 40 +++++++++++++++++++++-
@@ -937,7 +937,7 @@ index 0931b11..7f353bc 100644
 From a30ac8118210ad02f23252771e83b8eb36c082a8 Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Sun, 13 Dec 2026 17:54:00 +0000
-Subject: [PATCH 3/9] Check deferred HID contact before drag and exact iDream
+Subject: [PATCH 03/10] Check deferred HID contact before drag and exact iDream
  storage errors, exercise display and memory tests
 
 ---
@@ -1002,8 +1002,8 @@ index 8aa8837..489dbfa 100644
 From 18de75956fa67d6e74d44010dfd9823af95e4845 Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Sun, 13 Dec 2026 17:55:59 +0000
-Subject: [PATCH 4/9] Verify iDream HID axis packing, release coordinates, and
- full iOS app compilation
+Subject: [PATCH 04/10] Verify iDream HID axis packing, release coordinates,
+ and full iOS app compilation
 
 ---
  tests/test_input_delivery.c    | 20 +++++++++++++-------
@@ -1074,7 +1074,7 @@ index c64f59f..1a32834 100644
 From a116786dc54019e1731b6d920bee10ad9f073fa2 Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Mon, 14 Dec 2026 11:40:10 +0000
-Subject: [PATCH 5/9] Match the centered Mac startup reference and test the
+Subject: [PATCH 05/10] Match the centered Mac startup reference and test the
  SwiftUI artwork at eight sizes
 
 ---
@@ -1431,8 +1431,8 @@ index 0000000..6915f3d
 From 6b8aef96637dbec269c3d710e1443cc4c1a0c76c Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Mon, 14 Dec 2026 16:03:13 +0000
-Subject: [PATCH 6/9] Stream the running Mac to a paired client and rearm host
- resume on foreground activation
+Subject: [PATCH 06/10] Stream the running Mac to a paired client and rearm
+ host resume on foreground activation
 
 ---
  devices/pvg_metal.m                   |  64 +++--
@@ -3327,8 +3327,8 @@ index 0000000..daf9d93
 From 4b44860d77990c4e854b0d49447d495a80044abf Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Mon, 14 Dec 2026 16:07:02 +0000
-Subject: [PATCH 7/9] Handle interrupted video and pointer streams and isolate
- discovery callbacks on main
+Subject: [PATCH 07/10] Handle interrupted video and pointer streams and
+ isolate discovery callbacks on main
 
 ---
  ios/Henge/Remote/RemoteHost.swift     | 44 ++++++++++++++++++---------
@@ -3684,8 +3684,8 @@ index daf9d93..d7dd2b8 100644
 From 691dcc8e61af1f296db17a905eb23a905ebf5cf6 Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Mon, 14 Dec 2026 16:08:52 +0000
-Subject: [PATCH 8/9] Bound unattended remote wake time and match iDream click
- delivery
+Subject: [PATCH 08/10] Bound unattended remote wake time and match iDream
+ click delivery
 
 ---
  ios/Henge/Remote/RemoteHost.swift     | 54 ++++++++++++++++++++++-----
@@ -3961,7 +3961,7 @@ index d7dd2b8..8c98bf5 100644
 From 4fdc7e0d152359d7931873dddb98a0ec2a60b030 Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Mon, 14 Dec 2026 16:34:28 +0000
-Subject: [PATCH 9/9] Use individual SwiftUI State declarations for Xcode 27
+Subject: [PATCH 09/10] Use individual SwiftUI State declarations for Xcode 27
  settings bindings
 
 ---
@@ -3988,6 +3988,665 @@ index bfdf9c8..337179d 100644
      @State private var hostKey: HRPair?
      @Environment(\.scenePhase) private var scenePhase
  
+-- 
+2.56.1
+
+
+From bb80f0a860e923474034dfddc21a5dcc3e199522 Mon Sep 17 00:00:00 2001
+From: Henge Combined CI <henge-combined@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 18:39:35 +0000
+Subject: [PATCH 10/10] Add per-Mac Desktop Retina with panel-aware geometry
+ and pinned saved displays
+
+---
+ ios/Henge/Hardware.swift                |   5 +-
+ ios/Henge/Installer.swift               |   2 +-
+ ios/Henge/InstantResume.swift           |   2 +-
+ ios/Henge/MacSettingsView.swift         | 234 +++++++++++++-----------
+ ios/Henge/Machines.swift                |   6 +-
+ ios/Henge/PortableMachineManifest.swift |   1 +
+ ios/Henge/SessionView.swift             |  34 ++--
+ ios/Henge/VirtualMac.swift              |  81 +++++++-
+ tests/test_virtual_mac_memory.swift     |  58 +++++-
+ 9 files changed, 290 insertions(+), 133 deletions(-)
+
+diff --git a/ios/Henge/Hardware.swift b/ios/Henge/Hardware.swift
+index b4c1005..100d62b 100644
+--- a/ios/Henge/Hardware.swift
++++ b/ios/Henge/Hardware.swift
+@@ -29,10 +29,7 @@ enum Device {
+         let n = UIScreen.main.nativeBounds.size
+         return (Int(max(n.width, n.height)) / 8 * 8, Int(min(n.width, n.height)) / 8 * 8)
+     }
+-    static var retinaMM: (width: Int, height: Int) {
+-        let s = retinaScreen
+-        return (Int((Double(s.width) / 264 * 25.4).rounded()), Int((Double(s.height) / 264 * 25.4).rounded()))
+-    }
++    static var desktopPanel: CGSize { UIScreen.main.nativeBounds.size }
+ 
+     /// Physical RAM of this iPad/iPhone rounded to nearest GB.
+     static var physicalMemoryGB: Int {
+diff --git a/ios/Henge/Installer.swift b/ios/Henge/Installer.swift
+index 4970644..e854eec 100644
+--- a/ios/Henge/Installer.swift
++++ b/ios/Henge/Installer.swift
+@@ -417,7 +417,7 @@ final class Installer: NSObject, ObservableObject {
+                 throw message("Cannot access \"\(driveName)\". Make sure the external drive is connected and writable.")
+             }
+         }
+-        (mac.screenWidth, mac.screenHeight) = Device.fittingScreen
++        mac.setNewMacDisplay()
+         let fm = FileManager.default
+         let dir = mac.directory
+         let romDest = mac.rom
+diff --git a/ios/Henge/InstantResume.swift b/ios/Henge/InstantResume.swift
+index 57d4e22..2d98b13 100644
+--- a/ios/Henge/InstantResume.swift
++++ b/ios/Henge/InstantResume.swift
+@@ -24,7 +24,7 @@ enum InstantResume {
+         let commit = info["HengeBuildCommit"] as? String ?? "unstamped"
+         let stamp = info["HengeBuildDate"] as? String ?? "?"
+         return "Henge \(version) (\(build)) \(commit) \(stamp) mac \(mac.id.uuidString) ram \(ramMB) cpus \(cpus) "
+-            + "screen \(mac.screen.width)x\(mac.screen.height) retina \(mac.isRetina) "
++            + mac.sessionDisplay.identity + " "
+             + "host \(Device.modelIdentifier) phys \(ProcessInfo.processInfo.physicalMemory >> 20)"
+     }
+ 
+diff --git a/ios/Henge/MacSettingsView.swift b/ios/Henge/MacSettingsView.swift
+index 6f59d67..3566186 100644
+--- a/ios/Henge/MacSettingsView.swift
++++ b/ios/Henge/MacSettingsView.swift
+@@ -406,110 +406,7 @@ struct MacSettingsView: View {
+                     .deskCard()
+ 
+                     DeskHeading(L10n.text("Display"))
+-                    VStack(alignment: .leading, spacing: 14) {
+-                        if mac.adaptsToHost {
+-                            if Device.isPad {
+-                                Toggle(L10n.text("Retina High Resolution"), isOn: Binding(get: { mac.isRetina }, set: { mac.retina = $0; save() }))
+-                                    .font(.system(size: 16))
+-                                    .disabled(machines.deleting != nil || machines.moving != nil || machines.resizing != nil)
+-                            }
+-                            Text(L10n.format("Auto-configured for this %@ at %@ × %@. Turn off \"Portable SSD Auto-Adapt\" above to choose manual presets or custom resolution. Applies on next boot.", String(describing: Device.name), String(describing: mac.screen.width), String(describing: mac.screen.height)))
+-                                .font(.system(size: 13)).foregroundStyle(Desk.dim)
+-                        } else {
+-                            let resolutionGroups: [(String, [(String, Int, Int)])] = [
+-                                ("iPad Pro 13″ (M5)", [("100%", 2752, 2064), ("60%", 1652, 1238), ("50%", 1376, 1032)]),
+-                                ("iPad Pro 11″ (M5)", [("100%", 2420, 1668), ("60%", 1452, 1002), ("50%", 1210, 834)]),
+-                                ("iPad mini (A20 Pro)", [("100%", 2316, 1512), ("60%", 1390, 908), ("50%", 1158, 756)]),
+-                                ("iPhone Duo (Unfolded)", [("100%", 2670, 1878), ("60%", 1602, 1128), ("50%", 1336, 940)]),
+-                                ("iPhone 18 Pro", [("100%", 2622, 1206), ("60%", 1574, 724), ("50%", 1312, 604)]),
+-                                ("iPhone 18 Pro Max", [("100%", 2868, 1320), ("60%", 1720, 792), ("50%", 1434, 660)])
+-                            ]
+-
+-                            ForEach(resolutionGroups, id: \.0) { group in
+-                                VStack(alignment: .leading, spacing: 6) {
+-                                    Text(group.0)
+-                                        .font(.system(size: 13, weight: .semibold))
+-                                        .foregroundStyle(Desk.dim)
+-                                    HStack(spacing: 8) {
+-                                        ForEach(group.1, id: \.0) { step in
+-                                            let isMatch = !mac.isRetina && mac.screen.width == step.1 && mac.screen.height == step.2
+-                                            Button {
+-                                                mac.retina = false
+-                                                mac.screenWidth = step.1
+-                                                mac.screenHeight = step.2
+-                                                customWidthText = "\(step.1)"
+-                                                customHeightText = "\(step.2)"
+-                                                save()
+-                                            } label: {
+-                                                VStack(spacing: 2) {
+-                                                    Text(step.0)
+-                                                        .font(.system(size: 12, weight: .bold))
+-                                                    Text("\(step.1)×\(step.2)")
+-                                                        .font(.system(size: 11, design: .monospaced))
+-                                                }
+-                                                .frame(maxWidth: .infinity)
+-                                                .padding(.vertical, 8)
+-                                                .background(isMatch ? Desk.accent : Desk.raised.opacity(0.6), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+-                                                .foregroundStyle(isMatch ? Color.white : Desk.text)
+-                                            }
+-                                            .buttonStyle(.plain)
+-                                            .disabled(machines.deleting != nil || machines.moving != nil || machines.resizing != nil)
+-                                        }
+-                                    }
+-                                }
+-                            }
+-
+-                            divider.padding(.vertical, 2)
+-
+-                            VStack(alignment: .leading, spacing: 6) {
+-                                Text(L10n.text("Custom Resolution"))
+-                                    .font(.system(size: 13, weight: .semibold))
+-                                    .foregroundStyle(Desk.dim)
+-                                HStack(spacing: 8) {
+-                                    TextField("Width", text: $customWidthText)
+-                                        .keyboardType(.numberPad)
+-                                        .font(.system(size: 14, design: .monospaced))
+-                                        .padding(.horizontal, 10)
+-                                        .padding(.vertical, 8)
+-                                        .background(Desk.raised.opacity(0.6), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+-                                    Text("×")
+-                                        .font(.system(size: 15, weight: .semibold))
+-                                        .foregroundStyle(Desk.dim)
+-                                    TextField("Height", text: $customHeightText)
+-                                        .keyboardType(.numberPad)
+-                                        .font(.system(size: 14, design: .monospaced))
+-                                        .padding(.horizontal, 10)
+-                                        .padding(.vertical, 8)
+-                                        .background(Desk.raised.opacity(0.6), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+-                                    Button(L10n.text("Apply")) {
+-                                        if let w = Int(customWidthText.trimmingCharacters(in: .whitespaces)),
+-                                           let h = Int(customHeightText.trimmingCharacters(in: .whitespaces)),
+-                                           w >= 640, w <= 5120, h >= 480, h <= 3200 {
+-                                            mac.retina = false
+-                                            mac.screenWidth = w
+-                                            mac.screenHeight = h
+-                                            save()
+-                                        }
+-                                    }
+-                                    .font(.system(size: 13, weight: .semibold))
+-                                    .padding(.horizontal, 14)
+-                                    .padding(.vertical, 8)
+-                                    .background(Desk.accent, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+-                                    .foregroundStyle(Color.white)
+-                                    .disabled(machines.deleting != nil || machines.moving != nil || machines.resizing != nil)
+-                                }
+-                            }
+-                            .onAppear {
+-                                if customWidthText.isEmpty { customWidthText = "\(mac.screen.width)" }
+-                                if customHeightText.isEmpty { customHeightText = "\(mac.screen.height)" }
+-                            }
+-
+-                            Text(L10n.format("Active resolution: %@ × %@. Applies on next boot.", String(describing: mac.screen.width), String(describing: mac.screen.height)))
+-                                .font(.system(size: 13)).foregroundStyle(Desk.dim)
+-                        }
+-                    }
+-                    .padding(17)
+-                    .deskCard()
++                    displaySettings
+                 }
+ 
+                 DeskHeading(L10n.text("Storage Location"))
+@@ -732,6 +629,135 @@ struct MacSettingsView: View {
+         }
+     }
+ 
++    private var displaySettings: some View {
++        VStack(alignment: .leading, spacing: 14) {
++            Picker("Display Mode", selection: Binding(
++                get: { mac.screenMode },
++                set: { mac.screenMode = $0; save() }
++            )) {
++                Text("Desktop Retina").tag(VirtualMac.ScreenMode.desktop)
++                if Device.isPad { Text("Native Retina").tag(VirtualMac.ScreenMode.native) }
++                Text(mac.adaptsToHost ? "Fit to Device" : "Presets & Custom").tag(VirtualMac.ScreenMode.standard)
++            }
++            .pickerStyle(.menu)
++
++            if mac.screenMode == .desktop {
++                Text(Device.isPad
++                     ? "A 1280-point workspace with sharp 2× text. The desktop keeps the iPad’s proportions when you resize the window."
++                     : "A 1280-point workspace with sharp 2× text. The Mac uses the phone’s current display shape at startup.")
++                    .font(.system(size: 13)).foregroundStyle(Desk.dim)
++            } else if mac.screenMode == .standard {
++                if mac.adaptsToHost {
++                    Text("Turn off Portable SSD Auto-Adapt to choose a preset or custom resolution.")
++                        .font(.system(size: 13)).foregroundStyle(Desk.dim)
++                } else {
++                    manualResolutions
++                }
++            }
++
++            if mac.screenMode == .desktop && !Device.isPad {
++                LabeledContent("Next boot", value: "2560 px wide")
++            } else {
++                LabeledContent("Next boot", value: mac.screen.pixels)
++            }
++            if InstantResume.hasSave(for: mac), let saved = mac.lastBootDisplay, saved.valid {
++                Text("Resume keeps \(saved.pixels). Shut down macOS and start again to apply a new display mode.")
++                    .font(.system(size: 13)).foregroundStyle(Desk.dim)
++            }
++        }
++        .disabled(hardwareLocked)
++        .padding(17)
++        .deskCard()
++    }
++
++    @ViewBuilder private var manualResolutions: some View {
++        let resolutionGroups: [(String, [(String, Int, Int)])] = [
++            ("iPad Pro 13″ (M4 / M5)", [("100%", 2752, 2064), ("60%", 1652, 1238), ("50%", 1376, 1032)]),
++            ("iPad Pro 11″ (M5)", [("100%", 2420, 1668), ("60%", 1452, 1002), ("50%", 1210, 834)]),
++            ("iPad mini (A20 Pro)", [("100%", 2316, 1512), ("60%", 1390, 908), ("50%", 1158, 756)]),
++            ("iPhone Duo (Unfolded)", [("100%", 2670, 1878), ("60%", 1602, 1128), ("50%", 1336, 940)]),
++            ("iPhone 18 Pro", [("100%", 2622, 1206), ("60%", 1574, 724), ("50%", 1312, 604)]),
++            ("iPhone 18 Pro Max", [("100%", 2868, 1320), ("60%", 1720, 792), ("50%", 1434, 660)])
++        ]
++
++        ForEach(resolutionGroups, id: \.0) { group in
++            VStack(alignment: .leading, spacing: 6) {
++                Text(group.0)
++                    .font(.system(size: 13, weight: .semibold))
++                    .foregroundStyle(Desk.dim)
++                HStack(spacing: 8) {
++                    ForEach(group.1, id: \.0) { step in
++                        let isMatch = mac.screen.width == step.1 && mac.screen.height == step.2
++                        Button {
++                            mac.screenWidth = step.1
++                            mac.screenHeight = step.2
++                            customWidthText = "\(step.1)"
++                            customHeightText = "\(step.2)"
++                            save()
++                        } label: {
++                            VStack(spacing: 2) {
++                                Text(step.0)
++                                    .font(.system(size: 12, weight: .bold))
++                                Text("\(step.1)×\(step.2)")
++                                    .font(.system(size: 11, design: .monospaced))
++                            }
++                            .frame(maxWidth: .infinity)
++                            .padding(.vertical, 8)
++                            .background(isMatch ? Desk.accent : Desk.raised.opacity(0.6), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
++                            .foregroundStyle(isMatch ? Color.white : Desk.text)
++                        }
++                        .buttonStyle(.plain)
++                        .disabled(machines.deleting != nil || machines.moving != nil || machines.resizing != nil)
++                    }
++                }
++            }
++        }
++
++        divider.padding(.vertical, 2)
++
++        VStack(alignment: .leading, spacing: 6) {
++            Text(L10n.text("Custom Resolution"))
++                .font(.system(size: 13, weight: .semibold))
++                .foregroundStyle(Desk.dim)
++            HStack(spacing: 8) {
++                TextField("Width", text: $customWidthText)
++                    .keyboardType(.numberPad)
++                    .font(.system(size: 14, design: .monospaced))
++                    .padding(.horizontal, 10)
++                    .padding(.vertical, 8)
++                    .background(Desk.raised.opacity(0.6), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
++                Text("×")
++                    .font(.system(size: 15, weight: .semibold))
++                    .foregroundStyle(Desk.dim)
++                TextField("Height", text: $customHeightText)
++                    .keyboardType(.numberPad)
++                    .font(.system(size: 14, design: .monospaced))
++                    .padding(.horizontal, 10)
++                    .padding(.vertical, 8)
++                    .background(Desk.raised.opacity(0.6), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
++                Button(L10n.text("Apply")) {
++                    if let w = Int(customWidthText.trimmingCharacters(in: .whitespaces)),
++                       let h = Int(customHeightText.trimmingCharacters(in: .whitespaces)),
++                       w >= 640, w <= 5120, h >= 480, h <= 3200 {
++                        mac.screenWidth = w
++                        mac.screenHeight = h
++                        save()
++                    }
++                }
++                .font(.system(size: 13, weight: .semibold))
++                .padding(.horizontal, 14)
++                .padding(.vertical, 8)
++                .background(Desk.accent, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
++                .foregroundStyle(Color.white)
++                .disabled(machines.deleting != nil || machines.moving != nil || machines.resizing != nil)
++            }
++        }
++        .onAppear {
++            if customWidthText.isEmpty { customWidthText = "\(mac.screen.width)" }
++            if customHeightText.isEmpty { customHeightText = "\(mac.screen.height)" }
++        }
++    }
++
+     private var resizeCommandBox: some View {
+         HStack(spacing: 10) {
+             Text(apfsResizeCommand)
+diff --git a/ios/Henge/Machines.swift b/ios/Henge/Machines.swift
+index d028d2c..e6060c3 100644
+--- a/ios/Henge/Machines.swift
++++ b/ios/Henge/Machines.swift
+@@ -134,6 +134,7 @@ final class Machines: ObservableObject {
+             lastUsed: mac.lastUsed,
+             reportHostIdentity: mac.reportHostIdentity,
+             portableAutoAdapt: mac.autoAdaptToHost,
++            desktopLayout: mac.desktopLayout,
+             hardwareProductName: mac.hardwareProductName,
+             hardwareModelID: mac.hardwareModelID,
+             hardwareBoardID: mac.hardwareBoardID,
+@@ -186,7 +187,7 @@ final class Machines: ObservableObject {
+                     ?? (64 << 30)
+                 var mac = VirtualMac(id: id, name: info.name ?? "Mac", ecid: info.ecid, seed: info.seed ?? 0,
+                                      ramMB: info.ramMB ?? Device.adaptiveGuestRAMMB, diskBytes: actualDisk,
+-                                     cpuCount: info.cpuCount,
++                                     desktopLayout: info.desktopLayout, cpuCount: info.cpuCount,
+                                      hardwareProductName: info.hardwareProductName,
+                                      hardwareModelID: info.hardwareModelID,
+                                      hardwareBoardID: info.hardwareBoardID,
+@@ -279,7 +280,7 @@ final class Machines: ObservableObject {
+             let info = try JSONDecoder().decode(MachineFile.self, from: data)
+             guard info.hasValidRAM else { throw message("Invalid RAM configuration in machine.json; must be between 1024 and 16384 MB.") }
+             var mac = VirtualMac(name: info.name ?? folder.lastPathComponent, ecid: info.ecid, seed: info.seed ?? 0,
+-                                 ramMB: info.ramMB ?? 2048, diskBytes: 0, cpuCount: info.cpuCount,
++                                 ramMB: info.ramMB ?? 2048, diskBytes: 0, desktopLayout: info.desktopLayout, cpuCount: info.cpuCount,
+                                  hardwareProductName: info.hardwareProductName,
+                                  hardwareModelID: info.hardwareModelID,
+                                  hardwareBoardID: info.hardwareBoardID,
+@@ -1367,6 +1368,7 @@ final class Machines: ObservableObject {
+             diskBytes: diskSize,
+             osName: resolvedOS,
+             lastUsed: info.lastUsed,
++            desktopLayout: info.desktopLayout,
+             reportHostIdentity: info.reportHostIdentity ?? true,
+             externalFolderBookmark: bookmark,
+             externalDriveName: driveName,
+diff --git a/ios/Henge/PortableMachineManifest.swift b/ios/Henge/PortableMachineManifest.swift
+index 2788836..7b302a4 100644
+--- a/ios/Henge/PortableMachineManifest.swift
++++ b/ios/Henge/PortableMachineManifest.swift
+@@ -13,6 +13,7 @@ struct PortableMachineManifest: Codable {
+     var lastUsed: Date?
+     var reportHostIdentity: Bool?
+     var portableAutoAdapt: Bool?
++    var desktopLayout: Bool?
+     var hardwareProductName: String?
+     var hardwareModelID: String?
+     var hardwareBoardID: String?
+diff --git a/ios/Henge/SessionView.swift b/ios/Henge/SessionView.swift
+index d94b7da..e17f46c 100644
+--- a/ios/Henge/SessionView.swift
++++ b/ios/Henge/SessionView.swift
+@@ -69,6 +69,8 @@ struct SessionView: View {
+     @Environment(\.scenePhase) private var scenePhase
+ 
+ 
++    private var guestDisplay: MacDisplayGeometry { (runningMac ?? mac).sessionDisplay }
++
+     private var touchMode: TrackpadTouchMode {
+         TrackpadTouchMode(rawValue: touchModeRaw) ?? .trackpad
+     }
+@@ -119,7 +121,7 @@ struct SessionView: View {
+                 typing: keyboard == .systemIME,
+                 sillKeyboardOpen: false,
+                 centre: zoomCentre,
+-                aspect: mac.aspect
++                aspect: guestDisplay.aspect
+             )
+             ZStack(alignment: .topLeading) {
+                 (landscape || zoomed ? Color.black : Desk.page)
+@@ -255,6 +257,7 @@ struct SessionView: View {
+                 toggleControlsFromGesture()
+             }
+             .onAppear { shown = layout.shown }
++            .task(id: bootAttempt) { await run(viewport: full) }
+             .onChange(of: layout.shown) { shown = $0 }
+         }
+         .overlay { launchOverlay }
+@@ -327,8 +330,7 @@ struct SessionView: View {
+             MicForwarder.shared.unregister()
+             CameraForwarder.shared.unregister()
+         }
+-        .modifier(ExternalMacDisplayModifier(presentation: MacPresentation(display: display, aspect: mac.aspect)))
+-        .task(id: bootAttempt) { await run() }
++        .modifier(ExternalMacDisplayModifier(presentation: MacPresentation(display: display, aspect: guestDisplay.aspect)))
+         .task { await Sharing.followMacClipboard() }
+     }
+ 
+@@ -605,7 +607,7 @@ struct SessionView: View {
+ 
+     /// The whole screen, small, with where the zoomed view is on it.
+     private func zoomMap(_ layout: Layout) -> some View {
+-        let width: CGFloat = 112, height = width / mac.aspect
++        let width: CGFloat = 112, height = width / guestDisplay.aspect
+         let viewW = min(layout.touch.width / layout.screen.width, 1) * width
+         let viewH = min(layout.touch.height / layout.screen.height, 1) * height
+         let left = (-layout.screen.minX / layout.screen.width) * width
+@@ -631,9 +633,9 @@ struct SessionView: View {
+         while !Task.isCancelled {
+             var x: Int32 = 0, y: Int32 = 0
+             if henge_vm_pointer(&x, &y) == 0 {
+-                moveZoom(toward: CGPoint(x: CGFloat(x) / CGFloat(mac.screen.width), y: CGFloat(y) / CGFloat(mac.screen.height)))
++                moveZoom(toward: CGPoint(x: CGFloat(x) / CGFloat(guestDisplay.width), y: CGFloat(y) / CGFloat(guestDisplay.height)))
+             }
+-            if tick % 60 == 0, let image = MacPreview.capture(width: 224, height: Int(224 / mac.aspect)) { map = UIImage(cgImage: image) }
++            if tick % 60 == 0, let image = MacPreview.capture(width: 224, height: Int(224 / guestDisplay.aspect)) { map = UIImage(cgImage: image) }
+             tick += 1
+             try? await Task.sleep(nanoseconds: 33_000_000)
+         }
+@@ -810,6 +812,7 @@ struct SessionView: View {
+                     LabeledContent(L10n.text("Storage Location"), value: mac.isExternal ? L10n.format("External SSD (%@)", String(describing: mac.externalDriveName ?? L10n.text("External Drive"))) : L10n.format("This %@", String(describing: Device.name)))
+                     LabeledContent(L10n.text("Memory Allocation"), value: bootRAM > 0 ? "\(ramText) (\(ramModeLabel))" : ramModeLabel)
+                     LabeledContent(L10n.text("Requested RAM"), value: GuestRAMBudget.text(requestedRAMMB))
++                    LabeledContent(guestDisplay.desktop ? "Desktop Retina" : guestDisplay.retina ? "Native Retina" : "Display", value: guestDisplay.pixels)
+                     LabeledContent(L10n.text("Active CPUs"), value: "\(cpusOn)/\(bootCPUs)")
+                     LabeledContent(L10n.text("Thermal State"), value: L10n.text(Self.thermalLabel(thermalState)))
+                     LabeledContent(L10n.text("Translation Rate"), value: String(format: "%.1f M/s", blocksPerSecond / 1e6))
+@@ -981,7 +984,7 @@ struct SessionView: View {
+         HengeLog.log("session", "thermal state: \(Self.thermalLabel(state))")
+     }
+ 
+-    private func run() async {
++    private func run(viewport: CGSize) async {
+         error = nil
+         launchStage = .preparing
+         displayRevealed = false
+@@ -1034,13 +1037,6 @@ struct SessionView: View {
+         CameraForwarder.shared.register()
+         EngineTuning.apply()
+         applyHostHeat(ProcessInfo.processInfo.thermalState)
+-        henge_vm_set_display(UInt32(liveMac.screen.width), UInt32(liveMac.screen.height))
+-        if liveMac.isRetina {
+-            henge_vm_set_display_mm(UInt32(Device.retinaMM.width), UInt32(Device.retinaMM.height))
+-        } else {
+-            henge_vm_set_display_mm(0, 0)
+-        }
+-        HengeLog.log("session", "screen \(liveMac.screen.width)x\(liveMac.screen.height) retina \(liveMac.isRetina)")
+         var configuredMac = liveMac
+         if configuredMac.ensureHardwareIdentity() {
+             Machines.shared.update(configuredMac)
+@@ -1078,6 +1074,16 @@ struct SessionView: View {
+         if recoveryBootHops > 0 {
+             recoveryBootHops -= 1
+         }
++        guard let output = configuredMac.prepareDisplay(viewport: viewport, restoring: hasSnapshot && !wantRecovery) else {
++            retainedSnapshot = hasSnapshot
++            error = "Invalid Mac display dimensions. The saved state has been preserved."
++            return
++        }
++        runningMac = configuredMac
++        let mm = output.millimetres
++        henge_vm_set_display(UInt32(output.width), UInt32(output.height))
++        henge_vm_set_display_mm(UInt32(mm.width), UInt32(mm.height))
++        HengeLog.log("session", "\(output.identity) desktop \(output.desktop) physical \(mm.width)x\(mm.height) mm")
+         henge_vm_set_recovery(wantRecovery ? 1 : 0)
+         let rc: Int32
+         let bootCPUCount = InstantResume.bootCPUs(for: configuredMac)
+diff --git a/ios/Henge/VirtualMac.swift b/ios/Henge/VirtualMac.swift
+index a2bdd70..3fbe3a4 100644
+--- a/ios/Henge/VirtualMac.swift
++++ b/ios/Henge/VirtualMac.swift
+@@ -114,6 +114,39 @@ enum MacHardwareIdentity {
+     }
+ }
+ 
++/// The dimensions actually reported to macOS, independent of the host window.
++/// Desktop sizing follows henge- 380d807, GuestScreenSize.desktopRetina.
++struct MacDisplayGeometry: Codable, Hashable {
++    let width: Int
++    let height: Int
++    let retina: Bool
++    let desktop: Bool
++
++    static func desktopRetina(viewport: CGSize, panel: CGSize?) -> Self {
++        func ratio(_ size: CGSize) -> CGFloat? {
++            guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0 else { return nil }
++            let value = min(size.width, size.height) / max(size.width, size.height)
++            return value >= 480.0 / 2560.0 ? value : nil
++        }
++        // A narrow Stage Manager window must never set the iPad's desktop shape.
++        let shape = panel.flatMap(ratio) ?? ratio(viewport) ?? 0.75
++        return Self(width: 2560, height: Int((1280 * shape).rounded()) * 2, retina: true, desktop: true)
++    }
++
++    var valid: Bool {
++        (640...5120).contains(width) && (480...3200).contains(height) &&
++        (!desktop || (retina && width == 2560 && height <= 2560 && height.isMultiple(of: 2)))
++    }
++    var millimetres: (width: Int, height: Int) {
++        guard retina else { return (0, 0) }
++        func mm(_ pixels: Int) -> Int { Int((Double(pixels) / 264 * 25.4).rounded()) }
++        return (mm(width), mm(height))
++    }
++    var aspect: CGFloat { CGFloat(width) / CGFloat(height) }
++    var identity: String { "screen \(width)x\(height) retina \(retina)" }
++    var pixels: String { "\(width) × \(height)" }
++}
++
+ /// A Mac's portable identity and saved hardware configuration.
+ struct VirtualMac: Identifiable, Codable, Hashable {
+     var id = UUID()
+@@ -128,6 +161,9 @@ struct VirtualMac: Identifiable, Codable, Hashable {
+     var screenWidth: Int?
+     var screenHeight: Int?
+     var retina: Bool?
++    var desktopLayout: Bool?
++    // Captured once per boot. Settings changes apply only after macOS shuts down.
++    var lastBootDisplay: MacDisplayGeometry?
+     var reportHostIdentity: Bool?
+     var reportHostModelID: Bool?
+     var externalFolderBookmark: Data?
+@@ -287,13 +323,46 @@ struct VirtualMac: Identifiable, Codable, Hashable {
+     }
+     var isAvailable: Bool { Machines.isAvailable(self) }
+     var locationLabel: String { isExternal ? (externalDriveName ?? "External Drive") : "This \(Device.name)" }
+-    var isRetina: Bool { Device.isPad && (retina ?? false) }
+-    var screen: (width: Int, height: Int) {
+-        if isRetina { return Device.retinaScreen }
+-        if adaptsToHost { return Device.fittingScreen }
+-        return (screenWidth ?? 1920, screenHeight ?? 1080)
++    enum ScreenMode: Hashable { case standard, native, desktop }
++    var screenMode: ScreenMode {
++        get {
++            if desktopLayout == true { return .desktop }
++            return Device.isPad && retina == true ? .native : .standard
++        }
++        set {
++            desktopLayout = newValue == .desktop
++            retina = newValue == .native
++        }
++    }
++    mutating func setNewMacDisplay() {
++        (screenWidth, screenHeight) = Device.fittingScreen
++        if Device.isPad && Device.chipName == "Apple M4" { screenMode = .desktop }
++    }
++    func requestedDisplay(viewport: CGSize) -> MacDisplayGeometry {
++        switch screenMode {
++        case .desktop:
++            return .desktopRetina(viewport: viewport, panel: Device.isPad ? Device.desktopPanel : nil)
++        case .native:
++            let panel = Device.retinaScreen
++            return MacDisplayGeometry(width: panel.width, height: panel.height, retina: true, desktop: false)
++        case .standard:
++            let size = adaptsToHost ? Device.fittingScreen : (width: screenWidth ?? 1920, height: screenHeight ?? 1080)
++            return MacDisplayGeometry(width: size.width, height: size.height, retina: false, desktop: false)
++        }
++    }
++    var screen: MacDisplayGeometry { requestedDisplay(viewport: Device.desktopPanel) }
++    var sessionDisplay: MacDisplayGeometry {
++        if let lastBootDisplay, lastBootDisplay.valid { return lastBootDisplay }
++        return screen
++    }
++    var aspect: CGFloat { sessionDisplay.aspect }
++    mutating func prepareDisplay(viewport: CGSize, restoring: Bool) -> MacDisplayGeometry? {
++        if restoring, let saved = lastBootDisplay { return saved.valid ? saved : nil }
++        let chosen = requestedDisplay(viewport: viewport)
++        guard chosen.valid else { return nil }
++        lastBootDisplay = chosen
++        return chosen
+     }
+-    var aspect: CGFloat { CGFloat(screen.width) / CGFloat(screen.height) }
+ 
+     var directory: URL { Machines.directory(for: self) }
+     var rom: URL { directory.appendingPathComponent("AVPBooter.vmapple2.bin") }
+diff --git a/tests/test_virtual_mac_memory.swift b/tests/test_virtual_mac_memory.swift
+index 489dbfa..cda692d 100644
+--- a/tests/test_virtual_mac_memory.swift
++++ b/tests/test_virtual_mac_memory.swift
+@@ -11,7 +11,8 @@ enum Device {
+     static let adaptiveGuestRAMMB = 7644
+     static let physicalMemoryGB = 7
+     static let name = "test host"
+-    static let isPad = true
++    static var isPad = true
++    static let desktopPanel = CGSize(width: 2064, height: 2752)
+     static let fittingScreen = (width: 1920, height: 1080)
+     static let retinaScreen = (width: 2560, height: 1440)
+ }
+@@ -69,7 +70,62 @@ struct VirtualMacMemoryTests {
+         )
+     }
+ 
++    private static func testDesktop() throws {
++        let window = CGSize(width: 1181, height: 756.5)
++        let inner = CGSize(width: 951, height: 669)
++        let outer = CGSize(width: 390, height: 844)
++        let pad = MacDisplayGeometry(width: 2560, height: 1920, retina: true, desktop: true)
++        var m = mac(automatic: false)
++        m.screenWidth = 1652
++        m.screenHeight = 1238
++        let legacy = try JSONDecoder().decode(VirtualMac.self, from: JSONEncoder().encode(m))
++        try check(legacy.desktopLayout == nil && legacy.lastBootDisplay == nil && legacy.screen.width == 1652, "Existing custom display")
++        m.retina = true
++        try check(m.screenMode == .native && m.screen.width == Device.retinaScreen.width, "Legacy native Retina")
++        m.screenMode = .desktop
++        try check(m.screen == pad && m.effectiveRAMMB == 3072 && m.effectiveCPUs == 8, "Desktop independent of RAM and CPU")
++        try check(m.prepareDisplay(viewport: window, restoring: false) == pad, "Stage Manager uses panel proportions")
++        try check(pad.millimetres.width == 246 && pad.millimetres.height == 185, "Guest physical dimensions at 264 ppi")
++        try check(pad.identity == "screen 2560x1920 retina true", "Snapshot identity")
++        m.screenMode = .standard
++        try check(m.screen.width == 1652 && m.screen.height == 1238 && !m.screen.retina, "Manual settings preserved")
++        let data = try JSONEncoder().encode(m)
++        var saved = try JSONDecoder().decode(VirtualMac.self, from: data)
++        try check(saved.prepareDisplay(viewport: inner, restoring: true) == pad && saved.sessionDisplay == pad, "Resume pins boot dimensions and density")
++        let cold = saved.prepareDisplay(viewport: window, restoring: false)
++        try check(cold?.width == 1652 && cold?.millimetres.width == 0, "Next cold boot uses requested settings")
++        var fresh = mac()
++        fresh.setNewMacDisplay()
++        try check(fresh.screenMode == .desktop && fresh.adaptsToHost && fresh.screen == pad, "New M4 desktop default")
++        fresh.screenMode = .standard
++        try check(fresh.screen.width == 1920 && fresh.effectiveCPUs == 4, "Auto-adapt stays independent")
++        let manifest = PortableMachineManifest(ecid: 123, desktopLayout: true)
++        let copied = try JSONDecoder().decode(PortableMachineManifest.self, from: JSONEncoder().encode(manifest))
++        try check(copied.desktopLayout == true, "Portable desktop preference")
++        Device.isPad = false
++        defer { Device.isPad = true }
++        var phone = mac()
++        phone.setNewMacDisplay()
++        try check(phone.screenMode == .standard, "Phone choice remains opt-in")
++        phone.screenMode = .desktop
++        let open = phone.prepareDisplay(viewport: inner, restoring: false)
++        try check(open?.width == 2560 && open?.height == 1800 && open?.retina == true, "Duo inner shape")
++        try check(phone.prepareDisplay(viewport: outer, restoring: true) == open, "Folded restore preserves guest")
++        let folded = phone.prepareDisplay(viewport: outer, restoring: false)
++        try check(folded?.width == 2560 && folded?.height == 1182, "Duo outer shape")
++        try check(phone.requestedDisplay(viewport: CGSize(width: 844, height: 390)) == folded, "Rotation independence")
++        try check(phone.requestedDisplay(viewport: CGSize(width: CGFloat.nan, height: 0)) == pad, "Bad viewport fallback")
++        phone.lastBootDisplay = MacDisplayGeometry(width: 2560, height: 1921, retina: true, desktop: true)
++        try check(phone.prepareDisplay(viewport: inner, restoring: true) == nil, "Reject corrupt saved geometry")
++        for h in stride(from: 240, through: 1280, by: 5) {
++            let output = phone.requestedDisplay(viewport: CGSize(width: 1280, height: CGFloat(h)))
++            try check(output.valid && output.height == 2*h && output.width == 2560, "Integral 2x backing")
++        }
++        print("Desktop Retina: panel, viewport, density, settings, cold boot and saved geometry passed")
++    }
++
+     static func main() throws {
++        try testDesktop()
+         let previousFile = getenv("HV_RAM_FILE").map { String(cString: $0) }
+         defer {
+             try? FileManager.default.removeItem(at: Machines.root)
 -- 
 2.56.1
 

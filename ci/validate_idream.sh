@@ -45,7 +45,7 @@ info = plistlib.loads((app/'Info.plist').read_bytes())
 helper = plistlib.loads((app/'PlugIns/HengeJITHelper.appex/Info.plist').read_bytes())
 assert "_henge-vm._tcp" in info["NSBonjourServices"]
 binary=(app/"Henge").read_bytes()
-for token in (b"HRDecoder", b"HRViewer", b"VideoToolbox.framework/VideoToolbox", b"VTCompressionSessionEncodeFrameWithOutputHandler"):
+for token in (b"MacDisplayGeometry", b"desktopLayout", b"lastBootDisplay", b"HRDecoder", b"HRViewer", b"VideoToolbox.framework/VideoToolbox", b"VTCompressionSessionEncodeFrameWithOutputHandler"):
     assert token in binary, token
 assert helper['CFBundleIdentifier'].startswith(info['CFBundleIdentifier']+'.')
 for key in ('NSCameraUsageDescription','NSMicrophoneUsageDescription','NSLocationWhenInUseUsageDescription','NSLocalNetworkUsageDescription'):

@@ -37,6 +37,7 @@ done | awk 'NR==1 { h=$0 } NR==2 && $0!=h { exit 1 } END { if (NR!=2) exit 1 }'
 test "$(git diff --numstat "$base" HEAD -- ios/Henge/BootDisplay.swift | cut -f1-2)" = $'7\t0'
 while read -r path; do
   case "$path" in
+    ios/Henge/VirtualMac.swift|ios/Henge/Hardware.swift|ios/Henge/Installer.swift|ios/Henge/MacSettingsView.swift|ios/Henge/Machines.swift|ios/Henge/PortableMachineManifest.swift) ;;
     ios/Henge/Remote/*|ios/Henge/HengeBridge.h|ios/Henge/Info.plist|ios/project.yml|devices/pvg_metal.m|host/audio_mac.c) ;;
     tests/test_remote_wire.swift|tests/test_remote_sound.c|tests/test_remote_media.m) ;;
     ios/Henge/BootDisplay.swift|ios/Henge/LaunchResume.swift|ios/Henge/SettingsView.swift|ios/Henge/HengeApp.swift|ios/Henge/MacLaunchScreen.swift|ios/Henge/HomeView.swift|ios/Henge/InstantResume.swift|ios/Henge/SessionView.swift|ios/Henge/ManualSessionAction.swift) ;;
