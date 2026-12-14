@@ -38,7 +38,19 @@ grep -F 'VM lifecycle: 12 power cycles, 3 failed boots and a suspend/resume, 0 f
 test "$(head -1 "$rep/package.txt"|awk '{print $1}')" = "$expected"
 attempts=$(gh api "repos/$GH_REPO/actions/runs/$run" --jq '.run_attempt')
 for attempt in $(seq 1 "$attempts"); do
-    gh run view "$run" --attempt "$attempt" --log >> "$work/full-build.log"
+    # An unassigned hosted job has no individual job log. Use the complete
+    # archive for each attempt and verify both successful jobs below.
+    archive="$work/attempt-$attempt.zip"
+    gh api "repos/$GH_REPO/actions/runs/$run/attempts/$attempt/logs" > "$archive"
+    python3 - "$archive" >> "$work/full-build.log" <<'PYLOG'
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1]) as z:
+    if z.testzip() is not None:
+        raise ValueError('corrupt Actions logs')
+    for name in z.namelist():
+        if '/' not in name and name.endswith('.txt'):
+            print(z.read(name).decode('utf-8', errors='replace'))
+PYLOG
 done
 grep -F "$expected  " "$work/full-build.log"
 grep -F 'Remote loopback: authenticated frame and input round trip passed' "$work/full-build.log"

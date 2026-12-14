@@ -1,5 +1,6 @@
 name: Publish iDream manual sessions
 on:
+  workflow_dispatch:
   push:
     branches: [main]
     paths: [release/idream.tsv]
@@ -10,6 +11,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   publish:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
