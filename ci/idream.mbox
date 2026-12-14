@@ -1,7 +1,7 @@
 From 901338167897a5a4a57b73d646b0028dce46bfc3 Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Sun, 13 Dec 2026 17:44:16 +0000
-Subject: [PATCH 01/11] Add manual pause, resume and verified Save & Close to
+Subject: [PATCH 01/12] Add manual pause, resume and verified Save & Close to
  official iDream 0.0.3
 
 ---
@@ -459,7 +459,7 @@ index 35b867c..0931b11 100644
 From 0d14690f46d26116320d9db345db99346b77e21d Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Sun, 13 Dec 2026 17:50:40 +0000
-Subject: [PATCH 02/11] Reopen a verified saved Mac at launch with a
+Subject: [PATCH 02/12] Reopen a verified saved Mac at launch with a
  macOS-style loading screen and test official iDream fixtures
 
 ---
@@ -937,7 +937,7 @@ index 0931b11..7f353bc 100644
 From a30ac8118210ad02f23252771e83b8eb36c082a8 Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Sun, 13 Dec 2026 17:54:00 +0000
-Subject: [PATCH 03/11] Check deferred HID contact before drag and exact iDream
+Subject: [PATCH 03/12] Check deferred HID contact before drag and exact iDream
  storage errors, exercise display and memory tests
 
 ---
@@ -1002,7 +1002,7 @@ index 8aa8837..489dbfa 100644
 From 18de75956fa67d6e74d44010dfd9823af95e4845 Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Sun, 13 Dec 2026 17:55:59 +0000
-Subject: [PATCH 04/11] Verify iDream HID axis packing, release coordinates,
+Subject: [PATCH 04/12] Verify iDream HID axis packing, release coordinates,
  and full iOS app compilation
 
 ---
@@ -1074,7 +1074,7 @@ index c64f59f..1a32834 100644
 From a116786dc54019e1731b6d920bee10ad9f073fa2 Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Mon, 14 Dec 2026 11:40:10 +0000
-Subject: [PATCH 05/11] Match the centered Mac startup reference and test the
+Subject: [PATCH 05/12] Match the centered Mac startup reference and test the
  SwiftUI artwork at eight sizes
 
 ---
@@ -1431,7 +1431,7 @@ index 0000000..6915f3d
 From 6b8aef96637dbec269c3d710e1443cc4c1a0c76c Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Mon, 14 Dec 2026 16:03:13 +0000
-Subject: [PATCH 06/11] Stream the running Mac to a paired client and rearm
+Subject: [PATCH 06/12] Stream the running Mac to a paired client and rearm
  host resume on foreground activation
 
 ---
@@ -3327,7 +3327,7 @@ index 0000000..daf9d93
 From 4b44860d77990c4e854b0d49447d495a80044abf Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Mon, 14 Dec 2026 16:07:02 +0000
-Subject: [PATCH 07/11] Handle interrupted video and pointer streams and
+Subject: [PATCH 07/12] Handle interrupted video and pointer streams and
  isolate discovery callbacks on main
 
 ---
@@ -3684,7 +3684,7 @@ index daf9d93..d7dd2b8 100644
 From 691dcc8e61af1f296db17a905eb23a905ebf5cf6 Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Mon, 14 Dec 2026 16:08:52 +0000
-Subject: [PATCH 08/11] Bound unattended remote wake time and match iDream
+Subject: [PATCH 08/12] Bound unattended remote wake time and match iDream
  click delivery
 
 ---
@@ -3961,7 +3961,7 @@ index d7dd2b8..8c98bf5 100644
 From 4fdc7e0d152359d7931873dddb98a0ec2a60b030 Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Mon, 14 Dec 2026 16:34:28 +0000
-Subject: [PATCH 09/11] Use individual SwiftUI State declarations for Xcode 27
+Subject: [PATCH 09/12] Use individual SwiftUI State declarations for Xcode 27
  settings bindings
 
 ---
@@ -3995,7 +3995,7 @@ index bfdf9c8..337179d 100644
 From bb80f0a860e923474034dfddc21a5dcc3e199522 Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Mon, 14 Dec 2026 18:39:35 +0000
-Subject: [PATCH 10/11] Add per-Mac Desktop Retina with panel-aware geometry
+Subject: [PATCH 10/12] Add per-Mac Desktop Retina with panel-aware geometry
  and pinned saved displays
 
 ---
@@ -4654,7 +4654,7 @@ index 489dbfa..cda692d 100644
 From 854b1b5dd01c20f7659599fcfb6ac32bf7e8cb20 Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Mon, 14 Dec 2026 20:15:25 +0000
-Subject: [PATCH 11/11] Preserve WebKit colour and alpha through GPU tile
+Subject: [PATCH 11/12] Preserve WebKit colour and alpha through GPU tile
  handoff and page reuse
 
 ---
@@ -5851,6 +5851,517 @@ index 0000000..758fee0
 @@ -0,0 +1,2 @@
 +$(B)/test_web_tile: tests/test_web_tile.m devices/pvg_metal.m devices/*.h $(ENGINE) $(filter-out $(B)/pvg_metal.o,$(DEV))
 +	$(CC) $(CFLAGS) -fobjc-arc $< $(filter %.o,$^) $(METAL_LIBS) -o $@
+-- 
+2.56.1
+
+
+From fce4794b8836febe4bbda3598638415258adae81 Mon Sep 17 00:00:00 2001
+From: Henge Combined CI <henge-combined@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 20:40:36 +0000
+Subject: [PATCH 12/12] Bind WebKit format 550 as a paired XR IOSurface and
+ track both stored planes
+
+---
+ devices/pvg_metal.m   | 192 +++++++++++++++++++++++++++++++-----------
+ tests/test_web_tile.m | 120 +++++++++++++++++++++++++-
+ 2 files changed, 257 insertions(+), 55 deletions(-)
+
+diff --git a/devices/pvg_metal.m b/devices/pvg_metal.m
+index 2132345..f7653c0 100644
+--- a/devices/pvg_metal.m
++++ b/devices/pvg_metal.m
+@@ -144,7 +144,7 @@ enum { OBJ_BUFFER = 1, OBJ_TEXTURE = 2, OBJ_FUNCTION = 6, OBJ_SERIALIZED = 7, OB
+     uint32_t plane_count, mapped_plane;
+     uint64_t plane_from[4], plane_row[4], plane_h[4], plane_w[4], plane_size[4];
+     HvPlanes *planes;
+-    BOOL retired;
++    BOOL retired, paired_view;
+     /* A heap: private memory, a buffer over all of it. */
+     id<MTLBuffer> heap_whole;
+     /* A heap's or a private texture's copy in guest memory, and which side has the newest bytes. */
+@@ -775,6 +775,7 @@ static MTLTextureDescriptor *descriptor_v2(const uint8_t *d) {
+         o->parent = parent;
+         o->surface = parent->surface;
+         o->mapped_plane = parent->mapped_plane;
++        o->paired_view = parent->paired_view;
+         NSRange levels = NSMakeRange((NSUInteger)v.levels[0], (NSUInteger)v.levels[1]), slices = NSMakeRange((NSUInteger)v.slices[0], (NSUInteger)v.slices[1]);
+         if (h.tag == 7) o->object = [from newTextureViewWithPixelFormat:(MTLPixelFormat)v.format];
+         else if (h.tag == 8) o->object = [from newTextureViewWithPixelFormat:(MTLPixelFormat)v.format textureType:(MTLTextureType)v.type levels:levels slices:slices];
+@@ -847,6 +848,7 @@ static IOSurfaceRef make_iosurface(HvObject *to, const uint8_t *desc, BOOL compa
+         uint64_t w = to->plane_w[i], size = MIN(to->plane_size[i], alloc - off);
+         uint16_t bpe;
+         memcpy(&bpe, desc + (compact ? 0x60 + i * 0x40 : 0xb8 + i * 0x80), 2);
++        if (fourcc == 'b3a8' && planes == 2 && !bpe) bpe = i ? 1 : 4;
+         [info addObject:@{(__bridge id)kIOSurfacePlaneWidth: @(w), (__bridge id)kIOSurfacePlaneHeight: @(h), (__bridge id)kIOSurfacePlaneBytesPerRow: @(row),
+                           (__bridge id)kIOSurfacePlaneOffset: @(off), (__bridge id)kIOSurfacePlaneSize: @(size), (__bridge id)kIOSurfacePlaneBytesPerElement: @(bpe),
+                           (__bridge id)kIOSurfacePlaneElementWidth: @1, (__bridge id)kIOSurfacePlaneElementHeight: @1}];
+@@ -871,8 +873,32 @@ static IOSurfaceRef make_iosurface(HvObject *to, const uint8_t *desc, BOOL compa
+     return made;
+ }
+ 
++/* WebKit's guest Metal values RGB10A8_2P_XR10 and its sRGB variant.
++   A single render attachment addresses both planes. Never describe either
++   value as a four-byte linear pixel or silently substitute BGR10A2. */
++static BOOL paired_xr(MTLPixelFormat f) {
++    return (NSUInteger)f == 550 || (NSUInteger)f == 551;
++}
++
++static BOOL valid_xr_view(HvObject *s, MTLTextureDescriptor *t, unsigned plane) {
++    if (s->fourcc != 'b3a8' || s->plane_count != 2 || plane || !s->iosurface ||
++        t.textureType != MTLTextureType2D || t.mipmapLevelCount != 1 ||
++        t.arrayLength != 1 || t.sampleCount != 1 || t.depth != 1 || !t.width || !t.height) return NO;
++    for (unsigned i = 0; i < 2; i++) {
++        uint64_t off = s->plane_from[i], end = i ? s->alloc : s->plane_from[1];
++        uint64_t bytes = i ? 1 : 4, row = s->plane_row[i];
++        if (!row || off >= end || s->plane_h[i] > (end - off) / row ||
++            s->plane_w[i] > row / bytes || t.width > s->plane_w[i] || t.height > s->plane_h[i] ||
++            IOSurfaceGetWidthOfPlane(s->iosurface, i) < t.width ||
++            IOSurfaceGetHeightOfPlane(s->iosurface, i) < t.height ||
++            IOSurfaceGetBytesPerRowOfPlane(s->iosurface, i) < t.width * bytes ||
++            IOSurfaceGetBytesPerElementOfPlane(s->iosurface, i) != bytes) return NO;
++    }
++    return YES;
++}
++
+ /* Hash the whole fallback plane. A sampled hash misses isolated alpha changes.
+-   The direct WebKit path needs neither a scan nor a copy. */
++   A split view on direct pages needs neither a scan nor a copy. */
+ static uint64_t hash_bytes(const uint8_t *from, uint64_t len) {
+     uint64_t a = 1, b = 3, c = 5, d = 7;
+     while (len >= 32) {
+@@ -936,7 +962,56 @@ static NSData *plane_key(HvObject *s, const uint32_t *pages, uint64_t n, const u
+ 
+ static os_unfair_lock iosurface_sync_lock = OS_UNFAIR_LOCK_INIT;
+ 
+-/* Fallback only. Each completion owns one written plane. Revalidate the
++/* A paired texture names plane zero but updates both. Record render targets
++   as well as resource declarations, since the latter can omit attachments. */
++static void queue_planes(HvObject *o, BOOL write, NSMutableArray *__strong *pending) {
++    HvObject *s = o ? o->surface : nil;
++    if (!s || !s->iosurface || s->retired || !o->object) return;
++    unsigned mask = o->paired_view ? 3u : 1u << o->mapped_plane;
++    HvPlanes *p = s->planes;
++    for (unsigned i = 0; i < s->plane_count; i++) {
++        unsigned bit = 1u << i;
++        if (!(mask & bit)) continue;
++        os_unfair_lock_lock(&iosurface_sync_lock);
++        if (write) {
++            p->dirty |= bit;
++            ++p->generation[i];
++        }
++        BOOL dirty = (p->dirty & bit) != 0;
++        uint64_t gen = p->generation[i];
++        os_unfair_lock_unlock(&iosurface_sync_lock);
++        if (!dirty) continue;
++        if (!*pending) *pending = [NSMutableArray new];
++        [*pending addObject:@[s, @(i), @(gen)]];
++    }
++}
++
++/* Bounds are relative to each plane base. In particular, a GPU store is
++   allowed to change IOSurface padding but never guest row or inter-plane padding. */
++static BOOL copy_surface_plane(HvObject *s, unsigned i, BOOL toGuest) {
++    IOSurfaceRef host = s->iosurface;
++    uint64_t pitch = IOSurfaceGetBytesPerRowOfPlane(host, i), row = s->plane_row[i], rows = s->plane_h[i];
++    uint8_t *pixels = IOSurfaceGetBaseAddressOfPlane(host, i);
++    uintptr_t base = (uintptr_t)IOSurfaceGetBaseAddress(host);
++    uint64_t offset = (uintptr_t)pixels - base, capacity = IOSurfaceGetAllocSize(host);
++    if (!pixels || !base || offset >= capacity || !pitch || rows > (capacity - offset) / pitch ||
++        rows > IOSurfaceGetHeightOfPlane(host, i)) return NO;
++    uint8_t *guest = s->mapped + s->first + s->plane_from[i];
++    if (s->fourcc == 'b3a8' && i < 2) {
++        uint64_t bpp = i ? 1 : 4;
++        if (s->plane_w[i] > MIN(row, pitch) / bpp) return NO;
++        size_t bytes = s->plane_w[i] * bpp;
++        for (uint64_t y = 0; y < rows; y++) {
++            if (toGuest) memcpy(guest + row * y, pixels + pitch * y, bytes);
++            else memcpy(pixels + pitch * y, guest + row * y, bytes);
++        }
++        return YES;
++    }
++    return toGuest ? hv_pvg_copy_plane(guest, row * rows, row, pixels, capacity - offset, pitch, rows)
++                   : hv_pvg_copy_plane(pixels, capacity - offset, pitch, guest, row * rows, row, rows);
++}
++
++/* Each completion owns one written plane. Revalidate the
+    generation before touching guest RAM, including across mapping aliases. */
+ static void readback_iosurface(HvObject *s, unsigned i, uint64_t gen) {
+     HvPlanes *p = s->planes;
+@@ -945,10 +1020,7 @@ static void readback_iosurface(HvObject *s, unsigned i, uint64_t gen) {
+         IOSurfaceLock(s->iosurface, kIOSurfaceLockReadOnly, NULL) == KERN_SUCCESS) {
+         uint64_t row = s->plane_row[i], rows = s->plane_h[i];
+         uint8_t *to = s->mapped + s->first + s->plane_from[i];
+-        uint64_t pitch = IOSurfaceGetBytesPerRowOfPlane(s->iosurface, i);
+-        if (rows <= IOSurfaceGetHeightOfPlane(s->iosurface, i) &&
+-            hv_pvg_copy_plane(to, row * rows, row, IOSurfaceGetBaseAddressOfPlane(s->iosurface, i),
+-                              IOSurfaceGetAllocSize(s->iosurface), pitch, rows)) {
++        if (copy_surface_plane(s, i, YES)) {
+             p->hash[i] = hash_bytes(to, row * rows);
+             p->valid |= 1u << i;
+             p->dirty &= ~(1u << i);
+@@ -972,9 +1044,7 @@ static void sync_iosurface(HvObject *s) {
+         if ((p->valid & bit) && hash == p->hash[i]) continue;
+         if (!locked && IOSurfaceLock(s->iosurface, 0, NULL) != KERN_SUCCESS) break;
+         locked = YES;
+-        if (rows <= IOSurfaceGetHeightOfPlane(s->iosurface, i) &&
+-            hv_pvg_copy_plane(IOSurfaceGetBaseAddressOfPlane(s->iosurface, i), IOSurfaceGetAllocSize(s->iosurface),
+-                              IOSurfaceGetBytesPerRowOfPlane(s->iosurface, i), from, row * rows, row, rows)) {
++        if (copy_surface_plane(s, i, NO)) {
+             p->hash[i] = hash;
+             p->valid |= bit;
+         }
+@@ -1080,13 +1150,14 @@ static void sync_iosurface(HvObject *s) {
+         HvPlanes *entry = complete ? planar[pk] : nil;
+         if (!entry) {
+             entry = [HvPlanes new];
+-            if (complete && direct_tile(surface)) entry->direct = surface->object;
+-            else {
+-                entry->host = CFBridgingRelease(make_iosurface(surface, desc, compact));
+-                if (!entry->host) {
+-                    [self complain:@"cannot create multi-plane IOSurface"];
+-                    return nil;
+-                }
++            /* Choose one shared backing before the first view. Even when
++               separate XR and R8 textures both fit a buffer, a later 550/551
++               attachment needs the two offsets and two pitches together. */
++            entry->host = CFBridgingRelease(make_iosurface(surface, desc, compact));
++            if (!entry->host && complete && direct_tile(surface)) entry->direct = surface->object;
++            if (!entry->host && !entry->direct) {
++                [self complain:@"cannot create multi-plane IOSurface"];
++                return nil;
+             }
+             if (complete) planar[pk] = entry;
+         }
+@@ -1166,7 +1237,7 @@ static void sync_iosurface(HvObject *s) {
+     uint16_t plane = 0;
+     unsigned where = h.tag == 0x39 ? 0x28 : 0x20;
+     if (bytes >= where + 2) memcpy(&plane, h.d + where, 2);
+-    else if (surface->plane_count > 1) {
++    else if (surface->plane_count > 1 && !paired_xr(t.pixelFormat)) {
+         /* Do not let a truncated descriptor silently redirect alpha into colour. */
+         if (surface->fourcc != 'b3a8' || (pixel_bytes(t.pixelFormat) != 1 && pixel_bytes(t.pixelFormat) != 4)) {
+             [self complain:@"incomplete multi-plane texture record"];
+@@ -1182,6 +1253,19 @@ static void sync_iosurface(HvObject *s) {
+         return;
+     }
+     o->mapped_plane = plane;
++    if (paired_xr(t.pixelFormat)) {
++        BOOL valid = valid_xr_view(surface, t, plane);
++        if (valid) o->object = [device newTextureWithDescriptor:t iosurface:surface->iosurface plane:0];
++        o->paired_view = o->object != nil;
++        if (o->object) mapped_textures[@(h.mapping)] = o->object;
++        static int made, rejected;
++        if (o->object ? made++ < 8 : rejected++ < 4)
++            fprintf(stderr, "hengevm: WebKit XR %lux%lu format %lu record %u plane %u pitch %llu/%llu: %s\n",
++                    (unsigned long)t.width, (unsigned long)t.height, (unsigned long)t.pixelFormat, bytes, plane,
++                    surface->plane_row[0], surface->plane_row[1],
++                    o->object ? "paired IOSurface" : (valid ? "Metal refused" : "invalid layout"));
++        return;
++    }
+     if (surface->planes && surface->planes->direct) {
+         o->object = tile_view(surface, surface->planes->direct, t, plane);
+         static int logged;
+@@ -1370,38 +1454,27 @@ static BOOL has_guest_pages(HvObject *o) {
+     if (!objs) return;
+     id<MTLCommandBuffer> cb = nil;
+     id<MTLBlitCommandEncoder> blit = nil;
+-    NSMutableArray *readback = nil;
++    NSMutableArray *transfers = nil;
+     for (uint32_t i = 0; i < count; i++) {
+         HvObject *o = [objs objectForRef:a[2 + i]];
+         if (!o) continue;
+-        if (o->surface && o->surface->iosurface) {
+-            HvObject *s = o->surface;
+-            os_unfair_lock_lock(&iosurface_sync_lock);
+-            unsigned plane = o->mapped_plane;
+-            BOOL dirty = !s->retired && (s->planes->dirty & (1u << plane));
+-            uint64_t gen = s->planes->generation[plane];
+-            os_unfair_lock_unlock(&iosurface_sync_lock);
+-            if (dirty) {
+-                if (!readback) readback = [NSMutableArray new];
+-                [readback addObject:@[s, @(plane), @(gen)]];
+-            }
+-        }
++        if (o->surface && o->surface->iosurface) queue_planes(o, NO, &transfers);
+         if (!o->guest_backed || !o->host_valid) continue;
+         if (!cb) cb = [queue commandBuffer];
+         [self page:o toGuest:YES task:task blit:&blit commandBuffer:cb];
+         o->guest_stale = NO;
+     }
+     [blit endEncoding];
+-    if (readback && !cb) {
++    if (transfers && !cb) {
+         if (atomic_load(&inflight) == 0) {
+-            for (NSArray *pair in readback) readback_iosurface(pair[0], [pair[1] unsignedIntValue], [pair[2] unsignedLongLongValue]);
+-            readback = nil;
++            for (NSArray *pair in transfers) readback_iosurface(pair[0], [pair[1] unsignedIntValue], [pair[2] unsignedLongLongValue]);
++            transfers = nil;
+         } else {
+             cb = [queue commandBuffer];
+         }
+     }
+     if (cb) {
+-        [self commit:cb channel:0 stamp:0 complete:NO readback:readback];
++        [self commit:cb channel:0 stamp:0 complete:NO readback:transfers];
+         synced++;
+     }
+ }
+@@ -1432,7 +1505,7 @@ typedef struct {
+ #define U16(off) (*(const uint16_t *)(r.p + (off)))
+ #define U64(off) ({ uint64_t _v; memcpy(&_v, r.p + (off), 8); _v; })
+ 
+-- (id<MTLRenderCommandEncoder>)beginPass:(Rec)r task:(uint32_t)task commandBuffer:(id<MTLCommandBuffer>)cb {
++- (id<MTLRenderCommandEncoder>)beginPass:(Rec)r task:(uint32_t)task commandBuffer:(id<MTLCommandBuffer>)cb pending:(NSMutableArray *__strong *)pending {
+     MTLRenderPassDescriptor *d = [MTLRenderPassDescriptor renderPassDescriptor];
+ #define ATTACH(a, o)                                                 \
+     do {                                                             \
+@@ -1543,6 +1616,18 @@ typedef struct {
+         fprintf(stderr, "trace: pass c0 ref %u %lux%lu fmt %lu load %lu store %lu clear %.2f %.2f %.2f %.2f surface %s heap %d\n", U32(0x4c), (unsigned long)c0.width, (unsigned long)c0.height, (unsigned long)c0.pixelFormat, (unsigned long)d.colorAttachments[0].loadAction, (unsigned long)d.colorAttachments[0].storeAction, cc.red, cc.green, cc.blue, cc.alpha, co && co->surface ? "yes" : "no", c0.heap != nil);
+     }
+     id<MTLRenderCommandEncoder> e = [cb renderCommandEncoderWithDescriptor:d];
++    if (e) {
++        for (unsigned i = 0; i < 8; i++) {
++            uint32_t o = 0x4c + i * 0x3c;
++            if (o + 0x3c > r.size) break;
++            if (!(U32(o) | U32(o + 4))) continue;
++            MTLRenderPassColorAttachmentDescriptor *a = d.colorAttachments[i];
++            if (a.storeAction != MTLStoreActionDontCare && paired_xr(a.texture.pixelFormat))
++                queue_planes([self object:U32(o) task:task], YES, pending);
++            if (U32(o + 4) && paired_xr(a.resolveTexture.pixelFormat))
++                queue_planes([self object:U32(o + 4) task:task], YES, pending);
++        }
++    }
+     if (!e) {
+         NSMutableString *m = [NSMutableString stringWithString:@"no render encoder:"];
+         for (int i = 0; i < 8; i++) {
+@@ -2220,7 +2305,7 @@ typedef struct {
+     [self commit:cb channel:ch stamp:stamp complete:complete readback:nil];
+ }
+ 
+-- (void)commit:(id<MTLCommandBuffer>)cb channel:(uint32_t)ch stamp:(uint32_t)stamp complete:(BOOL)complete readback:(NSArray *)readback {
++- (void)commit:(id<MTLCommandBuffer>)cb channel:(uint32_t)ch stamp:(uint32_t)stamp complete:(BOOL)complete readback:(NSArray *)transfers {
+     static int sync = -1; /* HV_PVG_SYNC: wait for the GPU after every batch */
+     if (sync < 0) sync = getenv("HV_PVG_SYNC") != NULL;
+     HvPvgLite *l = lite;
+@@ -2231,7 +2316,21 @@ typedef struct {
+             self->failed++;
+             fprintf(stderr, "hengevm: pvg-metal: command buffer: %s\n", done.error.localizedDescription.UTF8String);
+         }
+-        for (NSArray *pair in readback) readback_iosurface(pair[0], [pair[1] unsignedIntValue], [pair[2] unsignedLongLongValue]);
++        for (NSArray *pair in transfers) {
++            HvObject *s = pair[0];
++            unsigned i = [pair[1] unsignedIntValue];
++            uint64_t generation = [pair[2] unsignedLongLongValue];
++            if (!done.error) readback_iosurface(s, i, generation);
++            else {
++                /* Background submission can fail. Never publish stale GPU bytes. */
++                os_unfair_lock_lock(&iosurface_sync_lock);
++                if (s->planes->generation[i] == generation) {
++                    s->planes->dirty &= ~(1u << i);
++                    s->planes->valid &= ~(1u << i);
++                }
++                os_unfair_lock_unlock(&iosurface_sync_lock);
++            }
++        }
+         if (complete) hv_pvg_lite_complete(l, ch, stamp);
+         atomic_fetch_sub(&self->inflight, 1);
+         dispatch_group_leave(self->completions);
+@@ -2292,20 +2391,11 @@ typedef struct {
+     [blit endEncoding];
+     /* Bit 1: this exec writes it, so the guest's copy is out of date from here on. Never
+        upload that over what the GPU drew: mostly zeros, which show as black boxes. */
+-    NSMutableArray *readback = nil;
++    NSMutableArray *transfers = nil;
+     for (uint32_t i = 0; i < nres; i++)
+         if (res[i * 2 + 1] & 2) { /* and what it is made from: a texture in a heap is the heap's bytes */
+             HvObject *o = i < 128 ? res_objs[i] : [self object:res[i * 2] task:task];
+-            if (o && o->surface && o->surface->iosurface) {
+-                HvObject *s = o->surface;
+-                os_unfair_lock_lock(&iosurface_sync_lock);
+-                unsigned plane = o->mapped_plane;
+-                s->planes->dirty |= 1u << plane;
+-                uint64_t gen = ++s->planes->generation[plane];
+-                os_unfair_lock_unlock(&iosurface_sync_lock);
+-                if (!readback) readback = [NSMutableArray new];
+-                [readback addObject:@[s, @(plane), @(gen)]];
+-            }
++            if (o && o->surface && o->surface->iosurface) queue_planes(o, YES, &transfers);
+             for (; o; o = o->parent) o->guest_stale = YES;
+         }
+     id e = nil; /* the open encoder */
+@@ -2360,7 +2450,7 @@ typedef struct {
+                     else if (tag == 33 || tag == 32) [self complain:[NSString stringWithFormat:@"pass description %u (%u bytes) not done", tag, size]];
+                 } else if (etype == 0 && tag == 26) {
+                     if (e) [e endEncoding];
+-                    e = [self beginPass:r task:task commandBuffer:cb];
++                    e = [self beginPass:r task:task commandBuffer:cb pending:&transfers];
+                     pipeline_set = NO, tess_factors = NO;
+                 } else if (e) {
+                     if (etype == 0) [self render:e tag:tag rec:r task:task];
+@@ -2391,7 +2481,7 @@ typedef struct {
+         [back endEncoding];
+     }
+     double t1 = now_seconds();
+-    [self commit:cb channel:ch stamp:stamp complete:YES readback:readback];
++    [self commit:cb channel:ch stamp:stamp complete:YES readback:transfers];
+     double t2 = now_seconds();
+     encode_time += t1 - t_begin, gpu_wait_time += t2 - t1;
+     if (++execs % 2000 == 0) {
+diff --git a/tests/test_web_tile.m b/tests/test_web_tile.m
+index 4d83459..c4dff5e 100644
+--- a/tests/test_web_tile.m
++++ b/tests/test_web_tile.m
+@@ -1,5 +1,6 @@
+ /* Replace only guest memory access. Exercise the production mapper, object
+    cache and both planes using real Mach aliases and Metal command buffers. */
++#define hv_pvg_lite_complete web_complete
+ #define hv_pvg_lite_surface web_descriptor
+ #define hv_pvg_lite_phys web_phys
+ #define hv_pvg_lite_old_driver web_legacy
+@@ -8,16 +9,23 @@
+ #import "../devices/pvg_metal.m"
+ #include <assert.h>
+ 
+-enum { pitch = 256, side = 64, span = 16384 };
++enum { pitch = 256, side = 64, span = 16384, ramBytes = 48 * span };
+ static uint8_t *ram, desc[0x400], taskData[4096];
+ 
++static unsigned completed;
++void web_complete(HvPvgLite *p, uint32_t channel, uint32_t stamp) {
++    (void)p;
++    assert(channel == 12 && stamp == 34);
++    completed++;
++}
++
+ const uint8_t *web_descriptor(HvPvgLite *p, uint32_t mapping) {
+     (void)p;
+     return mapping == 1 || mapping == 2 ? desc : NULL;
+ }
+ void *web_phys(HvPvgLite *p, uint64_t pa, uint64_t length) {
+     (void)p;
+-    return pa < span * 5 && length <= span * 5 - pa ? ram + pa : NULL;
++    return pa < ramBytes && length <= ramBytes - pa ? ram + pa : NULL;
+ }
+ int web_legacy(HvPvgLite *p) { (void)p; return 0; }
+ uint64_t web_list(HvPvgLite *p, uint32_t task) { (void)p; (void)task; return 128; }
+@@ -116,11 +124,115 @@ static void run(void) {
+     puts("WebKit: colour, opacity, CPU edit, producer retirement and mapping reuse passed");
+ }
+ 
++/* Device report: b3a8 352x352, v2 record length 56, colour format 550.
++   The guest named five attachments. Simulate the other four with scratch
++   textures. Their actual formats were not in the log. */
++static void webkit_pass(void) {
++    enum { width = 352, colorPitch = 1536, alphaPitch = 512, alphaOff = 34 * span, bytes = 45 * span };
++    memset(ram, 0, ramBytes);
++    memset(desc, 0, sizeof desc);
++    memset(taskData, 0, sizeof taskData);
++    uint64_t sizes[] = {bytes, width, width};
++    uint32_t header[] = {5, 'b3a8'};
++    memcpy(desc, header, sizeof header);
++    memcpy(desc + 0x18, sizes, sizeof sizes);
++    desc[0x3e] = 2;
++    for (unsigned i = 0; i < 2; i++) {
++        uint64_t row = i ? alphaPitch : colorPitch;
++        uint64_t fields[] = {i ? alphaOff : 0, 0, row * width, width, width, row, i ? 1 : 4};
++        memcpy(desc + 0x88 + 0x80 * i, fields, sizeof fields);
++        for (unsigned m = 1; m <= 2; m++) {
++            unsigned ref = i + 1 + 2 * (m - 1);
++            record(ref, m, i, NO);
++            uint8_t *d = taskData + 512 + 128 * ref + 20;
++            uint16_t fmt = i ? MTLPixelFormatR8Unorm : 550;
++            uint32_t dim = width;
++            memcpy(d + 1, &fmt, 2);
++            memcpy(d + 7, &dim, 4);
++            memcpy(d + 11, &dim, 4);
++        }
++    }
++    uint32_t *pages = (uint32_t *)(ram + span);
++    for (unsigned k = 0; k < bytes / span; k++) pages[k] = 9 + k * 4;
++    uint8_t *pixels = ram + 2 * span;
++    memset(pixels, 0x69, bytes);
++    HvReplay *r = [HvReplay new];
++    r->device = MTLCreateSystemDefaultDevice();
++    r->queue = [r->device newCommandQueue];
++    r->surfaces = [NSMutableDictionary new];
++    r->mapped_textures = [NSMutableDictionary new];
++    r->planar = [NSMutableDictionary new];
++    HvTaskObjectTable *objects = [r taskTable:1];
++    uint32_t ids[] = {1, 5, 6, 7, 8};
++    uint32_t packet[0x248/4] = {0};
++    for (unsigned i = 0; i < 5; i++) {
++        unsigned ref = ids[i];
++        if (i >= 1) {
++            HvObject *scratch = [HvObject new];
++            scratch->entry[0] = OBJ_TEXTURE;
++            memcpy(taskData + 128 + ref * 12, scratch->entry, 12);
++            MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:
++                MTLPixelFormatR8Unorm width:width height:width mipmapped:NO];
++            d.usage = MTLTextureUsageRenderTarget;
++            scratch->object = [r->device newTextureWithDescriptor:d];
++            assert(scratch->object);
++            [objects setObject:scratch forRef:ref];
++        }
++        uint8_t *a = (uint8_t *)packet + 0x4c + i * 0x3c;
++        uint16_t actions[] = {MTLLoadActionClear, MTLStoreActionStore};
++        double clear[] = {1, 0, 0, 1};
++        memcpy(a, &ref, 4);
++        memcpy(a + 20, actions, sizeof actions);
++        memcpy(a + 0x1c, clear, sizeof clear);
++    }
++    /* Drive the serialized render pass through the full exec path. No write
++       flag in the resource list: the render attachment itself is a producer. */
++    r->completions = dispatch_group_create();
++    uint32_t prefix[] = {sizeof packet + 8, 0, 26, sizeof packet + 8};
++    memcpy(taskData + 2048, prefix, sizeof prefix);
++    memcpy(taskData + 2048 + sizeof prefix, packet, sizeof packet);
++    uint32_t command[] = {1, 1, 1, 1, 0, 2048, 0, sizeof packet + sizeof prefix, 0};
++    assert([r exec:command length:sizeof command channel:12 stamp:34]);
++    assert(!dispatch_group_wait(r->completions, dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC)));
++    assert(completed == 1 && !r->failed);
++    HvObject *color = [r object:1 task:1];
++    assert(color->surface->iosurface && [(id<MTLTexture>)color->object pixelFormat] == 550);
++    assert(!color->surface->planes->dirty);
++    [r retireSurface:1];
++    HvObject *viewer = [r object:3 task:2], *opacity = [r object:4 task:2];
++    assert(viewer->object && opacity->object && viewer->surface != color->surface);
++    uint32_t first;
++    memcpy(&first, pixels, 4);
++    assert(first != 0 && first != 0x69696969u);
++    for (unsigned y = 0; y < width; y++) {
++        uint32_t *rgb = (uint32_t *)(pixels + y * colorPitch);
++        uint8_t *alpha = pixels + alphaOff + y * alphaPitch;
++        for (unsigned x = 0; x < width; x++) assert(rgb[x] == first && alpha[x] == 255);
++        for (unsigned x = width; x < colorPitch / 4; x++) assert(rgb[x] == 0x69696969u);
++        for (unsigned x = width; x < alphaPitch; x++) assert(alpha[x] == 0x69);
++    }
++    for (unsigned i = colorPitch * width; i < alphaOff; i++) assert(pixels[i] == 0x69);
++    assert(pixels[bytes] == 0);
++    MTLTextureDescriptor *xr = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:
++        (MTLPixelFormat)550 width:width height:width mipmapped:NO];
++    assert(!valid_xr_view(viewer->surface, xr, 1));
++    xr.width++;
++    assert(!valid_xr_view(viewer->surface, xr, 0));
++    uint8_t *a = calloc(width, width);
++    assert(a);
++    [(id<MTLTexture>)opacity->object getBytes:a bytesPerRow:width fromRegion:MTLRegionMake2D(0,0,width,width) mipmapLevel:0];
++    for (unsigned i = 0; i < width * width; i++) assert(a[i] == 255);
++    free(a);
++    printf("WebKit packed colour after remap: %08x\n", first);
++    puts("WebKit 550: 352x352, five attachments, 123904 colour and alpha pixels, padding and remap passed");
++}
++
+ int main(void) {
+     vm_address_t base = 0;
+-    assert(vm_allocate(mach_task_self(), &base, span * 5, VM_FLAGS_ANYWHERE) == KERN_SUCCESS);
++    assert(vm_allocate(mach_task_self(), &base, ramBytes, VM_FLAGS_ANYWHERE) == KERN_SUCCESS);
+     ram = (uint8_t *)base;
+     @autoreleasepool { run(); }
+-    assert(vm_deallocate(mach_task_self(), base, span * 5) == KERN_SUCCESS);
++    @autoreleasepool { webkit_pass(); }
++    assert(vm_deallocate(mach_task_self(), base, ramBytes) == KERN_SUCCESS);
+     return 0;
+ }
 -- 
 2.56.1
 

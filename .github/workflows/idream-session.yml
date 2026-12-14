@@ -266,6 +266,14 @@ jobs:
           build/test_pvg_surface | tee ../reports/webkit.log
           make -j4 -f Makefile -f tests/web_tile.mk build/test_web_tile
           build/test_web_tile 2>&1 | tee -a ../reports/webkit.log
+      - name: Check stale opacity, CPU edits and mapper acknowledgement
+        if: success() || failure()
+        working-directory: Henge
+        run: |
+          set -euo pipefail
+          python3 ../integration/tests/test_mapper_lifetime.py . | tee ../reports/fallback.log
+          make -j4 -f Makefile -f ../integration/tests/web_fallback.mk build/test_web_fallback
+          build/test_web_fallback 2>&1 | tee -a ../reports/fallback.log
       - name: Archive tests
         if: always()
         uses: actions/upload-artifact@v4
