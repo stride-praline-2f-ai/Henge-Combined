@@ -55,3 +55,9 @@ The device build passed on GitHub-hosted ARM64 with Xcode 27.2 and iPhoneOS 27.2
 The optional [macOS 26 comparison](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/49278321943) received no hosted runner due to capacity. Both jobs in the Xcode 27.2 release workflow completed successfully.
 
 [Distribution and checksums](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/tag/idream-0.0.3-session-217) · [Publishing workflow](.github/workflows/idream-release.yml)
+
+## Publication verified on 14 December 2026
+
+[Publication](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/49281105989) passed. Independent unauthenticated downloads matched the published SHA-256 digests. The 13,550,594-byte IPA matched the runner checksum. Verification covered 52 ZIP entries, 33 resource seals, ARM64 binaries, entitlements, both build numbers and the app revision. The public PNG matched the test artifact and the image inside the source archive. The release check also rejected altered copies of the JavaScript, executable architecture and build stamp.
+
+The source archive SHA-256 is `ff9957a1cd99c611224470ce801be8f9a686c26f1d52d5d176b7a92740d2a1db`. Git comparisons matched 1,128 iDream files, 66 integration files, 3,602 Husk files and 25 StikJIT files. All eight Swift package checkouts were present. The release tag points at the tested integration commit. The subsequent distribution notes, preview and this verification record are on main.
