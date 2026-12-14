@@ -1,7 +1,7 @@
 From 901338167897a5a4a57b73d646b0028dce46bfc3 Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Sun, 13 Dec 2026 17:44:16 +0000
-Subject: [PATCH 1/7] Add manual pause, resume and verified Save & Close to
+Subject: [PATCH 1/8] Add manual pause, resume and verified Save & Close to
  official iDream 0.0.3
 
 ---
@@ -459,7 +459,7 @@ index 35b867c..0931b11 100644
 From 0d14690f46d26116320d9db345db99346b77e21d Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Sun, 13 Dec 2026 17:50:40 +0000
-Subject: [PATCH 2/7] Reopen a verified saved Mac at launch with a macOS-style
+Subject: [PATCH 2/8] Reopen a verified saved Mac at launch with a macOS-style
  loading screen and test official iDream fixtures
 
 ---
@@ -937,7 +937,7 @@ index 0931b11..7f353bc 100644
 From a30ac8118210ad02f23252771e83b8eb36c082a8 Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Sun, 13 Dec 2026 17:54:00 +0000
-Subject: [PATCH 3/7] Check deferred HID contact before drag and exact iDream
+Subject: [PATCH 3/8] Check deferred HID contact before drag and exact iDream
  storage errors, exercise display and memory tests
 
 ---
@@ -1002,7 +1002,7 @@ index 8aa8837..489dbfa 100644
 From 18de75956fa67d6e74d44010dfd9823af95e4845 Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Sun, 13 Dec 2026 17:55:59 +0000
-Subject: [PATCH 4/7] Verify iDream HID axis packing, release coordinates, and
+Subject: [PATCH 4/8] Verify iDream HID axis packing, release coordinates, and
  full iOS app compilation
 
 ---
@@ -1074,7 +1074,7 @@ index c64f59f..1a32834 100644
 From a116786dc54019e1731b6d920bee10ad9f073fa2 Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Mon, 14 Dec 2026 11:40:10 +0000
-Subject: [PATCH 5/7] Match the centered Mac startup reference and test the
+Subject: [PATCH 5/8] Match the centered Mac startup reference and test the
  SwiftUI artwork at eight sizes
 
 ---
@@ -1431,7 +1431,7 @@ index 0000000..6915f3d
 From 6b8aef96637dbec269c3d710e1443cc4c1a0c76c Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Mon, 14 Dec 2026 16:03:13 +0000
-Subject: [PATCH 6/7] Stream the running Mac to a paired client and rearm host
+Subject: [PATCH 6/8] Stream the running Mac to a paired client and rearm host
  resume on foreground activation
 
 ---
@@ -3327,7 +3327,7 @@ index 0000000..daf9d93
 From 4b44860d77990c4e854b0d49447d495a80044abf Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Mon, 14 Dec 2026 16:07:02 +0000
-Subject: [PATCH 7/7] Handle interrupted video and pointer streams and isolate
+Subject: [PATCH 7/8] Handle interrupted video and pointer streams and isolate
  discovery callbacks on main
 
 ---
@@ -3677,6 +3677,283 @@ index daf9d93..d7dd2b8 100644
          precondition(HRInput.point(CGPoint(x:200,y:400),in:size,aspect:2,buttons:0) == HRInput(.absolute,16384,16384))
          precondition(HRInput.point(CGPoint(x:400,y:500),in:size,aspect:2,buttons:1) == HRInput(.absolute,32767,32767,1))
          print("Remote protocol: identity, tamper, replay, bounds and letterbox tests passed")
+-- 
+2.56.1
+
+
+From 691dcc8e61af1f296db17a905eb23a905ebf5cf6 Mon Sep 17 00:00:00 2001
+From: Henge Combined CI <henge-combined@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 16:08:52 +0000
+Subject: [PATCH 8/8] Bound unattended remote wake time and match iDream click
+ delivery
+
+---
+ ios/Henge/Remote/RemoteHost.swift     | 54 ++++++++++++++++++++++-----
+ ios/Henge/Remote/RemoteSettings.swift |  7 ++--
+ ios/Henge/Remote/RemoteViewer.swift   |  7 ++--
+ ios/Henge/Remote/RemoteWire.swift     | 17 ++++++++-
+ ios/Henge/SessionView.swift           |  2 +-
+ tests/test_remote_wire.swift          | 13 +++++++
+ 6 files changed, 83 insertions(+), 17 deletions(-)
+
+diff --git a/ios/Henge/Remote/RemoteHost.swift b/ios/Henge/Remote/RemoteHost.swift
+index 30b3ab4..fd406bd 100644
+--- a/ios/Henge/Remote/RemoteHost.swift
++++ b/ios/Henge/Remote/RemoteHost.swift
+@@ -60,6 +60,9 @@ enum HRSettings {
+     private var audioPending = 0
+     private var nextAttempt = 0.0
+     private var sound = false
++    private var localGeneration: UInt64?
++    private var pulse: Task<Void,Never>?
++    private var up: HRInput?
+     private var suspendedGeneration: UInt64?
+     private var alive: Bool { generation == henge_vm_generation() && henge_vm_state() == 1 }
+ 
+@@ -67,16 +70,17 @@ enum HRSettings {
+         suspendedGeneration=henge_vm_generation()
+         stop()
+     }
+-    func start(manual: Bool = false) {
++    func start(manual: Bool = false, automatic: Bool = false) {
+         if manual { suspendedGeneration=nil }
+         guard HRSettings.isHost, henge_vm_state() == 1, UIApplication.shared.applicationState == .active,
+               suspendedGeneration != henge_vm_generation() else { return }
+         if listener != nil && alive { return }
+         stop()
++        generation = henge_vm_generation()
++        if automatic && localGeneration != generation { armStandby(disconnected:false) }
+         guard let pair = HRSettings.read(true) else { status="Create a pairing key in Settings"; return }
+         let address = HRSettings.direct
+         guard address.isEmpty || HRPair.tailnet(address) else { status="Check the private VPN address"; return }
+-        generation = henge_vm_generation()
+         do {
+             let params = HRLink.parameters(wifi:address.isEmpty)
+             let port = NWEndpoint.Port(rawValue:HRPair.port)!
+@@ -90,7 +94,10 @@ enum HRSettings {
+                     guard let self, let service, self.listener === service else { return }
+                     switch state {
+                     case .ready: self.status="Waiting for paired device"
+-                    case .failed: self.stop(); self.status="Cannot listen. Check Local Network access or VPN."
++                    case .failed:
++                        service.cancel()
++                        self.listener=nil
++                        self.status="Cannot listen. Check Local Network access or VPN."
+                     case .waiting: self.status="Waiting for network access"
+                     default: break
+                     }
+@@ -127,7 +134,7 @@ enum HRSettings {
+             if self.connected {
+                 self.disconnect()
+                 self.status="Waiting for reconnection"
+-                if UserDefaults.standard.bool(forKey:HRSettings.save) { self.startGrace() }
++                self.armStandby(disconnected:true)
+             } else {
+                 self.nextAttempt=ProcessInfo.processInfo.systemUptime+0.5
+                 self.status=reason
+@@ -193,8 +200,29 @@ enum HRSettings {
+         let d=UserDefaults.standard
+         henge_vm_set_cursor_style(0,(d.object(forKey:"henge.cursor.sharp") as? Bool ?? true) ? 1 : 0)
+     }
++    // Match the 20 ms local iDream click pulse. Network buffering may otherwise
++    // deliver the press and release in the same guest input interval.
++    private func flushClick() {
++        pulse?.cancel(); pulse=nil
++        guard let event=up else { return }
++        up=nil
++        if alive { apply(event) }
++    }
+     private func apply(_ event: HRInput) {
++        if event.action != .key && up != nil { flushClick() }
+         switch event.action {
++        case .tap, .click:
++            if event.action == .tap {
++                apply(HRInput(.absolute,event.x,event.y,event.buttons))
++                up=HRInput(.absolute,event.x,event.y)
++            } else {
++                apply(HRInput(.button,event.x,1))
++                up=HRInput(.button,event.x,0)
++            }
++            pulse=Task { [weak self] in
++                do { try await Task.sleep(nanoseconds:20_000_000) } catch { return }
++                self?.flushClick()
++            }
+         case .absolute: henge_vm_absolute_pointer(event.x,event.y,Int32(event.buttons))
+         case .move: henge_vm_mouse_move(event.x,event.y)
+         case .scroll: henge_vm_mouse_scroll(event.x,event.y)
+@@ -210,6 +238,7 @@ enum HRSettings {
+         }
+     }
+     private func releaseInput() {
++        flushClick()
+         if alive {
+             for key in pressed { henge_vm_key_hid(key,0) }
+             for b in buttons { henge_vm_mouse_button(b,0) }
+@@ -230,16 +259,23 @@ enum HRSettings {
+     func cancelGrace() {
+         grace?.cancel(); grace=nil; remaining=0
+     }
+-    private func startGrace() {
++    func keepOpen() {
++        localGeneration=generation
++        cancelGrace()
++    }
++    private func armStandby(disconnected: Bool) {
+         cancelGrace()
++        guard let seconds=HRStandby.seconds(enabled:UserDefaults.standard.bool(forKey:HRSettings.save),
++                                             automatic:!disconnected, disconnected:disconnected) else { return }
+         let gen=generation
+-        remaining=60
++        remaining=seconds
+         grace=Task { [weak self] in
+-            for seconds in (0...59).reversed() {
++            for left in (0..<seconds).reversed() {
+                 do { try await Task.sleep(nanoseconds:1_000_000_000) } catch { return }
+                 guard let self, !self.connected, self.alive, gen==self.generation else { return }
+-                self.remaining=seconds
+-                if seconds==0 {
++                self.remaining=left
++                if HRStandby.saveDue(remaining:left, current:henge_vm_generation(), expected:gen,
++                                     connected:self.connected, active:UIApplication.shared.applicationState == .active) {
+                     self.stop()
+                     self.requestSave.send(gen)
+                 }
+diff --git a/ios/Henge/Remote/RemoteSettings.swift b/ios/Henge/Remote/RemoteSettings.swift
+index c1fa736..bfdf9c8 100644
+--- a/ios/Henge/Remote/RemoteSettings.swift
++++ b/ios/Henge/Remote/RemoteSettings.swift
+@@ -79,7 +79,7 @@ struct RemoteSettings: View {
+             Toggle("Black Out Host While Connected",isOn:$curtain)
+             Toggle("Share Guest Audio",isOn:$audio)
+         } header: { Text("Session") }
+-        footer: { Text("Use a Focus automation to open this app. Host mode can reopen a saved Mac after returning from the background. Reconnect within 60 seconds to cancel automatic saving. Double-tap the black screen to reveal the Mac. Audio also plays locally.") }
++        footer: { Text("Use a Focus automation to open this app. Host mode can reopen a saved Mac after returning from the background. With automatic saving enabled here, the Mac saves after 60 seconds disconnected or if no device connects within 150 seconds of an automatic reopen. Tap Keep Open to cancel. Double-tap the black screen to reveal the Mac. Audio also plays locally.") }
+         Section {
+             Picker("Maximum long edge",selection:$edge) {
+                 ForEach([1280,1920,2560,3840],id:\.self) { Text("\($0) px").tag($0) }
+@@ -115,6 +115,7 @@ struct RemoteHostOverlay: View {
+     @ObservedObject private var host=HRHost.shared
+     let state: Int32
+     let pausedOrBusy: Bool
++    let automatic: Bool
+     let save: () -> Void
+     @Environment(\.scenePhase) private var phase
+     private var available: Bool { phase == .active && state == 1 && !pausedOrBusy }
+@@ -132,7 +133,7 @@ struct RemoteHostOverlay: View {
+                     HStack {
+                         if host.remaining>0 {
+                             Text("Saving in \(host.remaining)s")
+-                            Button("Keep Open") { host.cancelGrace() }
++                            Button("Keep Open") { host.keepOpen() }
+                         } else {
+                             Image(systemName:"rectangle.connected.to.line.below").foregroundStyle(.green)
+                             Text("Remote")
+@@ -145,7 +146,7 @@ struct RemoteHostOverlay: View {
+             }
+         }
+         .onChange(of:available,initial:true) { _,on in
+-            if on { host.start() } else { host.stop() }
++            if on { host.start(automatic:automatic) } else { host.stop() }
+         }
+         .onDisappear { host.stop() }
+         .onReceive(host.requestSave) { gen in
+diff --git a/ios/Henge/Remote/RemoteViewer.swift b/ios/Henge/Remote/RemoteViewer.swift
+index 4f23ccc..01bda5c 100644
+--- a/ios/Henge/Remote/RemoteViewer.swift
++++ b/ios/Henge/Remote/RemoteViewer.swift
+@@ -279,9 +279,10 @@ private final class HRPad: UIView, UIKeyInput, UIGestureRecognizerDelegate {
+     @objc private func tap(_ g: UITapGestureRecognizer) {
+         let right=g.numberOfTouchesRequired==2 || g.buttonMaskRequired.contains(.secondary)
+         if relative {
+-            viewer.input(HRInput(.button,right ? 1 : 0,1))
+-            viewer.input(HRInput(.button,right ? 1 : 0,0))
+-        } else { point(g,buttons:right ? 2 : 1); point(g,buttons:0) }
++            viewer.input(HRInput(.click,right ? 1 : 0))
++        } else if let p=HRInput.point(g.location(in:self),in:bounds.size,aspect:viewer.aspect,buttons:right ? 2 : 1) {
++            viewer.input(HRInput(.tap,p.x,p.y,p.buttons))
++        }
+     }
+     private func delta(_ p: CGPoint,_ action: HRInput.Action) {
+         let factor: CGFloat=action == .scroll ? 0.35 : 1.7
+diff --git a/ios/Henge/Remote/RemoteWire.swift b/ios/Henge/Remote/RemoteWire.swift
+index 9bdc722..1e67fe8 100644
+--- a/ios/Henge/Remote/RemoteWire.swift
++++ b/ios/Henge/Remote/RemoteWire.swift
+@@ -32,6 +32,19 @@ struct HRPair {
+     }
+ }
+ 
++// Applies only while this generation is foreground and ready to save.
++// A manually opened Mac has no deadline until a viewer has connected.
++struct HRStandby {
++    static func seconds(enabled: Bool, automatic: Bool, disconnected: Bool) -> Int? {
++        guard enabled else { return nil }
++        if disconnected { return 60 }
++        return automatic ? 150 : nil
++    }
++    static func saveDue(remaining: Int, current: UInt64, expected: UInt64, connected: Bool, active: Bool) -> Bool {
++        remaining == 0 && current == expected && !connected && active
++    }
++}
++
+ struct HRHello {
+     let key = Curve25519.KeyAgreement.PrivateKey()
+     var bytes: Data { Data("HR01".utf8) + key.publicKey.rawRepresentation }
+@@ -76,7 +89,7 @@ struct HRCipher {
+ 
+ // A fixed-width event allows validation without untrusted object decoding.
+ struct HRInput: Equatable {
+-    enum Action: UInt8 { case absolute, move, scroll, key, button, release, cancelPointer }
++    enum Action: UInt8 { case absolute, move, scroll, key, button, release, cancelPointer, tap, click }
+     var action: Action
+     var x: Int32
+     var y: Int32
+@@ -95,6 +108,8 @@ struct HRInput: Equatable {
+         let y = data.withUnsafeBytes { Int32(bigEndian:$0.loadUnaligned(fromByteOffset:6,as:Int32.self)) }
+         let b = data[data.startIndex+1]
+         switch action {
++        case .tap: guard (0...32767).contains(x), (0...32767).contains(y), b == 1 || b == 2 else { return nil }
++        case .click: guard x==0 || x==1, y==0, b==0 else { return nil }
+         case .absolute: guard (0...32767).contains(x), (0...32767).contains(y), b <= 7 else { return nil }
+         case .key: guard (4...231).contains(x), (0...1).contains(y) else { return nil }
+         case .button: guard (0...2).contains(x), (0...1).contains(y) else { return nil }
+diff --git a/ios/Henge/SessionView.swift b/ios/Henge/SessionView.swift
+index b2ae429..d94b7da 100644
+--- a/ios/Henge/SessionView.swift
++++ b/ios/Henge/SessionView.swift
+@@ -260,7 +260,7 @@ struct SessionView: View {
+         .overlay { launchOverlay }
+         .overlay {
+             if HRSettings.isHost {
+-                RemoteHostOverlay(state:state, pausedOrBusy:busy != nil || manuallyPaused) {
++                RemoteHostOverlay(state:state, pausedOrBusy:busy != nil || manuallyPaused || bootRAM == 0, automatic:resumeOnly) {
+                     manualAction(.saveAndClose)
+                 }
+             }
+diff --git a/tests/test_remote_wire.swift b/tests/test_remote_wire.swift
+index d7dd2b8..8c98bf5 100644
+--- a/tests/test_remote_wire.swift
++++ b/tests/test_remote_wire.swift
+@@ -9,6 +9,19 @@ import Network
+         precondition(HRPair("+1"+String(repeating:"0",count:30)) == nil)
+         precondition(HRInput(HRInput(.cancelPointer).packet) == HRInput(.cancelPointer))
+         precondition(HRInput(HRInput(.release,0,1).packet) == nil)
++        for flags in 0..<8 {
++            let enabled=flags&1 != 0, automatic=flags&2 != 0, disconnected=flags&4 != 0
++            let seconds=HRStandby.seconds(enabled:enabled,automatic:automatic,disconnected:disconnected)
++            precondition(seconds == [nil,nil,nil,150,nil,60,nil,60][flags])
++        }
++        for flags in 0..<16 {
++            let due=HRStandby.saveDue(remaining:flags&1, current:flags&2 == 0 ? 5 : 6, expected:5,
++                                      connected:flags&4 != 0, active:flags&8 != 0)
++            precondition(due == (flags==8))
++        }
++        for tap in [HRInput(.tap,32767,20,2), HRInput(.click,0)] { precondition(HRInput(tap.packet)==tap) }
++        for bad in [HRInput(.tap,32768,0,1), HRInput(.tap,2,3,0),HRInput(.click,-1)] { precondition(HRInput(bad.packet)==nil) }
++        print("Remote standby: 8 timeout policies, 16 save guards and click bounds passed")
+         let a = HRHello(), b = HRHello()
+         var host = try HRCipher(host:true,pair:pair,local:a,peer:b.bytes)
+         var client = try HRCipher(host:false,pair:pair,local:b,peer:a.bytes)
 -- 
 2.56.1
 
