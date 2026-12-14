@@ -1,10 +1,16 @@
 # Henge Combined Ultimate
 
-**[Download Henge-Combined-Ultimate.ipa](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/download/idream-0.0.3-session-222/Henge-Combined-Ultimate.ipa)** · [Prerelease, source and checksums](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/tag/idream-0.0.3-session-222) · [Test results](DEVELOPMENT_STATUS.md)
+**[Download Henge-Combined-Ultimate.ipa](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/download/idream-0.0.3-session-223/Henge-Combined-Ultimate.ipa)** · [Prerelease, source and checksums](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/tag/idream-0.0.3-session-223) · [Test results](DEVELOPMENT_STATUS.md)
 
-This community build starts from **iDream v0.0.3 build 212**. It keeps the iDream VM engine and original guest drawing commands. It adds Desktop Retina, manual pause, save, automatic reopen, an in-app startup screen and optional **Henge Remote**. The earlier Combined graphics and tuning changes are excluded.
+This community build starts from **iDream v0.0.3 build 212**. Build 223 changes GPU memory sharing for Safari while keeping the iDream CPU engine, display shader, Desktop Retina, manual pause, save, automatic reopen, startup screen and optional **Henge Remote**.
 
 [Preview the startup screen](review/launch-1280x832.png) · SwiftUI render at 1280 × 832 from the ARM64 test job.
+
+## Safari page rendering
+
+This build changes how WebKit shares page tiles with WindowServer. It keeps the colour and opacity planes together when the producing process releases a tile and protects guest memory during mapping reuse. The change is automatic in every display mode.
+
+**On your iPad**, test a text page and an image-heavy page after a full macOS startup. Scroll, switch tabs, save and reopen the Mac, then test again. If content still disappears, use **Settings → Share henge.log** on the host immediately after reproducing it. Include the display mode and whether you reopened a save. Redact personal identifiers before sharing logs. The Metal tests use synthetic tiles. Safari on the physical device remains unverified.
 
 ## Desktop Retina
 
@@ -60,4 +66,4 @@ The hashes must match. The [build record](DEVELOPMENT_STATUS.md) documents the t
 
 ## Credits and distribution
 
-This is an independent modification of [JacobSalih’s iDream](https://github.com/JacobSalih/iDream), based on Henge by Leviidev and contributors. Thanks to the Henge and iDream communities for the original implementation and upstream work. The [historical review](review/README.md) covers BlkDev9, stride-praline-2f-ai and earlier Combined work. This app is distributed under [GPL version 3](release/COPYING-GPL-3.0.txt), with iDream’s GPL-3.0-or-later notices and upstream files retained. The [original Henge license](LICENSE) also remains in the repository. No warranty is provided. Keep the notices, license and corresponding source available when redistributing. Individual dependencies retain their own terms, including StosSign and its Swift packages. Husk supplies the unmodified [StikJIT 1.9.0](https://github.com/StikDebug/StikJIT/tree/1.9.0) framework under MPL-2.0 (source tag `32287268fa5824f9edce4cb359f5833ce0cf7b00` is included in the release archive), pairing code, and scripts for the GLib, libintl, PCRE2 and libslirp builds.
+This is an independent modification of [JacobSalih’s iDream](https://github.com/JacobSalih/iDream), based on Henge by Leviidev and contributors. Thanks to Oliver Ames and Luo Hanjun for upstream GPU memory fixes and to the Henge and iDream communities for the original implementation and upstream work. The [historical review](review/README.md) covers BlkDev9, stride-praline-2f-ai and earlier Combined work. This app is distributed under [GPL version 3](release/COPYING-GPL-3.0.txt), with iDream’s GPL-3.0-or-later notices and upstream files retained. The [original Henge license](LICENSE) also remains in the repository. No warranty is provided. Keep the notices, license and corresponding source available when redistributing. Individual dependencies retain their own terms, including StosSign and its Swift packages. Husk supplies the unmodified [StikJIT 1.9.0](https://github.com/StikDebug/StikJIT/tree/1.9.0) framework under MPL-2.0 (source tag `32287268fa5824f9edce4cb359f5833ce0cf7b00` is included in the release archive), pairing code, and scripts for the GLib, libintl, PCRE2 and libslirp builds.

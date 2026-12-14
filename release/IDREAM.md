@@ -1,8 +1,16 @@
-# Desktop Retina · iDream 0.0.3 · Build 222
+# Safari page rendering · iDream 0.0.3 · Build 223
 
-This community build adds the standard 2× Desktop Retina mode to the iDream v0.0.3 build 212 base and preserves Henge Remote, manual sessions, launch resume and the startup screen. It does not include MetalFX.
+This community build targets blank Safari pages on the iDream 0.0.3 base. It preserves Desktop Retina without MetalFX, Henge Remote, manual sessions, launch resume and the startup screen.
 
 **Before updating**, resume any previous save in its original build, shut down macOS and back up the virtual disks and auxiliary storage. Snapshots are build-specific. The ad-hoc IPA needs personal re-signing with the app, JIT helper and embedded framework. The bundle ID is com.henge.app. Installing can replace the previous version. Supply your own licensed guest software. No Apple firmware, installation image or personal signing credential is included.
+
+## Safari page rendering
+
+This build changes how WebKit shares page tiles with WindowServer. It keeps the colour and opacity planes together when the producing process releases a tile and protects guest memory during mapping reuse. The change is automatic in every display mode.
+
+**On your iPad**, test a text page and an image-heavy page after a full macOS startup. Scroll, switch tabs, save and reopen the Mac, then test again. If content still disappears, use **Settings → Share henge.log** on the host immediately after reproducing it. Include the display mode and whether you reopened a save. Redact personal identifiers before sharing logs. The Metal tests use synthetic tiles. Safari on the physical device remains unverified.
+
+The ARM64 runner verified 4,096 colour and opacity pixels across two simulated guest mappings and [tested the IOSurface fallback](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/49383220001). The iOS package was built with Xcode 27.2.
 
 ## Desktop Retina
 
@@ -21,8 +29,8 @@ A Mac running on a phone uses the current viewport at startup. If the phone is a
 
 Remote is experimental. The ARM64 checks cover authentication, encrypted loopback, input bounds, audio, HEVC packet handling and decoding, launch decisions and VM state transitions. Physical-device wake, JIT, end-to-end streaming, colour, Safari, battery and thermals on this build remain unverified. The optional private VPN mode needs a pre-existing network.
 
-[Setup](https://github.com/stride-praline-2f-ai/Henge-Combined/blob/main/README.md) · [Controls and privacy](https://github.com/stride-praline-2f-ai/Henge-Combined/blob/main/release/REMOTE.md) · [Development record](https://github.com/stride-praline-2f-ai/Henge-Combined/blob/main/DEVELOPMENT_STATUS.md) · [Build](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/49362892618)
+[Setup](https://github.com/stride-praline-2f-ai/Henge-Combined/blob/main/README.md) · [Controls and privacy](https://github.com/stride-praline-2f-ai/Henge-Combined/blob/main/release/REMOTE.md) · [Development record](https://github.com/stride-praline-2f-ai/Henge-Combined/blob/main/DEVELOPMENT_STATUS.md) · [Build](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/49382538004)
 
-The source archive contains app source, dependencies, checks, logs and licenses. Desktop sizing adapted from [henge-](https://github.com/stride-praline-2f-ai/henge-/blob/380d80766f4f86841656609ce09a28c0f0b7a024/henge-build/audit-repairs.patch#L19246-L19265). Credit to JacobSalih, Leviidev and the Henge, iDream, Husk, StikJIT and StosSign contributors. Distributed under GPLv3 with individual third-party terms retained. No warranty.
+The source archive contains app source, dependencies, checks, logs and licenses. Desktop sizing adapted from [henge-](https://github.com/stride-praline-2f-ai/henge-/blob/380d80766f4f86841656609ce09a28c0f0b7a024/henge-build/audit-repairs.patch#L19246-L19265). Graphics work adapted from Oliver Ames ([#187](https://github.com/Leviidev/Henge/pull/187)) and Luo Hanjun ([#207](https://github.com/Leviidev/Henge/pull/207)). Credit to JacobSalih, Leviidev and the Henge, iDream, Husk, StikJIT and StosSign contributors. Distributed under GPLv3 with individual third-party terms retained. No warranty.
 
-IPA SHA-256 is `2c64432832cea09379598a59ae0b0c95c40fae062c7e9eca13967d302eb1f222`.
+IPA SHA-256 is `34956c14c438186583eeac1a14888965dce51eb5a011f62971b2c16dfc034301`.
