@@ -1,7 +1,7 @@
 From 901338167897a5a4a57b73d646b0028dce46bfc3 Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Sun, 13 Dec 2026 17:44:16 +0000
-Subject: [PATCH 01/12] Add manual pause, resume and verified Save & Close to
+Subject: [PATCH 01/13] Add manual pause, resume and verified Save & Close to
  official iDream 0.0.3
 
 ---
@@ -459,7 +459,7 @@ index 35b867c..0931b11 100644
 From 0d14690f46d26116320d9db345db99346b77e21d Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Sun, 13 Dec 2026 17:50:40 +0000
-Subject: [PATCH 02/12] Reopen a verified saved Mac at launch with a
+Subject: [PATCH 02/13] Reopen a verified saved Mac at launch with a
  macOS-style loading screen and test official iDream fixtures
 
 ---
@@ -937,7 +937,7 @@ index 0931b11..7f353bc 100644
 From a30ac8118210ad02f23252771e83b8eb36c082a8 Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Sun, 13 Dec 2026 17:54:00 +0000
-Subject: [PATCH 03/12] Check deferred HID contact before drag and exact iDream
+Subject: [PATCH 03/13] Check deferred HID contact before drag and exact iDream
  storage errors, exercise display and memory tests
 
 ---
@@ -1002,7 +1002,7 @@ index 8aa8837..489dbfa 100644
 From 18de75956fa67d6e74d44010dfd9823af95e4845 Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Sun, 13 Dec 2026 17:55:59 +0000
-Subject: [PATCH 04/12] Verify iDream HID axis packing, release coordinates,
+Subject: [PATCH 04/13] Verify iDream HID axis packing, release coordinates,
  and full iOS app compilation
 
 ---
@@ -1074,7 +1074,7 @@ index c64f59f..1a32834 100644
 From a116786dc54019e1731b6d920bee10ad9f073fa2 Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Mon, 14 Dec 2026 11:40:10 +0000
-Subject: [PATCH 05/12] Match the centered Mac startup reference and test the
+Subject: [PATCH 05/13] Match the centered Mac startup reference and test the
  SwiftUI artwork at eight sizes
 
 ---
@@ -1431,7 +1431,7 @@ index 0000000..6915f3d
 From 6b8aef96637dbec269c3d710e1443cc4c1a0c76c Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Mon, 14 Dec 2026 16:03:13 +0000
-Subject: [PATCH 06/12] Stream the running Mac to a paired client and rearm
+Subject: [PATCH 06/13] Stream the running Mac to a paired client and rearm
  host resume on foreground activation
 
 ---
@@ -3327,7 +3327,7 @@ index 0000000..daf9d93
 From 4b44860d77990c4e854b0d49447d495a80044abf Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Mon, 14 Dec 2026 16:07:02 +0000
-Subject: [PATCH 07/12] Handle interrupted video and pointer streams and
+Subject: [PATCH 07/13] Handle interrupted video and pointer streams and
  isolate discovery callbacks on main
 
 ---
@@ -3684,7 +3684,7 @@ index daf9d93..d7dd2b8 100644
 From 691dcc8e61af1f296db17a905eb23a905ebf5cf6 Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Mon, 14 Dec 2026 16:08:52 +0000
-Subject: [PATCH 08/12] Bound unattended remote wake time and match iDream
+Subject: [PATCH 08/13] Bound unattended remote wake time and match iDream
  click delivery
 
 ---
@@ -3961,7 +3961,7 @@ index d7dd2b8..8c98bf5 100644
 From 4fdc7e0d152359d7931873dddb98a0ec2a60b030 Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Mon, 14 Dec 2026 16:34:28 +0000
-Subject: [PATCH 09/12] Use individual SwiftUI State declarations for Xcode 27
+Subject: [PATCH 09/13] Use individual SwiftUI State declarations for Xcode 27
  settings bindings
 
 ---
@@ -3995,7 +3995,7 @@ index bfdf9c8..337179d 100644
 From bb80f0a860e923474034dfddc21a5dcc3e199522 Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Mon, 14 Dec 2026 18:39:35 +0000
-Subject: [PATCH 10/12] Add per-Mac Desktop Retina with panel-aware geometry
+Subject: [PATCH 10/13] Add per-Mac Desktop Retina with panel-aware geometry
  and pinned saved displays
 
 ---
@@ -4654,7 +4654,7 @@ index 489dbfa..cda692d 100644
 From 854b1b5dd01c20f7659599fcfb6ac32bf7e8cb20 Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Mon, 14 Dec 2026 20:15:25 +0000
-Subject: [PATCH 11/12] Preserve WebKit colour and alpha through GPU tile
+Subject: [PATCH 11/13] Preserve WebKit colour and alpha through GPU tile
  handoff and page reuse
 
 ---
@@ -5858,7 +5858,7 @@ index 0000000..758fee0
 From fce4794b8836febe4bbda3598638415258adae81 Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Mon, 14 Dec 2026 20:40:36 +0000
-Subject: [PATCH 12/12] Bind WebKit format 550 as a paired XR IOSurface and
+Subject: [PATCH 12/13] Bind WebKit format 550 as a paired XR IOSurface and
  track both stored planes
 
 ---
@@ -6362,6 +6362,151 @@ index 4d83459..c4dff5e 100644
 +    assert(vm_deallocate(mach_task_self(), base, ramBytes) == KERN_SUCCESS);
      return 0;
  }
+-- 
+2.56.1
+
+
+From f89f89e7a3e15e726a17d6baec1412e5bd24a523 Mon Sep 17 00:00:00 2001
+From: Henge Combined CI <henge-combined@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 21:30:46 +0000
+Subject: [PATCH 13/13] Compare guest, IOSurface and GPU opacity and sample
+ remapped XR pixels in Metal
+
+---
+ tests/test_web_tile.m | 85 ++++++++++++++++++++++++++++++++++++++++---
+ 1 file changed, 80 insertions(+), 5 deletions(-)
+
+diff --git a/tests/test_web_tile.m b/tests/test_web_tile.m
+index c4dff5e..bc415d9 100644
+--- a/tests/test_web_tile.m
++++ b/tests/test_web_tile.m
+@@ -8,6 +8,7 @@
+ #define hv_pvg_lite_task_read web_read
+ #import "../devices/pvg_metal.m"
+ #include <assert.h>
++#include <math.h>
+ 
+ enum { pitch = 256, side = 64, span = 16384, ramBytes = 48 * span };
+ static uint8_t *ram, desc[0x400], taskData[4096];
+@@ -51,6 +52,79 @@ static void record(unsigned ref, unsigned mapping, unsigned plane, BOOL short_re
+     d[40] = plane;
+ }
+ 
++/* A plane-1 texture's CPU getBytes on the paravirtual device can return
++   plane 0. Compare the GPU-visible plane with the locked host plane and
++   guest memory independently, then run the exact expected pixel checks. */
++static void read_opacity(HvReplay *r, HvObject *o, uint8_t *pixels, NSUInteger stride) {
++    id<MTLTexture> t = o->object;
++    assert(t.pixelFormat == MTLPixelFormatR8Unorm && t.width <= stride && o->mapped_plane == 1);
++    NSUInteger pitch = (t.width + 255) & ~255UL;
++    id<MTLBuffer> out = [r->device newBufferWithLength:pitch * t.height options:MTLResourceStorageModeShared];
++    id<MTLCommandBuffer> cb = [r->queue commandBuffer];
++    id<MTLBlitCommandEncoder> blit = [cb blitCommandEncoder];
++    [blit copyFromTexture:t sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0,0,0)
++              sourceSize:MTLSizeMake(t.width, t.height, 1) toBuffer:out destinationOffset:0
++              destinationBytesPerRow:pitch destinationBytesPerImage:pitch * t.height];
++    [blit endEncoding];
++    [cb commit];
++    [cb waitUntilCompleted];
++    assert(cb.status == MTLCommandBufferStatusCompleted);
++    HvObject *s = o->surface;
++    IOSurfaceRef io = s->iosurface;
++    if (io) {
++        assert(t.iosurfacePlane == 1 && t.iosurface == io);
++        assert(IOSurfaceLock(io, kIOSurfaceLockReadOnly, NULL) == KERN_SUCCESS);
++    } else {
++        [t getBytes:pixels bytesPerRow:stride fromRegion:MTLRegionMake2D(0,0,t.width,t.height) mipmapLevel:0];
++    }
++    for (unsigned y = 0; y < t.height; y++) {
++        const uint8_t *gpu = (const uint8_t *)out.contents + y * pitch;
++        const uint8_t *guest = s->mapped + s->first + s->plane_from[1] + y * s->plane_row[1];
++        const uint8_t *host = io ? (const uint8_t *)IOSurfaceGetBaseAddressOfPlane(io, 1) +
++                                    y * IOSurfaceGetBytesPerRowOfPlane(io, 1) : pixels + y * stride;
++        assert(!memcmp(gpu, guest, t.width) && !memcmp(host, guest, t.width));
++        memcpy(pixels + y * stride, gpu, t.width);
++    }
++    if (io) assert(IOSurfaceUnlock(io, kIOSurfaceLockReadOnly, NULL) == KERN_SUCCESS);
++}
++
++/* Read the remapped paired texture as a compositor would. Half opacity
++   distinguishes real alpha from either a missing plane or an opaque default. */
++static void sample_pair(HvReplay *r, id<MTLTexture> texture) {
++    NSString *source = @"#include <metal_stdlib>\nusing namespace metal;\n"
++        "kernel void verify(texture2d<float, access::sample> tile [[texture(0)]],"
++        "device float4 *result [[buffer(0)]], uint2 pos [[thread_position_in_grid]]) {"
++        "constexpr sampler s(coord::pixel, filter::nearest);"
++        "result[pos.y*tile.get_width()+pos.x]=tile.sample(s,float2(pos)+0.5f);}";
++    NSError *error = nil;
++    id<MTLLibrary> lib = [r->device newLibraryWithSource:source options:nil error:&error];
++    if (!lib) NSLog(@"%@", error);
++    assert(lib);
++    id<MTLComputePipelineState> state = [r->device newComputePipelineStateWithFunction:
++        [lib newFunctionWithName:@"verify"] error:&error];
++    assert(state);
++    NSUInteger count = texture.width * texture.height;
++    id<MTLBuffer> buffer = [r->device newBufferWithLength:count * 4 * sizeof(float) options:MTLResourceStorageModeShared];
++    id<MTLCommandBuffer> cb = [r->queue commandBuffer];
++    id<MTLComputeCommandEncoder> encoder = [cb computeCommandEncoder];
++    [encoder setComputePipelineState:state];
++    [encoder setTexture:texture atIndex:0];
++    [encoder setBuffer:buffer offset:0 atIndex:0];
++    [encoder dispatchThreads:MTLSizeMake(texture.width, texture.height, 1) threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
++    [encoder endEncoding];
++    [cb commit];
++    [cb waitUntilCompleted];
++    assert(cb.status == MTLCommandBufferStatusCompleted);
++    const float *values = buffer.contents;
++    fprintf(stderr, "XR consumer sample %.4f %.4f %.4f %.4f\n", values[0], values[1], values[2], values[3]);
++    for (NSUInteger i = 0; i < count; i++, values += 4) {
++        assert(values[0] > 0.99f && values[0] < 1.01f);
++        assert(fabsf(values[1]) < 0.01f && fabsf(values[2]) < 0.01f);
++        assert(values[3] > 0.49f && values[3] < 0.51f);
++    }
++    puts("WebKit compositor: paired XR sampling after remap passed");
++}
++
+ static void run(void) {
+     HvReplay *r = [HvReplay new];
+     r->device = MTLCreateSystemDefaultDevice();
+@@ -111,7 +185,7 @@ static void run(void) {
+     uint8_t pixels[span] = {0};
+     ram[span * 3 + 13] = 73;
+     sync_iosurface(consumer->surface);
+-    [(id<MTLTexture>)consumer->object getBytes:pixels bytesPerRow:pitch fromRegion:MTLRegionMake2D(0,0,side,side) mipmapLevel:0];
++    read_opacity(r, consumer, pixels, pitch);
+     assert(pixels[13] == 73 && pixels[12] == 255);
+     pages[1] = 17; /* same first page, ref and mapping, different alpha page */
+     HvObject *replacement = [r object:2 task:1];
+@@ -180,7 +254,7 @@ static void webkit_pass(void) {
+         }
+         uint8_t *a = (uint8_t *)packet + 0x4c + i * 0x3c;
+         uint16_t actions[] = {MTLLoadActionClear, MTLStoreActionStore};
+-        double clear[] = {1, 0, 0, 1};
++        double clear[] = {1, 0, 0, 0.5};
+         memcpy(a, &ref, 4);
+         memcpy(a + 20, actions, sizeof actions);
+         memcpy(a + 0x1c, clear, sizeof clear);
+@@ -207,7 +281,7 @@ static void webkit_pass(void) {
+     for (unsigned y = 0; y < width; y++) {
+         uint32_t *rgb = (uint32_t *)(pixels + y * colorPitch);
+         uint8_t *alpha = pixels + alphaOff + y * alphaPitch;
+-        for (unsigned x = 0; x < width; x++) assert(rgb[x] == first && alpha[x] == 255);
++        for (unsigned x = 0; x < width; x++) assert(rgb[x] == first && alpha[x] == 128);
+         for (unsigned x = width; x < colorPitch / 4; x++) assert(rgb[x] == 0x69696969u);
+         for (unsigned x = width; x < alphaPitch; x++) assert(alpha[x] == 0x69);
+     }
+@@ -220,8 +294,9 @@ static void webkit_pass(void) {
+     assert(!valid_xr_view(viewer->surface, xr, 0));
+     uint8_t *a = calloc(width, width);
+     assert(a);
+-    [(id<MTLTexture>)opacity->object getBytes:a bytesPerRow:width fromRegion:MTLRegionMake2D(0,0,width,width) mipmapLevel:0];
+-    for (unsigned i = 0; i < width * width; i++) assert(a[i] == 255);
++    read_opacity(r, opacity, a, width);
++    sample_pair(r, viewer->object);
++    for (unsigned i = 0; i < width * width; i++) assert(a[i] == 128);
+     free(a);
+     printf("WebKit packed colour after remap: %08x\n", first);
+     puts("WebKit 550: 352x352, five attachments, 123904 colour and alpha pixels, padding and remap passed");
 -- 
 2.56.1
 
