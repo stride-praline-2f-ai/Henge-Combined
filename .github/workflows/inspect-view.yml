@@ -1,0 +1,42 @@
+name: Compare Metal view reads
+on:
+  push:
+    branches: [codex/webkit-validation]
+    paths: ['tests/inspect_view.h', '.github/workflows/inspect-view.yml']
+permissions:
+  contents: read
+jobs:
+  measure:
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: integration
+      - uses: actions/checkout@v4
+        with:
+          repository: JacobSalih/iDream
+          ref: 6c70d830263d7501013c809c4f2661c66c26ddab
+          fetch-depth: 0
+          persist-credentials: false
+          path: Henge
+      - name: Instrument synthetic texture consumers
+        working-directory: Henge
+        run: |
+          set -euo pipefail
+          bash ../integration/ci/idream-apply.sh
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("tests/test_web_tile.m")
+          s=p.read_text().replace("static void run(void)",Path("../integration/tests/inspect_view.h").read_text()+"\nstatic void run(void)")
+          s=s.replace("    assert(pixels[13]", "    inspect_view(r,consumer,pixels);\n    assert(pixels[13]").replace("    for (unsigned i = 0; i < width * width;", "    inspect_view(r,opacity,a);\n    for (unsigned i = 0; i < width * width;")
+          s=s.replace("@autoreleasepool { run(); }",'if (getenv("SPLIT")) @autoreleasepool { run(); }').replace("@autoreleasepool { webkit_pass(); }",'else @autoreleasepool { webkit_pass(); }')
+          p.write_text(s)
+          PY
+          make -j4 -f Makefile -f tests/web_tile.mk build/test_web_tile
+      - name: XR view
+        run: Henge/build/test_web_tile
+      - name: Split view
+        if: success() || failure()
+        run: SPLIT=1 Henge/build/test_web_tile
