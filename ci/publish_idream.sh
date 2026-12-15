@@ -38,12 +38,16 @@ grep -Fx 'PVG surface pages: 33 checks, 0 failures' "$work/checks/webkit.log"
 grep -Fx 'WebKit: colour, opacity, CPU edit, producer retirement and mapping reuse passed' "$work/checks/webkit.log"
 grep -Fx 'Desktop Retina: panel, viewport, density, settings, cold boot and saved geometry passed' "$work/checks/session.log"
 grep -F 'VM lifecycle: 12 power cycles, 3 failed boots and a suspend/resume, 0 failures' "$work/checks/session.log"
-# Both Metal suites now run in session-tests against the same reconstructed tree.
+# The Metal suites now run in session-tests against the same reconstructed tree.
 grep -Fx 'WebKit compositor: paired XR sampling after remap passed' "$work/checks/webkit.log"
 grep -Fx 'WebKit 550: 352x352, five attachments, 123904 colour and alpha pixels, padding and remap passed' "$work/checks/webkit.log"
 grep -F 'WebKit XR 352x352 format 550 record 56 plane 0' "$work/checks/webkit.log" | grep -F 'paired IOSurface'
 grep -F 'PASS mapper: deferred ACK' "$work/checks/fallback.log"
 grep -F 'PASS IOSurface: shared opacity' "$work/checks/fallback.log"
+grep -Fx 'PASS 352x352 paired XR layout, invalid views, bidirectional pitch and padding' "$work/checks/handoff.log"
+grep -Fx 'XR handoff: shared=1, guest alpha=128, consumer alpha=128' "$work/checks/handoff.log"
+grep -Fx 'WebKit handoff: remap before completion retained colour and opacity' "$work/checks/handoff.log"
+grep -Fx 'WebKit handoff: unclaimed backing released after completion' "$work/checks/handoff.log"
 test "$(head -1 "$rep/package.txt"|awk '{print $1}')" = "$expected"
 attempts=$(gh api "repos/$GH_REPO/actions/runs/$run" --jq '.run_attempt')
 for attempt in $(seq 1 "$attempts"); do
@@ -65,6 +69,8 @@ grep -F "$expected  " "$work/full-build.log"
 grep -F 'Remote loopback: authenticated frame and input round trip passed' "$work/full-build.log"
 grep -F 'WebKit 550: 352x352, five attachments, 123904 colour and alpha pixels, padding and remap passed' "$work/full-build.log"
 grep -F 'PASS IOSurface: shared opacity' "$work/full-build.log"
+grep -F 'XR handoff: shared=1, guest alpha=128, consumer alpha=128' "$work/full-build.log"
+grep -F 'WebKit handoff: unclaimed backing released after completion' "$work/full-build.log"
 stik=32287268fa5824f9edce4cb359f5833ce0cf7b00
 git clone --quiet --no-checkout --depth 1 --branch 1.9.0 https://github.com/StikDebug/StikJIT.git "$work/stik"
 test "$(git -C "$work/stik" rev-parse HEAD)" = "$stik"
@@ -76,6 +82,17 @@ test -s "$rep/dependencies/rust-sources.tar.gz"
 test -s "$rep/dependencies/swift-package-sources.tar.gz"
 test -s "$rep/dependencies/Package.resolved"
 PYTHONDONTWRITEBYTECODE=1 python3 tests/test_verify_archive.py "$work/assets/$ipa" "$rep/source.txt" "$rep/henge-source.tar.gz"
+python3 - "$work/assets/$ipa" "${tag##*-}" <<'PYIPA'
+import plistlib, sys, zipfile
+with zipfile.ZipFile(sys.argv[1]) as z:
+    for sub in ('', 'PlugIns/HengeJITHelper.appex/'):
+        info = plistlib.loads(z.read('Payload/Henge.app/' + sub + 'Info.plist'))
+        print(info['CFBundleIdentifier'], info['CFBundleVersion'], info['DTSDKName'])
+        if str(info['CFBundleVersion']) != sys.argv[2]:
+            raise ValueError('release and bundle version mismatch')
+    if b'early handoffs' not in z.read('Payload/Henge.app/Henge'):
+        raise ValueError('WebKit diagnostics missing in executable')
+PYIPA
 cp "$rep/source.txt" "$work/assets/SOURCE.txt"
 cp -r ci tests release .github README.md DEVELOPMENT_STATUS.md LICENSE "$work/"
 tar -C "$work" -czf "$work/assets/$src" build checks full-build.log ci tests release .github README.md DEVELOPMENT_STATUS.md LICENSE
@@ -84,8 +101,15 @@ cd "$work/assets"
 printf '%s  %s\n' "$expected" "$ipa" | sha256sum -c -
 unzip -tq "$ipa"
 sha256sum "$ipa" "$src" SOURCE.txt | tee SHA256SUMS.txt
-gh release create "$tag" --draft --prerelease --target "$commit" --title 'iDream 0.0.3 · Safari XR page tiles · Community build' --notes-file "$work/notes.md" "$ipa" "$src" SOURCE.txt SHA256SUMS.txt
+gh release create "$tag" --draft --prerelease --target "$commit" --title 'iDream 0.0.3 · WebKit tile handoff · Community build' --notes-file "$work/notes.md" "$ipa" "$src" SOURCE.txt SHA256SUMS.txt
 gh release download "$tag" --dir "$work/received"
 (cd "$work/received" && sha256sum -c SHA256SUMS.txt && cmp SHA256SUMS.txt "$work/assets/SHA256SUMS.txt")
 gh release edit "$tag" --draft=false --prerelease --latest=false
 gh release view "$tag" --json url,isDraft,isPrerelease,assets
+# Check the public URL independently of the authenticated release download.
+curl --fail --location --silent --show-error --retry 6 --retry-all-errors \
+    "https://github.com/$GH_REPO/releases/download/$tag/$ipa" -o "$work/public.ipa"
+cmp "$work/public.ipa" "$work/assets/$ipa"
+sha256sum "$work/public.ipa"
+wc -c "$work/public.ipa"
+echo 'Public IPA matches the tested Actions artifact byte for byte.'
