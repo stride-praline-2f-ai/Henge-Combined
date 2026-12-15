@@ -1,6 +1,6 @@
 # Henge Combined Ultimate
 
-**[Download Henge-Combined-Ultimate.ipa](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/download/idream-0.0.3-session-228/Henge-Combined-Ultimate.ipa)** · [Prerelease, source and checksums](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/tag/idream-0.0.3-session-228) · [Test results](DEVELOPMENT_STATUS.md)
+**[Download Build 228 · Henge-Combined-Ultimate.ipa](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/download/idream-0.0.3-session-228/Henge-Combined-Ultimate.ipa)** · [Prerelease, source and checksums](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/tag/idream-0.0.3-session-228) · [Test results](DEVELOPMENT_STATUS.md)
 
 This community build starts from **iDream v0.0.3 build 212**. Build 228 refreshes reused textures while keeping the iDream CPU engine, display shader, Desktop Retina, manual pause, save, automatic reopen, startup screen and optional **Henge Remote**.
 
@@ -8,11 +8,15 @@ This community build starts from **iDream v0.0.3 build 212**. Build 228 refreshe
 
 ## Safari page rendering
 
+**Working M4 iPad configuration reported on build 227** — 4 virtual CPUs, 8,248 MB of guest RAM (about 8.05 GB), Auto-adapt off. The same Mac previously showed blank pages at 2 virtual CPUs and 15,416 MB on that build. Both settings changed together. If pages are working, keep the installation and settings as they are. The 8 GB quick button sets 8,192 MB, slightly different from the reported value.
+
 Safari briefly displayed content before the page went blank on build 227. The iPad recorded no paired copies or surface blits. Build 228 addresses two other ways the renderer could lose an update. It rechecks which surface a reused texture record points to and refreshes changed page data when a shader binds a texture omitted from the submission’s resource list.
 
-On Apple Silicon, a controlled test made all 123,904 pixels of a tile transparent on 227. The same case passed on 228. The original iDream renderer also failed that synthetic case, despite working on the reported Mac. **Guest Safari on the M4 iPad is still unconfirmed.**
+On Apple Silicon, a controlled test made all 123,904 pixels of a tile transparent on 227. The same case passed on 228. The original iDream renderer also failed that synthetic case, despite working on the reported Mac. **Guest Safari on build 228 is still unconfirmed on the M4 iPad.**
 
-After a cold boot, open the same page, scroll, switch tabs and return. If it goes blank, pause once. The two useful lines in **Settings → Share henge.log** contain `WebKit refresh` and `WebKit XR totals`. Share just those lines from the current run. They contain counts without page contents or device identifiers.
+**Check the installed build** in iDream Settings, under **External SSD & Hardware → Version** just above Diagnostic Logs. Build 228 shows `0.0.3 (Build 228)`. The IPA filename is the same across releases. If already on 228, reinstalling this file gives you the same renderer.
+
+Before upgrading from 227, resume any saved session in its original build, shut down macOS normally and back up the virtual disk and auxiliary storage. Use the new download and the same signing identity and bundle ID. Keep the installed app and its data in place.
 
 ## Desktop Retina
 

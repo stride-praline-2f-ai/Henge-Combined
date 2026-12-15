@@ -1,8 +1,33 @@
-# Safari page refresh · Build 228
+# Safari on the M4 iPad · working configuration on build 227
 
-**Physical verification pending.** The M4 iPad user reports that Safari works on the same virtual Mac and macOS version in official iDream and across the `henge-` builds they tried. Combined 227 displayed a page briefly and then lost it. The automated comparisons below isolate renderer defects. They do not establish what sequence guest Safari used.
+**The user confirmed visible pages after changing guest RAM and vCPUs on build 227.** Keep this working installation and its per-Mac settings. The public 228 prerelease addresses separate controlled renderer failures. Its effectiveness on the iPad is still unknown.
 
 [Previous investigation](review/status-session-227.md) · [Build and tests](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/49439789434) · [Installation, licensing and rebuild instructions](README.md)
+
+## Same-app comparison on the M4 iPad
+
+The later app log contains the earlier blank-page log as an exact prefix. All 508 lines of the latest native log also occur in this app run, excluding the embedded previous session. Both app and native logs show two guest boots under **227** (`82a6deb1e2ae063bd459fe0701ac75fa0a4f082a`). Both used the same virtual Mac identity, macOS 27.2, 2752 × 2064 without Retina or Desktop mode, RGBA16Float, manual RAM, backing mode 1, and 1536 MiB JIT. Both showed zero failed Metal submissions at the reporting intervals. All sampled thermal states were nominal (24 before the change and 12 after). Each row below refers to a separate guest boot. The user supplied the visual result.
+
+| Safari | Guest RAM | vCPUs | Snapshot time in this run | Last XR views / stores / bindings |
+| --- | ---: | ---: | --- | --- |
+| Blank | 15,416 MiB | 2 | 25.77 s | 5 / 3 / 15 |
+| Pages visible | 8,248 MiB | 4 | 5.98 s and 5.27 s | 8 / 4 / 32 |
+
+The second boot used **8,248 MiB** (8.05 GB in the settings formatter). The 8 GB shortcut sets 8,192 MiB. Keep Auto-adapt off since it selects all detected RAM. The source persists manual changes per Mac and freezes effective settings on manual override. Do not migrate saved machines or change the working configuration to conduct an experiment.
+
+Both settings and the guest boot changed together. The observations cannot separate memory layout, scheduling, guest state and workload. The first allocation matched host physical RAM, which triggers the high-risk warning in `GuestRAMBudget`. Virtual allocation does not establish physical exhaustion. No jetsam termination is shown. The second save contained fewer pages with data, so the timing difference is descriptive only. There is no basis for claiming a universal default, a thermal improvement or a fix from installing 228. No further logs are needed.
+
+The first boot recorded paired format 550 views at 352 × 352 (row bytes 1536 and 512) and 704 × 352 (2816 and 768). Both boots show no paired copies or surface blits. These aggregate counts cannot identify specific page contents. The new two-task case exercises the wide geometry with synthetic offsets, aliases and submission order.
+
+The new `tests/test_web_guest_ram.sh` uses the actual RAM lookup and surface list routines shared by 227 and 228. AddressSanitizer and UndefinedBehaviorSanitizer passed at 8,192, 8,248 and 15,416 MiB, including physical addresses on either side of 16 GiB where accessible. The test uses sparse virtual memory and checks distinct pages and bounds. It does not simulate memory pressure or guest processes. The layout sanitizer tests passed both tile sizes, including opacity, short rows and padding. The mapper lifetime and 33 surface page checks passed.
+
+Additional GPU runs were awaiting a hosted Mac at the time of this update. [Xcode 27](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/49574850526) and [macOS 26](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/49575397614) run the two geometries independently for each build. Check each job separately because 227 is a historical control. No results from these runs are assumed here.
+
+## Build 228 release verification
+
+The public release and the build-specific download returned identical bytes. Both the app and JIT helper specify 228. The app identifies `59375e8268ca` and contains the new refresh reporting code. The checksum matches the release manifest. GitHub titles and the README now lead with the build number, since the IPA filenames are identical across releases. The app version appears above Diagnostic Logs in Settings. Keep the cause open pending isolated evidence. The hosted runner has no access to the affected guest or iPad.
+
+[ARM64 SDK comparison](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/49573861781) compiled eight iPhoneOS objects at 212, 222 and 228. Holding source fixed, each object's unlinked Mach-O `__text` section matched between SDKs 27.1 and 27.2. Holding SDK fixed, the six CPU, memory and JIT objects matched across the three builds. These comparisons exclude linked data, driver behaviour and runtime changes. iDream main through `c7b8446afe24f803615ab24bf22c35e2aab5ad40` adds no newer Metal renderer fix.
 
 ## Revisions
 
@@ -20,9 +45,9 @@
 | Henge page lists | `9bedbd9cdbd4da2352b45d0128dda404fff6b572` |
 | Henge unmap fence | `51e102dc76c0e476c83588ad941c2c85499b9ba2` |
 
-## What the device reported
+## Earlier 227 boot before the settings change
 
-The current 227 session booted from cold at 2752 × 2064 with Desktop and Retina off. At pause it had six paired format 550 views, five stores and 30 shader bindings. It reported zero early handoffs, split stores, surface blits, paired copies and native fallbacks. This run did not exercise the paired-copy repair in build 227. The separate 1085 × 701 plane 1 format 30 texture is RG8. Its owner is unknown. The counts cover all processes. The previous session embedded at the top of the log is excluded.
+An earlier 227 session booted from cold at 2752 × 2064 with Desktop and Retina off. At pause it had six paired format 550 views, five stores and 30 shader bindings. It reported zero early handoffs, split stores, surface blits, paired copies and native fallbacks. This run did not exercise the paired-copy repair in build 227. The separate 1085 × 701 plane 1 format 30 texture is RG8. Its owner is unknown. The counts cover all processes. The previous session embedded at the top of the log is excluded.
 
 All 129 DNS requests received responses. That leaves transport, page execution, guest process failures and final composition open. The successful JIT self-test and zero reported Metal failures cannot establish whether a page remained visible. No raw device logs are included.
 
@@ -63,7 +88,7 @@ The user reports working pages across every version they tested. The reviewed bu
 
 ## QA status
 
-The ARM64 session job passed all 22 steps, including core, VM lifecycle, storage, display, input, memory, launch, resume, encrypted Remote loopback, HEVC and Metal tests. Separate local sanitizer runs passed the 33 page-list checks, XR layout, padding and opacity boundaries, deferred mapper acknowledgement and five display modes. The 228 change from the 227 engine is confined to `devices/pvg_metal.m`. The latest reviewed iDream main revision `c7d150a0488fb696bd3ebb3722a2b63067e317ea` contains no later edits to that renderer.
+The ARM64 session job passed all 22 steps, including core, VM lifecycle, storage, display, input, memory, launch, resume, encrypted Remote loopback, HEVC and Metal tests. Separate local sanitizer runs passed the 33 page-list checks, XR layout, padding and opacity boundaries, deferred mapper acknowledgement and five display modes. The 228 change from the 227 engine is confined to `devices/pvg_metal.m`. The iDream main revision reviewed at release `c7d150a0488fb696bd3ebb3722a2b63067e317ea` contains no later edits to that renderer.
 
 [Independent verification](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/49441307296) rebuilt the exact 228 tree, ran the refresh and both two-task suites three times each, and repeated the full viewport checks at both sizes. All three short suites also passed with Metal API Validation enabled. Compiler warnings remain for inherited deprecated Metal resource and store-action APIs. No warnings were promoted to test passes or filtered out of the run logs.
 
@@ -79,13 +104,11 @@ All 25 package steps passed with Xcode 27.2 and iPhoneOS SDK 27.2. The archive c
 
 A hosted runner cannot reach the user's iPad, installed guest or live tabs. The release stays a prerelease. To protect the virtual disk, reopen an existing save using its original build and shut down macOS normally. Back up the disk and auxiliary storage before replacing the app. The ad-hoc app, JIT helper and embedded framework need personal re-signing. Follow the [installation guide](README.md). There are no firmware, guest images or personal signing credentials in this distribution.
 
-On the reported Mac after cold startup, check whether real text and images stay visible for a minute, while scrolling, switching tabs and returning. If needed, try the offline address `data:text/html,%3Ctitle%3EOK%3C/title%3E%3Ch1%3ETEST%3C/h1%3E`. A title of OK with a missing TEST heading distinguishes missing document pixels from a network failure for this page. A blocked URL or a search is inconclusive.
-
-If pages still disappear, pause once and retain just the last current-session `WebKit refresh` and `WebKit XR totals` lines. Zero XR mapping changes and zero extra uploads would weaken both specific hypotheses for that session. Do not infer a guest crash from an identity query or infer Safari activity from a texture format. Cross-check guest WebKit crash reports and composition paths outside these XR surfaces before proposing further changes. Thermal, energy, colour and Safari results on physical devices remain unverified.
+A future controlled comparison on an independent test Mac should hold the build, display, workload and disk image constant while varying RAM and vCPU count separately. Keep the known working Mac undisturbed. Power, sustained thermal performance, colour and live Safari on 228 remain unverified.
 
 ## Reproduction
 
-Use the [source reconstruction instructions](README.md#rebuild-and-verify) with sibling folders named `integration` and `Henge`. The hosted tests use an Apple Silicon Mac with Metal and WebKit. The additional full-screen and two-task harnesses are included in the outer source archive. The previous record covers the page-list, layout, mapping, handoff and overlap tests.
+Use the [source reconstruction instructions](README.md#rebuild-and-verify) with sibling folders named `integration` and `Henge`. Run `bash tests/test_web_guest_ram.sh ../Henge` and `python3 tests/test_web_layout.py ../Henge` from the updated integration checkout. The hosted tests use an Apple Silicon Mac with Metal and WebKit. The additional full-screen and two-task harnesses are included in the outer source archive. The previous record covers the page-list, layout, mapping, handoff and overlap tests.
 
 ```sh
 cd Henge

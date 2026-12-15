@@ -116,7 +116,7 @@ cd "$work/assets"
 printf '%s  %s\n' "$expected" "$ipa" | sha256sum -c -
 unzip -tq "$ipa"
 sha256sum "$ipa" "$src" SOURCE.txt | tee SHA256SUMS.txt
-gh release create "$tag" --draft --prerelease --target "$commit" --title 'iDream 0.0.3 · WebKit texture refresh · Community build' --notes-file "$work/notes.md" "$ipa" "$src" SOURCE.txt SHA256SUMS.txt
+gh release create "$tag" --draft --prerelease --target "$commit" --title "Build ${tag##*-} · iDream 0.0.3 · Community prerelease" --notes-file "$work/notes.md" "$ipa" "$src" SOURCE.txt SHA256SUMS.txt
 gh release download "$tag" --dir "$work/received"
 (cd "$work/received" && sha256sum -c SHA256SUMS.txt && cmp SHA256SUMS.txt "$work/assets/SHA256SUMS.txt")
 gh release edit "$tag" --draft=false --prerelease --latest=false
