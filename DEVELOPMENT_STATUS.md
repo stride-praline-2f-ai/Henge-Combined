@@ -4,11 +4,13 @@
 
 [Previous investigation](review/status-session-227.md) · [Build and tests](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/49439789434) · [Installation, licensing and rebuild instructions](README.md)
 
-## iPad settings sign-in report on 227
+## Guest Apple Account sign-in on build 227
 
-The user reported `iCloud_unsupported_device` in the iPad app settings. The host log confirms active increased memory entitlement. The app and native logs contain no matching error string. The host memory panel uses a separate sign-in to manage app capabilities, with errors retained in the panel's status history. The automatic path returns before authentication when the entitlement is active. See `ios/Henge/SettingsView.swift`, `MoreRam/MoreRamView.swift` and `MoreRam/MoreRamManager.swift` under the same tree. No memory unlock is required for this installation. The authentication failure reason remains unknown. No credentials, caches or VM identity were changed.
+The user clarified that `iCloud_unsupported_device` appeared in **System Settings inside the virtual Mac**. The previous attribution to iDream's memory entitlement screen was incorrect. This is a native guest sign-in failure. The iPad app's memory permission is unrelated.
 
-[Upstream issue 5](https://github.com/JacobSalih/iDream/issues/5) covers lost guest sessions after successful authentication. It does not establish the cause of an iPad memory panel error. The host and guest sign-in paths are described in the [README](README.md#apple-account-and-memory-settings).
+The attached host logs cover three macOS 27.2 (26B123) boots. All three initialized the guest account compatibility code. Neither log contains the reported error string, an Apple authentication response or a timestamp for the failure. The guest serial, board serial and network address differ between boots one and two and stay consistent between boots two and three. The boot ECID is unchanged. The logs cannot establish whether settings were changed, another VM was opened, or whether this affected sign-in. No identifiers or account data are reproduced here.
+
+The account handling code in 227 matches iDream build 212. The change from 227 to 228 is limited to the Metal renderer. Neither that update nor the battery profile is a demonstrated fix. [Upstream issue 1](https://github.com/JacobSalih/iDream/issues/1) concerns a different verification message on the same macOS build. [Upstream issue 5](https://github.com/JacobSalih/iDream/issues/5) concerns sign-out after a previously successful login. Neither establishes the cause of this error. Preserve VM identity and account state. See [Apple's documented VM support](https://developer.apple.com/documentation/virtualization/using-icloud-with-macos-virtual-machines) and [access options](README.md#apple-account-and-memory-settings).
 
 ## Battery drain on the M4 iPad
 

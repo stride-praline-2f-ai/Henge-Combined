@@ -20,9 +20,9 @@ Before upgrading from 227, resume any saved session in its original build, shut 
 
 ## Apple Account and memory settings
 
-In iDream on iPad, **Settings → Memory Quota → Increased Memory Entitlement** shows the permission for this app installation. If it says **Active**, skip **Sign In & Unlock Max Memory**. That form manages the app's memory permission. It does not sign the virtual Mac into iCloud.
+For native iCloud sync, Apple Account sign-in takes place in **System Settings inside the virtual Mac**. Apple [documents iCloud support for eligible Mac-hosted VMs](https://developer.apple.com/documentation/virtualization/using-icloud-with-macos-virtual-machines). That support does not extend to this iPad-hosted emulator. If you see `iCloud_unsupported_device`, keep the virtual Mac identity and account data intact. There is no verified fix for that error here. [iCloud.com](https://www.icloud.com/) provides browser access to supported services without enabling native sync.
 
-For iCloud access in the browser, use [iCloud.com](https://www.icloud.com/). For native sync, the separate sign-in lives in System Settings inside the running Mac. Apple [documents iCloud for eligible Mac-hosted VMs](https://developer.apple.com/documentation/virtualization/using-icloud-with-macos-virtual-machines). Native sync on this iPad-hosted emulator is not guaranteed. Avoid deleting Mac account caches to troubleshoot the iPad app's memory form.
+In iDream on iPad, **Settings → Memory Quota → Increased Memory Entitlement** shows the app's memory permission. The separate **Sign In & Unlock Max Memory** form manages that permission only.
 
 ## Battery profile for existing installs
 
