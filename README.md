@@ -1,16 +1,18 @@
 # Henge Combined Ultimate
 
-**[Download Henge-Combined-Ultimate.ipa](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/download/idream-0.0.3-session-226/Henge-Combined-Ultimate.ipa)** · [Prerelease, source and checksums](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/tag/idream-0.0.3-session-226) · [Test results](DEVELOPMENT_STATUS.md)
+**[Download Henge-Combined-Ultimate.ipa](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/download/idream-0.0.3-session-227/Henge-Combined-Ultimate.ipa)** · [Prerelease, source and checksums](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/tag/idream-0.0.3-session-227) · [Test results](DEVELOPMENT_STATUS.md)
 
-This community build starts from **iDream v0.0.3 build 212**. Build 226 changes GPU memory sharing for Safari while keeping the iDream CPU engine, display shader, Desktop Retina, manual pause, save, automatic reopen, startup screen and optional **Henge Remote**.
+This community build starts from **iDream v0.0.3 build 212**. Build 227 changes how the GPU copies Safari page content while keeping the iDream CPU engine, display shader, Desktop Retina, manual pause, save, automatic reopen, startup screen and optional **Henge Remote**.
 
 [Preview the startup screen](review/launch-1280x832.png) · SwiftUI render at 1280 × 832 from the ARM64 test job.
 
 ## Safari page rendering
 
-Safari can finish drawing a page while the process displaying it still sees a transparent tile. In a controlled Metal test on build 225, the reader saw opacity 0 even though the finished tile had opacity 128. This build keeps the same tile available across processes until the GPU finishes copying the result back to guest memory. The reader now sees 128. This change applies automatically in every display mode.
+The iPad still showed blank Safari tabs on build 226. The last graphics sample recorded zero early handoffs. A direct comparison with official iDream then found three cases in which Combined lost the opacity of an entire tile. The new renderer tracks which surfaces a draw or copy actually changes, even when the guest only requests synchronization. It also copies the colour and opacity of compatible paired XR textures separately, respecting each plane’s row spacing.
 
-**On your iPad**, try the same page after a full macOS startup. If the page stays blank, try `data:text/html,%3Ch1%3EHenge%3C/h1%3E` in Safari. This page needs no network. Check whether the heading appears, then use **Settings → Share henge.log** on the host. Redact personal identifiers before sharing. The new `WebKit XR totals` lines count early handoffs. The physical iPad logs from build 225 lack that information, so the cause of that specific session remains unconfirmed.
+All 12 Metal cases passed on a hosted Apple Silicon Mac. A separate shader test checked all 123,904 opacity samples after copying a rectangle to a different position and reopening the tile in another guest task. The guest log cannot identify the exact command that blanked the page. Physical Safari on build 227 remains unverified.
+
+**On your iPad**, start macOS from a full shutdown. Try the same page, scroll and switch tabs. If the page stays blank, paste `data:text/html,%3Ctitle%3EOK%3C/title%3E%3Ch1%3ETEST%3C/h1%3E` into a new Safari tab and press Return. This page needs no network. Check whether the tab title becomes **OK** and whether **TEST** is visible. Pause the Mac to record a final graphics sample. The useful lines in **Settings → Share henge.log** start with `WebKit XR totals`. Redact identifiers before sharing.
 
 ## Desktop Retina
 
