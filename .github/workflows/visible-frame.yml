@@ -3,97 +3,58 @@ on:
   workflow_dispatch:
   push:
     branches: [codex/visible-frame]
-    paths: ['tests/test_web_*.m', 'tests/web_*.mk', 'tests/capture_page.m', 'tests/test_mapper_lifetime.py', '.github/workflows/visible-frame.yml']
+    paths: ['.github/workflows/visible-frame.yml']
 permissions:
   contents: read
 jobs:
-  shared:
-    strategy:
-      fail-fast: false
-      matrix:
-        build: [prior, official, old, current]
-
+  validation:
     runs-on: xcode-27
-    timeout-minutes: 30
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
-          persist-credentials: false
           path: integration
+          persist-credentials: false
+          ref: 6017d06ea9e078765481c67a2657a6a3081e8415
       - uses: actions/checkout@v4
         with:
-          repository: ${{ matrix.build == 'prior' && 'Leviidev/Henge' || 'JacobSalih/iDream' }}
-          ref: ${{ matrix.build == 'prior' && '3956a9fe0a641a77e75b10cb21a0ec8faac1fb69' || '6c70d830263d7501013c809c4f2661c66c26ddab' }}
+          path: Henge
+          repository: JacobSalih/iDream
+          ref: 6c70d830263d7501013c809c4f2661c66c26ddab
           fetch-depth: 0
           persist-credentials: false
-          path: Henge
-      - uses: actions/checkout@v4
-        if: matrix.build == 'old'
-        with:
-          ref: 5708175d8a1b49a1a2a70c09d0a14c7b612d0523
-          persist-credentials: false
-          path: earlier
-      - uses: actions/checkout@v4
-        if: matrix.build == 'prior'
-        with:
-          repository: stride-praline-2f-ai/henge-
-          ref: 380d80766f4f86841656609ce09a28c0f0b7a024
-          persist-credentials: false
-          path: prior
-      - name: Reconstruct build 129
-        if: matrix.build == 'prior'
+      - name: Check both alias models, repeated rebindings and the complete viewport on the pinned renderer
         working-directory: Henge
         run: |
           set -euo pipefail
-          test "$(uname -m)" = arm64
           latest=$(python3 ../integration/ci/latest_xcode.py)
           if [[ -n "$latest" ]]; then export DEVELOPER_DIR="$latest"; fi
           xcodebuild -version
-          git fetch --no-tags origin 6d17b5a4f1078c544850c840e9afbbffc031d03d
-          export GIT_AUTHOR_NAME="CI" GIT_AUTHOR_EMAIL="ci@users.noreply.github.com"
-          export GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME" GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
-          d="../prior/henge-build"
-          git apply "$d/henge.patch"
-          git add -A
-          git commit -qm "Reconstruct prior renderer"
-          if ! git merge -q --no-edit --no-ff -X ours 8048e4a91450e1aa40bf8e6972b76c73921e038b; then
-            test "$(git diff --name-only --diff-filter=U)" = "$(printf 'devices/metallib.c\ndevices/metallib.h')"
-            git rm -- devices/metallib.c devices/metallib.h
-            git commit -q --no-edit
-          fi
-          git merge -q --no-edit --no-ff -X ours 6d17b5a4f1078c544850c840e9afbbffc031d03d
-          python3 "$d/reconcile-source.py" "$PWD"
-          git apply "$d/audit-repairs.patch"
-          python3 - <<'PYTEST'
-          import json, hashlib, pathlib, subprocess
-          root = pathlib.Path("../prior/henge-build")
-          for name,digest in json.loads((root/"manifest.json").read_text())["release_followups"].items():
-              assert hashlib.sha256((root/name).read_bytes()).hexdigest()==digest
-              subprocess.run(["git","apply",str(root/name)],check=True)
-          PYTEST
-          test "$(git hash-object devices/pvg_metal.m)" = 4d4a772afe6a3fc87002645a72a2bfb59f4ba9c6
-      - name: Replay five stores and thirty bindings on a single mapping per allocation
+          test "$(uname -m)" = arm64
+          bash ../integration/ci/idream-apply.sh
+          test "$(git rev-parse HEAD)" = 59375e8268ca154a52654a07173c31686e600284
+          make -j4 -f Makefile -f ../integration/tests/web_refresh.mk -f ../integration/tests/web_twotask.mk -f ../integration/tests/web_shared.mk DEFS=-DCOMBINED build/test_web_refresh build/test_web_twotask build/test_web_shared
+          xcrun clang -fobjc-arc -Wall -Wextra ../integration/tests/capture_page.m -framework AppKit -framework WebKit -framework CoreGraphics -o build/capture_page
+          build/capture_page
+          for i in 1 2 3; do
+            build/test_web_refresh before.rgba after.rgba
+            build/test_web_twotask before.rgba after.rgba
+            build/test_web_shared before.rgba after.rgba
+          done
+          for dims in "2752 2064" "2560 1920"; do
+            read -r w h <<< "$dims"
+            flags="-DPAGE_W=$w -DPAGE_H=$h"
+            rm -f build/test_web_desktop
+            make -j4 -f Makefile -f ../integration/tests/web_desktop.mk DIMS="$flags" build/test_web_desktop
+            xcrun clang -fobjc-arc -Wall -Wextra $flags ../integration/tests/capture_viewport.m -framework AppKit -framework WebKit -framework CoreGraphics -o build/capture_viewport
+            build/capture_viewport
+            build/test_web_desktop before.rgba after.rgba
+          done
+      - name: Check repeated live rendering under Metal validation
         working-directory: Henge
         run: |
           set -euo pipefail
-          test "$(uname -m)" = arm64
-          latest=$(python3 ../integration/ci/latest_xcode.py)
-          if [[ -n "$latest" ]]; then export DEVELOPER_DIR="$latest"; fi
-          case "${{ matrix.build }}" in
-            prior) defs=-DPRIOR ;;
-            old) bash ../earlier/ci/idream-apply.sh; defs=-DCOMBINED ;;
-            current) bash ../integration/ci/idream-apply.sh; defs=-DCOMBINED ;;
-            official) defs=-DOFFICIAL ;;
-          esac
-          make -j4 -f Makefile -f ../integration/tests/web_shared.mk DEFS="$defs" build/test_web_shared
-          xcrun clang -fobjc-arc -Wall -Wextra ../integration/tests/capture_page.m -framework AppKit -framework WebKit -framework CoreGraphics -o build/capture_page
           build/capture_page
-          build/test_web_shared before.rgba after.rgba
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: WebKit-viewport-${{ matrix.build }}
-          path: |
-            Henge/before.png
-            Henge/after.png
-          if-no-files-found: warn
+          MTL_DEBUG_LAYER=1 build/test_web_refresh before.rgba after.rgba
+          MTL_DEBUG_LAYER=1 build/test_web_twotask before.rgba after.rgba
+          MTL_DEBUG_LAYER=1 build/test_web_shared before.rgba after.rgba
