@@ -7,7 +7,11 @@ on:
 permissions:
   contents: read
 jobs:
-  fallback:
+  shared:
+    strategy:
+      fail-fast: false
+      matrix:
+        build: [prior, official, old, current]
 
     runs-on: xcode-27
     timeout-minutes: 30
@@ -18,18 +22,26 @@ jobs:
           path: integration
       - uses: actions/checkout@v4
         with:
-          repository: Leviidev/Henge
-          ref: 3956a9fe0a641a77e75b10cb21a0ec8faac1fb69
+          repository: ${{ matrix.build == 'prior' && 'Leviidev/Henge' || 'JacobSalih/iDream' }}
+          ref: ${{ matrix.build == 'prior' && '3956a9fe0a641a77e75b10cb21a0ec8faac1fb69' || '6c70d830263d7501013c809c4f2661c66c26ddab' }}
           fetch-depth: 0
           persist-credentials: false
           path: Henge
       - uses: actions/checkout@v4
+        if: matrix.build == 'old'
+        with:
+          ref: 5708175d8a1b49a1a2a70c09d0a14c7b612d0523
+          persist-credentials: false
+          path: earlier
+      - uses: actions/checkout@v4
+        if: matrix.build == 'prior'
         with:
           repository: stride-praline-2f-ai/henge-
           ref: 380d80766f4f86841656609ce09a28c0f0b7a024
           persist-credentials: false
           path: prior
-      - name: Compare the earlier Henge renderer with the same frames
+      - name: Reconstruct build 129
+        if: matrix.build == 'prior'
         working-directory: Henge
         run: |
           set -euo pipefail
@@ -60,14 +72,27 @@ jobs:
               subprocess.run(["git","apply",str(root/name)],check=True)
           PYTEST
           test "$(git hash-object devices/pvg_metal.m)" = 4d4a772afe6a3fc87002645a72a2bfb59f4ba9c6
-          make -j4 -f Makefile -f ../integration/tests/web_prior.mk build/test_web_prior
+      - name: Replay five stores and thirty bindings on a single mapping per allocation
+        working-directory: Henge
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          latest=$(python3 ../integration/ci/latest_xcode.py)
+          if [[ -n "$latest" ]]; then export DEVELOPER_DIR="$latest"; fi
+          case "${{ matrix.build }}" in
+            prior) defs=-DPRIOR ;;
+            old) bash ../earlier/ci/idream-apply.sh; defs=-DCOMBINED ;;
+            current) bash ../integration/ci/idream-apply.sh; defs=-DCOMBINED ;;
+            official) defs=-DOFFICIAL ;;
+          esac
+          make -j4 -f Makefile -f ../integration/tests/web_shared.mk DEFS="$defs" build/test_web_shared
           xcrun clang -fobjc-arc -Wall -Wextra ../integration/tests/capture_page.m -framework AppKit -framework WebKit -framework CoreGraphics -o build/capture_page
           build/capture_page
-          build/test_web_prior before.rgba after.rgba
+          build/test_web_shared before.rgba after.rgba
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: WebKit-viewport
+          name: WebKit-viewport-${{ matrix.build }}
           path: |
             Henge/before.png
             Henge/after.png
