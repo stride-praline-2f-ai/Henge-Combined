@@ -75,3 +75,9 @@ build/test_web_handoff
 make -j4 -f Makefile -f ../integration/tests/web_overlap.mk build/test_web_overlap
 build/test_web_overlap
 ```
+
+## Published verification
+
+[Publication 49431322614](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/49431322614) verified 52 ZIP entries, 33 signed resource seals, the ARM64 binaries, app stamp and entitlements. The app and JIT helper both report build 226 with SDK 27.2. The release job downloaded the staged files and checked the IPA, source archive and source receipt against the checksums. After publication it fetched the public download independently. The 13,728,046-byte IPA matched the Actions artifact byte for byte. The release tag resolves to the tested app tree. The source and tests archive SHA-256 is `317198093bb68b3c455206b661760329e7a62a113a8a30db5bf22bb1f07790fa`.
+
+Keep the current release as a prerelease pending the on-device Safari check above. The timing defect is reproduced and covered in the Metal suite. Its role in the reported iPad session is unconfirmed.
