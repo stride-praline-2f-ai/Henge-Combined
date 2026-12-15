@@ -10,7 +10,18 @@
 #include <assert.h>
 #include <math.h>
 
-enum { pitch = 256, side = 64, span = 16384, ramBytes = 140 * span };
+// Both layouts come from the M4. Page offsets are synthetic and aligned.
+enum {
+    pitch = 256, side = 64, span = 16384, height = 352,
+#ifdef WIDE_TILE
+    width = 704, colorPitch = 2816, alphaPitch = 768,
+#else
+    width = 352, colorPitch = 1536, alphaPitch = 512,
+#endif
+    alphaOff = ((height * colorPitch + span - 1) / span) * span,
+    pages = (alphaOff + alphaPitch * height + span - 1) / span,
+    bytes = pages * span, stride = pages + 1, ramBytes = (2 + 3 * stride) * span
+};
 static uint8_t *ram, desc[0x400], records[3][0x400], taskData[4096];
 
 static unsigned completed;
@@ -54,8 +65,8 @@ static void record(unsigned ref, unsigned mapping, unsigned plane, BOOL short_re
 
 /* A WKWebView snapshot supplied by capture_page.m. Rendered text,
    shapes and scroll changes enter the same serialized command as a
-   352 x 352 b3a8 tile. RGB10_XR has zero at 384 and white at 894. */
-static uint8_t rgba[352][352][4];
+   b3a8 tile. RGB10_XR has zero at 384 and white at 894. */
+static uint8_t rgba[height][width][4];
 static unsigned output_alpha(unsigned x, unsigned y) {
     return rgba[y][x][3];
 }
@@ -72,7 +83,7 @@ static unsigned sample_bound(HvReplay *r, const char *stage) {
     id<MTLComputePipelineState> state = [r->device newComputePipelineStateWithFunction:
         [lib newFunctionWithName:@"verify"] error:&error];
     assert(state);
-    NSUInteger count = 352 * 352;
+    NSUInteger count = width * height;
     id<MTLBuffer> buffer = [r->device newBufferWithLength:count * 4 * sizeof(float) options:MTLResourceStorageModeShared];
     id<MTLCommandBuffer> cb = [r->queue commandBuffer];
     id<MTLComputeCommandEncoder> encoder = [cb computeCommandEncoder];
@@ -80,7 +91,7 @@ static unsigned sample_bound(HvReplay *r, const char *stage) {
     uint32_t bind[] = {0, 1, 3};
     [r compute:encoder tag:206 rec:(Rec){(uint8_t *)bind, sizeof bind} task:2];
     [encoder setBuffer:buffer offset:0 atIndex:0];
-    [encoder dispatchThreads:MTLSizeMake(352,352, 1) threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
+    [encoder dispatchThreads:MTLSizeMake(width,height, 1) threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
     [encoder endEncoding];
     [cb commit];
     [cb waitUntilCompleted];
@@ -89,13 +100,13 @@ static unsigned sample_bound(HvReplay *r, const char *stage) {
 
     unsigned bad = 0, transparent = 0;
     for (NSUInteger i = 0; i < count; ++i, values += 4) {
-        unsigned x = i % 352, y = i / 352;
+        unsigned x = i % width, y = i / width;
         BOOL ok = fabsf(values[3] - output_alpha(x,y) / 255.f) < 0.001f;
         transparent += values[3] < 0.001f;
         for (int c=0; c<3; ++c) ok &= fabsf(values[c] - rgba[y][x][c]/255.f) < 0.002f;
         if (!ok) bad++;
     }
-    fprintf(stderr,"Frame %s: %u wrong RGBA pixels, %u transparent of 123904\n",stage,bad,transparent);
+    fprintf(stderr,"Frame %s: %u wrong RGBA pixels, %u transparent of %u\n",stage,bad,transparent,width*height);
     return bad;
 }
 
@@ -116,7 +127,7 @@ static void prepare_render(HvReplay *r, unsigned task) {
     pipe.fragmentFunction = [lib newFunctionWithName:@"fs"];
     pipe.colorAttachments[0].pixelFormat = task == 1 ? (MTLPixelFormat)550 : MTLPixelFormatRGBA8Unorm;
     MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:
-        MTLPixelFormatRGBA8Unorm width:352 height:352 mipmapped:NO];
+        MTLPixelFormatRGBA8Unorm width:width height:height mipmapped:NO];
     d.usage = task == 1 ? MTLTextureUsageShaderRead : MTLTextureUsageRenderTarget;
     d.storageMode = MTLStorageModeShared;
     for (uint32_t ref = 5; ref <= 6; ++ref) {
@@ -150,30 +161,30 @@ static unsigned draw_frame(HvReplay *r, BOOL declared, const char *name, unsigne
     uint8_t *out = malloc(sizeof rgba);
     assert(out);
     id<MTLTexture> tex = [r get:5 task:2];
-    [tex getBytes:out bytesPerRow:352*4 fromRegion:MTLRegionMake2D(0,0,352,352) mipmapLevel:0];
+    [tex getBytes:out bytesPerRow:width*4 fromRegion:MTLRegionMake2D(0,0,width,height) mipmapLevel:0];
     unsigned wrong = 0, transparent = 0;
-    for (unsigned i=0; i<352*352; i++) {
+    for (unsigned i=0; i<width*height; i++) {
         wrong += memcmp(out+4*i, (uint8_t *)rgba+4*i, 4) != 0;
         transparent += out[4*i+3] == 0;
     }
     free(out);
-    fprintf(stderr,"Draw %s: %u wrong RGBA pixels, %u transparent of 123904\n",name,wrong,transparent);
+    fprintf(stderr,"Draw %s: %u wrong RGBA pixels, %u transparent of %u\n",name,wrong,transparent,width*height);
     return wrong + sample_bound(r,name);
 }
 
 static unsigned refresh(char **argv) {
-    enum { width = 352, colorPitch = 1536, alphaPitch = 512, alphaOff = 34 * span, bytes = 45 * span };
+    fprintf(stderr,"Test geometry %ux%u pitch %u/%u\n",width,height,colorPitch,alphaPitch);
     memset(ram, 0, ramBytes);
     memset(desc, 0, sizeof desc);
     memset(taskData, 0, sizeof taskData);
-    uint64_t sizes[] = {bytes, width, width};
+    uint64_t sizes[] = {bytes, width, height};
     uint32_t header[] = {5, 'b3a8'};
     memcpy(desc, header, sizeof header);
     memcpy(desc + 0x18, sizes, sizeof sizes);
     desc[0x3e] = 2;
     for (unsigned i = 0; i < 2; i++) {
         uint64_t row = i ? alphaPitch : colorPitch;
-        uint64_t fields[] = {i ? alphaOff : 0, 0, row * width, width, width, row, i ? 1 : 4};
+        uint64_t fields[] = {i ? alphaOff : 0, 0, row * height, width, height, row, i ? 1 : 4};
         memcpy(desc + 0x88 + 0x80 * i, fields, sizeof fields);
         for (unsigned m = 1; m <= 2; m++) {
             unsigned ref = i + 1 + 2 * (m - 1);
@@ -183,6 +194,7 @@ static unsigned refresh(char **argv) {
             uint32_t dim = width;
             memcpy(d + 1, &fmt, 2);
             memcpy(d + 7, &dim, 4);
+            dim = height;
             memcpy(d + 11, &dim, 4);
         }
     }
@@ -197,9 +209,9 @@ static unsigned refresh(char **argv) {
     prepare_render(r,1);
     prepare_render(r,2);
     for (unsigned i=0; i<3; ++i) {
-        unsigned base = 1 + 46*i;
+        unsigned base = 1 + stride*i;
         uint32_t *pfns = (uint32_t *)(ram + base*span);
-        for (unsigned j=0; j<45; j++) pfns[j] = 4*(base+1+j) + 1;
+        for (unsigned j=0; j<pages; j++) pfns[j] = 4*(base+1+j) + 1;
         memcpy(records[i],desc,sizeof desc);
         uint32_t list = 4*base+1;
         memcpy(records[i],&list,4);
@@ -212,17 +224,29 @@ static unsigned refresh(char **argv) {
         memcpy(taskData+512+128,&producer,8);
         memcpy(taskData+512+128*3,&consumer,8);
         FILE *in = fopen(argv[1+n%2],"rb");
-        assert(in && fread(rgba,1,sizeof rgba,in)==sizeof rgba && fgetc(in)==EOF);
+        assert(in);
+        for (unsigned y=0; y<height; ++y) {
+            assert(fread(rgba[y],4,352,in)==352);
+#ifdef WIDE_TILE
+            // Distinguish a wrong half, channel order and transparent pixels.
+            for (unsigned x=352; x<width; ++x) {
+                const uint8_t *a = rgba[y][width-1-x];
+                uint8_t *b = rgba[y][x];
+                b[0]=255-a[0]; b[1]=a[1]; b[2]=255-a[2]; b[3]=a[3];
+            }
+#endif
+        }
+        assert(fgetc(in)==EOF);
         fclose(in);
         id<MTLTexture> input = [r get:5 task:1];
-        [input replaceRegion:MTLRegionMake2D(0,0,352,352) mipmapLevel:0 withBytes:rgba bytesPerRow:352*4];
+        [input replaceRegion:MTLRegionMake2D(0,0,width,height) mipmapLevel:0 withBytes:rgba bytesPerRow:width*4];
         errors += draw_frame(r,YES,"producer",1);
         for (unsigned read=0; read<3; ++read)
             errors += draw_frame(r,read==1,"consumer",2);
-        uint8_t *pixels = ram + (2+46*(n/2))*span;
+        uint8_t *pixels = ram + (2+stride*(n/2))*span;
         unsigned lost=0;
-        for (unsigned y=0; y<352; y++) for (unsigned x=0; x<352; x++)
-            lost += pixels[34*span+512*y+x] != 255;
+        for (unsigned y=0; y<height; y++) for (unsigned x=0; x<width; x++)
+            lost += pixels[alphaOff+alphaPitch*y+x] != 255;
         fprintf(stderr,"Render %u: %u guest opacity errors, %u accumulated shader errors\n",n+1,lost,errors);
         errors += lost;
     }
