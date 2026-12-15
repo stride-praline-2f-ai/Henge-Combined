@@ -53,6 +53,11 @@ grep -Fx 'PASS 352x352 paired XR layout, invalid views, bidirectional pitch and 
 grep -Fx 'XR handoff: shared=1, guest alpha=128, consumer alpha=128' "$work/checks/handoff.log"
 grep -Fx 'WebKit handoff: remap before completion retained colour and opacity' "$work/checks/handoff.log"
 grep -Fx 'WebKit handoff: unclaimed backing released after completion' "$work/checks/handoff.log"
+grep -Fx 'Hosted WebKit: HTML, CSS, JavaScript, SVG and scroll passed' "$work/checks/refresh.log"
+grep -Fx 'PASS live WebKit: 35 draws and 35 compute reads, all RGBA samples matched' "$work/checks/refresh.log"
+grep -Fx 'Draw same address, new mapping: 0 wrong RGBA pixels, 0 transparent of 123904' "$work/checks/refresh.log"
+grep -Fx 'Draw binding without resource entry: 0 wrong RGBA pixels, 0 transparent of 123904' "$work/checks/refresh.log"
+test "$(grep -c '^Draw repeat: 0 wrong RGBA pixels, 0 transparent of 123904' "$work/checks/refresh.log")" = 30
 grep -Fx 'WebKit sync: 12 render, copy, partial rectangle and opacity checks passed' "$work/checks/web-sync.log"
 grep -Fx 'WebKit overlap: 16 two-writer handoffs, reused mapping ID, latest opacity and cleanup passed' "$work/checks/web-sync.log"
 test "$(grep -c '^Sync comparison: .*matching=123904/123904 correctHost=123904' "$work/checks/web-sync.log")" = 12
@@ -100,18 +105,18 @@ with zipfile.ZipFile(sys.argv[1]) as z:
         if str(info['CFBundleVersion']) != sys.argv[2]:
             raise ValueError('release and bundle version mismatch')
     exe = z.read('Payload/Henge.app/Henge')
-    if not all(label in exe for label in (b'early handoffs', b'split stores', b'paired copies')):
+    if not all(label in exe for label in (b'early handoffs', b'split stores', b'paired copies', b'WebKit refresh:')):
         raise ValueError('WebKit diagnostics missing in executable')
 PYIPA
 cp "$rep/source.txt" "$work/assets/SOURCE.txt"
-cp -r ci tests release .github README.md DEVELOPMENT_STATUS.md LICENSE "$work/"
-tar -C "$work" -czf "$work/assets/$src" build checks full-build.log ci tests release .github README.md DEVELOPMENT_STATUS.md LICENSE
+cp -r ci tests release review .github README.md DEVELOPMENT_STATUS.md LICENSE "$work/"
+tar -C "$work" -czf "$work/assets/$src" build checks full-build.log ci tests release review .github README.md DEVELOPMENT_STATUS.md LICENSE
 cp release/IDREAM.md "$work/notes.md"
 cd "$work/assets"
 printf '%s  %s\n' "$expected" "$ipa" | sha256sum -c -
 unzip -tq "$ipa"
 sha256sum "$ipa" "$src" SOURCE.txt | tee SHA256SUMS.txt
-gh release create "$tag" --draft --prerelease --target "$commit" --title 'iDream 0.0.3 · WebKit colour and opacity copies · Community build' --notes-file "$work/notes.md" "$ipa" "$src" SOURCE.txt SHA256SUMS.txt
+gh release create "$tag" --draft --prerelease --target "$commit" --title 'iDream 0.0.3 · WebKit texture refresh · Community build' --notes-file "$work/notes.md" "$ipa" "$src" SOURCE.txt SHA256SUMS.txt
 gh release download "$tag" --dir "$work/received"
 (cd "$work/received" && sha256sum -c SHA256SUMS.txt && cmp SHA256SUMS.txt "$work/assets/SHA256SUMS.txt")
 gh release edit "$tag" --draft=false --prerelease --latest=false

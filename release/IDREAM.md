@@ -1,16 +1,16 @@
-# WebKit colour and opacity copies · iDream 0.0.3 · Build 227
+# WebKit texture refresh · iDream 0.0.3 · Build 228
 
 This community build targets blank Safari pages on the iDream 0.0.3 base. It preserves Desktop Retina without MetalFX, Henge Remote, manual sessions, launch resume and the startup screen.
 
 **Before updating**, resume any previous save in its original build, shut down macOS and back up the virtual disks and auxiliary storage. Snapshots are build-specific. The ad-hoc IPA needs personal re-signing with the app, JIT helper and embedded framework. The bundle ID is com.henge.app. Installing can replace the previous version. Supply your own licensed guest software. No Apple firmware, installation image or personal signing credential is included.
 
-## WebKit colour and opacity copies
+## WebKit texture refresh
 
-The iPad still showed blank Safari tabs on build 226. The last graphics sample recorded zero early handoffs. A direct comparison with official iDream then found three cases in which Combined lost the opacity of an entire tile. The new renderer tracks which surfaces a draw or copy actually changes, even when the guest only requests synchronization. It also copies the colour and opacity of compatible paired XR textures separately, respecting each plane’s row spacing.
+Safari briefly displayed content before the page went blank on build 227. The iPad recorded no paired copies or surface blits. Build 228 addresses two other ways the renderer could lose an update. It rechecks which surface a reused texture record points to and refreshes changed page data when a shader binds a texture omitted from the submission’s resource list.
 
-All 12 Metal cases passed on a hosted Apple Silicon Mac. A separate shader test checked all 123,904 opacity samples after copying a rectangle to a different position and reopening the tile in another guest task. The guest log cannot identify the exact command that blanked the page. Physical Safari on build 227 remains unverified.
+On Apple Silicon, a controlled test made all 123,904 pixels of a tile transparent on 227. The same case passed on 228. The original iDream renderer also failed that synthetic case, despite working on the reported Mac. **Guest Safari on the M4 iPad is still unconfirmed.**
 
-**On your iPad**, start macOS from a full shutdown. Try the same page, scroll and switch tabs. If the page stays blank, paste `data:text/html,%3Ctitle%3EOK%3C/title%3E%3Ch1%3ETEST%3C/h1%3E` into a new Safari tab and press Return. This page needs no network. Check whether the tab title becomes **OK** and whether **TEST** is visible. Pause the Mac to record a final graphics sample. The useful lines in **Settings → Share henge.log** start with `WebKit XR totals`. Redact identifiers before sharing.
+After a cold boot, open the same page, scroll, switch tabs and return. If it goes blank, pause once. The two useful lines in **Settings → Share henge.log** contain `WebKit refresh` and `WebKit XR totals`. Share just those lines from the current run. They contain counts without page contents or device identifiers.
 
 ## Desktop Retina
 
@@ -29,7 +29,7 @@ A Mac running on a phone uses the current viewport at startup. If the phone is a
 
 Remote is experimental. The ARM64 checks cover authentication, encrypted loopback, input bounds, audio, HEVC packet handling and decoding, launch decisions and VM state transitions. Physical-device wake, JIT, end-to-end streaming, colour, Safari, battery and thermals on this build remain unverified. The optional private VPN mode needs a pre-existing network.
 
-[Setup](https://github.com/stride-praline-2f-ai/Henge-Combined/blob/main/README.md) · [Controls and privacy](https://github.com/stride-praline-2f-ai/Henge-Combined/blob/main/release/REMOTE.md) · [Development record](https://github.com/stride-praline-2f-ai/Henge-Combined/blob/main/DEVELOPMENT_STATUS.md) · [Build](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/49433761081)
+[Setup](https://github.com/stride-praline-2f-ai/Henge-Combined/blob/main/README.md) · [Controls and privacy](https://github.com/stride-praline-2f-ai/Henge-Combined/blob/main/release/REMOTE.md) · [Development record](https://github.com/stride-praline-2f-ai/Henge-Combined/blob/main/DEVELOPMENT_STATUS.md) · [Build](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/49439789434)
 
 The source archive contains app source, dependencies, checks, logs and licenses. Desktop sizing adapted from [henge-](https://github.com/stride-praline-2f-ai/henge-/blob/380d80766f4f86841656609ce09a28c0f0b7a024/henge-build/audit-repairs.patch#L19246-L19265). Graphics work adapted from Oliver Ames ([#187](https://github.com/Leviidev/Henge/pull/187)) and Luo Hanjun ([#207](https://github.com/Leviidev/Henge/pull/207)). Credit to JacobSalih, Leviidev and the Henge, iDream, Husk, StikJIT and StosSign contributors. Distributed under GPLv3 with individual third-party terms retained. No warranty.
 
