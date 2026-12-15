@@ -63,6 +63,7 @@ static void check(uint64_t mb) {
 int main(void) {
     check(8192);  // exact 8 GB shortcut
     check(8248);  // reported working session
+    check(12288); // reported working 12 GB session
     check(15416); // reported blank session
 }
 SRC

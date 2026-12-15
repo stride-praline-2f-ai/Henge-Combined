@@ -8,9 +8,9 @@ This community build starts from **iDream v0.0.3 build 212**. Build 228 refreshe
 
 ## Safari page rendering
 
-**Working M4 iPad configuration reported on build 227** — 4 virtual CPUs, 8,248 MB of guest RAM (about 8.05 GB), Auto-adapt off. The same Mac previously showed blank pages at 2 virtual CPUs and 15,416 MB on that build. Both settings changed together. If pages are working, keep the installation and settings as they are. The 8 GB quick button sets 8,192 MB, slightly different from the reported value.
+**Safari worked on the M4 iPad with 4 virtual CPUs and either 12 GB or about 8 GB of guest RAM.** The user reported both results on build 227 with Auto-adapt off. The exact allocations were 12,288 MB and 8,248 MB. Keep the working settings. Auto-adapt can restore the full physical RAM allocation.
 
-Safari briefly displayed content before the page went blank on build 227. The iPad recorded no paired copies or surface blits. Build 228 addresses two other ways the renderer could lose an update. It rechecks which surface a reused texture record points to and refreshes changed page data when a shader binds a texture omitted from the submission’s resource list.
+The same Mac showed blank pages at 2 virtual CPUs and 15,416 MB on build 227. The separate effects of CPU count and memory remain unknown. Build 228 addresses two other ways the renderer could lose an update. It rechecks which surface a reused texture record points to and refreshes changed page data when a shader binds a texture omitted from the submission’s resource list.
 
 On Apple Silicon, a controlled test made all 123,904 pixels of a tile transparent on 227. The same case passed on 228. The original iDream renderer also failed that synthetic case, despite working on the reported Mac. **Guest Safari on build 228 is still unconfirmed on the M4 iPad.**
 

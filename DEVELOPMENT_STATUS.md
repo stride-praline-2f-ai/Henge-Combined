@@ -1,25 +1,28 @@
-# Safari on the M4 iPad · working configuration on build 227
+# Safari on the M4 iPad · working configurations on build 227
 
-**The user confirmed visible pages after changing guest RAM and vCPUs on build 227.** Keep this working installation and its per-Mac settings. The public 228 prerelease addresses separate controlled renderer failures. Its effectiveness on the iPad is still unknown.
+**The user confirmed visible pages with 4 vCPUs at both 8,248 MiB and 12,288 MiB on build 227.** Keep this working installation and its per-Mac settings. The public 228 prerelease addresses separate controlled renderer failures. Its effectiveness on the iPad is still unknown.
 
 [Previous investigation](review/status-session-227.md) · [Build and tests](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/49439789434) · [Installation, licensing and rebuild instructions](README.md)
 
 ## Same-app comparison on the M4 iPad
 
-The later app log contains the earlier blank-page log as an exact prefix. All 508 lines of the latest native log also occur in this app run, excluding the embedded previous session. Both app and native logs show two guest boots under **227** (`82a6deb1e2ae063bd459fe0701ac75fa0a4f082a`). Both used the same virtual Mac identity, macOS 27.2, 2752 × 2064 without Retina or Desktop mode, RGBA16Float, manual RAM, backing mode 1, and 1536 MiB JIT. Both showed zero failed Metal submissions at the reporting intervals. All sampled thermal states were nominal (24 before the change and 12 after). Each row below refers to a separate guest boot. The user supplied the visual result.
+All three guest boots used **227** (`82a6deb1e2ae063bd459fe0701ac75fa0a4f082a`), the same virtual Mac identity, macOS 27.2, 2752 × 2064 without Retina or Desktop mode, RGBA16Float, manual RAM, backing mode 1 and 1536 MiB JIT. The first two boots were in one app launch. The 12 GB result came from a separate app launch with matching tuning settings. All 508 and 264 native log lines respectively also occur in the corresponding app logs after excluding previous-session blocks. The user supplied the visual results.
 
 | Safari | Guest RAM | vCPUs | Snapshot time in this run | Last XR views / stores / bindings |
 | --- | ---: | ---: | --- | --- |
 | Blank | 15,416 MiB | 2 | 25.77 s | 5 / 3 / 15 |
 | Pages visible | 8,248 MiB | 4 | 5.98 s and 5.27 s | 8 / 4 / 32 |
+| Pages visible | 12,288 MiB | 4 | No completed save logged | 7 / 4 / 30 |
+
+All three boots reported zero failed Metal submissions and nominal thermal states at the reporting intervals (24, 12 and 14 performance samples respectively). The 12 GB run logged 36,000 submissions and 218,714 draws at the last periodic report. This short run does not establish sustained thermal performance. The user did not have to install 228 for pages to work.
 
 The second boot used **8,248 MiB** (8.05 GB in the settings formatter). The 8 GB shortcut sets 8,192 MiB. Keep Auto-adapt off since it selects all detected RAM. The source persists manual changes per Mac and freezes effective settings on manual override. Do not migrate saved machines or change the working configuration to conduct an experiment.
 
-Both settings and the guest boot changed together. The observations cannot separate memory layout, scheduling, guest state and workload. The first allocation matched host physical RAM, which triggers the high-risk warning in `GuestRAMBudget`. Virtual allocation does not establish physical exhaustion. No jetsam termination is shown. The second save contained fewer pages with data, so the timing difference is descriptive only. There is no basis for claiming a universal default, a thermal improvement or a fix from installing 228. No further logs are needed.
+Increasing RAM from 8,248 to 12,288 MiB with four vCPUs preserved visible pages. Neither working RAM size was tested with two vCPUs in these reports. The blank run used both more RAM and fewer vCPUs, leaving their individual effects unresolved. The first allocation matched host physical RAM, which triggers the high-risk warning in `GuestRAMBudget`. Virtual allocation does not establish physical exhaustion. No jetsam termination is shown. The second save contained fewer pages with data, so the timing difference is descriptive only. There is no basis for claiming a universal default, a thermal improvement or a fix from installing 228. No further logs are needed.
 
-The first boot recorded paired format 550 views at 352 × 352 (row bytes 1536 and 512) and 704 × 352 (2816 and 768). Both boots show no paired copies or surface blits. These aggregate counts cannot identify specific page contents. The new two-task case exercises the wide geometry with synthetic offsets, aliases and submission order.
+The first boot recorded paired format 550 views at 352 × 352 (row bytes 1536 and 512) and 704 × 352 (2816 and 768). All three boots show no paired copies or surface blits. These aggregate counts cannot identify specific page contents. The new two-task case exercises the wide geometry with synthetic offsets, aliases and submission order.
 
-The new `tests/test_web_guest_ram.sh` uses the actual RAM lookup and surface list routines shared by 227 and 228. AddressSanitizer and UndefinedBehaviorSanitizer passed at 8,192, 8,248 and 15,416 MiB, including physical addresses on either side of 16 GiB where accessible. The test uses sparse virtual memory and checks distinct pages and bounds. It does not simulate memory pressure or guest processes. The layout sanitizer tests passed both tile sizes, including opacity, short rows and padding. The mapper lifetime and 33 surface page checks passed.
+The new `tests/test_web_guest_ram.sh` uses the actual RAM lookup and surface list routines shared by 227 and 228. AddressSanitizer and UndefinedBehaviorSanitizer passed on both revisions at 8,192, 8,248, 12,288 and 15,416 MiB, including physical addresses on either side of 16 GiB where accessible. The test uses sparse virtual memory and checks distinct pages and bounds. It does not simulate memory pressure or guest processes. The layout sanitizer tests passed both tile sizes, including opacity, short rows and padding. The mapper lifetime and 33 surface page checks passed.
 
 Additional GPU runs were awaiting a hosted Mac at the time of this update. [Xcode 27](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/49574850526) and [macOS 26](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/49575397614) run the two geometries independently for each build. Check each job separately because 227 is a historical control. No results from these runs are assumed here.
 
