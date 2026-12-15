@@ -18,12 +18,18 @@ jobs:
           path: integration
       - uses: actions/checkout@v4
         with:
-          repository: JacobSalih/iDream
-          ref: 6c70d830263d7501013c809c4f2661c66c26ddab
+          repository: Leviidev/Henge
+          ref: 3956a9fe0a641a77e75b10cb21a0ec8faac1fb69
           fetch-depth: 0
           persist-credentials: false
           path: Henge
-      - name: Sample consecutive frames through the Metal texture binding path
+      - uses: actions/checkout@v4
+        with:
+          repository: stride-praline-2f-ai/henge-
+          ref: 380d80766f4f86841656609ce09a28c0f0b7a024
+          persist-credentials: false
+          path: prior
+      - name: Compare the earlier Henge renderer with the same frames
         working-directory: Henge
         run: |
           set -euo pipefail
@@ -31,12 +37,33 @@ jobs:
           latest=$(python3 ../integration/ci/latest_xcode.py)
           if [[ -n "$latest" ]]; then export DEVELOPER_DIR="$latest"; fi
           xcodebuild -version
-          bash ../integration/ci/idream-apply.sh
-          test "$(git rev-parse HEAD)" = 59375e8268ca154a52654a07173c31686e600284
-          make -j4 -f Makefile -f ../integration/tests/web_twotask.mk build/test_web_twotask
+          git fetch --no-tags origin 6d17b5a4f1078c544850c840e9afbbffc031d03d
+          export GIT_AUTHOR_NAME="CI" GIT_AUTHOR_EMAIL="ci@users.noreply.github.com"
+          export GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME" GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
+          d="../prior/henge-build"
+          git apply "$d/henge.patch"
+          git add -A
+          git commit -qm "Reconstruct prior renderer"
+          if ! git merge -q --no-edit --no-ff -X ours 8048e4a91450e1aa40bf8e6972b76c73921e038b; then
+            test "$(git diff --name-only --diff-filter=U)" = "$(printf 'devices/metallib.c\ndevices/metallib.h')"
+            git rm -- devices/metallib.c devices/metallib.h
+            git commit -q --no-edit
+          fi
+          git merge -q --no-edit --no-ff -X ours 6d17b5a4f1078c544850c840e9afbbffc031d03d
+          python3 "$d/reconcile-source.py" "$PWD"
+          git apply "$d/audit-repairs.patch"
+          python3 - <<'PYTEST'
+          import json, hashlib, pathlib, subprocess
+          root = pathlib.Path("../prior/henge-build")
+          for name,digest in json.loads((root/"manifest.json").read_text())["release_followups"].items():
+              assert hashlib.sha256((root/name).read_bytes()).hexdigest()==digest
+              subprocess.run(["git","apply",str(root/name)],check=True)
+          PYTEST
+          test "$(git hash-object devices/pvg_metal.m)" = 4d4a772afe6a3fc87002645a72a2bfb59f4ba9c6
+          make -j4 -f Makefile -f ../integration/tests/web_prior.mk build/test_web_prior
           xcrun clang -fobjc-arc -Wall -Wextra ../integration/tests/capture_page.m -framework AppKit -framework WebKit -framework CoreGraphics -o build/capture_page
           build/capture_page
-          build/test_web_twotask before.rgba after.rgba
+          build/test_web_prior before.rgba after.rgba
       - uses: actions/upload-artifact@v4
         if: always()
         with:
