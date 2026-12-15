@@ -8,10 +8,7 @@ permissions:
   contents: read
 jobs:
   fallback:
-    strategy:
-      fail-fast: false
-      matrix:
-        renderer: [official, refreshed]
+
     runs-on: xcode-27
     timeout-minutes: 30
     steps:
@@ -34,28 +31,24 @@ jobs:
           latest=$(python3 ../integration/ci/latest_xcode.py)
           if [[ -n "$latest" ]]; then export DEVELOPER_DIR="$latest"; fi
           xcodebuild -version
-          git rev-parse HEAD 'HEAD^{tree}'
-          if [[ "${{ matrix.renderer }}" == refreshed ]]; then
-            bash ../integration/ci/idream-apply.sh
-            test "$(git rev-parse HEAD)" = 59375e8268ca154a52654a07173c31686e600284
-          else
-            sed -i '' '1i\
-          #define IDREAM_212 1
-          ' ../integration/tests/test_web_refresh.m
-            sed -i '' 's/ tests\/test_web_tile.m / /' ../integration/tests/web_refresh.mk
-          fi
-          sw_vers
-          system_profiler SPDisplaysDataType -json > build-displays.json
-          python3 -c 'import json; print("Runner display adapters",len(json.load(open("build-displays.json")).get("SPDisplaysDataType",[])))'
-          make -j4 -f Makefile -f ../integration/tests/web_refresh.mk build/test_web_refresh
-          xcrun clang -fobjc-arc -Wall -Wextra ../integration/tests/capture_page.m -framework AppKit -framework WebKit -framework CoreGraphics -o build/capture_page
-          build/capture_page
-          build/test_web_refresh before.rgba after.rgba
+          bash ../integration/ci/idream-apply.sh
+          test "$(git rev-parse HEAD)" = 59375e8268ca154a52654a07173c31686e600284
+          for dims in "2752 2064" "2560 1920"; do
+            read -r w h <<< "$dims"
+            flags="-DPAGE_W=$w -DPAGE_H=$h"
+            rm -f build/test_web_desktop
+            make -j4 -f Makefile -f ../integration/tests/web_desktop.mk DIMS="$flags" build/test_web_desktop
+            xcrun clang -fobjc-arc -Wall -Wextra $flags ../integration/tests/capture_viewport.m -framework AppKit -framework WebKit -framework CoreGraphics -o build/capture_viewport
+            build/capture_viewport
+            build/test_web_desktop before.rgba after.rgba
+            mv before.png before-$w.png
+            mv after.png after-$w.png
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: WebKit-page-fixtures-${{ matrix.renderer }}
+          name: WebKit-viewport
           path: |
-            Henge/before.png
-            Henge/after.png
+            Henge/before-*.png
+            Henge/after-*.png
           if-no-files-found: warn
