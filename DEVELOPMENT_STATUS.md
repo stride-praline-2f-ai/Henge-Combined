@@ -73,6 +73,8 @@ The ARM64 session job passed all 22 steps, including core, VM lifecycle, storage
 
 All 25 package steps passed with Xcode 27.2 and iPhoneOS SDK 27.2. The archive checks covered signature structure, ARM64 slices, bundle identifiers, JIT extension and framework, helper resources, entitlements, permission strings, absence of packaged firmware and the presence of the new diagnostics. The build used ad-hoc signing. IPA SHA-256 is `9e03e034c12f640f1a24d1d3081f846d7ff45a3a24130a4caf80a640ec5ae73c`.
 
+[Publication verification](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/49441740867) passed. The publisher re-downloaded the draft assets, verified all checksums, published the prerelease, then downloaded the public IPA independently. The 13,727,684 bytes matched the Actions artifact byte for byte. The IPA, corresponding source and tests, SOURCE.txt and SHA256SUMS.txt are public.
+
 ## Next verification
 
 A hosted runner cannot reach the user's iPad, installed guest or live tabs. The release stays a prerelease. To protect the virtual disk, reopen an existing save using its original build and shut down macOS normally. Back up the disk and auxiliary storage before replacing the app. The ad-hoc app, JIT helper and embedded framework need personal re-signing. Follow the [installation guide](README.md). There are no firmware, guest images or personal signing credentials in this distribution.
