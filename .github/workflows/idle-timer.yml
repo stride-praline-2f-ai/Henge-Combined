@@ -1,0 +1,48 @@
+name: Isolated iDream idle timer checks
+on:
+  push:
+    branches: [codex/blk-idle-checks]
+    paths: ['.github/workflows/idle-timer.yml', 'review/blkdev9/idle.patch']
+permissions:
+  contents: read
+jobs:
+  timer:
+    runs-on: xcode-27
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: integration
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: JacobSalih/iDream
+          ref: 6c70d830263d7501013c809c4f2661c66c26ddab
+          path: Henge
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify original pinned source before applying the isolated patch
+        working-directory: Henge
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          xcodebuild -version
+          bash ../integration/ci/idream-apply.sh
+          git apply --index ../integration/review/blkdev9/idle.patch
+          git diff --cached --check
+          git write-tree
+          brew install pkg-config libslirp
+      - name: Test real VM power cycles, save and resume in both modes with a synthetic WFI guest
+        working-directory: Henge
+        run: |
+          set -euo pipefail
+          echo 'CFLAGS += -DHV_TIMER_TEST' > extra.mk
+          make -j4 -f Makefile -f extra.mk build/test_vm_lifecycle
+          for mode in 0 1; do
+            HV_IDLE_TIMER="$mode" HV_WFI_SPIN=0 HV_SYNC_WAIT=1 build/test_vm_lifecycle | tee timer.log
+            grep -q 'WFI timer mode 1' timer.log
+          done
+      - name: Verify core, device and session power checks
+        if: success() || failure()
+        working-directory: Henge
+        run: HV_IDLE_TIMER=1 make -j4 -f Makefile -f extra.mk test-core test-session-power
