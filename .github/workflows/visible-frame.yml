@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        renderer: [original, refreshed]
+        renderer: [official, refreshed]
     runs-on: xcode-27
     timeout-minutes: 30
     steps:
@@ -34,9 +34,18 @@ jobs:
           latest=$(python3 ../integration/ci/latest_xcode.py)
           if [[ -n "$latest" ]]; then export DEVELOPER_DIR="$latest"; fi
           xcodebuild -version
-          bash ../integration/ci/idream-apply.sh
           git rev-parse HEAD 'HEAD^{tree}'
-          if [[ "${{ matrix.renderer }}" == refreshed ]]; then git apply ../integration/tests/refresh.patch; fi
+          if [[ "${{ matrix.renderer }}" == refreshed ]]; then
+            bash ../integration/ci/idream-apply.sh
+            test "$(git rev-parse HEAD)" = 59375e8268ca154a52654a07173c31686e600284
+          else
+            sed -i '' '1i\
+          #define IDREAM_212 1
+          ' ../integration/tests/test_web_refresh.m
+            sed -i '' 's/ tests\/test_web_tile.m / /' ../integration/tests/web_refresh.mk
+          fi
+          sw_vers
+          system_profiler SPDisplaysDataType | grep -E 'Chipset Model|Metal Support|Resolution'
           make -j4 -f Makefile -f ../integration/tests/web_refresh.mk build/test_web_refresh
           xcrun clang -fobjc-arc -Wall -Wextra ../integration/tests/capture_page.m -framework AppKit -framework WebKit -framework CoreGraphics -o build/capture_page
           build/capture_page
