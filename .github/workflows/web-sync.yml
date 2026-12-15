@@ -39,7 +39,7 @@ jobs:
           test "$(git rev-parse 'HEAD^{tree}')" = "c7f1b71a192a71918079620983b7f73ac06547b2"
           brew install pkg-config libslirp
           make -j4 build/test_vm_lifecycle
-          cp build/test_vm_lifecycle build/untouched
+          mv build/test_vm_lifecycle build/untouched
           python3 ../integration/tests/observe_worker_counts.py
           make -j4 build/test_vm_lifecycle
           errors=0
@@ -51,6 +51,9 @@ jobs:
                 errors=$((errors + 1))
               else
                 grep -E 'Snapshot [0-3]|VM lifecycle:' result.log
+                if [[ "$binary" == build/test_vm_lifecycle ]]; then
+                  test "$(grep -c 'Snapshot [0-3] threads=' result.log)" = 4
+                fi
               fi
             done
           done
