@@ -1,0 +1,61 @@
+name: Verify stored iDream development artifacts
+on:
+  push:
+    branches: [codex/blk-package-checks]
+    paths: ['.github/workflows/idream-audit.yml']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify stored artifact digests, source, tests and signed bundle without publishing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN: '49584675865'
+          PIN: f384b56f8e5ba242c321886be9eaf5af52f50028
+          ENGINE: f374df7138f9c3293c01b159367a83675c4c6c87
+        run: |
+          set -euo pipefail
+          endpoint="repos/$GH_REPO/actions/runs/$RUN"
+          gh api "$endpoint" | jq -e --arg sha "$PIN" '.head_sha==$sha and .conclusion=="success" and .head_branch=="codex/idream-session"'
+          gh api "$endpoint/jobs" | jq -e '([.jobs[].name]|sort == ["package","session-tests"]) and all(.jobs[]; .conclusion == "success" and all(.steps[]; .conclusion == "success"))'
+          gh api "$endpoint/artifacts" > list.json
+          for target in ipa reports tests; do
+            read -r id sha < <(jq -er --arg name "iDream-session-$target" '[.artifacts[]|select(.name==$name and (.expired|not))]|max_by(.id)|[.id, .digest]|@tsv' list.json)
+            gh api "repos/$GH_REPO/actions/artifacts/$id/zip" > "$target.zip"
+            echo "${sha#sha256:}  $target.zip" | sha256sum -c -
+            unzip -q "$target.zip" -d "artifact-$target"
+          done
+          ipa=artifact-ipa/Henge-Combined-Ultimate.ipa
+          rep=artifact-reports/reports
+          for f in "$rep/source.txt" artifact-tests/source.txt; do
+            grep -Fx "integration_commit=$PIN" "$f"
+            grep -Fx "engine_commit=$ENGINE" "$f"
+            grep -Fx "engine_tree=$(cat ci/idream-tree)" "$f"
+          done
+          grep -Fx 'Power mode: 17 startup states and 5 process counter checks passed' artifact-tests/battery-profile.log
+          grep -Fx 'Sill controls: 268 checks passed' artifact-tests/session.log
+          grep -F 'Test geometry 704x352' artifact-tests/tiles.log
+          grep -F 'Test geometry 352x352' artifact-tests/tiles.log
+          grep -F "$(sha256sum "$ipa" | cut -d' ' -f1)  " "$rep/package.txt"
+          for file in "$rep"/*-source.tar.gz "$rep"/dependencies/*.tar.gz; do gzip -t "$file"; done
+          python3 tests/test_verify_archive.py "$ipa" "$rep/source.txt" "$rep/henge-source.tar.gz"
+          python3 - "$ipa" <<'PY'
+          import plistlib, sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              app = "Payload/Henge.app/"
+              for folder in ("", "PlugIns/HengeJITHelper.appex/"):
+                  info = plistlib.loads(z.read(app + folder + 'Info.plist'))
+                  print(info["CFBundleIdentifier"], info["CFBundleVersion"], info["DTSDKName"])
+                  assert info["CFBundleVersion"] == "229"
+              exe = z.read(app + "Henge")
+              for token in (b"henge.perf.powerPolicy", b"interrupt wakeups", b"WebKit refresh:", b"HRDecoder"):
+                  assert token in exe, token
+          PY
