@@ -115,6 +115,67 @@ static void upload(const char *file, uint8_t *pixels) {
     }
 }
 
+// Run the regular render encoder in a serialized exec, ending with a
+// fullscreen triangle. Only the compiled program and output are fixtures.
+static void prepare_render(HvReplay *r) {
+    NSString *src = @"#include <metal_stdlib>\nusing namespace metal;\n"
+        "vertex float4 vs(uint i [[vertex_id]]) {"
+        "return float4(i==1?3.0f:-1.0f,i==2?3.0f:-1.0f,0,1);}"
+        "fragment float4 fs(float4 p [[position]],texture2d<float> tile [[texture(0)]]) {"
+        "constexpr sampler s(coord::pixel, filter::nearest);return tile.sample(s,p.xy);}";
+    NSError *error = nil;
+    id<MTLLibrary> lib = [r->device newLibraryWithSource:src options:nil error:&error];
+    if (!lib) NSLog(@"%@", error);
+    assert(lib);
+    MTLRenderPipelineDescriptor *pipe = [MTLRenderPipelineDescriptor new];
+    pipe.vertexFunction = [lib newFunctionWithName:@"vs"];
+    pipe.fragmentFunction = [lib newFunctionWithName:@"fs"];
+    pipe.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA8Unorm;
+    MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:
+        MTLPixelFormatRGBA8Unorm width:352 height:352 mipmapped:NO];
+    d.usage = MTLTextureUsageRenderTarget;
+    d.storageMode = MTLStorageModeShared;
+    for (uint32_t ref = 5; ref <= 6; ++ref) {
+        HvObject *o = [HvObject new];
+        o->entry[0] = ref == 5 ? OBJ_TEXTURE : OBJ_SERIALIZED;
+        memcpy(taskData+128+ref*12,o->entry,12);
+        if (ref == 5) o->object = [r->device newTextureWithDescriptor:d];
+        else o->object = [r->device newRenderPipelineStateWithDescriptor:pipe error:&error];
+        if (!o->object) NSLog(@"%@", error);
+        assert(o->object);
+        [[r taskTable:2] setObject:o forRef:ref];
+    }
+}
+
+static unsigned draw_frame(HvReplay *r, BOOL declared, const char *name) {
+    uint32_t packet[0x248/4] = {0};
+    packet[0x4c/4] = 5;
+    uint16_t actions[] = {MTLLoadActionClear, MTLStoreActionStore};
+    memcpy((uint8_t *)packet + 0x4c + 20, actions, sizeof actions);
+    uint32_t draw[] = {116,12,6, 114,20,0,1,3, 0,28,MTLPrimitiveTypeTriangle,0,0,3,0};
+    uint32_t header[] = {8 + sizeof packet + sizeof draw,0,26,8 + sizeof packet};
+    uint8_t *dst = taskData + 2048;
+    memcpy(dst,header,sizeof header);
+    memcpy(dst+sizeof header,packet,sizeof packet);
+    memcpy(dst+sizeof header+sizeof packet,draw,sizeof draw);
+    uint32_t cmd[] = {2, declared ? 1 : 0, 1, 3,0, 2048,0,header[0]+8,0};
+    if (!declared) memmove(cmd+3, cmd+5, 16);
+    assert([r exec:cmd length:declared ? sizeof cmd : sizeof cmd-8 channel:12 stamp:34]);
+    assert(!dispatch_group_wait(r->completions, dispatch_time(DISPATCH_TIME_NOW, 10*NSEC_PER_SEC)));
+    uint8_t *out = malloc(sizeof rgba);
+    assert(out);
+    id<MTLTexture> tex = [r get:5 task:2];
+    [tex getBytes:out bytesPerRow:352*4 fromRegion:MTLRegionMake2D(0,0,352,352) mipmapLevel:0];
+    unsigned wrong = 0, transparent = 0;
+    for (unsigned i=0; i<352*352; i++) {
+        wrong += memcmp(out+4*i, (uint8_t *)rgba+4*i, 4) != 0;
+        transparent += out[4*i+3] == 0;
+    }
+    free(out);
+    fprintf(stderr,"Draw %s: %u wrong RGBA pixels, %u transparent of 123904\n",name,wrong,transparent);
+    return wrong + sample_bound(r,name);
+}
+
 static void advance(HvReplay *r, BOOL declared) {
     uint32_t cmd[] = {2, declared ? 1 : 0, 0, 3, 0};
     assert([r exec:cmd length:sizeof cmd channel:12 stamp:34]);
@@ -163,34 +224,40 @@ static unsigned refresh(char **argv) {
     memcpy(second,desc,sizeof desc);
     uint32_t list = 47*4+1;
     memcpy(second,&list,4);
+    prepare_render(r);
     upload(argv[1], pixels);
-    advance(r, YES);
-    unsigned errors = sample_bound(r, "initial");
+    unsigned errors = draw_frame(r, YES, "initial");
     upload(argv[2], pixels);
-    advance(r, YES);
-    errors += sample_bound(r, "declared refresh");
+    errors += draw_frame(r, YES, "declared refresh");
     upload(argv[1], pixels);
-    advance(r, NO);
-    errors += sample_bound(r, "binding without resource entry");
+    errors += draw_frame(r, NO, "binding without resource entry");
     // The original surface remains live and cleared. Reuse the descriptor
     // storage and the object reference for a new, fully opaque allocation.
     memset(pixels,0,bytes);
+    memset(rgba,0,sizeof rgba);
     advance(r,YES);
     upload(argv[2], ram + 48*span);
     uint64_t mapping = 3;
     memcpy(taskData+512+128*3,&mapping,sizeof mapping);
-    advance(r,YES);
-    errors += sample_bound(r, "same address, new mapping");
+    errors += draw_frame(r, YES, "same address, new mapping");
     // Positive control with identical content at a fresh descriptor address.
     memcpy(taskData+1536,taskData+512+128*3,100);
     uint32_t at = 1536;
     memcpy(taskData+128+12*3+4,&at,4);
-    advance(r,YES);
-    errors += sample_bound(r, "moved descriptor");
-    assert(!r->failed && r->xr_binds == 5 && completed == 6);
+    errors += draw_frame(r, YES, "moved descriptor");
+    assert(!r->failed && r->draws == 5 && r->xr_binds == 10 && completed == 6);
     [r reportXR];
+    if (errors) return errors;
     assert(r->xr_changes == 1 && r->extra_checks == 1 && r->extra_uploads == 1);
-    assert(r->alpha_present == 5 && !r->alpha_empty && !r->alpha_pending);
+    assert(r->alpha_present == 10 && !r->alpha_empty && !r->alpha_pending);
+    for (unsigned k=0; k<30; k++) @autoreleasepool {
+        upload(argv[1+k%2],ram + 48*span);
+        errors += draw_frame(r, k%3 == 0, "repeat");
+    }
+    [r reportXR];
+    assert(!r->failed && r->draws == 35 && r->xr_binds == 70 && completed == 36);
+    assert(r->extra_checks == 21 && r->extra_uploads == 21 && r->alpha_present == 70);
+    if (!errors) puts("PASS live WebKit: 35 draws and 35 compute reads, all RGBA samples matched");
     [r retireSurface:2];
     [r retireSurface:3];
     assert(!r->planar.count);
