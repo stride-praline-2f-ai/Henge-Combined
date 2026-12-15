@@ -93,3 +93,24 @@ xcrun clang -fobjc-arc -Wall -Wextra ../integration/tests/capture_page.m -framew
 build/capture_page
 build/test_web_page before.rgba after.rgba
 ```
+
+## Public release verification
+
+[Publication 49436413351](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/49436413351) checked the successful test job and retained both attempts' logs. The public IPA matched the 13,728,192-byte Actions build byte for byte. The app and the JIT helper both report build 227 on SDK 27.2. The release tag identifies the tested integration commit. The source and test archive SHA-256 is `4555efd464e0bd67ca6b747b077cf825d61bf15c363c315d70640cdb694076f2`.
+
+A [fresh Mac runner](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/49436656408) downloaded the public files. It verified the checksums, source receipt, 52 ZIP entries, 33 resource seals, ARM64 executables, entitlements and the code signature. It rebuilt and passed the handoff, overlap, sync, scrolling and WKWebView tests directly from the published archive.
+
+## Identical-frame comparison after publication
+
+[Run 49436820148](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/49436820148) checked out the two exact integration revisions on one ARM64 Mac using Xcode 27.2. The [comparison harness](https://github.com/stride-praline-2f-ai/Henge-Combined/tree/f99c6cfcc0021111db59a8d935defebf7e7226dd/tests) generated one pair of offline WKWebView frames, checked that they were different, and replayed the same bytes through both revisions. For each frame, a synthetic tag 303, flag 4 copy sent a format 550 tile to a second allocation. The producer retired and another task read the destination through a GPU shader.
+
+| Renderer | Before scroll | After scroll |
+| --- | --- | --- |
+| Build 226 | 123,904 transparent, 0 matched | 123,904 transparent, 0 matched |
+| Build 227 | 0 transparent, 123,904 matched | 0 transparent, 123,904 matched |
+
+The input frame SHA-256 values were `2cf285c7b4d7c41d3ad7e6adf155e34969301bb44228e06d17476b20dd2fefe7` and `466cbcd09319515c58a9edc655b45f321f98ae1a961e4b4c645cd7157096e650`. The separate release assertions also passed. This reproduces a fully transparent page for this command on 226 and verifies the correction on 227.
+
+## Pending physical check
+
+The Mac runner has no connection to the affected iPad or its installed guest. Keep 227 as a prerelease until Safari displays live text and images on that Mac after scrolling and changing tabs. The user has the download and safe installation instructions. If it fails, obtain the last 227 counters at pause and the offline title/heading result before choosing a further rendering change. Avoid using build 226's save in 227.
