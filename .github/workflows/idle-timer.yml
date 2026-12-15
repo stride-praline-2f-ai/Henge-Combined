@@ -26,6 +26,11 @@ jobs:
         run: |
           set -euo pipefail
           test "$(uname -m)" = arm64
+          latest=$(python3 ../integration/ci/latest_xcode.py)
+          if [[ -n "$latest" ]]; then
+            export DEVELOPER_DIR="$latest"
+            echo "DEVELOPER_DIR=$latest" >> "$GITHUB_ENV"
+          fi
           xcodebuild -version
           bash ../integration/ci/idream-apply.sh
           git apply --index ../integration/review/blkdev9/idle.patch

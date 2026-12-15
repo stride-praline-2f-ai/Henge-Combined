@@ -127,10 +127,10 @@ index ec0c61b..4e16704 100644
          if (secondary_started[i]) pthread_join(secondary_threads[i], NULL);
      memset(secondary_started, 0, sizeof secondary_started);
 diff --git a/tests/test_vm_lifecycle.c b/tests/test_vm_lifecycle.c
-index 7f353bc..e6aaf50 100644
+index 7f353bc..b881b32 100644
 --- a/tests/test_vm_lifecycle.c
 +++ b/tests/test_vm_lifecycle.c
-@@ -239,6 +239,36 @@ int main(void) {
+@@ -239,6 +239,56 @@ int main(void) {
          check("disk mismatch preserves snapshot for recovery", henge_vm_saved_ok(snap, "test", NULL, NULL) == 0);
          unlink(snap);
      }
@@ -161,7 +161,27 @@ index 7f353bc..e6aaf50 100644
 +        printf("WFI timer mode %d, waits %u, reactivations %u, guest iterations %llu\n",
 +               mode, waits, returns, (unsigned long long)last);
 +        check("timer gate enters idle only when requested", mode ? waits > 0 : waits == 0);
++        // A CPU can retire the four instructions above and reenter WFI before
++        // the timer thread is scheduled. Test actual reactivation with a second
++        // guest that transitions from timed waits to sustained work.
++        uint32_t work[] = {0xd2ae0001, 0xd503207f, 0xd503207f, 0xd503207f, 0xd503207f,
++                           0xf9400022, 0x91000442, 0xf9000022, 0x17fffffd};
++        start = hv_test_timer_waits();
++        resumes = hv_test_timer_returns();
++        write_file(rom, work, sizeof work);
++        rc = henge_vm_boot(rom, disk, aux, 1, 0, 64, 4, error, sizeof error);
++        if (rc) { fprintf(stderr, "WFI to work boot failed: %s\n", error); return 1; }
++        usleep(300000);
++        if (henge_vm_pause(error, sizeof error)) return 1;
++        check("guest leaves WFI for sustained work", *(uint64_t *)hv_vm_board()->ram > 100);
++        waits = hv_test_timer_waits() - start;
++        returns = hv_test_timer_returns() - resumes;
++        printf("WFI to work mode %d, waits %u, reactivations %u\n", mode, waits, returns);
++        check("timer waits before sustained work", mode ? waits > 0 : waits == 0);
 +        check("timer restarts on vCPU activation", mode ? returns > 0 : returns == 0);
++        henge_vm_stop();
++        for (int n = 0; n < 3000 && henge_vm_state() != 2; n++) usleep(1000);
++        if (henge_vm_state() != 2) return 1;
 +    }
 +#endif
      hv_vm_destroy();
