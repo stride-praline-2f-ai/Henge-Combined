@@ -1,0 +1,30 @@
+name: Compare iDream renderer and CPU objects
+on:
+  push:
+    branches: [codex/sdk-comparison]
+    paths: ['.github/workflows/renderer-sdk.yml','tests/renderer_sdk.py']
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: xcode-27
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: integration
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: JacobSalih/iDream
+          ref: 6c70d830263d7501013c809c4f2661c66c26ddab
+          fetch-depth: 0
+          persist-credentials: false
+          path: Henge
+      - name: Build iPhoneOS objects on installed 27.x SDKs and compare ARM64 code
+        working-directory: Henge
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          bash ../integration/ci/idream-apply.sh
+          python3 ../integration/tests/renderer_sdk.py
