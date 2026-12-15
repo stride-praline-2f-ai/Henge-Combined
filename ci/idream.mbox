@@ -1,7 +1,7 @@
 From 901338167897a5a4a57b73d646b0028dce46bfc3 Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Sun, 13 Dec 2026 17:44:16 +0000
-Subject: [PATCH 01/14] Add manual pause, resume and verified Save & Close to
+Subject: [PATCH 01/16] Add manual pause, resume and verified Save & Close to
  official iDream 0.0.3
 
 ---
@@ -459,7 +459,7 @@ index 35b867c..0931b11 100644
 From 0d14690f46d26116320d9db345db99346b77e21d Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Sun, 13 Dec 2026 17:50:40 +0000
-Subject: [PATCH 02/14] Reopen a verified saved Mac at launch with a
+Subject: [PATCH 02/16] Reopen a verified saved Mac at launch with a
  macOS-style loading screen and test official iDream fixtures
 
 ---
@@ -937,7 +937,7 @@ index 0931b11..7f353bc 100644
 From a30ac8118210ad02f23252771e83b8eb36c082a8 Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Sun, 13 Dec 2026 17:54:00 +0000
-Subject: [PATCH 03/14] Check deferred HID contact before drag and exact iDream
+Subject: [PATCH 03/16] Check deferred HID contact before drag and exact iDream
  storage errors, exercise display and memory tests
 
 ---
@@ -1002,7 +1002,7 @@ index 8aa8837..489dbfa 100644
 From 18de75956fa67d6e74d44010dfd9823af95e4845 Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Sun, 13 Dec 2026 17:55:59 +0000
-Subject: [PATCH 04/14] Verify iDream HID axis packing, release coordinates,
+Subject: [PATCH 04/16] Verify iDream HID axis packing, release coordinates,
  and full iOS app compilation
 
 ---
@@ -1074,7 +1074,7 @@ index c64f59f..1a32834 100644
 From a116786dc54019e1731b6d920bee10ad9f073fa2 Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Mon, 14 Dec 2026 11:40:10 +0000
-Subject: [PATCH 05/14] Match the centered Mac startup reference and test the
+Subject: [PATCH 05/16] Match the centered Mac startup reference and test the
  SwiftUI artwork at eight sizes
 
 ---
@@ -1431,7 +1431,7 @@ index 0000000..6915f3d
 From 6b8aef96637dbec269c3d710e1443cc4c1a0c76c Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Mon, 14 Dec 2026 16:03:13 +0000
-Subject: [PATCH 06/14] Stream the running Mac to a paired client and rearm
+Subject: [PATCH 06/16] Stream the running Mac to a paired client and rearm
  host resume on foreground activation
 
 ---
@@ -3327,7 +3327,7 @@ index 0000000..daf9d93
 From 4b44860d77990c4e854b0d49447d495a80044abf Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Mon, 14 Dec 2026 16:07:02 +0000
-Subject: [PATCH 07/14] Handle interrupted video and pointer streams and
+Subject: [PATCH 07/16] Handle interrupted video and pointer streams and
  isolate discovery callbacks on main
 
 ---
@@ -3684,7 +3684,7 @@ index daf9d93..d7dd2b8 100644
 From 691dcc8e61af1f296db17a905eb23a905ebf5cf6 Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Mon, 14 Dec 2026 16:08:52 +0000
-Subject: [PATCH 08/14] Bound unattended remote wake time and match iDream
+Subject: [PATCH 08/16] Bound unattended remote wake time and match iDream
  click delivery
 
 ---
@@ -3961,7 +3961,7 @@ index d7dd2b8..8c98bf5 100644
 From 4fdc7e0d152359d7931873dddb98a0ec2a60b030 Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Mon, 14 Dec 2026 16:34:28 +0000
-Subject: [PATCH 09/14] Use individual SwiftUI State declarations for Xcode 27
+Subject: [PATCH 09/16] Use individual SwiftUI State declarations for Xcode 27
  settings bindings
 
 ---
@@ -3995,7 +3995,7 @@ index bfdf9c8..337179d 100644
 From bb80f0a860e923474034dfddc21a5dcc3e199522 Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Mon, 14 Dec 2026 18:39:35 +0000
-Subject: [PATCH 10/14] Add per-Mac Desktop Retina with panel-aware geometry
+Subject: [PATCH 10/16] Add per-Mac Desktop Retina with panel-aware geometry
  and pinned saved displays
 
 ---
@@ -4654,7 +4654,7 @@ index 489dbfa..cda692d 100644
 From 854b1b5dd01c20f7659599fcfb6ac32bf7e8cb20 Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Mon, 14 Dec 2026 20:15:25 +0000
-Subject: [PATCH 11/14] Preserve WebKit colour and alpha through GPU tile
+Subject: [PATCH 11/16] Preserve WebKit colour and alpha through GPU tile
  handoff and page reuse
 
 ---
@@ -5858,7 +5858,7 @@ index 0000000..758fee0
 From fce4794b8836febe4bbda3598638415258adae81 Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Mon, 14 Dec 2026 20:40:36 +0000
-Subject: [PATCH 12/14] Bind WebKit format 550 as a paired XR IOSurface and
+Subject: [PATCH 12/16] Bind WebKit format 550 as a paired XR IOSurface and
  track both stored planes
 
 ---
@@ -6369,7 +6369,7 @@ index 4d83459..c4dff5e 100644
 From f89f89e7a3e15e726a17d6baec1412e5bd24a523 Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Mon, 14 Dec 2026 21:30:46 +0000
-Subject: [PATCH 13/14] Compare guest, IOSurface and GPU opacity and sample
+Subject: [PATCH 13/16] Compare guest, IOSurface and GPU opacity and sample
  remapped XR pixels in Metal
 
 ---
@@ -6514,7 +6514,7 @@ index c4dff5e..bc415d9 100644
 From 7744ae86d44c2a19800540820afd678241ac4fbf Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Tue, 15 Dec 2026 00:26:14 +0000
-Subject: [PATCH 14/14] Keep shared WebKit tiles alive through pending GPU
+Subject: [PATCH 14/16] Keep shared WebKit tiles alive through pending GPU
  writeback
 
 ---
@@ -6671,38 +6671,37 @@ index f7653c0..e290909 100644
 2.56.1
 
 
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From 82a6deb1e2ae063bd459fe0701ac75fa0a4f082a Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Tue, 15 Dec 2026 00:56:16 +0000
-Subject: [PATCH] Preserve opacity in split writes and paired WebKit copies
+Subject: [PATCH 15/16] Preserve opacity in split writes and paired WebKit
+ copies
 
 A resource can request synchronization without also declaring a write.
 Track the actual destinations and keep their existing generation guards.
 Copy both planes with their own strides for compatible XR surfaces.
-
 ---
+ devices/pvg_metal.m | 100 ++++++++++++++++++++++++++++++++++++++------
+ 1 file changed, 88 insertions(+), 12 deletions(-)
+
 diff --git a/devices/pvg_metal.m b/devices/pvg_metal.m
+index e290909..8c93798 100644
 --- a/devices/pvg_metal.m
 +++ b/devices/pvg_metal.m
-@@ -200,5 +200,6 @@
+@@ -200,6 +200,7 @@ enum { OBJ_BUFFER = 1, OBJ_TEXTURE = 2, OBJ_FUNCTION = 6, OBJ_SERIALIZED = 7, OB
      uint32_t pre_raster_samples, pre_imageblock, pre_threadgroup, pre_tile_w, pre_tile_h; /* for the next pass */
      /* Bounded diagnostics for XR page tiles. No guest content is logged. */
--    uint64_t xr_views, xr_stores, xr_binds, xr_handoffs;
-+    uint64_t xr_views, xr_stores, xr_binds, xr_handoffs;
+     uint64_t xr_views, xr_stores, xr_binds, xr_handoffs;
 +    uint64_t split_stores, surface_blits, paired_copies, native_copies;
      BOOL tracing; /* HV_PVG_TRACE_FILE exists: say what each exec draws */
      /* The newest frame, BGRA, for hv_pvg_metal_frame, and the same without the pointer on it. */
-@@ -1652,12 +1653,20 @@
+     uint8_t *frame, *base;
+@@ -1651,12 +1652,20 @@ typedef struct {
+             if (o + 0x3c > r.size) break;
              if (!(U32(o) | U32(o + 4))) continue;
              MTLRenderPassColorAttachmentDescriptor *a = d.colorAttachments[i];
 -            if (a.storeAction != MTLStoreActionDontCare && paired_xr(a.texture.pixelFormat)) {
 -                xr_stores++;
--                queue_planes([self object:U32(o) task:task], YES, pending);
--            }
--            if (U32(o + 4) && paired_xr(a.resolveTexture.pixelFormat)) {
--                xr_stores++;
--                queue_planes([self object:U32(o + 4) task:task], YES, pending);
--            }
 +            /* A command can request synchronization without setting the
 +               resource write bit. Track the actual destinations, including
 +               the separate opacity texture, never an unrelated source. */
@@ -6710,18 +6709,20 @@ diff --git a/devices/pvg_metal.m b/devices/pvg_metal.m
 +                a.storeAction != MTLStoreActionMultisampleResolve && a.texture.iosurface) {
 +                if (paired_xr(a.texture.pixelFormat)) xr_stores++;
 +                else if (IOSurfaceGetPixelFormat(a.texture.iosurface) == 'b3a8') split_stores++;
-+                queue_planes([self object:U32(o) task:task], YES, pending);
-+            }
+                 queue_planes([self object:U32(o) task:task], YES, pending);
+             }
+-            if (U32(o + 4) && paired_xr(a.resolveTexture.pixelFormat)) {
+-                xr_stores++;
 +            if (U32(o + 4) && a.resolveTexture.iosurface &&
 +                (a.storeAction == MTLStoreActionMultisampleResolve ||
 +                 a.storeAction == MTLStoreActionStoreAndMultisampleResolve)) {
 +                if (paired_xr(a.resolveTexture.pixelFormat)) xr_stores++;
 +                else if (IOSurfaceGetPixelFormat(a.resolveTexture.iosurface) == 'b3a8') split_stores++;
-+                queue_planes([self object:U32(o + 4) task:task], YES, pending);
-+            }
+                 queue_planes([self object:U32(o + 4) task:task], YES, pending);
+             }
          }
-     }
-@@ -2190,5 +2199,52 @@
+@@ -2189,7 +2198,54 @@ typedef struct {
+ }
  
  /* Blit calls. Tags start at 300. */
 -- (void)blit:(id<MTLBlitCommandEncoder>)e tag:(uint32_t)tag rec:(Rec)r task:(uint32_t)task {
@@ -6775,52 +6776,44 @@ diff --git a/devices/pvg_metal.m b/devices/pvg_metal.m
 +     pending:(NSMutableArray *__strong *)pending {
      switch (tag) {
      case 316: {
-@@ -2202,8 +2258,10 @@
+         id f = [self get:U32(0) task:task];
+@@ -2202,14 +2258,20 @@ typedef struct {
          break;
      }
--    case 300: { /* buffer to texture */
--        id<MTLBuffer> b = [self get:U32(0) task:task];
--        id<MTLTexture> t = [self get:U32(4) task:task];
--        if (!b || !t) break;
-+    case 300: { /* buffer to texture */
+     case 300: { /* buffer to texture */
 +        if (r.size < 0x58) { [self complain:@"truncated buffer to texture copy"]; break; }
-+        id<MTLBuffer> b = [self get:U32(0) task:task];
+         id<MTLBuffer> b = [self get:U32(0) task:task];
+-        id<MTLTexture> t = [self get:U32(4) task:task];
 +        HvObject *dst = [self object:U32(4) task:task];
 +        id<MTLTexture> t = dst ? dst->object : nil;
-+        if (!b || !t) break;
+         if (!b || !t) break;
          MTLSize size;
          MTLOrigin origin;
-@@ -2210,5 +2268,9 @@
          memcpy(&size, r.p + 0x20, sizeof size), memcpy(&origin, r.p + 0x38, sizeof origin);
          [e copyFromBuffer:b sourceOffset:(NSUInteger)U64(8) sourceBytesPerRow:(NSUInteger)U64(0x10) sourceBytesPerImage:(NSUInteger)U64(0x18) sourceSize:size
--                toTexture:t destinationSlice:U16(0x50) destinationLevel:U16(0x52) destinationOrigin:origin options:(MTLBlitOption)U32(0x54)];
-+                toTexture:t destinationSlice:U16(0x50) destinationLevel:U16(0x52) destinationOrigin:origin options:(MTLBlitOption)U32(0x54)];
+                 toTexture:t destinationSlice:U16(0x50) destinationLevel:U16(0x52) destinationOrigin:origin options:(MTLBlitOption)U32(0x54)];
 +        if (dst->surface && dst->surface->iosurface) {
 +            if (dst->surface->fourcc == 'b3a8') surface_blits++;
 +            queue_planes(dst, YES, pending);
 +        }
          break;
      }
-@@ -2229,12 +2291,26 @@
+     case 301: { /* buffer to buffer */
+@@ -2229,13 +2291,27 @@ typedef struct {
          break;
      }
--    case 303: { /* texture to texture */
+     case 303: { /* texture to texture */
 -        id<MTLTexture> a = [self get:U32(0) task:task], b = [self get:U32(4) task:task];
--        if (!a || !b) break;
--        MTLOrigin from, to;
--        MTLSize size;
--        memcpy(&from, r.p + 8, sizeof from), memcpy(&size, r.p + 0x20, sizeof size), memcpy(&to, r.p + 0x38, sizeof to);
--        [e copyFromTexture:a sourceSlice:U16(0x50) sourceLevel:U16(0x52) sourceOrigin:from sourceSize:size
--                 toTexture:b destinationSlice:U16(0x54) destinationLevel:U16(0x56) destinationOrigin:to];
-+    case 303: { /* texture to texture */
 +        if (r.size < 0x58) { [self complain:@"truncated texture copy"]; break; }
 +        id<MTLTexture> a = [self get:U32(0) task:task];
 +        HvObject *dst = [self object:U32(4) task:task];
 +        id<MTLTexture> b = dst ? dst->object : nil;
-+        if (!a || !b) break;
-+        MTLOrigin from, to;
-+        MTLSize size;
-+        memcpy(&from, r.p + 8, sizeof from), memcpy(&size, r.p + 0x20, sizeof size), memcpy(&to, r.p + 0x38, sizeof to);
+         if (!a || !b) break;
+         MTLOrigin from, to;
+         MTLSize size;
+         memcpy(&from, r.p + 8, sizeof from), memcpy(&size, r.p + 0x20, sizeof size), memcpy(&to, r.p + 0x38, sizeof to);
+-        [e copyFromTexture:a sourceSlice:U16(0x50) sourceLevel:U16(0x52) sourceOrigin:from sourceSize:size
+-                 toTexture:b destinationSlice:U16(0x54) destinationLevel:U16(0x56) destinationOrigin:to];
 +        BOOL pair = paired_xr(a.pixelFormat) && a.pixelFormat == b.pixelFormat && a.iosurface && b.iosurface;
 +        if (pair && !U16(0x50) && !U16(0x52) && !U16(0x54) && !U16(0x56) &&
 +            xr_copy_pair(device, e, a, b, from, to, size)) {
@@ -6836,14 +6829,18 @@ diff --git a/devices/pvg_metal.m b/devices/pvg_metal.m
 +        }
          break;
      }
-@@ -2503,5 +2579,5 @@
+     case 306: { /* fill: {ref, location, length, value} */
+@@ -2502,7 +2578,7 @@ typedef struct {
+                 } else if (e) {
                      if (etype == 0) [self render:e tag:tag rec:r task:task];
                      else if (etype == 1) [self compute:e tag:tag rec:r task:task];
 -                    else [self blit:e tag:tag rec:r task:task];
 +                    else [self blit:e tag:tag rec:r task:task pending:&transfers];
                  }
                  p += size;
-@@ -2536,6 +2612,5 @@
+             }
+@@ -2535,8 +2611,7 @@ typedef struct {
+         static double t0;
          if (!t0) t0 = now_seconds();
          fprintf(stderr, "hengevm: pvg-metal: %llu execs, %llu draws, %llu failed, %llu synced, %llu remaps, %.0f s; encoding %.2f s, waiting for the GPU %.2f s\n", (unsigned long long)execs, (unsigned long long)draws, (unsigned long long)failed, (unsigned long long)synced, (unsigned long long)remaps, now_seconds() - t0, encode_time, gpu_wait_time);
 -        if (xr_views) fprintf(stderr, "hengevm: WebKit XR totals: %llu views, %llu stores, %llu fragment/tile/compute bindings, %llu early handoffs\n",
@@ -6851,14 +6848,186 @@ diff --git a/devices/pvg_metal.m b/devices/pvg_metal.m
 +        [self reportXR];
          encode_time = gpu_wait_time = 0;
      }
-@@ -3297,5 +3372,6 @@
+     return YES;
+@@ -3296,6 +3371,7 @@ void hv_pvg_metal_quiesce(HvPvgMetal *m) {
+         dispatch_sync(r->worker, ^{
              __block id<MTLCommandBuffer> cb = nil;
              __block id<MTLBlitCommandEncoder> blit = nil;
--            __block unsigned copied = 0;
 +            [r reportXR];
-+            __block unsigned copied = 0;
+             __block unsigned copied = 0;
              for (uint32_t t = 0; t < 512; t++) {
                  HvTaskObjectTable *objs = r->task_tables[t];
+-- 
+2.56.1
+
+
+From 59375e8268ca154a52654a07173c31686e600284 Mon Sep 17 00:00:00 2001
+From: Henge Combined CI <henge-combined@users.noreply.github.com>
+Date: Tue, 15 Dec 2026 01:37:00 +0000
+Subject: [PATCH 16/16] Rebind recycled mapped textures and import changed XR
+ pages on first use
+
+---
+ devices/pvg_metal.m | 66 +++++++++++++++++++++++++++++++++++++++++----
+ 1 file changed, 61 insertions(+), 5 deletions(-)
+
+diff --git a/devices/pvg_metal.m b/devices/pvg_metal.m
+index 8c93798..54c3e3b 100644
+--- a/devices/pvg_metal.m
++++ b/devices/pvg_metal.m
+@@ -107,6 +107,8 @@ enum { OBJ_BUFFER = 1, OBJ_TEXTURE = 2, OBJ_FUNCTION = 6, OBJ_SERIALIZED = 7, OB
+     id host;
+     uint64_t hash[4], generation[4];
+     unsigned dirty, valid;
++    uint64_t prepared; /* replay worker only, shared by aliases */
++    BOOL has_alpha; /* protected by iosurface_sync_lock, valid with bit 1 */
+ }
+ @end
+ @implementation HvPlanes
+@@ -200,6 +202,8 @@ enum { OBJ_BUFFER = 1, OBJ_TEXTURE = 2, OBJ_FUNCTION = 6, OBJ_SERIALIZED = 7, OB
+     uint32_t pre_raster_samples, pre_imageblock, pre_threadgroup, pre_tile_w, pre_tile_h; /* for the next pass */
+     /* Bounded diagnostics for XR page tiles. No guest content is logged. */
+     uint64_t xr_views, xr_stores, xr_binds, xr_handoffs;
++    uint64_t binding_epoch, mapping_changes, xr_changes, extra_checks, extra_uploads;
++    uint64_t alpha_present, alpha_empty, alpha_pending;
+     uint64_t split_stores, surface_blits, paired_copies, native_copies;
+     BOOL tracing; /* HV_PVG_TRACE_FILE exists: say what each exec draws */
+     /* The newest frame, BGRA, for hv_pvg_metal_frame, and the same without the pointer on it. */
+@@ -1007,10 +1011,19 @@ static BOOL copy_surface_plane(HvObject *s, unsigned i, BOOL toGuest) {
+         uint64_t bpp = i ? 1 : 4;
+         if (s->plane_w[i] > MIN(row, pitch) / bpp) return NO;
+         size_t bytes = s->plane_w[i] * bpp;
++        BOOL has_alpha = NO;
+         for (uint64_t y = 0; y < rows; y++) {
+             if (toGuest) memcpy(guest + row * y, pixels + pitch * y, bytes);
+             else memcpy(pixels + pitch * y, guest + row * y, bytes);
++            /* Count only the presence of opacity, never pixel values or
++               padding. Stop looking as soon as a non-clear byte is seen. */
++            if (i == 1 && !has_alpha) {
++                const uint8_t *a = pixels + pitch * y;
++                for (size_t x = 0; x < bytes; x++)
++                    if (a[x]) { has_alpha = YES; break; }
++            }
+         }
++        if (i == 1 && s->planes) s->planes->has_alpha = has_alpha;
+         return YES;
+     }
+     return toGuest ? hv_pvg_copy_plane(guest, row * rows, row, pixels, capacity - offset, pitch, rows)
+@@ -1036,8 +1049,9 @@ static void readback_iosurface(HvObject *s, unsigned i, uint64_t gen) {
+     os_unfair_lock_unlock(&iosurface_sync_lock);
+ }
+ 
+-static void sync_iosurface(HvObject *s) {
+-    if (!s->iosurface) return;
++static unsigned sync_iosurface(HvObject *s) {
++    if (!s->iosurface) return 0;
++    unsigned uploaded = 0;
+     HvPlanes *p = s->planes;
+     os_unfair_lock_lock(&iosurface_sync_lock);
+     BOOL locked = NO;
+@@ -1051,12 +1065,34 @@ static void sync_iosurface(HvObject *s) {
+         if (!locked && IOSurfaceLock(s->iosurface, 0, NULL) != KERN_SUCCESS) break;
+         locked = YES;
+         if (copy_surface_plane(s, i, NO)) {
++            uploaded |= bit;
+             p->hash[i] = hash;
+             p->valid |= bit;
+         }
+     }
+     if (locked) IOSurfaceUnlock(s->iosurface, 0, NULL);
+     os_unfair_lock_unlock(&iosurface_sync_lock);
++    return uploaded;
++}
++
++/* A texture can be named by an encoder without appearing in the resource
++   preamble. Import changed guest bytes once per submission and backing,
++   letting pending GPU writes win exactly as in the declared-resource path. */
++- (void)bindXR:(HvObject *)view {
++    xr_binds++;
++    HvObject *s = view->surface;
++    if (!s || !s->iosurface || !s->planes) return;
++    HvPlanes *p = s->planes;
++    if (!binding_epoch || p->prepared != binding_epoch) {
++        extra_checks++;
++        if (sync_iosurface(s)) extra_uploads++;
++        p->prepared = binding_epoch;
++    }
++    os_unfair_lock_lock(&iosurface_sync_lock);
++    if ((p->dirty & 2) || !(p->valid & 2)) alpha_pending++;
++    else if (p->has_alpha) alpha_present++;
++    else alpha_empty++;
++    os_unfair_lock_unlock(&iosurface_sync_lock);
+ }
+ 
+ - (void)retireSurface:(uint64_t)mapping {
+@@ -1362,6 +1398,20 @@ static void sync_iosurface(HvObject *s) {
+     if (!list || hv_pvg_lite_task_read(lite, task, list + (uint64_t)ref * 12, e, 12)) return nil;
+     HvTaskObjectTable *objs = [self taskTable:task];
+     HvObject *o = [objs objectForRef:ref];
++    /* The table holds the address of a mapped texture record. A guest can
++       reuse both the slot and the address while the old surface is still
++       live. Check the mapping in the record before trusting that cache hit.
++       Rebuild just this view, leaving other owners of the old mapping alone. */
++    if (o && o->object && (e[0] & 0xff) == OBJ_MAPPED_TEXTURE &&
++        !memcmp(o->entry, e, sizeof e) && o->surface && !o->surface->retired) {
++        uint64_t at = ((uint64_t)e[2] << 32) | e[1], mapping;
++        if (hv_pvg_lite_task_read(lite, task, at, &mapping, sizeof mapping)) return nil;
++        if (mapping != o->on_mapping) {
++            mapping_changes++;
++            if (o->paired_view) xr_changes++;
++            o = nil;
++        }
++    }
+     /* An unmap can retire the backing of a texture or any derived view
+        even if the task reuses the same 12-byte object reference. */
+     if (o && !(o->surface && o->surface->retired) && !memcmp(o->entry, e, 12)) {
+@@ -1767,7 +1817,7 @@ typedef struct {
+             HvObject *view = [self object:U32(8 + i * 4) task:task];
+             strong[i] = view ? view->object : nil;
+             items[i] = strong[i];
+-            if (view && view->paired_view && items[i]) xr_binds++;
++            if (view && view->paired_view && items[i]) [self bindXR:view];
+         }
+         if (tracing) for (uint32_t i = 0; i < count; i++) {
+             id<MTLTexture> x = strong[i];
+@@ -2152,7 +2202,7 @@ typedef struct {
+             HvObject *view = [self object:U32(8 + i * 4) task:task];
+             strong[i] = view ? view->object : nil;
+             items[i] = strong[i];
+-            if (view && view->paired_view && items[i]) xr_binds++;
++            if (view && view->paired_view && items[i]) [self bindXR:view];
+         }
+         if (tracing) for (uint32_t i = 0; i < count; i++) {
+             id<MTLTexture> x = strong[i];
+@@ -2242,6 +2292,8 @@ static BOOL xr_copy_pair(id<MTLDevice> dev, id<MTLBlitCommandEncoder> e,
+     if (!xr_views && !split_stores && !surface_blits) return;
+     fprintf(stderr, "hengevm: WebKit XR totals: %llu views, %llu stores, %llu fragment/tile/compute bindings, %llu early handoffs, %llu split stores, %llu surface blits, %llu paired copies, %llu native fallbacks\n",
+             xr_views, xr_stores, xr_binds, xr_handoffs, split_stores, surface_blits, paired_copies, native_copies);
++    fprintf(stderr, "hengevm: WebKit refresh: %llu mapping changes (%llu XR), %llu binding checks, %llu uploads, opacity present %llu empty %llu pending %llu\n",
++            mapping_changes, xr_changes, extra_checks, extra_uploads, alpha_present, alpha_empty, alpha_pending);
+ }
+ 
+ - (void)blit:(id<MTLBlitCommandEncoder>)e tag:(uint32_t)tag rec:(Rec)r task:(uint32_t)task
+@@ -2479,6 +2531,7 @@ static BOOL xr_copy_pair(id<MTLDevice> dev, id<MTLBlitCommandEncoder> e,
+         [self complain:[NSString stringWithFormat:@"exec of %u bytes dropped: task %u, %u resources, %u buffers", len, task, nres, nbuf]];
+         return NO;
+     }
++    ++binding_epoch;
+     const uint32_t *res = a + 3;
+     const uint8_t *bufs = (const uint8_t *)(res + nres * 2);
+     tracing = hv_pvg_trace_on() != 0;
+@@ -2495,7 +2548,10 @@ static BOOL xr_copy_pair(id<MTLDevice> dev, id<MTLBlitCommandEncoder> e,
+         if (i < 128) res_objs[i] = o;
+         if (!o) continue;
+         if (o->mapped) refresh_pages(self, task, o);
+-        if (o->surface) sync_iosurface(o->surface);
++        if (o->surface) {
++            sync_iosurface(o->surface);
++            if (o->surface->planes) o->surface->planes->prepared = binding_epoch;
++        }
+         if (tally && (o->entry[0] & 0xff) == OBJ_MAPPED_TEXTURE) {
+             static uint32_t seen[256];
+             uint32_t f = res[i * 2 + 1] & 0xff, key = res[i * 2] & 0xff;
 -- 
 2.56.1
 

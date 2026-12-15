@@ -290,6 +290,16 @@ jobs:
           make -j4 -f Makefile -f ../integration/tests/web_sync.mk -f ../integration/tests/web_overlap.mk build/test_web_sync build/test_web_overlap
           build/test_web_sync 2>&1 | tee ../reports/web-sync.log
           build/test_web_overlap 2>&1 | tee -a ../reports/web-sync.log
+      - name: Reuse mapped WebKit textures across scrolling and descriptor changes
+        if: success() || failure()
+        working-directory: Henge
+        run: |
+          set -euo pipefail
+          make -j4 -f Makefile -f ../integration/tests/web_refresh.mk build/test_web_refresh
+          xcrun clang -fobjc-arc -Wall -Wextra ../integration/tests/capture_page.m -framework AppKit -framework WebKit -framework CoreGraphics -o build/capture_page
+          build/capture_page 2>&1 | tee ../reports/refresh.log
+          build/test_web_refresh before.rgba after.rgba 2>&1 | tee -a ../reports/refresh.log
+          cp before.png after.png ../reports/
       - name: Archive tests
         if: always()
         uses: actions/upload-artifact@v4

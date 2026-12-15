@@ -45,6 +45,7 @@ typedef struct {
     uint64_t first, alloc, plane_from[2], plane_w[2], plane_h[2], plane_row[2];
     uint8_t *mapped;
     IOSurfaceRef iosurface;
+    struct { BOOL has_alpha; } *planes;
 } HvObject;
 """
 checks = r"""
@@ -61,6 +62,8 @@ int main(void) {
     HvObject s = {.fourcc='b3a8', .plane_count=2, .first=64, .alloc=size-64,
         .plane_from={0,557056}, .plane_w={width,width}, .plane_h={height,height},
         .plane_row={1536,512}, .mapped=guest, .iosurface=host};
+    s.planes = calloc(1,sizeof *s.planes);
+    assert(s.planes);
     MTLTextureDescriptor d = {2,1,1,1,1,width,height};
     assert(paired_xr(550) && paired_xr(551) && !paired_xr(552) && !paired_xr(94));
     assert(valid_xr_view(&s,&d,0) && !valid_xr_view(&s,&d,1));
@@ -95,6 +98,14 @@ int main(void) {
         }
         assert(gpu[k] == want);
     }
+    assert(s.planes->has_alpha);
+    // Padding stays nonzero. A transparent texture must still report empty.
+    for (unsigned y=0; y<height; y++)
+        memset(guest + s.first + s.plane_from[1] + y*s.plane_row[1],0,width);
+    assert(copy_surface_plane(&s,1,NO) && !s.planes->has_alpha);
+    gpu[host->off[1] + (height-1)*host->pitch[1] + width-1] = 1;
+    assert(copy_surface_plane(&s,1,YES) && s.planes->has_alpha);
+    free(s.planes);
     free(host);
     puts("PASS 352x352 paired XR layout, invalid views, bidirectional pitch and padding");
 }
