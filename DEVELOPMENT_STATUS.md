@@ -4,6 +4,12 @@
 
 [Previous investigation](review/status-session-227.md) · [Build and tests](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/49439789434) · [Installation, licensing and rebuild instructions](README.md)
 
+## iPad settings sign-in report on 227
+
+The user reported `iCloud_unsupported_device` in the iPad app settings. The host log confirms active increased memory entitlement. The app and native logs contain no matching error string. The host memory panel uses a separate sign-in to manage app capabilities, with errors retained in the panel's status history. The automatic path returns before authentication when the entitlement is active. See `ios/Henge/SettingsView.swift`, `MoreRam/MoreRamView.swift` and `MoreRam/MoreRamManager.swift` under the same tree. No memory unlock is required for this installation. The authentication failure reason remains unknown. No credentials, caches or VM identity were changed.
+
+[Upstream issue 5](https://github.com/JacobSalih/iDream/issues/5) covers lost guest sessions after successful authentication. It does not establish the cause of an iPad memory panel error. The host and guest sign-in paths are described in the [README](README.md#apple-account-and-memory-settings).
+
 ## Battery drain on the M4 iPad
 
 The user reported a drop of 20 percentage points in 40 minutes, equivalent to about 30 points per hour over that interval. The short 12 GB log has 14 performance intervals totalling 142.90 seconds, 4,009 GPU frame updates, a peak interval averaging 48.7 updates per second and nominal thermal readings throughout. It contains no battery or power samples. It cannot establish where the energy went over 40 minutes.
@@ -32,7 +38,7 @@ The first boot recorded paired format 550 views at 352 × 352 (row bytes 1536 an
 
 The new `tests/test_web_guest_ram.sh` uses the actual RAM lookup and surface list routines shared by 227 and 228. AddressSanitizer and UndefinedBehaviorSanitizer passed on both revisions at 8,192, 8,248, 12,288 and 15,416 MiB, including physical addresses on either side of 16 GiB where accessible. The test uses sparse virtual memory and checks distinct pages and bounds. It does not simulate memory pressure or guest processes. The layout sanitizer tests passed both tile sizes, including opacity, short rows and padding. The mapper lifetime and 33 surface page checks passed.
 
-Additional GPU runs were awaiting a hosted Mac at the time of this update. [Xcode 27](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/49574850526) and [macOS 26](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/49575397614) run the two geometries independently for each build. Check each job separately because 227 is a historical control. No results from these runs are assumed here.
+[Xcode 27](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/49574850526) and [macOS 26](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/49575397614) ran both geometries on 227. The historical control failed at both sizes, with 123,904 and 247,808 guest opacity errors respectively on the final render. Both 228 jobs were cancelled before running. The new wide case remains unverified on 228. These synthetic tests do not establish the cause of any on-device symptom.
 
 ## Build 228 release verification
 

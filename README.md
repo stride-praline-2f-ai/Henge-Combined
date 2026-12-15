@@ -18,6 +18,12 @@ On Apple Silicon, a controlled test made all 123,904 pixels of a tile transparen
 
 Before upgrading from 227, resume any saved session in its original build, shut down macOS normally and back up the virtual disk and auxiliary storage. Use the new download and the same signing identity and bundle ID. Keep the installed app and its data in place.
 
+## Apple Account and memory settings
+
+In iDream on iPad, **Settings → Memory Quota → Increased Memory Entitlement** shows the permission for this app installation. If it says **Active**, skip **Sign In & Unlock Max Memory**. That form manages the app's memory permission. It does not sign the virtual Mac into iCloud.
+
+For iCloud access in the browser, use [iCloud.com](https://www.icloud.com/). For native sync, the separate sign-in lives in System Settings inside the running Mac. Apple [documents iCloud for eligible Mac-hosted VMs](https://developer.apple.com/documentation/virtualization/using-icloud-with-macos-virtual-machines). Native sync on this iPad-hosted emulator is not guaranteed. Avoid deleting Mac account caches to troubleshoot the iPad app's memory form.
+
 ## Battery profile for existing installs
 
 For builds 227 and 228, first shut down macOS normally. Save [henge-env.txt](https://raw.githubusercontent.com/stride-praline-2f-ai/Henge-Combined/main/release/battery/henge-env.txt) in **Files → On My iPad → iDream**, beside the logs. If the file already exists, keep a backup elsewhere and merge the three settings without duplicating keys. Start the Mac from shutdown. No IPA update is needed.
