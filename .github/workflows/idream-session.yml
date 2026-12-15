@@ -199,15 +199,6 @@ jobs:
             echo idream_base=6c70d830263d7501013c809c4f2661c66c26ddab
           } > "$GITHUB_WORKSPACE/reports/source.txt"
           find . -name '*.sh' -exec chmod +x {} +
-      - name: Verify battery profile and delayed vCPU acknowledgements
-        working-directory: Henge
-        run: |
-          set -euo pipefail
-          mkdir -p build
-          swiftc ios/Henge/EngineTuning.swift ../integration/tests/test_battery_profile.swift -o build/test_battery_profile
-          build/test_battery_profile ../integration/release/battery/henge-env.txt | tee ../reports/battery-profile.log
-          make -j4 build/bench_sync_pressure
-          build/bench_sync_pressure | tee -a ../reports/battery-profile.log
       - name: Manual session state transitions
         working-directory: Henge
         run: |
@@ -259,6 +250,19 @@ jobs:
       - name: Install native checks
         if: success() || failure()
         run: brew install pkg-config libslirp
+      - name: Verify battery profile and delayed vCPU acknowledgements
+        working-directory: Henge
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          swiftc ios/Henge/EngineTuning.swift ../integration/tests/test_battery_profile.swift -o build/test_battery_profile
+          build/test_battery_profile ../integration/release/battery/henge-env.txt | tee ../reports/battery-profile.log
+          swiftc -swift-version 5 ios/Henge/EngineTuning.swift ios/Henge/ProcessActivity.swift tests/test_power_mode.swift -o build/test_power_mode
+          build/test_power_mode | tee -a ../reports/battery-profile.log
+          xcrun swiftc -typecheck -swift-version 5 -target arm64-apple-ios17.0 -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" ios/Henge/ProcessActivity.swift
+          make test-engine-tuning
+          make -j4 build/bench_sync_pressure
+          build/bench_sync_pressure | tee -a ../reports/battery-profile.log
       - name: VM, storage and power regressions
         if: success() || failure()
         working-directory: Henge
