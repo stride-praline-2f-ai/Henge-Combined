@@ -1,4 +1,4 @@
-name: Compare WebKit surface synchronization
+name: Check worker shutdown after failed boots
 on:
   push:
     branches: [codex/webkit-sync]
@@ -25,7 +25,7 @@ jobs:
           ref: 5708175d8a1b49a1a2a70c09d0a14c7b612d0523
           persist-credentials: false
           path: candidate
-      - name: Replay identical XR and opacity writes on Apple Silicon
+      - name: Check lifecycle and worker counts on Apple Silicon
         working-directory: Henge
         run: |
           set -euo pipefail
@@ -37,5 +37,22 @@ jobs:
           echo "TREE=$(git rev-parse 'HEAD^{tree}')"
           echo "COMMIT=$(git rev-parse HEAD)"
           test "$(git rev-parse 'HEAD^{tree}')" = "c7f1b71a192a71918079620983b7f73ac06547b2"
-          make -j4 -f Makefile -f ../integration/tests/web_scroll.mk build/test_web_scroll
-          build/test_web_scroll
+          brew install pkg-config libslirp
+          make -j4 build/test_vm_lifecycle
+          cp build/test_vm_lifecycle build/untouched
+          python3 ../integration/tests/observe_worker_counts.py
+          make -j4 build/test_vm_lifecycle
+          errors=0
+          for binary in build/untouched build/test_vm_lifecycle; do
+            for n in {1..12}; do
+              echo "Lifecycle run $binary $n"
+              if ! "$binary" >result.log 2>&1; then
+                cat result.log
+                errors=$((errors + 1))
+              else
+                grep -E 'Snapshot [0-3]|VM lifecycle:' result.log
+              fi
+            done
+          done
+          echo "Failed processes=$errors"
+          test "$errors" = 0
