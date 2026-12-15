@@ -2,8 +2,8 @@ name: WebKit IOSurface and mapper checks
 on:
   workflow_dispatch:
   push:
-    branches: [codex/webkit-validation]
-    paths: ['tests/test_web_fallback.m', 'tests/web_fallback.mk', 'tests/test_mapper_lifetime.py', '.github/workflows/webkit-validation.yml']
+    branches: [codex/webkit-validation, codex/webkit-overlap]
+    paths: ['tests/test_web_overlap.m', 'tests/web_overlap.mk', 'tests/test_web_handoff.m', 'tests/web_handoff.mk', 'tests/test_web_fallback.m', 'tests/web_fallback.mk', 'tests/test_mapper_lifetime.py', '.github/workflows/webkit-validation.yml']
 permissions:
   contents: read
 jobs:
@@ -27,9 +27,21 @@ jobs:
         run: |
           set -euo pipefail
           test "$(uname -m)" = arm64
+          latest=$(python3 ../integration/ci/latest_xcode.py)
+          if [[ -n "$latest" ]]; then
+            export DEVELOPER_DIR="$latest"
+            echo "DEVELOPER_DIR=$latest" >> "$GITHUB_ENV"
+          fi
           xcodebuild -version
           bash ../integration/ci/idream-apply.sh
           git rev-parse HEAD 'HEAD^{tree}'
           python3 ../integration/tests/test_mapper_lifetime.py .
           make -j4 -f Makefile -f ../integration/tests/web_fallback.mk build/test_web_fallback
           build/test_web_fallback
+      - name: Check tile handoff and overlapping writers
+        working-directory: Henge
+        run: |
+          set -euo pipefail
+          make -j4 -f Makefile -f ../integration/tests/web_handoff.mk -f ../integration/tests/web_overlap.mk build/test_web_handoff build/test_web_overlap
+          build/test_web_handoff
+          build/test_web_overlap
