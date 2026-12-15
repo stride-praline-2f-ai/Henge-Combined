@@ -18,6 +18,12 @@ On Apple Silicon, a controlled test made all 123,904 pixels of a tile transparen
 
 Before upgrading from 227, resume any saved session in its original build, shut down macOS normally and back up the virtual disk and auxiliary storage. Use the new download and the same signing identity and bundle ID. Keep the installed app and its data in place.
 
+## Battery profile for existing installs
+
+For builds 227 and 228, first shut down macOS normally. Save [henge-env.txt](https://raw.githubusercontent.com/stride-praline-2f-ai/Henge-Combined/main/release/battery/henge-env.txt) in **Files → On My iPad → iDream**, beside the logs. If the file already exists, keep a backup elsewhere and merge the three settings without duplicating keys. Start the Mac from shutdown. No IPA update is needed.
+
+The file applies to every Mac in this installation and overrides the corresponding settings until removed. It requests a 30 Hz guest display, disables the optional idle spin, and allows a vCPU to sleep during long waits for another vCPU even at nominal temperature. Expect less fluid motion and possibly higher wake latency. It leaves the Mac's RAM, core count, resolution, storage and JIT settings alone. To revert, shut down macOS, remove the file or restore the original and boot again. No battery-life improvement has been measured on device yet.
+
 ## Desktop Retina
 
 In **My Macs**, tap the Mac's preview or name. Under **Display → Display Mode**, select **Desktop Retina**. Start macOS from a full shutdown. In a running Mac, open **Details** to check the guest resolution. A saved Mac keeps the display it started with until you shut down macOS and start again.

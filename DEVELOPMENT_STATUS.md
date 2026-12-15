@@ -4,6 +4,14 @@
 
 [Previous investigation](review/status-session-227.md) · [Build and tests](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/49439789434) · [Installation, licensing and rebuild instructions](README.md)
 
+## Battery drain on the M4 iPad
+
+The user reported a drop of 20 percentage points in 40 minutes, equivalent to about 30 points per hour over that interval. The short 12 GB log has 14 performance intervals totalling 142.90 seconds, 4,009 GPU frame updates, a peak interval averaging 48.7 updates per second and nominal thermal readings throughout. It contains no battery or power samples. It cannot establish where the energy went over 40 minutes.
+
+[Optional profile and rollback](README.md#battery-profile-for-existing-installs) for 227 and 228. The 12 GB run used `HV_HZ=60`, `HV_WFI_SPIN=20`, `HV_SYNC_WAIT=2`. The iOS settings view displays idle boost as off for an unset preference while the engine selects a 20 μs spin window. The file sets 30 Hz and zero spin explicitly. Mode 1 permits the existing acknowledgement wait after 64 spins even at nominal temperature, retaining the completion check, timeout and wake path. The guest refresh mode is a request, not a hard cap on all GPU work. No changes to the installed IPA or guest are required.
+
+The Swift loader is identical in 227 and 228. On Linux with Swift 6.0.3 the 17 existing tuning checks passed. The profile was applied twice and removed for 12 combinations of saved refresh and idle preferences, with the other engine settings and preferences intact. The same tests passed with the iOS conditional branches selected in a temporary copy. This tests configuration behaviour, not iOS hardware. The next native session workflow also runs the existing delayed-acknowledgement benchmark. A fair device comparison needs the same workload, screen brightness and duration. Keep the profile opt-in until physical power and responsiveness have been compared.
+
 ## Same-app comparison on the M4 iPad
 
 All three guest boots used **227** (`82a6deb1e2ae063bd459fe0701ac75fa0a4f082a`), the same virtual Mac identity, macOS 27.2, 2752 × 2064 without Retina or Desktop mode, RGBA16Float, manual RAM, backing mode 1 and 1536 MiB JIT. The first two boots were in one app launch. The 12 GB result came from a separate app launch with matching tuning settings. All 508 and 264 native log lines respectively also occur in the corresponding app logs after excluding previous-session blocks. The user supplied the visual results.
