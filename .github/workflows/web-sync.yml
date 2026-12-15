@@ -1,4 +1,4 @@
-name: Compare 226 and 227 with identical WebKit frames
+name: WebKit at both iPad display sizes
 on:
   push:
     branches: [codex/webkit-sync]
@@ -25,29 +25,23 @@ jobs:
           ref: 5708175d8a1b49a1a2a70c09d0a14c7b612d0523
           persist-credentials: false
           path: candidate
-      - uses: actions/checkout@v4
-        with:
-          ref: 29edbf316de5b45e6de4fc94eccbcb8e2d67ae94
-          persist-credentials: false
-          path: control
-      - name: Compare the receiver with a shared WKWebView input
+      - name: Compare all colour and alpha samples at the two M4 iPad resolutions
+        working-directory: Henge
         run: |
           set -euo pipefail
           test "$(uname -m)" = arm64
-          latest=$(python3 integration/ci/latest_xcode.py)
+          latest=$(python3 ../integration/ci/latest_xcode.py)
           if [[ -n "$latest" ]]; then export DEVELOPER_DIR="$latest"; fi
           xcodebuild -version
-          xcrun clang -fobjc-arc -Wall -Wextra integration/tests/capture_page.m -framework AppKit -framework WebKit -framework CoreGraphics -o capture_page
-          ./capture_page
-          shasum -a 256 before.rgba after.rgba
-          git -C Henge worktree add --detach ../Previous HEAD
-          (cd Previous; bash ../control/ci/idream-apply.sh; git rev-parse HEAD 'HEAD^{tree}')
-          (cd Henge; bash ../candidate/ci/idream-apply.sh; git rev-parse HEAD 'HEAD^{tree}')
-          for root in Previous Henge; do
-            flags=""
-            if [[ "$root" = Previous ]]; then flags=-DCONTROL_226; fi
-            (cd "$root"; make -j4 -f Makefile -f ../integration/tests/web_census.mk CENSUS_FLAGS="$flags" build/test_web_census; echo "Receiver=$root"; build/test_web_census ../before.rgba ../after.rgba)
+          bash ../candidate/ci/idream-apply.sh
+          echo "TREE=$(git rev-parse 'HEAD^{tree}')"
+          echo "COMMIT=$(git rev-parse HEAD)"
+          test "$(git rev-parse 'HEAD^{tree}')" = "c7f1b71a192a71918079620983b7f73ac06547b2"
+          for dims in 2752x2064 2560x1920; do
+            flags="-DPAGE_W=${dims%x*} -DPAGE_H=${dims#*x}"
+            make -j4 -f Makefile -f ../integration/tests/web_viewport.mk DIMS="$flags" build/test_web_viewport
+            mv build/test_web_viewport "build/verify-$dims"
+            xcrun clang -fobjc-arc -Wall -Wextra $flags ../integration/tests/capture_viewport.m -framework AppKit -framework WebKit -framework CoreGraphics -o build/capture_viewport
+            build/capture_viewport
+            "build/verify-$dims" before.rgba after.rgba
           done
-          cd Henge
-          make -j4 -f Makefile -f ../integration/tests/web_page.mk build/test_web_page
-          build/test_web_page ../before.rgba ../after.rgba
