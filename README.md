@@ -1,16 +1,16 @@
 # Henge Combined Ultimate
 
-**[Download Henge-Combined-Ultimate.ipa](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/download/idream-0.0.3-session-225/Henge-Combined-Ultimate.ipa)** · [Prerelease, source and checksums](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/tag/idream-0.0.3-session-225) · [Test results](DEVELOPMENT_STATUS.md)
+**[Download Henge-Combined-Ultimate.ipa](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/download/idream-0.0.3-session-226/Henge-Combined-Ultimate.ipa)** · [Prerelease, source and checksums](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/tag/idream-0.0.3-session-226) · [Test results](DEVELOPMENT_STATUS.md)
 
-This community build starts from **iDream v0.0.3 build 212**. Build 225 changes GPU memory sharing for Safari while keeping the iDream CPU engine, display shader, Desktop Retina, manual pause, save, automatic reopen, startup screen and optional **Henge Remote**.
+This community build starts from **iDream v0.0.3 build 212**. Build 226 changes GPU memory sharing for Safari while keeping the iDream CPU engine, display shader, Desktop Retina, manual pause, save, automatic reopen, startup screen and optional **Henge Remote**.
 
 [Preview the startup screen](review/launch-1280x832.png) · SwiftUI render at 1280 × 832 from the ARM64 test job.
 
 ## Safari page rendering
 
-Build 223 skipped Safari render passes when the guest requested Metal format 550. This build gives that format one texture covering both colour and opacity. The correction applies automatically in all display modes.
+Safari can finish drawing a page while the process displaying it still sees a transparent tile. In a controlled Metal test on build 225, the reader saw opacity 0 even though the finished tile had opacity 128. This build keeps the same tile available across processes until the GPU finishes copying the result back to guest memory. The reader now sees 128. This change applies automatically in every display mode.
 
-**On your iPad**, test a text page and an image-heavy page after a full macOS startup. Scroll, switch tabs, save and reopen the Mac, then test again. If content still disappears, use **Settings → Share henge.log** on the host immediately after reproducing it. Include the display mode and whether you reopened a save. Redact personal identifiers before sharing logs. The Metal tests use synthetic tiles. Safari on the physical device remains unverified.
+**On your iPad**, try the same page after a full macOS startup. If the page stays blank, try `data:text/html,%3Ch1%3EHenge%3C/h1%3E` in Safari. This page needs no network. Check whether the heading appears, then use **Settings → Share henge.log** on the host. Redact personal identifiers before sharing. The new `WebKit XR totals` lines count early handoffs. The physical iPad logs from build 225 lack that information, so the cause of that specific session remains unconfirmed.
 
 ## Desktop Retina
 

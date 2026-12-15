@@ -1,14 +1,14 @@
-# Safari XR page tiles · iDream 0.0.3 · Build 225
+# WebKit tile handoff · iDream 0.0.3 · Build 226
 
 This community build targets blank Safari pages on the iDream 0.0.3 base. It preserves Desktop Retina without MetalFX, Henge Remote, manual sessions, launch resume and the startup screen.
 
 **Before updating**, resume any previous save in its original build, shut down macOS and back up the virtual disks and auxiliary storage. Snapshots are build-specific. The ad-hoc IPA needs personal re-signing with the app, JIT helper and embedded framework. The bundle ID is com.henge.app. Installing can replace the previous version. Supply your own licensed guest software. No Apple firmware, installation image or personal signing credential is included.
 
-## Safari XR page tiles
+## WebKit tile handoff
 
-Build 223 skipped Safari render passes when the guest requested Metal format 550. This build gives that format one texture covering both colour and opacity. The correction applies automatically in all display modes.
+Safari can finish drawing a page while the process displaying it still sees a transparent tile. In a controlled Metal test on build 225, the reader saw opacity 0 even though the finished tile had opacity 128. This build keeps the same tile available across processes until the GPU finishes copying the result back to guest memory. The reader now sees 128. This change applies automatically in every display mode.
 
-**On your iPad**, test a text page and an image-heavy page after a full macOS startup. Scroll, switch tabs, save and reopen the Mac, then test again. If content still disappears, use **Settings → Share henge.log** on the host immediately after reproducing it. Include the display mode and whether you reopened a save. Redact personal identifiers before sharing logs. The Metal tests use synthetic tiles. Safari on the physical device remains unverified.
+**On your iPad**, try the same page after a full macOS startup. If the page stays blank, try `data:text/html,%3Ch1%3EHenge%3C/h1%3E` in Safari. This page needs no network. Check whether the heading appears, then use **Settings → Share henge.log** on the host. Redact personal identifiers before sharing. The new `WebKit XR totals` lines count early handoffs. The physical iPad logs from build 225 lack that information, so the cause of that specific session remains unconfirmed.
 
 The ARM64 Metal regression verified all 123,904 pixels of a synthetic 352 × 352 tile after a five-attachment render pass and remapping. The guest's actual Safari shaders were unavailable.
 
@@ -29,8 +29,8 @@ A Mac running on a phone uses the current viewport at startup. If the phone is a
 
 Remote is experimental. The ARM64 checks cover authentication, encrypted loopback, input bounds, audio, HEVC packet handling and decoding, launch decisions and VM state transitions. Physical-device wake, JIT, end-to-end streaming, colour, Safari, battery and thermals on this build remain unverified. The optional private VPN mode needs a pre-existing network.
 
-[Setup](https://github.com/stride-praline-2f-ai/Henge-Combined/blob/main/README.md) · [Controls and privacy](https://github.com/stride-praline-2f-ai/Henge-Combined/blob/main/release/REMOTE.md) · [Development record](https://github.com/stride-praline-2f-ai/Henge-Combined/blob/main/DEVELOPMENT_STATUS.md) · [Build](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/49397765022)
+[Setup](https://github.com/stride-praline-2f-ai/Henge-Combined/blob/main/README.md) · [Controls and privacy](https://github.com/stride-praline-2f-ai/Henge-Combined/blob/main/release/REMOTE.md) · [Development record](https://github.com/stride-praline-2f-ai/Henge-Combined/blob/main/DEVELOPMENT_STATUS.md) · [Build](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/49429030790)
 
 The source archive contains app source, dependencies, checks, logs and licenses. Desktop sizing adapted from [henge-](https://github.com/stride-praline-2f-ai/henge-/blob/380d80766f4f86841656609ce09a28c0f0b7a024/henge-build/audit-repairs.patch#L19246-L19265). Graphics work adapted from Oliver Ames ([#187](https://github.com/Leviidev/Henge/pull/187)) and Luo Hanjun ([#207](https://github.com/Leviidev/Henge/pull/207)). Credit to JacobSalih, Leviidev and the Henge, iDream, Husk, StikJIT and StosSign contributors. Distributed under GPLv3 with individual third-party terms retained. No warranty.
 
-IPA SHA-256 is `62ae794be5a1d43d2b961621fba251ecfe5a4d6b03960264ff4ef2c2d151a717`.
+IPA SHA-256 is `7b27461f4659f4127717346d76389cd0eb80c57f41c093b4b2e448dc85cd85fc`.

@@ -1,14 +1,14 @@
-# Safari XR page tiles · Build 225
+# WebKit tile handoff · Build 226
 
-Follow-up to [build 223](review/status-session-223.md). See the [README](README.md) for installation, personal signing, JIT, backup and licence information. Resume old saves in the original app, shut down macOS and back up the disks and auxiliary storage before updating.
+Follow-up to [build 225](review/status-session-225.md). See the [README](README.md) for installation, personal signing, JIT, backup and licence information. Resume old saves in the original app, shut down macOS and back up the disks and auxiliary storage before updating.
 
 ## Revisions
 
 | Component | Revision |
 | --- | --- |
-| Integration | `b02b1de7ba08c370adb447adc0cf334d21aa3274` |
-| Reconstructed iDream | `f89f89e7a3e15e726a17d6baec1412e5bd24a523` |
-| Effective source tree | `191b4f4cb7c1f4a58652351eb0ee3a72b82d4b3e` |
+| Integration | `29edbf316de5b45e6de4fc94eccbcb8e2d67ae94` |
+| Reconstructed iDream | `7744ae86d44c2a19800540820afd678241ac4fbf` |
+| Effective source tree | `1b288cb8028b3d368a5a394f203bcfd9383c7cef` |
 | Desktop reference from henge- | `380d80766f4f86841656609ce09a28c0f0b7a024` |
 | Official iDream 0.0.3 build 212 | `6c70d830263d7501013c809c4f2661c66c26ddab` |
 | Husk | `a1c8039673101202e96566110d407ff9408cd3a1` |
@@ -18,48 +18,44 @@ Follow-up to [build 223](review/status-session-223.md). See the [README](README.
 | Henge page lists | `9bedbd9cdbd4da2352b45d0128dda404fff6b572` |
 | Henge unmap fence | `51e102dc76c0e476c83588ad941c2c85499b9ba2` |
 
-## Checks and artifacts
+## What failed
 
-[Actions run 49397765022](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/49397765022) used ARM64, Xcode 27.2 and the iPhoneOS 27.2 SDK. The [IPA artifact](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/49397765022/artifacts/16812339148) contains Henge-Combined-Ultimate.ipa with SHA-256 `62ae794be5a1d43d2b961621fba251ecfe5a4d6b03960264ff4ef2c2d151a717`.
+The iPad still showed a blank Safari content area on build 225. The host accepted four format 550 views on two 352 × 352 surfaces. The log reported zero failed Metal submissions and no skipped render passes. The earlier format rejection had stopped. The DNS summary recorded answers to all 110 queries. Neither successful DNS nor drawing the browser frame establishes that the guest loaded a page. Diagnostics Reporter appeared, but the log does not identify a crash in WebKit. No private device logs are distributed.
 
-- The 352 × 352 regression sent a format 550 texture and a serialized five-attachment render pass through the production decoder. It checked 123,904 colour and opacity pixels, padding, retirement and remapping, alongside the existing 64 × 64 split-view test.
-- The same ARM64 job passed the stale completion, shared opacity, adjacent plane, single-byte CPU edit, GPU fence and mapper checks. Linux sanitizer tests checked varying host and guest pitch and offsets, rejected invalid layouts, tested mapper acknowledgement and five display geometries. The 33 page and copy checks passed.
-- VM lifecycle, memory, Desktop Retina, launch artwork, input, storage, Remote loopback, HEVC, PCM, package signatures, entitlements and archive verification passed. App and helper require personal re-signing.
+The previous test waited for GPU completion before opening a tile in a second guest task. An [additional test on build 225](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/49428576161) paused the completion callback, retired the producer's last mapping and opened the same physical pages in another task before releasing the callback. The reader imported the old transparent guest bytes into a different IOSurface. A later GPU copy updated guest memory while the reader still had transparent pixels. A subsequent resource sync can refresh the reader, so this explains a blank first sample without proving a permanent blank page on hardware.
 
-## What the iPad reported
+| ARM64 Metal observation | Build 225 | Build 226 |
+| --- | ---: | ---: |
+| Same backing retained | No | Yes |
+| Finished guest opacity, out of 255 | 128 | 128 |
+| First reader opacity, out of 255 | 0 | 128 |
 
-After a full macOS shutdown and cold startup, the M4 iPad on the standard 2752 × 2064 display logged 12 rejections of 352 × 352 WebKit format 550 views. Each used a 56-byte record and plane index zero. The renderer reported three skipped passes, each missing one of five named attachments. The previous regression used a 64 × 64 split texture with colour format 94. It did not exercise the failing request. The later background GPU submission errors occurred after the foreground rejections and are tracked separately. No device logs are included in the source or release.
+## What changed
 
-## Independent Metal reproduction
+The replay worker retires the old mapping ID immediately. A dispatch group on the shared backing tracks each pending plane transfer until its completion path finishes, including failed and superseded writes. When the last alias disappears during a transfer, the backing stays discoverable by exact layout and physical pages. Cleanup runs on the serial worker only if the registry still has that entry with no users and no remaining writes. There is no new wait for GPU completion on the rendering path. Sparse layouts remain separate. Existing write generations, page checks, unmap acknowledgements, guest CPU, presentation and saved-display policies are unchanged.
 
-[The standalone experiment](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/49397050680) on an ARM64 Mac runner confirmed that Metal describes format 550 as `MTLPixelFormatRGB10A8_2P_XR10`. The runner accepted a linear texture with the public format 554. The same linear buffer returned no texture for 550. A two-plane IOSurface accepted 550, and a half-opacity red clear changed 619,520 bytes, exactly five per pixel. The opacity byte became 128 and the checked padding stayed unchanged. This establishes how the hosted Metal driver handled the request. The iPad log establishes that the previous app rejected the request before drawing.
+## Overlapping writes
 
-To repeat the measurement on an Apple Silicon Mac, run these commands from the integration root.
+An [ARM64 check](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/49429444716) ran on the same reconstructed app tree with Xcode 27.1. Each iteration queued a green opaque write followed by a half-opacity red write. The test retired both mappings before releasing either GPU callback. A reader reused the first ID. All 16 runs verified the newer opacity across all 123,904 pixels, sampled red in Metal, and checked that no registry entry remained after the reader closed. The [combined suite](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/49429735447) repeated those 16 iterations with Xcode 27.2. Existing warnings include deprecated Metal store action and resource APIs. The extra test is in the outer source archive under `tests/test_web_overlap.m`.
 
-```sh
-xcrun clang -fobjc-arc -Wall -Wextra tests/inspect_web_format.m -framework Foundation -framework Metal -framework IOSurface -o /tmp/measure
-/tmp/measure 554 0
-/tmp/measure 550 0
-/tmp/measure 550 1
-```
+## Validation and artifacts
 
-## Correction
+[Build and tests](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/49429030790) · [Actions IPA](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/49429030790/artifacts/16829251920) · [Release and matching source](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/tag/idream-0.0.3-session-226)
 
-The guest uses one extended-range attachment for both colour and opacity on a `b3a8` surface. The numeric format IDs correspond to RGB10A8_2P_XR10 (550) and its sRGB variant (551), also documented in [ALVR's format list](https://github.com/alvr-org/alvr-visionos/blob/583d33acabfa8bbbeabe802ecc79d963557a8b91/ALVRClient/VideoHandler.swift). These IDs are outside the public Metal pixel format enum. Compatibility depends on the host GPU driver. The device report covers 550 only.
+IPA SHA-256 is `7b27461f4659f4127717346d76389cd0eb80c57f41c093b4b2e448dc85cd85fc`.
 
-- Keep a shared IOSurface for all aliases so the original two-plane format can be bound without reinterpreting the data as a four-byte colour pixel. A split view can still use checked direct pages when IOSurface creation fails. A paired view cannot use the split fallback.
-- Validate dimensions, pitch and both backing planes. Track both planes for a paired write, even when only the render attachment names the destination. Preserve the guest's row and inter-plane padding and recheck generations before publishing GPU writes. A failed command buffer invalidates its pending copy instead of overwriting guest memory.
-- Keep the previous page-directory and delayed-unmap protections. The IOSurface path can cost more CPU time and memory bandwidth than a direct view. There are no new toggles, MetalFX, guest CPU changes, display changes or automatic recovery of previous snapshots.
+- The reader sampled the intended red and half opacity through a Metal shader. With no new reader, the registry dropped the backing after completion. The separate five-attachment pass checked all 123,904 pixels, row padding and remapping. These controlled tests use synthetic content.
+- The 33 page checks passed. Sanitizers covered XR layout, pitch, guest copies, mapper acknowledgement and display geometry. The native suite covered CPU edits, shared opacity and completion order.
+- VM lifecycle, save and resume, storage, display, input, launch artwork, Remote protocol, HEVC and audio checks ran alongside device compilation and archive verification. The IPA uses ad-hoc signing and needs personal re-signing. The packaging job used Xcode 27.2.
+- Official iDream remains the starting point. No additional display mode, thermal change or MetalFX path is included in this repair.
 
-## Regression history
+## Remaining evidence
 
-The first integration run of the new renderer failed the 64 × 64 CPU edit check. [Further instrumentation](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/49397476559) showed that `getBytes` on the plane-1 IOSurface texture yielded different values from the guest bytes, locked IOSurface plane and GPU blit. In the 352 × 352 fixture the reported bytes matched the packed colour word. Production code never calls this CPU texture reader. The corrected tests compare every visible alpha byte across guest, locked host plane and GPU blit. They keep the expected CPU edit of 73 and its neighbour of 255 and use a compute shader to verify the remapped two-plane colour and half opacity. The earlier candidate was not published.
+**On your iPad**, try the same page after a full macOS startup. If the page stays blank, try `data:text/html,%3Ch1%3EHenge%3C/h1%3E` in Safari. This page needs no network. Check whether the heading appears, then use **Settings → Share henge.log** on the host. Redact personal identifiers before sharing. The new `WebKit XR totals` lines count early handoffs. The physical iPad logs from build 225 lack that information, so the cause of that specific session remains unconfirmed.
 
-## Remaining device checks
+For a second failure, compare views, stores, texture bindings and early handoffs across two successive `WebKit XR totals` samples, logged every 2,000 submissions once an XR view exists. The counts cover all matching textures and do not identify individual pages. A zero early count for the whole failure window points away from this race. If a local page is also blank, check for a matching guest WebContent or GPU process report in Console. Keep crash reports private and redact identifiers. Physical Safari, colour, heat, battery life, saved-session stability and Remote performance still require device testing.
 
-A hardware test of guest Safari is still required. Test the same page after a cold boot, then scroll and switch tabs. Repeat after a new save and reopen. If content is missing, capture the host log immediately, especially `WebKit XR`, `pass skipped` and `command buffer` entries. The actual guest shaders and full attachment list were unavailable. The test uses the observed format, dimensions, descriptor length and attachment count with synthetic content and four scratch attachments. It does not establish physical-device rendering, thermal or power behaviour. iPadOS may still reject GPU submissions after backgrounding.
-
-## Reproducing the checks
+## Reproduction
 
 After [reconstructing Henge](README.md#rebuild-and-verify), run these commands on a trusted checkout. The first three use synthetic guest memory with AddressSanitizer and UndefinedBehaviorSanitizer. The Metal tests require a Metal-capable ARM64 Mac and the build dependencies listed in the workflow.
 
@@ -73,12 +69,9 @@ clang -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -Idevices test
 build/test_pvg_surface
 make -j4 -f Makefile -f tests/web_tile.mk build/test_web_tile
 build/test_web_tile
+# Run from Henge, with the integration repository as a sibling named integration.
+make -j4 -f Makefile -f ../integration/tests/web_handoff.mk build/test_web_handoff
+build/test_web_handoff
+make -j4 -f Makefile -f ../integration/tests/web_overlap.mk build/test_web_overlap
+build/test_web_overlap
 ```
-
-Run the [IOSurface workflow](.github/workflows/webkit-validation.yml) for the additional real GPU completion test. It expects this integration repo in a directory named `integration` beside the reconstructed `Henge` checkout.
-
-## Published verification
-
-[Publication 49401398073](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/49401398073) published [build 225](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/tag/idream-0.0.3-session-225). The tag points to the tested integration revision. After publication, the four public downloads matched GitHub sizes and digests. The 13,726,742-byte IPA matched its Actions artifact byte for byte. The app and JIT helper both identify as build 225 on SDK 27.2. The 52 ZIP entries, 33 resource seals, entitlement and ARM64 checks passed. Altered copies failed verification as expected.
-
-The corresponding archives matched 1,142 application files, 78 integration files, 3,602 Husk files and 25 StikJIT files against the recorded revisions. The released test log reports a sampled RGBA value of (1, 0, 0, 0.5020) and successful checks across all 123,904 pixels. On-device guest Safari is still unverified. If the page stays blank, the next evidence needed is the host log from build 225 immediately after reproduction.
