@@ -55,7 +55,7 @@ static void record(unsigned ref, unsigned mapping, unsigned plane, BOOL short_re
 /* One identical command stream against iDream and the combined renderer.
    4 requests a synchronized result. 6 additionally declares a write.
    Exercise both a paired XR clear and writers that only touch opacity. */
-static void measure(unsigned tag, BOOL paired, unsigned flags) {
+static void measure(unsigned tag, BOOL paired, unsigned flags, BOOL partial) {
     completed = 0;
     enum { width = 352, colorPitch = 1536, alphaPitch = 512, alphaOff = 34 * span, bytes = 45 * span };
     memset(ram, 0, ramBytes);
@@ -119,6 +119,12 @@ static void measure(unsigned tag, BOOL paired, unsigned flags) {
         id<MTLBuffer> bytesIn = [r->device newBufferWithLength:alphaPitch * width options:MTLResourceStorageModeShared];
         memset(bytesIn.contents, 128, bytesIn.length);
         MTLSize size = MTLSizeMake(width, width, 1);
+        if (partial) {
+            MTLOrigin from = MTLOriginMake(13, 27, 0), to = MTLOriginMake(29, 33, 0);
+            size = MTLSizeMake(192, 198, 1);
+            memcpy(p + 8, &from, sizeof from);
+            memcpy(p + 0x38, &to, sizeof to);
+        }
         packet[0] = 5;
         packet[1] = ref;
         memcpy(p + 0x20, &size, sizeof size);
@@ -192,15 +198,17 @@ static void measure(unsigned tag, BOOL paired, unsigned flags) {
     size_t pitchIn = IOSurfaceGetBytesPerRowOfPlane(io, 1);
     for (unsigned y = 0; y < width; ++y) {
         for (unsigned x = 0; x < width; ++x) {
-            correctHost += plane[y*pitchIn+x] == 128;
+            BOOL copied = !partial || (x >= 29 && x < 221 && y >= 33 && y < 231);
+            uint8_t want = copied ? 128 : 0;
+            correctHost += plane[y*pitchIn+x] == want;
             if (expected) {
                 unsigned word;
                 memcpy(&word, color + y*colorRow + x*4, 4);
-                rgbHost += word == expected;
+                rgbHost += word == (copied ? expected : 0);
                 memcpy(&word, pixels + y*colorPitch + x*4, 4);
-                rgbGuest += word == expected;
+                rgbGuest += word == (copied ? expected : 0);
             }
-            good += pixels[alphaOff+y*alphaPitch+x] == 128;
+            good += pixels[alphaOff+y*alphaPitch+x] == want;
         }
         for (unsigned x = width; x < alphaPitch; ++x) assert(!pixels[alphaOff+y*alphaPitch+x]);
     }
@@ -208,10 +216,8 @@ static void measure(unsigned tag, BOOL paired, unsigned flags) {
     assert(IOSurfaceUnlock(io, kIOSurfaceLockReadOnly, NULL) == KERN_SUCCESS);
     fprintf(stderr, "Sync comparison: tag=%u paired=%d flags=%u host=%u guest=%u matching=%u/123904 correctHost=%u rgbHost=%u rgbGuest=%u\n",
         tag, paired, flags, first, pixels[alphaOff], good, correctHost, rgbHost, rgbGuest);
-#ifndef MEASURE_ONLY
     assert(good == width * width && correctHost == good);
     if (expected) assert(rgbHost == good && rgbGuest == good);
-#endif
 }
 
 int main(void) {
@@ -219,12 +225,14 @@ int main(void) {
     assert(vm_allocate(mach_task_self(), &base, ramBytes, VM_FLAGS_ANYWHERE) == KERN_SUCCESS);
     ram = (uint8_t *)base;
     for (unsigned flags = 4; flags <= 6; flags += 2) {
-        @autoreleasepool { measure(26, YES, flags); }
-        @autoreleasepool { measure(26, NO, flags); }
-        @autoreleasepool { measure(300, NO, flags); }
-        @autoreleasepool { measure(303, NO, flags); }
-        @autoreleasepool { measure(303, YES, flags); }
+        @autoreleasepool { measure(26, YES, flags, NO); }
+        @autoreleasepool { measure(26, NO, flags, NO); }
+        @autoreleasepool { measure(300, NO, flags, NO); }
+        @autoreleasepool { measure(303, NO, flags, NO); }
+        @autoreleasepool { measure(303, YES, flags, NO); }
+        @autoreleasepool { measure(303, YES, flags, YES); }
     }
+    puts("WebKit sync: 12 render, copy, partial rectangle and opacity checks passed");
     assert(vm_deallocate(mach_task_self(), base, ramBytes) == KERN_SUCCESS);
     return 0;
 }

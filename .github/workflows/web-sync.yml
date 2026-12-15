@@ -28,11 +28,10 @@ jobs:
           latest=$(python3 ../integration/ci/latest_xcode.py)
           if [[ -n "$latest" ]]; then export DEVELOPER_DIR="$latest"; fi
           xcodebuild -version
-          git worktree add --detach ../Reference HEAD
           bash ../integration/ci/idream-apply.sh
-          git rev-parse HEAD 'HEAD^{tree}'
-          for root in Reference Henge; do
-            flags=-DMEASURE_ONLY
-            if [[ "$root" == Reference ]]; then flags="$flags -DREFERENCE"; fi
-            (cd "../$root"; make -j4 -f Makefile -f ../integration/tests/web_sync.mk SYNC_FLAGS="$flags" build/test_web_sync; echo "Testing $root"; build/test_web_sync)
-          done
+          git apply --index ../integration/ci/idream-web-sync.patch
+          git diff --cached --check
+          echo "TREE=$(git write-tree)"
+          make -j4 -f Makefile -f ../integration/tests/web_sync.mk -f ../integration/tests/web_overlap.mk build/test_web_sync build/test_web_overlap
+          build/test_web_sync
+          build/test_web_overlap
