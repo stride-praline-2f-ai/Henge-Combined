@@ -1,5 +1,5 @@
 diff --git a/devices/pvg_metal.m b/devices/pvg_metal.m
-index 8c93798..d25fdea 100644
+index 8c93798..54c3e3b 100644
 --- a/devices/pvg_metal.m
 +++ b/devices/pvg_metal.m
 @@ -107,6 +107,8 @@ enum { OBJ_BUFFER = 1, OBJ_TEXTURE = 2, OBJ_FUNCTION = 6, OBJ_SERIALIZED = 7, OB
@@ -31,7 +31,7 @@ index 8c93798..d25fdea 100644
 +            /* Count only the presence of opacity, never pixel values or
 +               padding. Stop looking as soon as a non-clear byte is seen. */
 +            if (i == 1 && !has_alpha) {
-+                const uint8_t *a = guest + row * y;
++                const uint8_t *a = pixels + pitch * y;
 +                for (size_t x = 0; x < bytes; x++)
 +                    if (a[x]) { has_alpha = YES; break; }
 +            }
