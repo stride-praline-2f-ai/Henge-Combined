@@ -29,7 +29,13 @@ assert before.split(marker)[1].split(commands)[0].rstrip()==after.split(marker)[
 def post(shader):
     return shader.split("if (cp.on) cp_capture_post")[-1].split("        r->planar =")[0]
 assert post(before)==post(after)
-assert before.split("int hv_pvg_metal_snapshot(")[1]==after.split("int hv_pvg_metal_snapshot(")[1]
+# Quiescing can also print the aggregate counters, including a pause
+# before the next periodic report. Keep the entire rest of the path pinned.
+before_tail=before.split("int hv_pvg_metal_snapshot(")[1]
+after_tail=after.split("int hv_pvg_metal_snapshot(")[1]
+anchor="            __block unsigned copied = 0;"
+assert before_tail.count(anchor)==1
+assert after_tail==before_tail.replace(anchor, "            [r reportXR];\n"+anchor)
 assert old("host/audio_mac.c").split("static int start(",1)[1]==Path("host/audio_mac.c").read_text().split("static int start(",1)[1]
 print("Verified original presentation shaders, drawing commands and VM core")
 PYTEST

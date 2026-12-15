@@ -282,6 +282,14 @@ jobs:
           python3 ../integration/tests/test_web_layout.py . | tee ../reports/handoff.log
           make -j4 -f Makefile -f ../integration/tests/web_handoff.mk build/test_web_handoff
           build/test_web_handoff 2>&1 | tee -a ../reports/handoff.log
+      - name: Verify synchronized WebKit writes and paired texture copies
+        if: success() || failure()
+        working-directory: Henge
+        run: |
+          set -euo pipefail
+          make -j4 -f Makefile -f ../integration/tests/web_sync.mk -f ../integration/tests/web_overlap.mk build/test_web_sync build/test_web_overlap
+          build/test_web_sync 2>&1 | tee ../reports/web-sync.log
+          build/test_web_overlap 2>&1 | tee -a ../reports/web-sync.log
       - name: Archive tests
         if: always()
         uses: actions/upload-artifact@v4

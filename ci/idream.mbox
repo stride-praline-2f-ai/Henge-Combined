@@ -6670,3 +6670,195 @@ index f7653c0..e290909 100644
 -- 
 2.56.1
 
+
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Henge Combined CI <henge-combined@users.noreply.github.com>
+Date: Tue, 15 Dec 2026 00:56:16 +0000
+Subject: [PATCH] Preserve opacity in split writes and paired WebKit copies
+
+A resource can request synchronization without also declaring a write.
+Track the actual destinations and keep their existing generation guards.
+Copy both planes with their own strides for compatible XR surfaces.
+
+---
+diff --git a/devices/pvg_metal.m b/devices/pvg_metal.m
+--- a/devices/pvg_metal.m
++++ b/devices/pvg_metal.m
+@@ -200,5 +200,6 @@
+     uint32_t pre_raster_samples, pre_imageblock, pre_threadgroup, pre_tile_w, pre_tile_h; /* for the next pass */
+     /* Bounded diagnostics for XR page tiles. No guest content is logged. */
+-    uint64_t xr_views, xr_stores, xr_binds, xr_handoffs;
++    uint64_t xr_views, xr_stores, xr_binds, xr_handoffs;
++    uint64_t split_stores, surface_blits, paired_copies, native_copies;
+     BOOL tracing; /* HV_PVG_TRACE_FILE exists: say what each exec draws */
+     /* The newest frame, BGRA, for hv_pvg_metal_frame, and the same without the pointer on it. */
+@@ -1652,12 +1653,20 @@
+             if (!(U32(o) | U32(o + 4))) continue;
+             MTLRenderPassColorAttachmentDescriptor *a = d.colorAttachments[i];
+-            if (a.storeAction != MTLStoreActionDontCare && paired_xr(a.texture.pixelFormat)) {
+-                xr_stores++;
+-                queue_planes([self object:U32(o) task:task], YES, pending);
+-            }
+-            if (U32(o + 4) && paired_xr(a.resolveTexture.pixelFormat)) {
+-                xr_stores++;
+-                queue_planes([self object:U32(o + 4) task:task], YES, pending);
+-            }
++            /* A command can request synchronization without setting the
++               resource write bit. Track the actual destinations, including
++               the separate opacity texture, never an unrelated source. */
++            if (a.storeAction != MTLStoreActionDontCare &&
++                a.storeAction != MTLStoreActionMultisampleResolve && a.texture.iosurface) {
++                if (paired_xr(a.texture.pixelFormat)) xr_stores++;
++                else if (IOSurfaceGetPixelFormat(a.texture.iosurface) == 'b3a8') split_stores++;
++                queue_planes([self object:U32(o) task:task], YES, pending);
++            }
++            if (U32(o + 4) && a.resolveTexture.iosurface &&
++                (a.storeAction == MTLStoreActionMultisampleResolve ||
++                 a.storeAction == MTLStoreActionStoreAndMultisampleResolve)) {
++                if (paired_xr(a.resolveTexture.pixelFormat)) xr_stores++;
++                else if (IOSurfaceGetPixelFormat(a.resolveTexture.iosurface) == 'b3a8') split_stores++;
++                queue_planes([self object:U32(o + 4) task:task], YES, pending);
++            }
+         }
+     }
+@@ -2190,5 +2199,52 @@
+ 
+ /* Blit calls. Tags start at 300. */
+-- (void)blit:(id<MTLBlitCommandEncoder>)e tag:(uint32_t)tag rec:(Rec)r task:(uint32_t)task {
++/* A format-550 IOSurface is two planes with independent row strides. On
++   Apple Silicon a single tag-303 blit can copy all the colour but only the
++   first rows of alpha. Use bit-preserving views of both planes. Check every
++   view before encoding either copy so a failed probe cannot split the job. */
++static id<MTLTexture> xr_copy_plane(id<MTLDevice> dev, IOSurfaceRef io, NSUInteger plane) {
++    if (!io || IOSurfaceGetPixelFormat(io) != 'b3a8' || IOSurfaceGetPlaneCount(io) != 2) return nil;
++    size_t bpp = plane ? 1 : 4;
++    size_t w = IOSurfaceGetWidthOfPlane(io, plane), h = IOSurfaceGetHeightOfPlane(io, plane);
++    if (!w || !h || IOSurfaceGetBytesPerElementOfPlane(io, plane) != bpp ||
++        w > IOSurfaceGetBytesPerRowOfPlane(io, plane) / bpp) return nil;
++    MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:
++        plane ? MTLPixelFormatR8Unorm : MTLPixelFormatBGR10_XR width:w height:h mipmapped:NO];
++    d.storageMode = MTLStorageModeShared;
++    d.usage = MTLTextureUsageShaderRead;
++    return [dev newTextureWithDescriptor:d iosurface:io plane:plane];
++}
++
++static BOOL xr_fits(id<MTLTexture> t, MTLOrigin origin, MTLSize size) {
++    return t && t.textureType == MTLTextureType2D && origin.z == 0 && size.depth == 1 &&
++        size.width && size.height && origin.x < t.width && size.width <= t.width - origin.x &&
++        origin.y < t.height && size.height <= t.height - origin.y;
++}
++
++static BOOL xr_copy_pair(id<MTLDevice> dev, id<MTLBlitCommandEncoder> e,
++                         id<MTLTexture> src, id<MTLTexture> dst,
++                         MTLOrigin from, MTLOrigin to, MTLSize size) {
++    if (!xr_fits(src, from, size) || !xr_fits(dst, to, size) ||
++        src.iosurfacePlane || dst.iosurfacePlane || src.iosurface == dst.iosurface) return NO;
++    id<MTLTexture> a[2], b[2];
++    for (unsigned i = 0; i < 2; ++i) {
++        a[i] = xr_copy_plane(dev, src.iosurface, i);
++        b[i] = xr_copy_plane(dev, dst.iosurface, i);
++        if (!xr_fits(a[i], from, size) || !xr_fits(b[i], to, size)) return NO;
++    }
++    for (unsigned i = 0; i < 2; ++i)
++        [e copyFromTexture:a[i] sourceSlice:0 sourceLevel:0 sourceOrigin:from sourceSize:size
++                 toTexture:b[i] destinationSlice:0 destinationLevel:0 destinationOrigin:to];
++    return YES;
++}
++
++- (void)reportXR {
++    if (!xr_views && !split_stores && !surface_blits) return;
++    fprintf(stderr, "hengevm: WebKit XR totals: %llu views, %llu stores, %llu fragment/tile/compute bindings, %llu early handoffs, %llu split stores, %llu surface blits, %llu paired copies, %llu native fallbacks\n",
++            xr_views, xr_stores, xr_binds, xr_handoffs, split_stores, surface_blits, paired_copies, native_copies);
++}
++
++- (void)blit:(id<MTLBlitCommandEncoder>)e tag:(uint32_t)tag rec:(Rec)r task:(uint32_t)task
++     pending:(NSMutableArray *__strong *)pending {
+     switch (tag) {
+     case 316: {
+@@ -2202,8 +2258,10 @@
+         break;
+     }
+-    case 300: { /* buffer to texture */
+-        id<MTLBuffer> b = [self get:U32(0) task:task];
+-        id<MTLTexture> t = [self get:U32(4) task:task];
+-        if (!b || !t) break;
++    case 300: { /* buffer to texture */
++        if (r.size < 0x58) { [self complain:@"truncated buffer to texture copy"]; break; }
++        id<MTLBuffer> b = [self get:U32(0) task:task];
++        HvObject *dst = [self object:U32(4) task:task];
++        id<MTLTexture> t = dst ? dst->object : nil;
++        if (!b || !t) break;
+         MTLSize size;
+         MTLOrigin origin;
+@@ -2210,5 +2268,9 @@
+         memcpy(&size, r.p + 0x20, sizeof size), memcpy(&origin, r.p + 0x38, sizeof origin);
+         [e copyFromBuffer:b sourceOffset:(NSUInteger)U64(8) sourceBytesPerRow:(NSUInteger)U64(0x10) sourceBytesPerImage:(NSUInteger)U64(0x18) sourceSize:size
+-                toTexture:t destinationSlice:U16(0x50) destinationLevel:U16(0x52) destinationOrigin:origin options:(MTLBlitOption)U32(0x54)];
++                toTexture:t destinationSlice:U16(0x50) destinationLevel:U16(0x52) destinationOrigin:origin options:(MTLBlitOption)U32(0x54)];
++        if (dst->surface && dst->surface->iosurface) {
++            if (dst->surface->fourcc == 'b3a8') surface_blits++;
++            queue_planes(dst, YES, pending);
++        }
+         break;
+     }
+@@ -2229,12 +2291,26 @@
+         break;
+     }
+-    case 303: { /* texture to texture */
+-        id<MTLTexture> a = [self get:U32(0) task:task], b = [self get:U32(4) task:task];
+-        if (!a || !b) break;
+-        MTLOrigin from, to;
+-        MTLSize size;
+-        memcpy(&from, r.p + 8, sizeof from), memcpy(&size, r.p + 0x20, sizeof size), memcpy(&to, r.p + 0x38, sizeof to);
+-        [e copyFromTexture:a sourceSlice:U16(0x50) sourceLevel:U16(0x52) sourceOrigin:from sourceSize:size
+-                 toTexture:b destinationSlice:U16(0x54) destinationLevel:U16(0x56) destinationOrigin:to];
++    case 303: { /* texture to texture */
++        if (r.size < 0x58) { [self complain:@"truncated texture copy"]; break; }
++        id<MTLTexture> a = [self get:U32(0) task:task];
++        HvObject *dst = [self object:U32(4) task:task];
++        id<MTLTexture> b = dst ? dst->object : nil;
++        if (!a || !b) break;
++        MTLOrigin from, to;
++        MTLSize size;
++        memcpy(&from, r.p + 8, sizeof from), memcpy(&size, r.p + 0x20, sizeof size), memcpy(&to, r.p + 0x38, sizeof to);
++        BOOL pair = paired_xr(a.pixelFormat) && a.pixelFormat == b.pixelFormat && a.iosurface && b.iosurface;
++        if (pair && !U16(0x50) && !U16(0x52) && !U16(0x54) && !U16(0x56) &&
++            xr_copy_pair(device, e, a, b, from, to, size)) {
++            paired_copies++;
++        } else {
++            if (pair) native_copies++;
++            [e copyFromTexture:a sourceSlice:U16(0x50) sourceLevel:U16(0x52) sourceOrigin:from sourceSize:size
++                     toTexture:b destinationSlice:U16(0x54) destinationLevel:U16(0x56) destinationOrigin:to];
++        }
++        if (dst->surface && dst->surface->iosurface) {
++            if (dst->surface->fourcc == 'b3a8') surface_blits++;
++            queue_planes(dst, YES, pending);
++        }
+         break;
+     }
+@@ -2503,5 +2579,5 @@
+                     if (etype == 0) [self render:e tag:tag rec:r task:task];
+                     else if (etype == 1) [self compute:e tag:tag rec:r task:task];
+-                    else [self blit:e tag:tag rec:r task:task];
++                    else [self blit:e tag:tag rec:r task:task pending:&transfers];
+                 }
+                 p += size;
+@@ -2536,6 +2612,5 @@
+         if (!t0) t0 = now_seconds();
+         fprintf(stderr, "hengevm: pvg-metal: %llu execs, %llu draws, %llu failed, %llu synced, %llu remaps, %.0f s; encoding %.2f s, waiting for the GPU %.2f s\n", (unsigned long long)execs, (unsigned long long)draws, (unsigned long long)failed, (unsigned long long)synced, (unsigned long long)remaps, now_seconds() - t0, encode_time, gpu_wait_time);
+-        if (xr_views) fprintf(stderr, "hengevm: WebKit XR totals: %llu views, %llu stores, %llu fragment/tile/compute bindings, %llu early handoffs\n",
+-                              xr_views, xr_stores, xr_binds, xr_handoffs);
++        [self reportXR];
+         encode_time = gpu_wait_time = 0;
+     }
+@@ -3297,5 +3372,6 @@
+             __block id<MTLCommandBuffer> cb = nil;
+             __block id<MTLBlitCommandEncoder> blit = nil;
+-            __block unsigned copied = 0;
++            [r reportXR];
++            __block unsigned copied = 0;
+             for (uint32_t t = 0; t < 512; t++) {
+                 HvTaskObjectTable *objs = r->task_tables[t];
+-- 
+2.56.1
+
