@@ -1,0 +1,33 @@
+name: Check overlapping WebKit writes
+on:
+  push:
+    branches: [codex/webkit-overlap]
+    paths: ['.github/workflows/inspect-overlap.yml', 'tests/test_web_overlap.m', 'tests/web_overlap.mk']
+permissions:
+  contents: read
+jobs:
+  handoff:
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: integration
+      - uses: actions/checkout@v4
+        with:
+          repository: JacobSalih/iDream
+          ref: 6c70d830263d7501013c809c4f2661c66c26ddab
+          fetch-depth: 0
+          persist-credentials: false
+          path: Henge
+      - name: Retire two writers before either completes
+        working-directory: Henge
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          xcodebuild -version
+          bash ../integration/ci/idream-apply.sh
+          git rev-parse HEAD 'HEAD^{tree}'
+          make -j4 -f Makefile -f ../integration/tests/web_overlap.mk build/test_web_overlap
+          build/test_web_overlap
