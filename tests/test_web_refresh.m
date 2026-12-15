@@ -188,6 +188,9 @@ static unsigned refresh(char **argv) {
     advance(r,YES);
     errors += sample_bound(r, "moved descriptor");
     assert(!r->failed && r->xr_binds == 5 && completed == 6);
+    [r reportXR];
+    assert(r->xr_changes == 1 && r->extra_checks == 1 && r->extra_uploads == 1);
+    assert(r->alpha_present == 5 && !r->alpha_empty && !r->alpha_pending);
     [r retireSurface:2];
     [r retireSurface:3];
     assert(!r->planar.count);

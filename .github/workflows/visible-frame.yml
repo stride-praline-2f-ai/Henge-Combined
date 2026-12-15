@@ -32,6 +32,7 @@ jobs:
           xcodebuild -version
           bash ../integration/ci/idream-apply.sh
           git rev-parse HEAD 'HEAD^{tree}'
+          git apply ../integration/tests/refresh.patch
           make -j4 -f Makefile -f ../integration/tests/web_refresh.mk build/test_web_refresh
           xcrun clang -fobjc-arc -Wall -Wextra ../integration/tests/capture_page.m -framework AppKit -framework WebKit -framework CoreGraphics -o build/capture_page
           build/capture_page

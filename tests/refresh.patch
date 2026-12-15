@@ -1,0 +1,157 @@
+diff --git a/devices/pvg_metal.m b/devices/pvg_metal.m
+index 8c93798..d25fdea 100644
+--- a/devices/pvg_metal.m
++++ b/devices/pvg_metal.m
+@@ -107,6 +107,8 @@ enum { OBJ_BUFFER = 1, OBJ_TEXTURE = 2, OBJ_FUNCTION = 6, OBJ_SERIALIZED = 7, OB
+     id host;
+     uint64_t hash[4], generation[4];
+     unsigned dirty, valid;
++    uint64_t prepared; /* replay worker only, shared by aliases */
++    BOOL has_alpha; /* protected by iosurface_sync_lock, valid with bit 1 */
+ }
+ @end
+ @implementation HvPlanes
+@@ -200,6 +202,8 @@ enum { OBJ_BUFFER = 1, OBJ_TEXTURE = 2, OBJ_FUNCTION = 6, OBJ_SERIALIZED = 7, OB
+     uint32_t pre_raster_samples, pre_imageblock, pre_threadgroup, pre_tile_w, pre_tile_h; /* for the next pass */
+     /* Bounded diagnostics for XR page tiles. No guest content is logged. */
+     uint64_t xr_views, xr_stores, xr_binds, xr_handoffs;
++    uint64_t binding_epoch, mapping_changes, xr_changes, extra_checks, extra_uploads;
++    uint64_t alpha_present, alpha_empty, alpha_pending;
+     uint64_t split_stores, surface_blits, paired_copies, native_copies;
+     BOOL tracing; /* HV_PVG_TRACE_FILE exists: say what each exec draws */
+     /* The newest frame, BGRA, for hv_pvg_metal_frame, and the same without the pointer on it. */
+@@ -1007,10 +1011,19 @@ static BOOL copy_surface_plane(HvObject *s, unsigned i, BOOL toGuest) {
+         uint64_t bpp = i ? 1 : 4;
+         if (s->plane_w[i] > MIN(row, pitch) / bpp) return NO;
+         size_t bytes = s->plane_w[i] * bpp;
++        BOOL has_alpha = NO;
+         for (uint64_t y = 0; y < rows; y++) {
+             if (toGuest) memcpy(guest + row * y, pixels + pitch * y, bytes);
+             else memcpy(pixels + pitch * y, guest + row * y, bytes);
++            /* Count only the presence of opacity, never pixel values or
++               padding. Stop looking as soon as a non-clear byte is seen. */
++            if (i == 1 && !has_alpha) {
++                const uint8_t *a = guest + row * y;
++                for (size_t x = 0; x < bytes; x++)
++                    if (a[x]) { has_alpha = YES; break; }
++            }
+         }
++        if (i == 1 && s->planes) s->planes->has_alpha = has_alpha;
+         return YES;
+     }
+     return toGuest ? hv_pvg_copy_plane(guest, row * rows, row, pixels, capacity - offset, pitch, rows)
+@@ -1036,8 +1049,9 @@ static void readback_iosurface(HvObject *s, unsigned i, uint64_t gen) {
+     os_unfair_lock_unlock(&iosurface_sync_lock);
+ }
+ 
+-static void sync_iosurface(HvObject *s) {
+-    if (!s->iosurface) return;
++static unsigned sync_iosurface(HvObject *s) {
++    if (!s->iosurface) return 0;
++    unsigned uploaded = 0;
+     HvPlanes *p = s->planes;
+     os_unfair_lock_lock(&iosurface_sync_lock);
+     BOOL locked = NO;
+@@ -1051,12 +1065,34 @@ static void sync_iosurface(HvObject *s) {
+         if (!locked && IOSurfaceLock(s->iosurface, 0, NULL) != KERN_SUCCESS) break;
+         locked = YES;
+         if (copy_surface_plane(s, i, NO)) {
++            uploaded |= bit;
+             p->hash[i] = hash;
+             p->valid |= bit;
+         }
+     }
+     if (locked) IOSurfaceUnlock(s->iosurface, 0, NULL);
+     os_unfair_lock_unlock(&iosurface_sync_lock);
++    return uploaded;
++}
++
++/* A texture can be named by an encoder without appearing in the resource
++   preamble. Import changed guest bytes once per submission and backing,
++   letting pending GPU writes win exactly as in the declared-resource path. */
++- (void)bindXR:(HvObject *)view {
++    xr_binds++;
++    HvObject *s = view->surface;
++    if (!s || !s->iosurface || !s->planes) return;
++    HvPlanes *p = s->planes;
++    if (!binding_epoch || p->prepared != binding_epoch) {
++        extra_checks++;
++        if (sync_iosurface(s)) extra_uploads++;
++        p->prepared = binding_epoch;
++    }
++    os_unfair_lock_lock(&iosurface_sync_lock);
++    if ((p->dirty & 2) || !(p->valid & 2)) alpha_pending++;
++    else if (p->has_alpha) alpha_present++;
++    else alpha_empty++;
++    os_unfair_lock_unlock(&iosurface_sync_lock);
+ }
+ 
+ - (void)retireSurface:(uint64_t)mapping {
+@@ -1362,6 +1398,20 @@ static void sync_iosurface(HvObject *s) {
+     if (!list || hv_pvg_lite_task_read(lite, task, list + (uint64_t)ref * 12, e, 12)) return nil;
+     HvTaskObjectTable *objs = [self taskTable:task];
+     HvObject *o = [objs objectForRef:ref];
++    /* The table holds the address of a mapped texture record. A guest can
++       reuse both the slot and the address while the old surface is still
++       live. Check the mapping in the record before trusting that cache hit.
++       Rebuild just this view, leaving other owners of the old mapping alone. */
++    if (o && o->object && (e[0] & 0xff) == OBJ_MAPPED_TEXTURE &&
++        !memcmp(o->entry, e, sizeof e) && o->surface && !o->surface->retired) {
++        uint64_t at = ((uint64_t)e[2] << 32) | e[1], mapping;
++        if (hv_pvg_lite_task_read(lite, task, at, &mapping, sizeof mapping)) return nil;
++        if (mapping != o->on_mapping) {
++            mapping_changes++;
++            if (o->paired_view) xr_changes++;
++            o = nil;
++        }
++    }
+     /* An unmap can retire the backing of a texture or any derived view
+        even if the task reuses the same 12-byte object reference. */
+     if (o && !(o->surface && o->surface->retired) && !memcmp(o->entry, e, 12)) {
+@@ -1767,7 +1817,7 @@ typedef struct {
+             HvObject *view = [self object:U32(8 + i * 4) task:task];
+             strong[i] = view ? view->object : nil;
+             items[i] = strong[i];
+-            if (view && view->paired_view && items[i]) xr_binds++;
++            if (view && view->paired_view && items[i]) [self bindXR:view];
+         }
+         if (tracing) for (uint32_t i = 0; i < count; i++) {
+             id<MTLTexture> x = strong[i];
+@@ -2152,7 +2202,7 @@ typedef struct {
+             HvObject *view = [self object:U32(8 + i * 4) task:task];
+             strong[i] = view ? view->object : nil;
+             items[i] = strong[i];
+-            if (view && view->paired_view && items[i]) xr_binds++;
++            if (view && view->paired_view && items[i]) [self bindXR:view];
+         }
+         if (tracing) for (uint32_t i = 0; i < count; i++) {
+             id<MTLTexture> x = strong[i];
+@@ -2242,6 +2292,8 @@ static BOOL xr_copy_pair(id<MTLDevice> dev, id<MTLBlitCommandEncoder> e,
+     if (!xr_views && !split_stores && !surface_blits) return;
+     fprintf(stderr, "hengevm: WebKit XR totals: %llu views, %llu stores, %llu fragment/tile/compute bindings, %llu early handoffs, %llu split stores, %llu surface blits, %llu paired copies, %llu native fallbacks\n",
+             xr_views, xr_stores, xr_binds, xr_handoffs, split_stores, surface_blits, paired_copies, native_copies);
++    fprintf(stderr, "hengevm: WebKit refresh: %llu mapping changes (%llu XR), %llu binding checks, %llu uploads, opacity present %llu empty %llu pending %llu\n",
++            mapping_changes, xr_changes, extra_checks, extra_uploads, alpha_present, alpha_empty, alpha_pending);
+ }
+ 
+ - (void)blit:(id<MTLBlitCommandEncoder>)e tag:(uint32_t)tag rec:(Rec)r task:(uint32_t)task
+@@ -2479,6 +2531,7 @@ static BOOL xr_copy_pair(id<MTLDevice> dev, id<MTLBlitCommandEncoder> e,
+         [self complain:[NSString stringWithFormat:@"exec of %u bytes dropped: task %u, %u resources, %u buffers", len, task, nres, nbuf]];
+         return NO;
+     }
++    ++binding_epoch;
+     const uint32_t *res = a + 3;
+     const uint8_t *bufs = (const uint8_t *)(res + nres * 2);
+     tracing = hv_pvg_trace_on() != 0;
+@@ -2495,7 +2548,10 @@ static BOOL xr_copy_pair(id<MTLDevice> dev, id<MTLBlitCommandEncoder> e,
+         if (i < 128) res_objs[i] = o;
+         if (!o) continue;
+         if (o->mapped) refresh_pages(self, task, o);
+-        if (o->surface) sync_iosurface(o->surface);
++        if (o->surface) {
++            sync_iosurface(o->surface);
++            if (o->surface->planes) o->surface->planes->prepared = binding_epoch;
++        }
+         if (tally && (o->entry[0] & 0xff) == OBJ_MAPPED_TEXTURE) {
+             static uint32_t seen[256];
+             uint32_t f = res[i * 2 + 1] & 0xff, key = res[i * 2] & 0xff;
