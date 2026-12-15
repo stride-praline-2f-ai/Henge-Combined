@@ -9,7 +9,7 @@ import yaml
 
 here = Path(__file__).resolve().parent
 blk, dream = sys.argv[1:]
-fork = "596731792b88c268c86205c5221893001afc9320"
+fork = "888eb2a537f1bdf1b8217f94afbff9141bf94a46"
 upstream = "af0f5f733e982fe6c76b3906c217e0d0282b053f"
 name = "henge-touch-agent.tar.gz"
 binary = "Henge Touch Agent.app/Contents/MacOS/henge-touch-agent"

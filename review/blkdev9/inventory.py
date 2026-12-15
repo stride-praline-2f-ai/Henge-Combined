@@ -7,7 +7,7 @@ import sys
 OUT = Path(__file__).resolve().parent
 blk, dream, levi, previous = sys.argv[1:]
 base = "5d70d3b8f259253e1451439c3aa4b4c48414d725"
-head = "596731792b88c268c86205c5221893001afc9320"
+head = "888eb2a537f1bdf1b8217f94afbff9141bf94a46"
 pins = {
     "BlkDev9": (blk, head),
     "BlkDev9 prior": (blk, base),
@@ -17,6 +17,7 @@ pins = {
     "iDream main": (dream, "af0f5f733e982fe6c76b3906c217e0d0282b053f"),
     "Leviidev": (levi, "86c81d05745541f23ee6d1bc8c253d2c689aa5ba"),
     "henge- 129 tree": (previous, "f2bef85405a3e57dabd71a295a8d364c2bf7f6d0"),
+    "BlkDev9 before refresh": (blk, "596731792b88c268c86205c5221893001afc9320"),
 }
 
 

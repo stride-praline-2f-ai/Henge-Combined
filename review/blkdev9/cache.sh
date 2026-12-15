@@ -2,7 +2,7 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 cd "${1:?pass a BlkDev9/Henge checkout}"
-test "$(git rev-parse HEAD)" = 596731792b88c268c86205c5221893001afc9320
+test "$(git rev-parse HEAD)" = 888eb2a537f1bdf1b8217f94afbff9141bf94a46
 git diff --exit-code HEAD -- core
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT

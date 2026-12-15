@@ -5,7 +5,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 HERE = Path(__file__).resolve().parent
-REVS = ("59375e8268ca154a52654a07173c31686e600284", "596731792b88c268c86205c5221893001afc9320")
+REVS = ("59375e8268ca154a52654a07173c31686e600284", "888eb2a537f1bdf1b8217f94afbff9141bf94a46")
 
 
 def functions(repo, rev, path, names):

@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 here = Path(__file__).resolve().parent
 combined, fork = sys.argv[1:]
 for repo, rev in [(combined, '59375e8268ca154a52654a07173c31686e600284'),
-                  (fork, '596731792b88c268c86205c5221893001afc9320')]:
+                  (fork, '888eb2a537f1bdf1b8217f94afbff9141bf94a46')]:
     with TemporaryDirectory() as tmp:
         work = Path(tmp)
         path = 'devices/pvg_lite.c'

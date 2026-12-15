@@ -13,7 +13,7 @@ The comparison uses the actual iDream-based Combined build 228 as the control. T
 
 ## Scope and provenance
 
-The fork's [main branch at 5967317](https://github.com/BlkDev9/Henge/tree/596731792b88c268c86205c5221893001afc9320) contains 1,091 reachable commits. The [delta from 5d70d3b](https://github.com/BlkDev9/Henge/compare/5d70d3b8f259253e1451439c3aa4b4c48414d725...596731792b88c268c86205c5221893001afc9320) is 64 commits including 12 merges, 77 changed paths, 5,620 insertions and 1,046 deletions. The other branch, `freebuff/3eaa5001a8324f9104f47a82` at `16459842ce5e1450117d506e7becf30ef64c00e0`, has zero commits outside main. No fork tags, releases, standalone issues or open PRs were found. The most recent successful [fork package job](https://github.com/BlkDev9/Henge/actions/runs/49488437207) at review time covered `f9b2c840`. The subsequent 14-file loupe and scrolling change is outside that run.
+The fork's [main branch at 888eb2a](https://github.com/BlkDev9/Henge/tree/888eb2a537f1bdf1b8217f94afbff9141bf94a46) contains 1,092 reachable commits. The [delta from 5d70d3b](https://github.com/BlkDev9/Henge/compare/5d70d3b8f259253e1451439c3aa4b4c48414d725...888eb2a537f1bdf1b8217f94afbff9141bf94a46) is 65 commits including 12 merges, 81 changed paths, 6,857 insertions and 1,346 deletions. The other branch, `freebuff/3eaa5001a8324f9104f47a82` at `16459842ce5e1450117d506e7becf30ef64c00e0`, has zero commits outside main. No fork tags, releases, standalone issues or open PRs were found. The most recent successful [fork package job](https://github.com/BlkDev9/Henge/actions/runs/49488437207) at review time covered `f9b2c840`. The subsequent 14-file loupe and scrolling change and 22-file cache and install change are outside that run.
 
 [All nine PR heads](../prs.tsv) were checked. Eight merged. The closed UI PR [#7](https://github.com/BlkDev9/Henge/pull/7) also has its head in main's ancestry. No second import is needed. [#1](https://github.com/BlkDev9/Henge/pull/1) concerns persistent translation, [#2](https://github.com/BlkDev9/Henge/pull/2) contains a broad branch reconciliation, [#3](https://github.com/BlkDev9/Henge/pull/3) changes resolution controls, [#4](https://github.com/BlkDev9/Henge/pull/4) and [#5](https://github.com/BlkDev9/Henge/pull/5) cover touch and hardware identity, [#6](https://github.com/BlkDev9/Henge/pull/6) handles page-end accesses, and [#8](https://github.com/BlkDev9/Henge/pull/8) and [#9](https://github.com/BlkDev9/Henge/pull/9) cover UI motion and its compilation repair.
 
@@ -23,12 +23,13 @@ The file inventory compares Git object IDs at the same path across 1,560 paths. 
 
 | Source | Revision | Paths | Identical to BlkDev9 |
 |---|---|---:|---:|
-| BlkDev9/Henge | `596731792b88c268c86205c5221893001afc9320` | 1,109 | 1,109 |
-| Previous BlkDev9 pin | `5d70d3b8f259253e1451439c3aa4b4c48414d725` | 1,103 | 1,032 |
+| BlkDev9/Henge | `888eb2a537f1bdf1b8217f94afbff9141bf94a46` | 1,109 | 1,109 |
+| BlkDev9 before refresh | `596731792b88c268c86205c5221893001afc9320` | 1,109 | 1,087 |
+| Previous BlkDev9 pin | `5d70d3b8f259253e1451439c3aa4b4c48414d725` | 1,103 | 1,028 |
 | Combined 228 reconstructed | `59375e8268ca154a52654a07173c31686e600284` | 1,142 | 892 |
 | Power and input experiment | `f374df7138f9c3293c01b159367a83675c4c6c87` | 1,144 | 892 |
 | JacobSalih/iDream build 212 | `6c70d830263d7501013c809c4f2661c66c26ddab` | 1,123 | 892 |
-| JacobSalih/iDream main | `af0f5f733e982fe6c76b3906c217e0d0282b053f` | 1,141 | 922 |
+| JacobSalih/iDream main | `af0f5f733e982fe6c76b3906c217e0d0282b053f` | 1,141 | 917 |
 | Leviidev/Henge | `86c81d05745541f23ee6d1bc8c253d2c689aa5ba` | 1,048 | 913 |
 | henge- build 129 reconstructed from `99de47243c6caed1dac14c784b71ce935429571c` | tree `f2bef85405a3e57dabd71a295a8d364c2bf7f6d0` | 1,360 | 854 |
 
@@ -36,7 +37,7 @@ The file inventory compares Git object IDs at the same path across 1,560 paths. 
 
 | Area | Evidence and disposition |
 |---|---|
-| JIT and MMU | **All 26 fork files under core/ match iDream main** after [b42617b](https://github.com/JacobSalih/iDream/commit/b42617b). Only five match the pinned 228 source. This includes segmented code reuse, AMX, page walks, the page-end work and persistent translation plans. Reapplying those engine patches to the newer iDream would duplicate work. Host lifecycle and device glue still differ. |
+| JIT and MMU | **21 of the 26 fork files under core/ match iDream main** after [b42617b](https://github.com/JacobSalih/iDream/commit/b42617b). Only five match the pinned 228 source. Both have segmented code reuse, AMX, page walks and persistent translation plans. Reapplying those engine patches to the newer iDream would duplicate work. Host lifecycle and device glue still differ. |
 | Persistent plans | [Fork design](https://github.com/BlkDev9/Henge/blob/5967317/docs/trans-cache.md) and 9ccd168 use a 256 MB arena, a separate spill option and a shared Documents/tmp.cache default. The host may save every 300 seconds, on background entry or at shutdown. Before importing it, measure cold and warm boots, cache invalidation across two Macs, peak memory and disk writes. The development build keeps the pinned engine. |
 | Memory correctness | 0b8bdb5, 91f4d4a, 385ac59 and 7fce68a revise the walk cache and when it opens. The fork's iOS settings enable skipping a process-switch flush even though core/machine.c documents a stale user mapping. Keep the original flush behaviour. |
 | CPU scheduling | The [fork changelog](https://github.com/BlkDev9/Henge/blob/5967317/CHANGELOG.md) describes CPU demotion during app launch. It disabled that default. Its reported comparison also changed sync waits. It cannot isolate the effect of demotion. Combined keeps priority policy separate from idle waiting. |
@@ -46,17 +47,25 @@ The file inventory compares Git object IDs at the same path across 1,560 paths. 
 | Guest integration | 0019bc9 and d26622b cover touch reconnection. 2de7450, 93c8072 and 8ad2764 depend on matching guest helper, input method and login components. Preserve consent and fallback to trackpad. A packaging defect in the newer iDream base is documented below. |
 | Shutdown and recovery | 28c5479, cf72411 and 6b81b7d add a guest shutdown request, confirmation handling and escape from a stalled shutdown. Keep manual pause, save and stop distinct. Automatically answering a guest dialog could interfere with unsaved documents. |
 
+## Latest update during the review
+
+[888eb2a](https://github.com/BlkDev9/Henge/commit/888eb2a537f1bdf1b8217f94afbff9141bf94a46) arrived during testing. At 5967317 all 26 core files matched iDream main. The update changes dispatch.c, machine.c, trans_cache.c, trans_cache.h and translate.c. It promotes spill hits into memory, memoizes hashes within one lookup, indexes content by guest page and remembers reuse during eviction. Its v6 disk format changes the hash and usage data. Keep that file distinct from v5, and measure cold and warm boots separately. The portable cache tests pass on both pins. Nothing in that result establishes faster guest execution.
+
+Other changes include a catalog lookup for the newest restore image, removal of managed imported images, engine setting undo, sizing startup and error messages to the guest display, and removal of the keyboard accessory row. Retain Combined's controls, restore validation and user-confirmed file handling. The corner animation consults a private screen property and is excluded. No evidence links the tree changes to successful iCloud login on this iPad.
+
+AddressSanitizer found an 18-byte read from a 17-byte literal in the fork's device-tree **test fixture**. The same fixture is in the pinned Combined test source. [The test runner](tree-fixture.sh) pads the fixture to the intended width in a temporary copy. The full suite then passed on both sources with ASan and UBSan. Production files and assertions are unchanged. The fork's updated app Swift files also passed a syntax parse.
+
 ## Translation-cache pressure
 
-A [Linux test](cache.c) filled the fork's real translation cache with distinct synthetic 512-byte plans in a separate process per size, measured the process high-water RSS before and through the dump, reloaded the file, and checked every payload. All round trips passed. The process only exercised the cache library. The test ran without sanitizers for memory measurement.
+A [Linux test](cache.c) at 888eb2a filled the fork's real translation cache with distinct synthetic 512-byte plans in a separate process per size, measured the process high-water RSS before and through the dump, reloaded the file, and checked every payload. All round trips passed. The process only exercised the cache library. The test ran without sanitizers for memory measurement.
 
 | Arena | Plans | Peak before dump | Peak through dump | File |
 |---:|---:|---:|---:|---:|
-| 24 MiB | 49,152 | 27.5 MiB | 55.6 MiB | 25.9 MiB |
-| 64 MiB | 131,072 | 71.6 MiB | 146.5 MiB | 69.0 MiB |
-| 256 MiB | 524,288 | 284.6 MiB | 584.5 MiB | 276.0 MiB |
+| 24 MiB | 49,152 | 27.2 MiB | 55.4 MiB | 25.9 MiB |
+| 64 MiB | 131,072 | 71.4 MiB | 146.2 MiB | 69.0 MiB |
+| 256 MiB | 524,288 | 283.5 MiB | 583.4 MiB | 276.0 MiB |
 
-The full 256 MiB case added about 300 MiB to the process peak during the dump. `core/trans_cache.c` copies the occupied arena and entries under a lock, then writes them after unlocking. A partially filled arena can cost less. This experiment does not measure a macOS workload, a boot speedup, iPad RSS or flash energy. The fork's own cache correctness suite separately passed under AddressSanitizer and UndefinedBehaviorSanitizer.
+The earlier 5967317 run reached 284.6 MiB before the 256 MiB dump and 584.5 MiB through it. The full 256 MiB case added about 300 MiB to the process peak during the dump. `core/trans_cache.c` copies the occupied arena and entries under a lock, then writes them after unlocking. A partially filled arena can cost less. This experiment does not measure a macOS workload, a boot speedup, iPad RSS or flash energy. The fork's own cache correctness suite separately passed under AddressSanitizer and UndefinedBehaviorSanitizer.
 
 ## Touch packaging on newer iDream
 
@@ -76,6 +85,14 @@ The development patch changes five Swift app files and two tests over 228. The c
 * Six delayed-acknowledgement samples completed 240 acknowledgements each. In the nominal-temperature mode 1 sample the observer saw the waiter parked on 239 of 240 acknowledgements. The two nominal mode 2 samples observed none. This tests a deliberately delayed peer. It cannot estimate savings in normal use.
 * The core, 301 guest memory, 123 storage safety, 32 external target, 12 manual session and VM lifecycle checks passed. Remote loopback, HEVC, audio, standby, launch artwork, auto-resume and Desktop Retina passed.
 * The Metal checks passed with 352 × 352 and 704 × 352 paired surfaces. The host WebKit fixture exercised HTML, CSS, JavaScript, SVG and scrolling. Its 35 draws and 35 compute reads matched the RGBA reference. This is separate from Safari inside the user's guest.
+
+### Internal package integrity
+
+[Build job](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/49584675865/job/152685265407) and [independent download and verification](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/49589139579) passed. The app and JIT helper both identify as 229 and use iPhoneOS SDK 27.2. The ARM64 job checked ad-hoc signatures, entitlements, framework and helper resources. The independent job downloaded the three Actions archives, verified their GitHub digests, matched the source tree to both job receipts and matched the IPA digest to the build log. It checked 52 ZIP entries and 33 resource seals. Deliberate changes to JavaScript, architecture and the revision stamp were rejected. Existing Metal deprecation warnings remain. Installation still needs the signing requirements in the [project README](../../README.md).
+
+* IPA SHA-256 `79598b89027285a6e0bb5a9e66e335405286b2252a028c31c0042f3ce42da038`
+* Actions IDs for the internal app, reports with corresponding source, and tests are `16903781357`, `16902777662` and `16900298893`. These artifacts expire. The pinned development source remains reproducible.
+* The development build excludes the experimental idle timer, GPU allocation retry, new cache engine and later native touch patch. Build 228 remains the published prerelease.
 
 ## Idle timer experiment
 
@@ -105,6 +122,7 @@ From this directory the following commands reproduce the review. The inventory s
 python3 inventory.py "$BLK" "$IDREAM" "$LEVI" "$BUILD129"
 bash check-portable.sh "$BLK"
 bash cache.sh "$BLK"
+bash tree-fixture.sh "$BLK"
 python3 timer.py "$IDREAM" "$BLK"
 python3 command.py "$IDREAM" "$BLK"
 python3 package.py "$BLK" "$IDREAM"
