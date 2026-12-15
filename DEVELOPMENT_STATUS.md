@@ -111,6 +111,17 @@ A [fresh Mac runner](https://github.com/stride-praline-2f-ai/Henge-Combined/acti
 
 The input frame SHA-256 values were `2cf285c7b4d7c41d3ad7e6adf155e34969301bb44228e06d17476b20dd2fefe7` and `466cbcd09319515c58a9edc655b45f321f98ae1a961e4b4c645cd7157096e650`. The separate release assertions also passed. This reproduces a fully transparent page for this command on 226 and verifies the correction on 227.
 
+## Full-size WebKit frames
+
+[Run 49437100323](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/49437100323) repeated the hosted WebKit test at the two reported iPad resolutions using the exact build 227 source tree. The [viewport harness](https://github.com/stride-praline-2f-ai/Henge-Combined/tree/58276f5a47a4f7673b9bd596b76a224f2d76359e/tests) split each frame into 48 independent 352 × 352 tiles, padding the edges. Each tile went through the format 550 copy, guest RAM, retirement and second-task Metal shader. The text, CSS, SVG and JavaScript fixture produced distinct frames before and after scrolling.
+
+| WebKit frame size | Source pixels per frame | Frames passed |
+| --- | ---: | ---: |
+| 2752 × 2064 | 5,680,128 | 2 |
+| 2560 × 1920 | 4,915,200 | 2 |
+
+All 192 tile checks passed, covering 21,190,656 source pixels plus edge padding. These were independent tile replays. The test does not measure a live browser's scheduling, guest composition, real-site networking, frame rate or the physical iPad GPU.
+
 ## Pending physical check
 
 The Mac runner has no connection to the affected iPad or its installed guest. Keep 227 as a prerelease until Safari displays live text and images on that Mac after scrolling and changing tabs. The user has the download and safe installation instructions. If it fails, obtain the last 227 counters at pause and the offline title/heading result before choosing a further rendering change. Avoid using build 226's save in 227.
