@@ -11,6 +11,7 @@
 #include <math.h>
 
 enum { pitch = 256, side = 64, span = 16384, ramBytes = 140 * span };
+enum { commandOffset = 3072 };
 static uint8_t *ram, desc[0x400], records[3][0x400], taskData[4096];
 
 static unsigned completed;
@@ -142,11 +143,12 @@ static unsigned draw_frame(HvReplay *r, BOOL declared, const char *name, unsigne
     memcpy((uint8_t *)packet + 0x4c + 20, actions, sizeof actions);
     uint32_t draw[] = {116,12,6, 114,20,0,1,task==1 ? 5 : 3, 0,28,MTLPrimitiveTypeTriangle,0,0,3,0};
     uint32_t header[] = {8 + sizeof packet + sizeof draw,0,26,8 + sizeof packet};
-    uint8_t *dst = taskData + 2048;
+    assert(commandOffset + sizeof header + sizeof packet + sizeof draw <= sizeof taskData);
+    uint8_t *dst = taskData + commandOffset;
     memcpy(dst,header,sizeof header);
     memcpy(dst+sizeof header,packet,sizeof packet);
     memcpy(dst+sizeof header+sizeof packet,draw,sizeof draw);
-    uint32_t cmd[] = {task, declared ? 1 : 0, 1, task==1 ? 1 : 3,0, 2048,0,header[0]+8,0};
+    uint32_t cmd[] = {task, declared ? 1 : 0, 1, task==1 ? 1 : 3,0, commandOffset,0,header[0]+8,0};
     if (!declared) memmove(cmd+3, cmd+5, 16);
 #ifdef PRIOR
     r->current_epoch = hv_gpu_epoch_next(&r->command_epoch);
@@ -233,6 +235,7 @@ static unsigned refresh(char **argv) {
         // One allocation, one mapping and two views. Move the descriptors
         // when the mapping changes. This case needs no cache invalidation fix.
         uint32_t addr1 = 512+128*(7+2*(n/2)), addr2 = addr1+128;
+        assert(addr2 + 96 <= commandOffset);
         memcpy(taskData+addr1,taskData+512+128,96);
         memcpy(taskData+addr2,taskData+512+128*3,96);
         memcpy(taskData+128+12+4,&addr1,4);
