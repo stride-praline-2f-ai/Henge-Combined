@@ -20,6 +20,11 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
           path: Henge
+      - uses: actions/checkout@v4
+        with:
+          ref: 5708175d8a1b49a1a2a70c09d0a14c7b612d0523
+          persist-credentials: false
+          path: candidate
       - name: Replay identical XR and opacity writes on Apple Silicon
         working-directory: Henge
         run: |
@@ -28,10 +33,9 @@ jobs:
           latest=$(python3 ../integration/ci/latest_xcode.py)
           if [[ -n "$latest" ]]; then export DEVELOPER_DIR="$latest"; fi
           xcodebuild -version
-          bash ../integration/ci/idream-apply.sh
-          git apply --index ../integration/ci/idream-web-sync.patch
-          git diff --cached --check
-          echo "TREE=$(git write-tree)"
-          make -j4 -f Makefile -f ../integration/tests/web_sync.mk -f ../integration/tests/web_overlap.mk build/test_web_sync build/test_web_overlap
-          build/test_web_sync
-          build/test_web_overlap
+          bash ../candidate/ci/idream-apply.sh
+          echo "TREE=$(git rev-parse 'HEAD^{tree}')"
+          echo "COMMIT=$(git rev-parse HEAD)"
+          test "$(git rev-parse 'HEAD^{tree}')" = "c7f1b71a192a71918079620983b7f73ac06547b2"
+          make -j4 -f Makefile -f ../integration/tests/web_scroll.mk build/test_web_scroll
+          build/test_web_scroll
