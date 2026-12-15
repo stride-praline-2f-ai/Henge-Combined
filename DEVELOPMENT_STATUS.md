@@ -4,6 +4,12 @@
 
 [Previous investigation](review/status-session-227.md) · [Build and tests](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/49439789434) · [Installation, licensing and rebuild instructions](README.md)
 
+## Anki in the virtual Mac · 15 December 2026
+
+The user reported a black Anki window with the macOS menu bar still visible, then confirmed Anki was working. The installed Anki version, recovery step and behaviour on a subsequent normal launch are unconfirmed. No Henge graphics or VM settings were changed for this report.
+
+If it recurs, quit Anki and hold Shift while opening it. [Anki 26.11](https://github.com/ankitects/anki/blob/3bd448040c3dd432134fa2e0284dd9a703b0b726/qt/aqt/__init__.py#L728-L736) selects software rendering in safe mode. That mode also skips add-ons and automatic sync, so a successful launch alone cannot isolate the cause. If only safe mode works, try [Anki → Preferences → Video driver → Software](https://docs.ankiweb.net/manual/platform/mac/display-issues) and reopen normally to check whether the window stays visible with add-ons enabled.
+
 ## BlkDev9 review and independent integration · 15 December 2026
 
 [Complete review and reproduction](review/blkdev9/README.md) · [Development source](https://github.com/stride-praline-2f-ai/Henge-Combined/commit/f384b56f8e5ba242c321886be9eaf5af52f50028) · [ARM64 build and validation](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/49584675865)
