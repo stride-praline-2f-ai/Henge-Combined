@@ -65,6 +65,14 @@ The user reports working pages across every version they tested. The reviewed bu
 
 The ARM64 session job passed all 22 steps, including core, VM lifecycle, storage, display, input, memory, launch, resume, encrypted Remote loopback, HEVC and Metal tests. Separate local sanitizer runs passed the 33 page-list checks, XR layout, padding and opacity boundaries, deferred mapper acknowledgement and five display modes. The 228 change from the 227 engine is confined to `devices/pvg_metal.m`. The latest reviewed iDream main revision `c7d150a0488fb696bd3ebb3722a2b63067e317ea` contains no later edits to that renderer.
 
+[Independent verification](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/49441307296) rebuilt the exact 228 tree, ran the refresh and both two-task suites three times each, and repeated the full viewport checks at both sizes. All three short suites also passed with Metal API Validation enabled. Compiler warnings remain for inherited deprecated Metal resource and store-action APIs. No warnings were promoted to test passes or filtered out of the run logs.
+
+## Package
+
+[Actions IPA](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/49439789434/artifacts/16833078607) · [Prerelease and corresponding source](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/tag/idream-0.0.3-session-228)
+
+All 25 package steps passed with Xcode 27.2 and iPhoneOS SDK 27.2. The archive checks covered signature structure, ARM64 slices, bundle identifiers, JIT extension and framework, helper resources, entitlements, permission strings, absence of packaged firmware and the presence of the new diagnostics. The build used ad-hoc signing. IPA SHA-256 is `9e03e034c12f640f1a24d1d3081f846d7ff45a3a24130a4caf80a640ec5ae73c`.
+
 ## Next verification
 
 A hosted runner cannot reach the user's iPad, installed guest or live tabs. The release stays a prerelease. To protect the virtual disk, reopen an existing save using its original build and shut down macOS normally. Back up the disk and auxiliary storage before replacing the app. The ad-hoc app, JIT helper and embedded framework need personal re-signing. Follow the [installation guide](README.md). There are no firmware, guest images or personal signing credentials in this distribution.
