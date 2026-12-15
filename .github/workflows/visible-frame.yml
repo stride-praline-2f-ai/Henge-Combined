@@ -33,22 +33,15 @@ jobs:
           xcodebuild -version
           bash ../integration/ci/idream-apply.sh
           test "$(git rev-parse HEAD)" = 59375e8268ca154a52654a07173c31686e600284
-          for dims in "2752 2064" "2560 1920"; do
-            read -r w h <<< "$dims"
-            flags="-DPAGE_W=$w -DPAGE_H=$h"
-            rm -f build/test_web_desktop
-            make -j4 -f Makefile -f ../integration/tests/web_desktop.mk DIMS="$flags" build/test_web_desktop
-            xcrun clang -fobjc-arc -Wall -Wextra $flags ../integration/tests/capture_viewport.m -framework AppKit -framework WebKit -framework CoreGraphics -o build/capture_viewport
-            build/capture_viewport
-            build/test_web_desktop before.rgba after.rgba
-            mv before.png before-$w.png
-            mv after.png after-$w.png
-          done
+          make -j4 -f Makefile -f ../integration/tests/web_twotask.mk build/test_web_twotask
+          xcrun clang -fobjc-arc -Wall -Wextra ../integration/tests/capture_page.m -framework AppKit -framework WebKit -framework CoreGraphics -o build/capture_page
+          build/capture_page
+          build/test_web_twotask before.rgba after.rgba
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: WebKit-viewport
           path: |
-            Henge/before-*.png
-            Henge/after-*.png
+            Henge/before.png
+            Henge/after.png
           if-no-files-found: warn
