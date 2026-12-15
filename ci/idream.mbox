@@ -1,7 +1,7 @@
 From 901338167897a5a4a57b73d646b0028dce46bfc3 Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Sun, 13 Dec 2026 17:44:16 +0000
-Subject: [PATCH 01/13] Add manual pause, resume and verified Save & Close to
+Subject: [PATCH 01/14] Add manual pause, resume and verified Save & Close to
  official iDream 0.0.3
 
 ---
@@ -459,7 +459,7 @@ index 35b867c..0931b11 100644
 From 0d14690f46d26116320d9db345db99346b77e21d Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Sun, 13 Dec 2026 17:50:40 +0000
-Subject: [PATCH 02/13] Reopen a verified saved Mac at launch with a
+Subject: [PATCH 02/14] Reopen a verified saved Mac at launch with a
  macOS-style loading screen and test official iDream fixtures
 
 ---
@@ -937,7 +937,7 @@ index 0931b11..7f353bc 100644
 From a30ac8118210ad02f23252771e83b8eb36c082a8 Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Sun, 13 Dec 2026 17:54:00 +0000
-Subject: [PATCH 03/13] Check deferred HID contact before drag and exact iDream
+Subject: [PATCH 03/14] Check deferred HID contact before drag and exact iDream
  storage errors, exercise display and memory tests
 
 ---
@@ -1002,7 +1002,7 @@ index 8aa8837..489dbfa 100644
 From 18de75956fa67d6e74d44010dfd9823af95e4845 Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Sun, 13 Dec 2026 17:55:59 +0000
-Subject: [PATCH 04/13] Verify iDream HID axis packing, release coordinates,
+Subject: [PATCH 04/14] Verify iDream HID axis packing, release coordinates,
  and full iOS app compilation
 
 ---
@@ -1074,7 +1074,7 @@ index c64f59f..1a32834 100644
 From a116786dc54019e1731b6d920bee10ad9f073fa2 Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Mon, 14 Dec 2026 11:40:10 +0000
-Subject: [PATCH 05/13] Match the centered Mac startup reference and test the
+Subject: [PATCH 05/14] Match the centered Mac startup reference and test the
  SwiftUI artwork at eight sizes
 
 ---
@@ -1431,7 +1431,7 @@ index 0000000..6915f3d
 From 6b8aef96637dbec269c3d710e1443cc4c1a0c76c Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Mon, 14 Dec 2026 16:03:13 +0000
-Subject: [PATCH 06/13] Stream the running Mac to a paired client and rearm
+Subject: [PATCH 06/14] Stream the running Mac to a paired client and rearm
  host resume on foreground activation
 
 ---
@@ -3327,7 +3327,7 @@ index 0000000..daf9d93
 From 4b44860d77990c4e854b0d49447d495a80044abf Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Mon, 14 Dec 2026 16:07:02 +0000
-Subject: [PATCH 07/13] Handle interrupted video and pointer streams and
+Subject: [PATCH 07/14] Handle interrupted video and pointer streams and
  isolate discovery callbacks on main
 
 ---
@@ -3684,7 +3684,7 @@ index daf9d93..d7dd2b8 100644
 From 691dcc8e61af1f296db17a905eb23a905ebf5cf6 Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Mon, 14 Dec 2026 16:08:52 +0000
-Subject: [PATCH 08/13] Bound unattended remote wake time and match iDream
+Subject: [PATCH 08/14] Bound unattended remote wake time and match iDream
  click delivery
 
 ---
@@ -3961,7 +3961,7 @@ index d7dd2b8..8c98bf5 100644
 From 4fdc7e0d152359d7931873dddb98a0ec2a60b030 Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Mon, 14 Dec 2026 16:34:28 +0000
-Subject: [PATCH 09/13] Use individual SwiftUI State declarations for Xcode 27
+Subject: [PATCH 09/14] Use individual SwiftUI State declarations for Xcode 27
  settings bindings
 
 ---
@@ -3995,7 +3995,7 @@ index bfdf9c8..337179d 100644
 From bb80f0a860e923474034dfddc21a5dcc3e199522 Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Mon, 14 Dec 2026 18:39:35 +0000
-Subject: [PATCH 10/13] Add per-Mac Desktop Retina with panel-aware geometry
+Subject: [PATCH 10/14] Add per-Mac Desktop Retina with panel-aware geometry
  and pinned saved displays
 
 ---
@@ -4654,7 +4654,7 @@ index 489dbfa..cda692d 100644
 From 854b1b5dd01c20f7659599fcfb6ac32bf7e8cb20 Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Mon, 14 Dec 2026 20:15:25 +0000
-Subject: [PATCH 11/13] Preserve WebKit colour and alpha through GPU tile
+Subject: [PATCH 11/14] Preserve WebKit colour and alpha through GPU tile
  handoff and page reuse
 
 ---
@@ -5858,7 +5858,7 @@ index 0000000..758fee0
 From fce4794b8836febe4bbda3598638415258adae81 Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Mon, 14 Dec 2026 20:40:36 +0000
-Subject: [PATCH 12/13] Bind WebKit format 550 as a paired XR IOSurface and
+Subject: [PATCH 12/14] Bind WebKit format 550 as a paired XR IOSurface and
  track both stored planes
 
 ---
@@ -6369,7 +6369,7 @@ index 4d83459..c4dff5e 100644
 From f89f89e7a3e15e726a17d6baec1412e5bd24a523 Mon Sep 17 00:00:00 2001
 From: Henge Combined CI <henge-combined@users.noreply.github.com>
 Date: Mon, 14 Dec 2026 21:30:46 +0000
-Subject: [PATCH 13/13] Compare guest, IOSurface and GPU opacity and sample
+Subject: [PATCH 13/14] Compare guest, IOSurface and GPU opacity and sample
  remapped XR pixels in Metal
 
 ---
@@ -6507,6 +6507,166 @@ index c4dff5e..bc415d9 100644
      free(a);
      printf("WebKit packed colour after remap: %08x\n", first);
      puts("WebKit 550: 352x352, five attachments, 123904 colour and alpha pixels, padding and remap passed");
+-- 
+2.56.1
+
+
+From 7744ae86d44c2a19800540820afd678241ac4fbf Mon Sep 17 00:00:00 2001
+From: Henge Combined CI <henge-combined@users.noreply.github.com>
+Date: Tue, 15 Dec 2026 00:26:14 +0000
+Subject: [PATCH 14/14] Keep shared WebKit tiles alive through pending GPU
+ writeback
+
+---
+ devices/pvg_metal.m | 61 ++++++++++++++++++++++++++++++++++++++++-----
+ 1 file changed, 55 insertions(+), 6 deletions(-)
+
+diff --git a/devices/pvg_metal.m b/devices/pvg_metal.m
+index f7653c0..e290909 100644
+--- a/devices/pvg_metal.m
++++ b/devices/pvg_metal.m
+@@ -100,6 +100,9 @@ enum { OBJ_BUFFER = 1, OBJ_TEXTURE = 2, OBJ_FUNCTION = 6, OBJ_SERIALIZED = 7, OB
+ @interface HvPlanes : NSObject {
+ @public
+     unsigned users;
++    /* The replay worker creates this group lazily and owns the registry.
++       Only completed GPU-to-guest transfers leave the group. */
++    dispatch_group_t writes;
+     id<MTLBuffer> direct;
+     id host;
+     uint64_t hash[4], generation[4];
+@@ -195,6 +198,8 @@ enum { OBJ_BUFFER = 1, OBJ_TEXTURE = 2, OBJ_FUNCTION = 6, OBJ_SERIALIZED = 7, OB
+     BOOL pipeline_set; /* in the open encoder */
+     BOOL tess_factors; /* so is a tessellation factor buffer */
+     uint32_t pre_raster_samples, pre_imageblock, pre_threadgroup, pre_tile_w, pre_tile_h; /* for the next pass */
++    /* Bounded diagnostics for XR page tiles. No guest content is logged. */
++    uint64_t xr_views, xr_stores, xr_binds, xr_handoffs;
+     BOOL tracing; /* HV_PVG_TRACE_FILE exists: say what each exec draws */
+     /* The newest frame, BGRA, for hv_pvg_metal_frame, and the same without the pointer on it. */
+     uint8_t *frame, *base;
+@@ -1057,7 +1062,25 @@ static void sync_iosurface(HvObject *s) {
+     HvObject *s = surfaces[@(mapping)];
+     if (s) {
+         s->retired = YES;
+-        if (s->planar_key && --s->planes->users == 0) [planar removeObjectForKey:s->planar_key];
++        NSData *key = s->planar_key;
++        HvPlanes *entry = s->planes;
++        if (key && --entry->users == 0) {
++            /* Another process may already have the same physical pages.
++               Dropping the IOSurface while its readback is pending lets a
++               second mapping import transparent, pre-render guest bytes.
++               Retire the id now but retain this exact backing until safe. */
++            if (!entry->writes || !dispatch_group_wait(entry->writes, DISPATCH_TIME_NOW)) {
++                [planar removeObjectForKey:key];
++            } else {
++                dispatch_group_notify(entry->writes, worker, ^{
++                    /* A new mapping can arrive before cleanup runs. Never
++                       evict a newer entry, a live alias or a later write. */
++                    if (self->planar[key] == entry && entry->users == 0 &&
++                        !dispatch_group_wait(entry->writes, DISPATCH_TIME_NOW))
++                        [self->planar removeObjectForKey:key];
++                });
++            }
++        }
+         [surfaces removeObjectForKey:@(mapping)];
+     }
+     [mapped_textures removeObjectForKey:@(mapping)];
+@@ -1161,7 +1184,12 @@ static void sync_iosurface(HvObject *s) {
+             }
+             if (complete) planar[pk] = entry;
+         }
+-        if (complete) surface->planar_key = pk, entry->users++;
++        if (complete) {
++            if (!entry->users && entry->writes && surface->fourcc == 'b3a8' &&
++                dispatch_group_wait(entry->writes, DISPATCH_TIME_NOW)) xr_handoffs++;
++            surface->planar_key = pk;
++            entry->users++;
++        }
+         surface->planes = entry;
+         if (entry->host) {
+             surface->iosurface = (IOSurfaceRef)CFRetain((__bridge CFTypeRef)entry->host);
+@@ -1257,6 +1285,7 @@ static void sync_iosurface(HvObject *s) {
+         BOOL valid = valid_xr_view(surface, t, plane);
+         if (valid) o->object = [device newTextureWithDescriptor:t iosurface:surface->iosurface plane:0];
+         o->paired_view = o->object != nil;
++        if (o->paired_view) xr_views++;
+         if (o->object) mapped_textures[@(h.mapping)] = o->object;
+         static int made, rejected;
+         if (o->object ? made++ < 8 : rejected++ < 4)
+@@ -1622,10 +1651,14 @@ typedef struct {
+             if (o + 0x3c > r.size) break;
+             if (!(U32(o) | U32(o + 4))) continue;
+             MTLRenderPassColorAttachmentDescriptor *a = d.colorAttachments[i];
+-            if (a.storeAction != MTLStoreActionDontCare && paired_xr(a.texture.pixelFormat))
++            if (a.storeAction != MTLStoreActionDontCare && paired_xr(a.texture.pixelFormat)) {
++                xr_stores++;
+                 queue_planes([self object:U32(o) task:task], YES, pending);
+-            if (U32(o + 4) && paired_xr(a.resolveTexture.pixelFormat))
++            }
++            if (U32(o + 4) && paired_xr(a.resolveTexture.pixelFormat)) {
++                xr_stores++;
+                 queue_planes([self object:U32(o + 4) task:task], YES, pending);
++            }
+         }
+     }
+     if (!e) {
+@@ -1722,8 +1755,10 @@ typedef struct {
+         __unsafe_unretained id<MTLTexture> items[128];
+         id strong[128];
+         for (uint32_t i = 0; i < count; i++) {
+-            strong[i] = [self get:U32(8 + i * 4) task:task];
++            HvObject *view = [self object:U32(8 + i * 4) task:task];
++            strong[i] = view ? view->object : nil;
+             items[i] = strong[i];
++            if (view && view->paired_view && items[i]) xr_binds++;
+         }
+         if (tracing) for (uint32_t i = 0; i < count; i++) {
+             id<MTLTexture> x = strong[i];
+@@ -2105,8 +2140,10 @@ typedef struct {
+         __unsafe_unretained id<MTLTexture> items[128];
+         id strong[128];
+         for (uint32_t i = 0; i < count; i++) {
+-            strong[i] = [self get:U32(8 + i * 4) task:task];
++            HvObject *view = [self object:U32(8 + i * 4) task:task];
++            strong[i] = view ? view->object : nil;
+             items[i] = strong[i];
++            if (view && view->paired_view && items[i]) xr_binds++;
+         }
+         if (tracing) for (uint32_t i = 0; i < count; i++) {
+             id<MTLTexture> x = strong[i];
+@@ -2309,6 +2346,15 @@ typedef struct {
+     static int sync = -1; /* HV_PVG_SYNC: wait for the GPU after every batch */
+     if (sync < 0) sync = getenv("HV_PVG_SYNC") != NULL;
+     HvPvgLite *l = lite;
++    /* Pin each exact allocation through all its pending plane copies. The
++       completion must release every pin, including superseded generations
++       and failed command buffers. Never wait for unrelated GPU work. */
++    for (NSArray *pair in transfers) {
++        HvObject *s = pair[0];
++        if (!s->planar_key) continue;
++        if (!s->planes->writes) s->planes->writes = dispatch_group_create();
++        dispatch_group_enter(s->planes->writes);
++    }
+     atomic_fetch_add(&inflight, 1);
+     dispatch_group_enter(completions);
+     [cb addCompletedHandler:^(id<MTLCommandBuffer> done) {
+@@ -2330,6 +2376,7 @@ typedef struct {
+                 }
+                 os_unfair_lock_unlock(&iosurface_sync_lock);
+             }
++            if (s->planar_key) dispatch_group_leave(s->planes->writes);
+         }
+         if (complete) hv_pvg_lite_complete(l, ch, stamp);
+         atomic_fetch_sub(&self->inflight, 1);
+@@ -2488,6 +2535,8 @@ typedef struct {
+         static double t0;
+         if (!t0) t0 = now_seconds();
+         fprintf(stderr, "hengevm: pvg-metal: %llu execs, %llu draws, %llu failed, %llu synced, %llu remaps, %.0f s; encoding %.2f s, waiting for the GPU %.2f s\n", (unsigned long long)execs, (unsigned long long)draws, (unsigned long long)failed, (unsigned long long)synced, (unsigned long long)remaps, now_seconds() - t0, encode_time, gpu_wait_time);
++        if (xr_views) fprintf(stderr, "hengevm: WebKit XR totals: %llu views, %llu stores, %llu fragment/tile/compute bindings, %llu early handoffs\n",
++                              xr_views, xr_stores, xr_binds, xr_handoffs);
+         encode_time = gpu_wait_time = 0;
+     }
+     return YES;
 -- 
 2.56.1
 

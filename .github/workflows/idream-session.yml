@@ -274,6 +274,14 @@ jobs:
           python3 ../integration/tests/test_mapper_lifetime.py . | tee ../reports/fallback.log
           make -j4 -f Makefile -f ../integration/tests/web_fallback.mk build/test_web_fallback
           build/test_web_fallback 2>&1 | tee -a ../reports/fallback.log
+      - name: Reopen WebKit tiles during pending GPU readback
+        if: success() || failure()
+        working-directory: Henge
+        run: |
+          set -euo pipefail
+          python3 ../integration/tests/test_web_layout.py . | tee ../reports/handoff.log
+          make -j4 -f Makefile -f ../integration/tests/web_handoff.mk build/test_web_handoff
+          build/test_web_handoff 2>&1 | tee -a ../reports/handoff.log
       - name: Archive tests
         if: always()
         uses: actions/upload-artifact@v4
