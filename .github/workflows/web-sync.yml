@@ -1,43 +1,48 @@
-name: WebKit page through guest memory and Metal
+name: Rebuild graphics tests from the published source archive
 on:
   push:
     branches: [codex/webkit-sync]
 permissions:
   contents: read
 jobs:
-  compare:
+  release:
     runs-on: xcode-27
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-          path: integration
-      - uses: actions/checkout@v4
-        with:
-          repository: JacobSalih/iDream
-          ref: 6c70d830263d7501013c809c4f2661c66c26ddab
-          fetch-depth: 0
-          persist-credentials: false
-          path: Henge
-      - uses: actions/checkout@v4
-        with:
-          ref: 5708175d8a1b49a1a2a70c09d0a14c7b612d0523
-          persist-credentials: false
-          path: candidate
-      - name: Load, scroll and verify actual WKWebView content through the GPU bridge
-        working-directory: Henge
+      - name: Verify every public download before compiling the released sources
         run: |
           set -euo pipefail
           test "$(uname -m)" = arm64
+          base=https://github.com/stride-praline-2f-ai/Henge-Combined/releases/download/idream-0.0.3-session-227
+          for file in Henge-Combined-Ultimate.ipa Henge-Combined-Ultimate-source-and-tests.tar.gz SHA256SUMS.txt SOURCE.txt; do
+            curl --retry 3 -fsSL "$base/$file" -o "$file"
+          done
+          echo 'cedcac18c5f3cbba64db44f989db98334c30d2eaa72e3ed0296aa7e56b313e35  Henge-Combined-Ultimate.ipa' | shasum -a 256 -c -
+          echo '4555efd464e0bd67ca6b747b077cf825d61bf15c363c315d70640cdb694076f2  Henge-Combined-Ultimate-source-and-tests.tar.gz' | shasum -a 256 -c -
+          shasum -a 256 -c SHA256SUMS.txt
+          grep -Fx 'integration_commit=5708175d8a1b49a1a2a70c09d0a14c7b612d0523' SOURCE.txt
+          grep -Fx 'engine_tree=c7f1b71a192a71918079620983b7f73ac06547b2' SOURCE.txt
+          grep -Fx 'engine_commit=82a6deb1e2ae063bd459fe0701ac75fa0a4f082a' SOURCE.txt
+          mkdir integration
+          tar -xzf Henge-Combined-Ultimate-source-and-tests.tar.gz -C integration
+          cmp SOURCE.txt integration/build/reports/source.txt
+          engine=integration/build/reports/henge-source.tar.gz
+          python3 integration/ci/verify_archive.py Henge-Combined-Ultimate.ipa SOURCE.txt "$engine"
+          tar -xzf "$engine"
+          ditto -x -k Henge-Combined-Ultimate.ipa unsigned-check
+          codesign --verify --deep --strict --verbose=2 unsigned-check/Payload/Henge.app
+      - name: Test published page, handoff, copy and scroll code on a fresh host
+        working-directory: Henge
+        run: |
+          set -euo pipefail
           latest=$(python3 ../integration/ci/latest_xcode.py)
           if [[ -n "$latest" ]]; then export DEVELOPER_DIR="$latest"; fi
           xcodebuild -version
-          bash ../candidate/ci/idream-apply.sh
-          echo "TREE=$(git rev-parse 'HEAD^{tree}')"
-          echo "COMMIT=$(git rev-parse HEAD)"
-          test "$(git rev-parse 'HEAD^{tree}')" = "c7f1b71a192a71918079620983b7f73ac06547b2"
-          make -j4 -f Makefile -f ../integration/tests/web_page.mk build/test_web_page
+          make -j4 -f Makefile -f ../integration/tests/web_scroll.mk -f ../integration/tests/web_sync.mk -f ../integration/tests/web_handoff.mk -f ../integration/tests/web_overlap.mk -f ../integration/tests/web_page.mk build/test_web_page build/test_web_sync build/test_web_scroll build/test_web_handoff build/test_web_overlap
+          build/test_web_handoff
+          build/test_web_overlap
+          build/test_web_sync
+          build/test_web_scroll
           xcrun clang -fobjc-arc -Wall -Wextra ../integration/tests/capture_page.m -framework AppKit -framework WebKit -framework CoreGraphics -o build/capture_page
           build/capture_page
           build/test_web_page before.rgba after.rgba
