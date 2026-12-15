@@ -1,4 +1,4 @@
-name: Check worker shutdown after failed boots
+name: WebKit page through guest memory and Metal
 on:
   push:
     branches: [codex/webkit-sync]
@@ -25,7 +25,7 @@ jobs:
           ref: 5708175d8a1b49a1a2a70c09d0a14c7b612d0523
           persist-credentials: false
           path: candidate
-      - name: Check lifecycle and worker counts on Apple Silicon
+      - name: Load, scroll and verify actual WKWebView content through the GPU bridge
         working-directory: Henge
         run: |
           set -euo pipefail
@@ -37,25 +37,15 @@ jobs:
           echo "TREE=$(git rev-parse 'HEAD^{tree}')"
           echo "COMMIT=$(git rev-parse HEAD)"
           test "$(git rev-parse 'HEAD^{tree}')" = "c7f1b71a192a71918079620983b7f73ac06547b2"
-          brew install pkg-config libslirp
-          make -j4 build/test_vm_lifecycle
-          mv build/test_vm_lifecycle build/untouched
-          python3 ../integration/tests/observe_worker_counts.py
-          make -j4 build/test_vm_lifecycle
-          errors=0
-          for binary in build/untouched build/test_vm_lifecycle; do
-            for n in {1..12}; do
-              echo "Lifecycle run $binary $n"
-              if ! "$binary" >result.log 2>&1; then
-                cat result.log
-                errors=$((errors + 1))
-              else
-                grep -E 'Snapshot [0-3]|VM lifecycle:' result.log
-                if [[ "$binary" == build/test_vm_lifecycle ]]; then
-                  test "$(grep -c 'Snapshot [0-3] threads=' result.log)" = 4
-                fi
-              fi
-            done
-          done
-          echo "Failed processes=$errors"
-          test "$errors" = 0
+          make -j4 -f Makefile -f ../integration/tests/web_page.mk build/test_web_page
+          xcrun clang -fobjc-arc -Wall -Wextra ../integration/tests/capture_page.m -framework AppKit -framework WebKit -framework CoreGraphics -o build/capture_page
+          build/capture_page
+          build/test_web_page before.rgba after.rgba
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: WebKit-page-fixtures
+          path: |
+            Henge/before.png
+            Henge/after.png
+          if-no-files-found: warn
