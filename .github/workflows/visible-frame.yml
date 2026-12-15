@@ -45,7 +45,8 @@ jobs:
             sed -i '' 's/ tests\/test_web_tile.m / /' ../integration/tests/web_refresh.mk
           fi
           sw_vers
-          system_profiler SPDisplaysDataType | grep -E 'Chipset Model|Metal Support|Resolution'
+          system_profiler SPDisplaysDataType -json > build-displays.json
+          python3 -c 'import json; print("Runner display adapters",len(json.load(open("build-displays.json")).get("SPDisplaysDataType",[])))'
           make -j4 -f Makefile -f ../integration/tests/web_refresh.mk build/test_web_refresh
           xcrun clang -fobjc-arc -Wall -Wextra ../integration/tests/capture_page.m -framework AppKit -framework WebKit -framework CoreGraphics -o build/capture_page
           build/capture_page
