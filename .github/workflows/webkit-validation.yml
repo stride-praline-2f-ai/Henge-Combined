@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [codex/webkit-validation]
-    paths: ['tests/test_web_fallback.m', 'tests/web_fallback.mk', 'tests/test_mapper_lifetime.py', '.github/workflows/webkit-validation.yml']
+    paths: ['tests/test_web_*.m', 'tests/web_*.mk', 'tests/capture_page.m', 'tests/test_mapper_lifetime.py', '.github/workflows/webkit-validation.yml']
 permissions:
   contents: read
 jobs:
@@ -27,9 +27,25 @@ jobs:
         run: |
           set -euo pipefail
           test "$(uname -m)" = arm64
+          latest=$(python3 ../integration/ci/latest_xcode.py)
+          if [[ -n "$latest" ]]; then export DEVELOPER_DIR="$latest"; fi
           xcodebuild -version
           bash ../integration/ci/idream-apply.sh
           git rev-parse HEAD 'HEAD^{tree}'
           python3 ../integration/tests/test_mapper_lifetime.py .
           make -j4 -f Makefile -f ../integration/tests/web_fallback.mk build/test_web_fallback
           build/test_web_fallback
+          make -j4 -f Makefile -f ../integration/tests/web_scroll.mk build/test_web_scroll
+          build/test_web_scroll
+          make -j4 -f Makefile -f ../integration/tests/web_page.mk build/test_web_page
+          xcrun clang -fobjc-arc -Wall -Wextra ../integration/tests/capture_page.m -framework AppKit -framework WebKit -framework CoreGraphics -o build/capture_page
+          build/capture_page
+          build/test_web_page before.rgba after.rgba
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: WebKit-page-fixtures
+          path: |
+            Henge/before.png
+            Henge/after.png
+          if-no-files-found: warn

@@ -15,7 +15,12 @@ gh api "repos/$GH_REPO/actions/runs/$run/jobs" | jq -e '
   all(.steps[]; .conclusion == "success"))'
 gh run download "$run" --name iDream-session-ipa --dir "$work/assets"
 gh run download "$run" --name iDream-session-reports --dir "$work/build"
-gh run download "$run" --name iDream-session-tests --dir "$work/checks"
+# A failed attempt can also have its own test archive. A retry must be
+# judged by the successful job's own receipt, while all logs are retained.
+checks_id=$(gh api "repos/$GH_REPO/actions/runs/$run/artifacts" --jq '[.artifacts[] | select(.name=="iDream-session-tests" and (.expired|not))] | max_by(.id).id')
+[[ $checks_id =~ ^[0-9]+$ ]]
+gh api "repos/$GH_REPO/actions/artifacts/$checks_id/zip" > "$work/tests.zip"
+unzip -q "$work/tests.zip" -d "$work/checks"
 test "$(find "$work/assets" -type f | wc -l)" -eq 1
 rep="$work/build/reports"
 for receipt in "$rep/source.txt" "$work/checks/source.txt"; do
@@ -48,6 +53,9 @@ grep -Fx 'PASS 352x352 paired XR layout, invalid views, bidirectional pitch and 
 grep -Fx 'XR handoff: shared=1, guest alpha=128, consumer alpha=128' "$work/checks/handoff.log"
 grep -Fx 'WebKit handoff: remap before completion retained colour and opacity' "$work/checks/handoff.log"
 grep -Fx 'WebKit handoff: unclaimed backing released after completion' "$work/checks/handoff.log"
+grep -Fx 'WebKit sync: 12 render, copy, partial rectangle and opacity checks passed' "$work/checks/web-sync.log"
+grep -Fx 'WebKit overlap: 16 two-writer handoffs, reused mapping ID, latest opacity and cleanup passed' "$work/checks/web-sync.log"
+test "$(grep -c '^Sync comparison: .*matching=123904/123904 correctHost=123904' "$work/checks/web-sync.log")" = 12
 test "$(head -1 "$rep/package.txt"|awk '{print $1}')" = "$expected"
 attempts=$(gh api "repos/$GH_REPO/actions/runs/$run" --jq '.run_attempt')
 for attempt in $(seq 1 "$attempts"); do
@@ -71,6 +79,7 @@ grep -F 'WebKit 550: 352x352, five attachments, 123904 colour and alpha pixels, 
 grep -F 'PASS IOSurface: shared opacity' "$work/full-build.log"
 grep -F 'XR handoff: shared=1, guest alpha=128, consumer alpha=128' "$work/full-build.log"
 grep -F 'WebKit handoff: unclaimed backing released after completion' "$work/full-build.log"
+grep -F 'WebKit sync: 12 render, copy, partial rectangle and opacity checks passed' "$work/full-build.log"
 stik=32287268fa5824f9edce4cb359f5833ce0cf7b00
 git clone --quiet --no-checkout --depth 1 --branch 1.9.0 https://github.com/StikDebug/StikJIT.git "$work/stik"
 test "$(git -C "$work/stik" rev-parse HEAD)" = "$stik"
@@ -90,7 +99,8 @@ with zipfile.ZipFile(sys.argv[1]) as z:
         print(info['CFBundleIdentifier'], info['CFBundleVersion'], info['DTSDKName'])
         if str(info['CFBundleVersion']) != sys.argv[2]:
             raise ValueError('release and bundle version mismatch')
-    if b'early handoffs' not in z.read('Payload/Henge.app/Henge'):
+    exe = z.read('Payload/Henge.app/Henge')
+    if not all(label in exe for label in (b'early handoffs', b'split stores', b'paired copies')):
         raise ValueError('WebKit diagnostics missing in executable')
 PYIPA
 cp "$rep/source.txt" "$work/assets/SOURCE.txt"
@@ -101,7 +111,7 @@ cd "$work/assets"
 printf '%s  %s\n' "$expected" "$ipa" | sha256sum -c -
 unzip -tq "$ipa"
 sha256sum "$ipa" "$src" SOURCE.txt | tee SHA256SUMS.txt
-gh release create "$tag" --draft --prerelease --target "$commit" --title 'iDream 0.0.3 · WebKit tile handoff · Community build' --notes-file "$work/notes.md" "$ipa" "$src" SOURCE.txt SHA256SUMS.txt
+gh release create "$tag" --draft --prerelease --target "$commit" --title 'iDream 0.0.3 · WebKit colour and opacity copies · Community build' --notes-file "$work/notes.md" "$ipa" "$src" SOURCE.txt SHA256SUMS.txt
 gh release download "$tag" --dir "$work/received"
 (cd "$work/received" && sha256sum -c SHA256SUMS.txt && cmp SHA256SUMS.txt "$work/assets/SHA256SUMS.txt")
 gh release edit "$tag" --draft=false --prerelease --latest=false
