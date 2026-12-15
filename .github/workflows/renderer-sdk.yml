@@ -37,8 +37,13 @@ jobs:
           make -j4 -f Makefile -f ../integration/tests/web_twotask.mk build/test_web_twotask build/test_web_wide
           xcrun clang -fobjc-arc -Wall -Wextra ../integration/tests/capture_page.m -framework AppKit -framework WebKit -framework CoreGraphics -o build/capture_page
           build/capture_page
-          MTL_DEBUG_LAYER=1 build/test_web_twotask before.rgba after.rgba
-          MTL_DEBUG_LAYER=1 build/test_web_wide before.rgba after.rgba
+      - name: Check square tiles
+        working-directory: Henge
+        run: MTL_DEBUG_LAYER=1 build/test_web_twotask before.rgba after.rgba
+      - name: Check wide tiles independently
+        if: success() || failure()
+        working-directory: Henge
+        run: MTL_DEBUG_LAYER=1 build/test_web_wide before.rgba after.rgba
   compare:
     runs-on: xcode-27
     timeout-minutes: 15
