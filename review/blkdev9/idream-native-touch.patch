@@ -1,0 +1,24 @@
+diff --git a/host/vm.c b/host/vm.c
+index 7ee938f..3f19473 100644
+--- a/host/vm.c
++++ b/host/vm.c
+@@ -27,4 +27,5 @@
+ #include "legacy_vmm.h"
+ #include "mmu.h"
++#include "native_touch.h"
+ #include "trans_cache.h"
+ #include "platform.h"
+diff --git a/ios/project.yml b/ios/project.yml
+index 3269df4..e4538cb 100644
+--- a/ios/project.yml
++++ b/ios/project.yml
+@@ -138,5 +138,8 @@ targets:
+         script: |
+           set -e
+-          cp "$SRCROOT/../build/henge-agent.gz" "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/henge-agent.gz"
++          touch="$SRCROOT/../build/henge-touch-agent.tar.gz"
++          gzip -t "$touch"
++          tar -tzf "$touch" | grep -Fx 'Henge Touch Agent.app/Contents/MacOS/henge-touch-agent'
++          cp "$SRCROOT/../build/henge-agent.gz" "$touch" "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/"
+           rm -f "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/tl-samples.dmg"
+           cp -X "$SRCROOT/../build/tl-samples.dmg" "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/tl-samples.dmg"
