@@ -98,6 +98,7 @@ static void measure(unsigned tag, BOOL paired, unsigned flags) {
 #endif
     r->completions = dispatch_group_create();
     r->worker = dispatch_queue_create("sync", DISPATCH_QUEUE_SERIAL);
+    unsigned expected = 0;
     uint32_t ref = paired ? 1 : 2;
     HvObject *target = [r object:ref task:1];
     assert(target && target->object && target->surface && target->surface->iosurface);
@@ -155,6 +156,15 @@ static void measure(unsigned tag, BOOL paired, unsigned flags) {
             [cb commit];
             [cb waitUntilCompleted];
             assert(cb.status == MTLCommandBufferStatusCompleted);
+            IOSurfaceRef input = ((id<MTLTexture>)src->object).iosurface;
+            assert(input && IOSurfaceLock(input,kIOSurfaceLockReadOnly,NULL)==KERN_SUCCESS);
+            memcpy(&expected, IOSurfaceGetBaseAddressOfPlane(input,0), 4);
+            assert(expected != 0);
+            const uint8_t *initial = IOSurfaceGetBaseAddressOfPlane(input,1);
+            for (unsigned y=0; y<width; ++y)
+                for (unsigned x=0; x<width; ++x)
+                    assert(initial[y*IOSurfaceGetBytesPerRowOfPlane(input,1)+x] == 128);
+            assert(IOSurfaceUnlock(input,kIOSurfaceLockReadOnly,NULL)==KERN_SUCCESS);
         } else {
             MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:
                 MTLPixelFormatR8Unorm width:width height:width mipmapped:NO];
@@ -175,21 +185,32 @@ static void measure(unsigned tag, BOOL paired, unsigned flags) {
     assert(completed == 1 && !r->failed);
     IOSurfaceRef io = target->surface->iosurface;
     assert(IOSurfaceLock(io, kIOSurfaceLockReadOnly, NULL) == KERN_SUCCESS);
-    unsigned good = 0;
+    unsigned good = 0, correctHost = 0, rgbHost = 0, rgbGuest = 0;
+    const uint8_t *color = IOSurfaceGetBaseAddressOfPlane(io, 0);
+    size_t colorRow = IOSurfaceGetBytesPerRowOfPlane(io, 0);
     const uint8_t *plane = IOSurfaceGetBaseAddressOfPlane(io, 1);
     size_t pitchIn = IOSurfaceGetBytesPerRowOfPlane(io, 1);
     for (unsigned y = 0; y < width; ++y) {
         for (unsigned x = 0; x < width; ++x) {
-            assert(plane[y*pitchIn+x] == 128);
+            correctHost += plane[y*pitchIn+x] == 128;
+            if (expected) {
+                unsigned word;
+                memcpy(&word, color + y*colorRow + x*4, 4);
+                rgbHost += word == expected;
+                memcpy(&word, pixels + y*colorPitch + x*4, 4);
+                rgbGuest += word == expected;
+            }
             good += pixels[alphaOff+y*alphaPitch+x] == 128;
         }
         for (unsigned x = width; x < alphaPitch; ++x) assert(!pixels[alphaOff+y*alphaPitch+x]);
     }
+    unsigned first = plane[0];
     assert(IOSurfaceUnlock(io, kIOSurfaceLockReadOnly, NULL) == KERN_SUCCESS);
-    fprintf(stderr, "Sync comparison: tag=%u paired=%d flags=%u host=128 guest=%u matching=%u/123904\n",
-        tag, paired, flags, pixels[alphaOff], good);
+    fprintf(stderr, "Sync comparison: tag=%u paired=%d flags=%u host=%u guest=%u matching=%u/123904 correctHost=%u rgbHost=%u rgbGuest=%u\n",
+        tag, paired, flags, first, pixels[alphaOff], good, correctHost, rgbHost, rgbGuest);
 #ifndef MEASURE_ONLY
-    assert(good == width * width);
+    assert(good == width * width && correctHost == good);
+    if (expected) assert(rgbHost == good && rgbGuest == good);
 #endif
 }
 
