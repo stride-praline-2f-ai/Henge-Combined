@@ -125,6 +125,36 @@ static void measure(unsigned tag, BOOL paired, unsigned flags) {
             src->object = bytesIn;
             packet[4] = alphaPitch;
             packet[6] = alphaPitch * width;
+        } else if (paired) {
+            // A second allocation with the same XR layout as the destination.
+            HvObject *temp = [HvObject new];
+            temp->alloc = bytes;
+            temp->fourcc = 'b3a8';
+            temp->surface_w = temp->surface_h = width;
+#ifdef REFERENCE
+            IOSurfaceRef other = make_iosurface(temp, desc, bytes, NO);
+#else
+            assert(plane_layout(temp, desc, NO));
+            IOSurfaceRef other = make_iosurface(temp, desc, NO);
+#endif
+            assert(other);
+            MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:
+                (MTLPixelFormat)550 width:width height:width mipmapped:NO];
+            d.storageMode = MTLStorageModeShared;
+            d.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+            src->object = [r->device newTextureWithDescriptor:d iosurface:other plane:0];
+            CFRelease(other);
+            assert(src->object);
+            id<MTLCommandBuffer> cb = [r->queue commandBuffer];
+            MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor new];
+            pass.colorAttachments[0].texture = src->object;
+            pass.colorAttachments[0].loadAction = MTLLoadActionClear;
+            pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+            pass.colorAttachments[0].clearColor = MTLClearColorMake(1, 0, 0, 0.5);
+            [[cb renderCommandEncoderWithDescriptor:pass] endEncoding];
+            [cb commit];
+            [cb waitUntilCompleted];
+            assert(cb.status == MTLCommandBufferStatusCompleted);
         } else {
             MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:
                 MTLPixelFormatR8Unorm width:width height:width mipmapped:NO];
@@ -172,6 +202,7 @@ int main(void) {
         @autoreleasepool { measure(26, NO, flags); }
         @autoreleasepool { measure(300, NO, flags); }
         @autoreleasepool { measure(303, NO, flags); }
+        @autoreleasepool { measure(303, YES, flags); }
     }
     assert(vm_deallocate(mach_task_self(), base, ramBytes) == KERN_SUCCESS);
     return 0;
