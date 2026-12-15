@@ -300,6 +300,13 @@ jobs:
           build/capture_page 2>&1 | tee ../reports/refresh.log
           build/test_web_refresh before.rgba after.rgba 2>&1 | tee -a ../reports/refresh.log
           cp before.png after.png ../reports/
+      - name: Verify square and wide WebKit tiles across two tasks
+        working-directory: Henge
+        run: |
+          set -euo pipefail
+          make -j4 -f Makefile -f ../integration/tests/web_twotask.mk build/test_web_twotask build/test_web_wide
+          MTL_DEBUG_LAYER=1 build/test_web_twotask before.rgba after.rgba 2>&1 | tee ../reports/tiles.log
+          MTL_DEBUG_LAYER=1 build/test_web_wide before.rgba after.rgba 2>&1 | tee -a ../reports/tiles.log
       - name: Archive tests
         if: always()
         uses: actions/upload-artifact@v4

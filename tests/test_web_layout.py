@@ -31,13 +31,14 @@ typedef struct {
 } MTLTextureDescriptor;
 typedef struct {
     uint8_t *p;
+    unsigned width;
     uint64_t capacity, pitch[2], off[2], bpe[2];
 } *IOSurfaceRef;
 #define IOSurfaceGetBaseAddress(s) ((s)->p)
 #define IOSurfaceGetBaseAddressOfPlane(s,i) ((s)->p+(s)->off[i])
 #define IOSurfaceGetAllocSize(s) ((s)->capacity)
 #define IOSurfaceGetHeightOfPlane(s,i) 352u
-#define IOSurfaceGetWidthOfPlane(s,i) 352u
+#define IOSurfaceGetWidthOfPlane(s,i) ((s)->width)
 #define IOSurfaceGetBytesPerRowOfPlane(s,i) ((s)->pitch[i])
 #define IOSurfaceGetBytesPerElementOfPlane(s,i) ((s)->bpe[i])
 typedef struct {
@@ -49,19 +50,22 @@ typedef struct {
 } HvObject;
 """
 checks = r"""
-int main(void) {
-    enum { size = 1024 * 1024, height = 352, width = 352 };
+static void check(unsigned width, unsigned color_row, unsigned alpha_row,
+                  unsigned alpha_off, unsigned host_color, unsigned host_alpha,
+                  unsigned host_off) {
+    enum { size = 2 * 1024 * 1024, height = 352 };
     static uint8_t gpu[size], guest[size];
     IOSurfaceRef host = calloc(1, sizeof *host);
     assert(host);
     host->p = gpu;
+    host->width = width;
     host->capacity = size;
-    host->pitch[0] = 1664; host->pitch[1] = 384;
-    host->off[0] = 128; host->off[1] = 655360;
+    host->pitch[0] = host_color; host->pitch[1] = host_alpha;
+    host->off[0] = 128; host->off[1] = host_off;
     host->bpe[0] = 4; host->bpe[1] = 1;
     HvObject s = {.fourcc='b3a8', .plane_count=2, .first=64, .alloc=size-64,
-        .plane_from={0,557056}, .plane_w={width,width}, .plane_h={height,height},
-        .plane_row={1536,512}, .mapped=guest, .iosurface=host};
+        .plane_from={0,alpha_off}, .plane_w={width,width}, .plane_h={height,height},
+        .plane_row={color_row,alpha_row}, .mapped=guest, .iosurface=host};
     s.planes = calloc(1,sizeof *s.planes);
     assert(s.planes);
     MTLTextureDescriptor d = {2,1,1,1,1,width,height};
@@ -70,8 +74,13 @@ int main(void) {
     d.height++; assert(!valid_xr_view(&s,&d,0)); d.height--;
     d.sampleCount++; assert(!valid_xr_view(&s,&d,0)); d.sampleCount--;
     host->bpe[1] = 2; assert(!valid_xr_view(&s,&d,0)); host->bpe[1] = 1;
-    s.plane_from[1] = 1; assert(!valid_xr_view(&s,&d,0)); s.plane_from[1] = 557056;
-    s.plane_row[0] = UINT64_MAX; assert(!valid_xr_view(&s,&d,0)); s.plane_row[0] = 1536;
+    s.plane_from[1] = 1; assert(!valid_xr_view(&s,&d,0)); s.plane_from[1] = alpha_off;
+    s.plane_row[0] = UINT64_MAX; assert(!valid_xr_view(&s,&d,0)); s.plane_row[0] = color_row;
+    host->width--; assert(!valid_xr_view(&s,&d,0)); host->width++;
+    s.plane_row[1] = width-1;
+    assert(!valid_xr_view(&s,&d,0) && !copy_surface_plane(&s,1,NO));
+    s.plane_row[1] = alpha_row;
+    assert(valid_xr_view(&s,&d,0));
     s.plane_w[0] = UINT64_MAX; assert(!valid_xr_view(&s,&d,0)); s.plane_w[0] = width;
     host->capacity = host->off[1] + height * host->pitch[1] - 1;
     assert(!copy_surface_plane(&s,1,YES) && !copy_surface_plane(&s,1,NO));
@@ -107,7 +116,13 @@ int main(void) {
     assert(copy_surface_plane(&s,1,YES) && s.planes->has_alpha);
     free(s.planes);
     free(host);
-    puts("PASS 352x352 paired XR layout, invalid views, bidirectional pitch and padding");
+    printf("PASS %ux%u paired XR layout, invalid views, bidirectional pitch and padding\n",width,height);
+}
+
+int main(void) {
+    // Guest pitches from the two captured geometries. Offsets are synthetic.
+    check(352, 1536, 512, 557056, 1664, 384, 655360);
+    check(704, 2816, 768, 999424, 3072, 704, 1114112);
 }
 """
 with tempfile.TemporaryDirectory() as tmp:
