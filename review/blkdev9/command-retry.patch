@@ -1,0 +1,52 @@
+diff --git a/devices/pvg_lite.c b/devices/pvg_lite.c
+index f4be85f..bf30294 100644
+--- a/devices/pvg_lite.c
++++ b/devices/pvg_lite.c
+@@ -74,4 +74,5 @@ struct HvPvgLite {
+     uint32_t submitted[MAX_CHANNELS];
+     uint32_t draining;
++    uint32_t alloc_pending; /* transient, recomputed by the next channel drain */
+     uint32_t barrier_waits[MAX_CHANNELS];
+     uint64_t barriers, barrier_drains, barrier_retries, barrier_timeouts;
+@@ -632,4 +633,5 @@ static void do_channel(HvPvgLite *p, uint32_t ch) {
+     if (ch >= MAX_CHANNELS || (p->draining & (1u << ch))) return; /* already being drained, further up */
+     p->draining |= 1u << ch;
++    p->alloc_pending &= ~(1u << ch);
+     uint32_t size = pages << 14, wr = __atomic_load_n(&rec[0], __ATOMIC_ACQUIRE), rd = rec[1], last = 0;
+     int any = 0;
+@@ -670,4 +672,12 @@ static void do_channel(HvPvgLite *p, uint32_t ch) {
+                 }
+                 if ((int32_t)(p->submitted[b[0]] - b[1]) < 0) {
++                    /* A known allocation stall is not a missing guest stamp.
++                       Propagate it through the dependency chain without timing out. */
++                    if (p->alloc_pending & (1u << b[0])) {
++                        p->alloc_pending |= 1u << ch;
++                        p->chan_pending |= 1u << ch;
++                        blocked = 1;
++                        break;
++                    }
+                     if (++p->barrier_waits[ch] < 20000) { /* not written yet: this channel waits for a later poll */
+                         p->barrier_retries++;
+@@ -683,10 +693,19 @@ static void do_channel(HvPvgLite *p, uint32_t ch) {
+         }
+         if (blocked) break;
++        /* Reserve the worker's copy before applying guest-visible effects. If it
++           fails, leave this command and its stamp in the ring. The existing
++           channel poll retries it without repeating earlier commands. */
++        HvPvgMetal *metal = atomic_load_explicit(&p->metal, memory_order_acquire);
++        uint32_t *copy = metal ? malloc(hdr[1]) : NULL;
++        if (metal && !copy) {
++            p->alloc_pending |= 1u << ch;
++            p->chan_pending |= 1u << ch;
++            break;
++        }
+         channel_command(p, table, size, rd, hdr);
+         p->submitted[ch] = hdr[2];
+-        if (p->metal) {
+-            uint32_t *copy = malloc(hdr[1]);
++        if (metal) {
+             ring_read(p, table, size, rd, copy, hdr[1]);
+-            hv_pvg_metal_submit(p->metal, p, ch, copy, hdr[1]);
++            hv_pvg_metal_submit(metal, p, ch, copy, hdr[1]);
+         } else {
+             last = hdr[2], any = 1;
