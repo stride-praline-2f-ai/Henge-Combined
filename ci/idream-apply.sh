@@ -6,7 +6,10 @@ test "$(git rev-parse HEAD)" = "$base"
 git -c user.name='Henge Combined CI' -c user.email='henge-combined@users.noreply.github.com' am --committer-date-is-author-date "$here/idream.mbox"
 test "$(git rev-parse 'HEAD^{tree}')" = "$(cat "$here/idream-tree")"
 git diff --check "$base" HEAD
-git diff --exit-code "$base" HEAD -- devices host core ios/Henge/Native ':!devices/pvg_metal.m' ':!devices/pvg_lite.c' ':!devices/pvg_lite.h' ':!devices/pvg_surface.h' ':!host/audio_mac.c'
+# Verify the entire 229 baseline, then exactly the five reviewed files on top.
+test "$(git rev-parse 'HEAD~1^{tree}')" = "3a0f2a1de2b4f79d1d16da3833b550aebf2ddcf7"
+git diff --no-color --abbrev=7 HEAD~1 HEAD | cmp - "$here/../review/idream89/combined.patch"
+git diff --exit-code "$base" HEAD~1 -- devices host core ios/Henge/Native ':!devices/pvg_metal.m' ':!devices/pvg_lite.c' ':!devices/pvg_lite.h' ':!devices/pvg_surface.h' ':!host/audio_mac.c'
 # Verify that the guest shader commands are identical after introducing the
 # optional second output. The guest CPU, snapshot and native input APIs are pinned above.
 python3 - "$base" <<'PYTEST'
@@ -47,6 +50,7 @@ done | awk 'NR==1 { h=$0 } NR==2 && $0!=h { exit 1 } END { if (NR!=2) exit 1 }'
 test "$(git diff --numstat "$base" HEAD -- ios/Henge/BootDisplay.swift | cut -f1-2)" = $'7\t0'
 while read -r path; do
   case "$path" in
+    ios/Henge/JIT/JITBootstrap.swift|ios/Henge/Native/henge-ios-jit.c|ios/Henge/Native/henge-ios-jit.h) ;;
     ios/Henge/EngineTuning.swift|ios/Henge/ProcessActivity.swift|ios/Henge/SillTouchEngine.swift|tests/test_power_mode.swift) ;;
     ios/Henge/VirtualMac.swift|ios/Henge/Hardware.swift|ios/Henge/Installer.swift|ios/Henge/MacSettingsView.swift|ios/Henge/Machines.swift|ios/Henge/PortableMachineManifest.swift) ;;
     ios/Henge/Remote/*|ios/Henge/HengeBridge.h|ios/Henge/Info.plist|ios/project.yml|devices/pvg_metal.m|host/audio_mac.c) ;;

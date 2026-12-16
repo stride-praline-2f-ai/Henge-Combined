@@ -51,5 +51,5 @@ print("19 cache checks and 8 download decisions passed")
 with tempfile.TemporaryDirectory() as tmp:
     path=Path(tmp)/"Check.swift"
     path.write_text(src)
-    subprocess.run(["swiftc","-static-stdlib","-parse-as-library",path,"-o",path.with_suffix("")],check=True)
+    subprocess.run(["swiftc",*(["-static-stdlib"] if sys.platform.startswith("linux") else []),"-parse-as-library",path,"-o",path.with_suffix("")],check=True)
     subprocess.run([path.with_suffix("")],check=True)
