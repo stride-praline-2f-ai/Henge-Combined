@@ -4,6 +4,28 @@
 
 [Previous investigation](review/status-session-227.md) · [Build and tests](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/49439789434) · [Installation, licensing and rebuild instructions](README.md)
 
+## iDream main and v0.0.4 · 16 December 2026
+
+[Build 89 comparison and isolated port](review/idream89/README.md). Upstream main passed its IPA build on a different source tree from v0.0.4. The Combined 229 adaptation passed 27 portable policy checks. The public app remains at 228. Native build, address reservation and real interrupted-download tests remain outstanding for this patch.
+
+## Anki in the virtual Mac · 15 December 2026
+
+The user reported a black Anki window with the macOS menu bar still visible, then confirmed Anki was working. The installed Anki version, recovery step and behaviour on a subsequent normal launch are unconfirmed. No Henge graphics or VM settings were changed for this report.
+
+If it recurs, quit Anki and hold Shift while opening it. [Anki 26.11](https://github.com/ankitects/anki/blob/3bd448040c3dd432134fa2e0284dd9a703b0b726/qt/aqt/__init__.py#L728-L736) selects software rendering in safe mode. That mode also skips add-ons and automatic sync, so a successful launch alone cannot isolate the cause. If only safe mode works, try [Anki → Preferences → Video driver → Software](https://docs.ankiweb.net/manual/platform/mac/display-issues) and reopen normally to check whether the window stays visible with add-ons enabled.
+
+## BlkDev9 review and independent integration · 15 December 2026
+
+[Complete review and reproduction](review/blkdev9/README.md) · [Development source](https://github.com/stride-praline-2f-ai/Henge-Combined/commit/f384b56f8e5ba242c321886be9eaf5af52f50028) · [ARM64 build and validation](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/49584675865)
+
+Reviewed both branches, all nine PR heads and the 65 commits since the prior fork pin. BlkDev9 at 5967317 matched newer iDream across all 26 core files. The new 888eb2a revision changed five of those files and moved the disk cache from format 5 to 6. Repeated the portable checks at that revision. The device-tree test suite passed under sanitizers after padding an undersized test fixture. The active release base remains iDream 212. The [inventory](review/blkdev9/files.tsv) compares 1,560 paths including reconstructed 129 and 228. No evidence establishes a fix for the native iCloud error.
+
+Development build 229 adds a startup power policy, aligns the idle spin setting with its actual default, logs CPU and wakeup deltas at the existing interval, and corrects staggered right-click placement. Automatic follows iOS Low Power Mode at startup. Existing henge-env.txt settings retain precedence. The session suite passed on ARM64 with Xcode and iPhoneOS SDK 27.2, including 268 input checks, delayed CPU acknowledgements, memory, storage, manual and automatic resume, Remote and both WebKit geometries. No measurements on the user's device establish power savings, real guest Safari behaviour or login success on this candidate.
+
+The internal 229 package completed successfully. [Independent artifact checks](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/49589139579) verified all three stored archive digests, matched the IPA to the original build checksum, checked 52 entries and 33 resource seals, and rejected three altered samples. The [report](review/blkdev9/README.md#internal-package-integrity) records the IPA checksum and exact source. The public release stays at 228. For a device comparison, retain the working per-Mac settings and compare identical workloads and brightness with and without the power policy. No energy result has been inferred from CPU tests.
+
+The isolated [idle timer](https://github.com/stride-praline-2f-ai/Henge-Combined/commit/4146332a7938ae4c41e041fdfe6c8214a7a732ba), [GPU allocation recovery](review/blkdev9/command-retry.patch) and [newer iDream native touch repair](review/blkdev9/idream-native-touch.patch) are separate from 229. The [revised ARM64 timer job](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/49585643606) passed in both modes. The GPU retry passed two sanitized ring tests with synthetic failures. Native touch received a callback compilation and resource staging test on the newer source. These are separate levels of evidence. None measures a device workload. The fork cache library passed synthetic round trips, but a full 256 MiB arena added about 300 MiB to the Linux test process's peak during saving. That is a reason to evaluate memory pressure alongside speed.
+
 ## Guest Apple Account sign-in on build 227
 
 The user clarified that `iCloud_unsupported_device` appeared in **System Settings inside the virtual Mac**. The previous attribution to iDream's memory entitlement screen was incorrect. This is a native guest sign-in failure. The iPad app's memory permission is unrelated.

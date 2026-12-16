@@ -53,6 +53,7 @@ jobs:
         run: |
           set -euo pipefail
           bash ../integration/ci/idream-apply.sh
+          python3 ../integration/review/idream89/check.py .
           git diff --stat 6c70d83 HEAD
           {
             printf 'integration_commit=%s\n' "$GITHUB_SHA"
@@ -191,6 +192,7 @@ jobs:
         run: |
           set -euo pipefail
           bash ../integration/ci/idream-apply.sh
+          python3 ../integration/review/idream89/check.py .
           git diff --stat 6c70d83 HEAD
           {
             printf 'integration_commit=%s\n' "$GITHUB_SHA"
