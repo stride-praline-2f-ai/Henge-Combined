@@ -4,6 +4,10 @@
 
 [Previous investigation](review/status-session-227.md) · [Build and tests](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/49439789434) · [Installation, licensing and rebuild instructions](README.md)
 
+## iDream main and v0.0.4 · 16 December 2026
+
+[Build 89 comparison and isolated port](review/idream89/README.md). Upstream main passed its IPA build on a different source tree from v0.0.4. The Combined 229 adaptation passed 27 portable policy checks. The public app remains at 228. Native build, address reservation and real interrupted-download tests remain outstanding for this patch.
+
 ## Anki in the virtual Mac · 15 December 2026
 
 The user reported a black Anki window with the macOS menu bar still visible, then confirmed Anki was working. The installed Anki version, recovery step and behaviour on a subsequent normal launch are unconfirmed. No Henge graphics or VM settings were changed for this report.
