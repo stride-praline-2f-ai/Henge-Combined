@@ -1,8 +1,8 @@
 # Henge Combined Ultimate
 
-**[Download Build 228 · Henge-Combined-Ultimate.ipa](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/download/idream-0.0.3-session-228/Henge-Combined-Ultimate.ipa)** · [Prerelease, source and checksums](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/tag/idream-0.0.3-session-228) · [Test results](DEVELOPMENT_STATUS.md)
+**[Download Build 230 · Henge-Combined-Ultimate.ipa](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/download/idream-0.0.3-session-230/Henge-Combined-Ultimate.ipa)** · [Prerelease, source and checksums](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/tag/idream-0.0.3-session-230) · [Test results](DEVELOPMENT_STATUS.md)
 
-This community build starts from **iDream v0.0.3 build 212**. Build 228 refreshes reused textures while keeping the iDream CPU engine, display shader, Desktop Retina, manual pause, save, automatic reopen, startup screen and optional **Henge Remote**.
+This community build starts from **iDream v0.0.3 build 212**. Build 230 adds power controls, more cache choices and interrupted download recovery while keeping the iDream CPU engine, display shader, Desktop Retina, manual pause, save, automatic reopen, startup screen and optional **Henge Remote**.
 
 [Preview the startup screen](review/launch-1280x832.png) · SwiftUI render at 1280 × 832 from the ARM64 test job.
 
@@ -14,15 +14,21 @@ The same Mac showed blank pages at 2 virtual CPUs and 15,416 MB on build 227. Th
 
 On Apple Silicon, a controlled test made all 123,904 pixels of a tile transparent on 227. The same case passed on 228. The original iDream renderer also failed that synthetic case, despite working on the reported Mac. **Guest Safari on build 228 is still unconfirmed on the M4 iPad.**
 
-**Check the installed build** in iDream Settings, under **External SSD & Hardware → Version** just above Diagnostic Logs. Build 228 shows `0.0.3 (Build 228)`. The IPA filename is the same across releases. If already on 228, reinstalling this file gives you the same renderer.
+**Check the installed build** in iDream Settings, under **External SSD & Hardware → Version** just above Diagnostic Logs. Build 230 shows `0.0.3 (Build 230)`. The IPA filename is the same across releases. Build 230 keeps the 228 renderer.
 
-Before upgrading from 227, resume any saved session in its original build, shut down macOS normally and back up the virtual disk and auxiliary storage. Use the new download and the same signing identity and bundle ID. Keep the installed app and its data in place.
+Before upgrading, resume any saved session in its original build, shut down macOS normally and back up the virtual disk and auxiliary storage. Use the new download and the same signing identity and bundle ID. Keep the installed app and its data in place.
 
 ## Apple Account and memory settings
 
 For native iCloud sync, Apple Account sign-in takes place in **System Settings inside the virtual Mac**. Apple [documents iCloud support for eligible Mac-hosted VMs](https://developer.apple.com/documentation/virtualization/using-icloud-with-macos-virtual-machines). That support does not extend to this iPad-hosted emulator. If you see `iCloud_unsupported_device`, keep the virtual Mac identity and account data intact. There is no verified fix for that error here. [iCloud.com](https://www.icloud.com/) provides browser access to supported services without enabling native sync.
 
 In iDream on iPad, **Settings → Memory Quota → Increased Memory Entitlement** shows the app's memory permission. The separate **Sign In & Unlock Max Memory** form manages that permission only.
+
+## Power and memory
+
+In Settings, **Power Mode → Automatic** follows iOS Low Power Mode when the virtual Mac starts. **Battery** requests 30 Hz, turns off the CPU priority boost and idle spin, and allows sleep during longer waits. **Standard** uses your tuning settings. A previous henge-env.txt overrides these choices. Move it out of the app's Documents folder before starting the Mac if you want the controls to take effect. The app now logs CPU and wakeup deltas. Battery life and temperature still need device measurements.
+
+Keep your working 4 vCPUs and 8 or 12 GB on the M4. The standalone default JIT cache remains 1536 MB on the reported iPad. Additional manual options are 768, 1280 and 1792 MB. The maximum address reservation grows by 256 MiB. Larger caches cost memory and require restarting iDream. This release also fixes staggered two-finger right clicks and reuses verified complete restore downloads after interruption.
 
 ## Battery profile for existing installs
 

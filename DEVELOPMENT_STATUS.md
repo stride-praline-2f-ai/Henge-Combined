@@ -1,12 +1,24 @@
-# Safari on the M4 iPad · working configurations on build 227
+# Combined 230 · 16 December 2026
 
-**The user confirmed visible pages with 4 vCPUs at both 8,248 MiB and 12,288 MiB on build 227.** Keep this working installation and its per-Mac settings. The public 228 prerelease addresses separate controlled renderer failures. Its effectiveness on the iPad is still unknown.
+[ARM64 package and regression workflow](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/49746356049) · [Upgrade and signing](release/IDREAM.md) · [iDream change inventory](review/idream89/README.md) · [Power policy and input changes](review/blkdev9/README.md)
+
+Wrapper e162dceeec3b02ca29908c065b8c991ab422aa28 reconstructs engine 75f050accbf679dd63c907d261310d5e8292ee11 with tree 0334a72f46e43b2ada804a69b23314153b38ab13. The base remains JacobSalih/iDream 6c70d830263d7501013c809c4f2661c66c26ddab. After applying 229 the build checks the exact five-file diff for the iDream 89 adaptation. The display shader and CPU engine stay pinned.
+
+On Xcode 27.2 the session job passed 19 cache and eight simulated download decisions, 17 power states, five CPU counter cases, 268 input checks, 301 guest memory checks, 123 storage checks, Desktop Retina, launch artwork, manual and automatic resume, encrypted Remote loopback, HEVC decode, guest CPU and VM lifecycle, hosted WebKit and synchronized Metal surface tests. These checks do not establish battery or temperature improvement, native iCloud login, real network recovery, guest Safari or Anki rendering on this IPA. Keep the reported working M4 memory and CPU settings. Resume any previous save and shut down macOS in the old build before updating.
+
+[Independent artifact audit](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/49748681941) passed. The three Actions archives matched GitHub digests. The ARM64 app and JIT helper are stamped 230 on iPhoneOS 27.2. The audit verified 52 ZIP entries, 33 resource seals, entitlements, source receipts and the package checksum. IPA SHA-256 is `f7c837e67c10b43823e9b0d38fef261086a3d19472942ad389c81dfd6c903fa5`. The release job verifies the public download against the original IPA.
+
+## Previous investigations
+
+## Safari on the M4 iPad · working configurations on build 227
+
+**The user confirmed visible pages with 4 vCPUs at both 8,248 MiB and 12,288 MiB on build 227.** Keep this working installation and its per-Mac settings. The earlier 228 prerelease addresses separate controlled renderer failures. Its effectiveness on the iPad is still unknown.
 
 [Previous investigation](review/status-session-227.md) · [Build and tests](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/49439789434) · [Installation, licensing and rebuild instructions](README.md)
 
 ## iDream main and v0.0.4 · 16 December 2026
 
-[Build 89 comparison and isolated port](review/idream89/README.md). Upstream main passed its IPA build on a different source tree from v0.0.4. The Combined 229 adaptation passed 27 portable policy checks. The public app remains at 228. Native build, address reservation and real interrupted-download tests remain outstanding for this patch.
+[Build 89 comparison and isolated port](review/idream89/README.md). Upstream main passed its IPA build on a different source tree from v0.0.4. The Combined 229 adaptation passed 27 portable policy checks. The subsequent Combined build is tracked above. Real address reservation on iPad and interrupted downloads remain device checks.
 
 ## Anki in the virtual Mac · 15 December 2026
 

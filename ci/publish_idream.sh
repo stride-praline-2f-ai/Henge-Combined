@@ -29,6 +29,10 @@ for receipt in "$rep/source.txt" "$work/checks/source.txt"; do
     grep -Fx idream_base=6c70d830263d7501013c809c4f2661c66c26ddab "$receipt"
 done
 grep -Fx husk_commit=a1c8039673101202e96566110d407ff9408cd3a1 "$rep/source.txt"
+grep -Fx 'Power mode: 17 startup states and 5 process counter checks passed' "$work/checks/battery-profile.log"
+grep -Fx 'Sill controls: 268 checks passed' "$work/checks/session.log"
+grep -F 'Test geometry 704x352' "$work/checks/tiles.log"
+grep -F 'Test geometry 352x352' "$work/checks/tiles.log"
 grep -F 'Manual session: 12 pause, resume, save, verification, failure and generation checks passed' "$work/checks/manual.log"
 grep -F 'Auto resume: one launch and 16 JIT, eligibility, setup and timeout combinations passed' "$work/checks/manual.log"
 grep -Fx 'Warm resume: 16 activation states and malformed identity passed' "$work/checks/manual.log"
@@ -78,6 +82,7 @@ with zipfile.ZipFile(sys.argv[1]) as z:
             print(z.read(name).decode('utf-8', errors='replace'))
 PYLOG
 done
+grep -F '19 cache checks and 8 download decisions passed' "$work/full-build.log"
 grep -F "$expected  " "$work/full-build.log"
 grep -F 'Remote loopback: authenticated frame and input round trip passed' "$work/full-build.log"
 grep -F 'WebKit 550: 352x352, five attachments, 123904 colour and alpha pixels, padding and remap passed' "$work/full-build.log"
@@ -112,6 +117,7 @@ cp "$rep/source.txt" "$work/assets/SOURCE.txt"
 cp -r ci tests release review .github README.md DEVELOPMENT_STATUS.md LICENSE "$work/"
 tar -C "$work" -czf "$work/assets/$src" build checks full-build.log ci tests release review .github README.md DEVELOPMENT_STATUS.md LICENSE
 cp release/IDREAM.md "$work/notes.md"
+printf '\nIPA SHA-256 is `%s`.\n' "$expected" >> "$work/notes.md"
 cd "$work/assets"
 printf '%s  %s\n' "$expected" "$ipa" | sha256sum -c -
 unzip -tq "$ipa"
