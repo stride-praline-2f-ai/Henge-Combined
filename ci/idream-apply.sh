@@ -64,8 +64,17 @@ done < <(git diff --name-only "$base" HEAD)
 # Keep the historical comparison jobs reproducible.
 if [[ ${1:-} == 230 ]]; then exit 0; fi
 git -c user.name='Henge Combined CI' -c user.email='henge-combined@users.noreply.github.com' am --committer-date-is-author-date "$here/idream-231.mbox"
-test "$(git rev-parse 'HEAD^{tree}')" = "$(cat "$here/idream-tree")"
+test "$(git rev-parse 'HEAD^{tree}')" = "47f9bd593aafd3044509e25ec98b97764851c8ff"
 git diff --check HEAD~1 HEAD
 git diff --exit-code HEAD~1 HEAD -- core host/snapshot.c ios/Henge/Native ios/Henge/Remote ios/Henge/BootDisplay.swift
 git diff --no-color HEAD~1 HEAD -- devices/pvg_metal.m | sed -n '/^--- /,$p' | sed 's/^\(@@ .* @@\).*/\1/' | cmp - "$here/../review/combined230/delete-task.patch"
 if grep -E 'vblank\(|HV_PVG_VBLANK' devices/pvg_lite.c; then exit 1; fi
+test "$(git rev-parse HEAD)" = c815accf5e6d5352d5fbe52872d4e2583f15b5bb
+if [[ ${1:-} == 231 ]]; then exit 0; fi
+baseline=$(git rev-parse HEAD)
+git -c user.name='Henge Combined CI' -c user.email='henge-combined@users.noreply.github.com' am --committer-date-is-author-date "$here/idream-next.mbox"
+git log --reverse --format='%T' "$baseline"..HEAD | cmp - "$here/idream-stages"
+git diff --name-only "$baseline" HEAD | cmp - "$here/idream-files"
+git diff --check "$baseline" HEAD
+test "$(git rev-parse HEAD^{tree})" = "$(cat "$here/idream-tree")"
+test "$(git rev-list --count HEAD)" = "$((231 + $(wc -l < "$here/idream-stages")))"

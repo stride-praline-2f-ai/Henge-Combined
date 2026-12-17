@@ -66,3 +66,19 @@ jobs:
           set -euo pipefail
           make -j4 build/test_pvg_lifecycle
           MTL_DEBUG_LAYER=1 build/test_pvg_lifecycle
+      - name: Force timer races and compare WFI progress and CPU cost
+        if: success() || failure()
+        working-directory: engine
+        run: |
+          set -euo pipefail
+          python3 tests/test_timer_race.py
+          brew install pkg-config libslirp
+          echo 'CFLAGS += -DHV_TIMER_TEST' > extra.mk
+          make -B -j4 -f Makefile -f extra.mk build/test_vm_lifecycle
+          for mode in 0 1; do
+            HV_IDLE_TIMER="$mode" HV_WFI_SPIN=0 HV_SYNC_WAIT=1 python3 -c 'import subprocess; subprocess.run(["build/test_vm_lifecycle"], timeout=120, check=True)' | tee timer.log
+            grep -q 'WFI timer mode 1' timer.log
+          done
+          HV_IDLE_TIMER=1 make -j4 -f Makefile -f extra.mk test-core test-session-power
+          swiftc -swift-version 5 ios/Henge/EngineTuning.swift ios/Henge/ProcessActivity.swift tests/test_power_mode.swift -o build/power
+          build/power

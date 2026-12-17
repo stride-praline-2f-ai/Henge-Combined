@@ -1,3 +1,13 @@
+# Development after 231
+
+Based on main db34150. The public 231 IPA and SOURCE.txt matched the handoff digest, reconstructed commit and tree. All 55 branch pins and 175 PR heads matched the audit. iDream v0.0.4 remains latest. Checked 231 package, session, native, audit, publisher and isolated timer logs. The release trigger remains unchanged. Each numbered patch is independently identified by the matching tree in ci/idream-stages in application order. To roll back a development patch revert its engine commit, regenerate the series and verify dependent stages. Pass 230 or 231 to ci/idream-apply.sh for an unchanged baseline.
+
+**Baseline** — No physical device or installed guest attached. Build 227 rendered Safari with Auto-adapt off at four CPUs and 8,248 or 12,288 MiB. Two CPUs and 15,416 MiB confounded two variables. Preserve the original. On a disposable clone vary one factor at a time, check a local page, network page, scroll, switch tabs, save and resume. The reported 20 points in 40 minutes lacks matched controls. Record device, guest, display, brightness, charging, LPM, CPU time, wakeups, frame count, pressure, thermal transitions and battery before and after equal desktop, browsing, Remote, blackout and locked/saved intervals. Hosted WebKit and WFI results cannot quantify battery savings.
+
+## Development log
+
+7. Adapted review/combined230/idle.patch (#197, Hartl) after git apply --check. Engine 11532f0. Only an enabled HV_IDLE_TIMER=1 override with Battery or Automatic plus LPM enables parking. Standard remains the control. A 50 ms watchdog supplements WFI's separate 10 ms maximum, interrupt and timer paths. Disable by removing the key. python3 tests/test_timer_race.py passed 600 forced publication, wake and stop interleavings under ASan/UBSan. Native lifecycle and matched CPU reporting added. Physical audio, pending I/O, deadline changes, guest time and Remote during parking remain unproven.
+
 # Henge Combined 231 · 17 December 2026
 
 [User guide and source attribution](release/BUILD-231.md) · [ARM64 build and tests](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/50042248676) · [Original six items](review/combined230/remaining.md)
