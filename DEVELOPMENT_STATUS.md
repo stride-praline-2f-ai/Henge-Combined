@@ -1,3 +1,9 @@
+# Fresh Mac development after build 250
+
+Build 250 at 7ee9e4b is the rollback release. The new target is a fresh guest. Existing installations, disks and saves must stay intact. Do not load a snapshot from a different engine. Each change maps to the corresponding engine stage in ci/idream-stages, starting with number 20. Reconstruct 250 for comparisons.
+
+**251 · 25–28.** Integrated the full BlkDev9 9b585f8 core with matching JIT regions, entry assembly, GIC and the spill range fix. Retained 250’s two slot representations, bounds, wait gate, snapshot file safety and all baseline tests. The denser block layout now occupies 72 bytes. Keep process-switch flushes mandatory. No speculative aliases. No periodic plan writer. AMX only permits the probed enable/disable pair. Start native differential, wrap and sanitized plan validation before qualifying. Revert the complete engine stage and dependents together to isolate.
+
 # Henge Combined 250 · Published 17 December 2026
 
 **[Download the verified IPA](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/download/idream-0.0.3-session-250/Henge-Combined-Ultimate.ipa)** · [Release and source](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/tag/idream-0.0.3-session-250) · [Upgrade and limitations](release/IDREAM.md) · [Public verification](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/50058268441)

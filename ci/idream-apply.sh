@@ -71,6 +71,12 @@ git diff --no-color HEAD~1 HEAD -- devices/pvg_metal.m | sed -n '/^--- /,$p' | s
 if grep -E 'vblank\(|HV_PVG_VBLANK' devices/pvg_lite.c; then exit 1; fi
 test "$(git rev-parse HEAD)" = c815accf5e6d5352d5fbe52872d4e2583f15b5bb
 if [[ ${1:-} == 231 ]]; then exit 0; fi
+if [[ ${1:-} == 250 ]]; then
+  git -c user.name="Henge Combined CI" -c user.email="henge-combined@users.noreply.github.com" am --committer-date-is-author-date "$here/idream-250.mbox"
+  test "$(git rev-parse HEAD)" = a7bfa4e06365d5f46b98c0e453675729025aec9f
+  test "$(git rev-parse HEAD^{tree})" = edfb8c80822d0369e86f6da3e6dc9a8c3fe6250f
+  exit 0
+fi
 baseline=$(git rev-parse HEAD)
 git -c user.name='Henge Combined CI' -c user.email='henge-combined@users.noreply.github.com' am --committer-date-is-author-date "$here/idream-next.mbox"
 git log --reverse --format='%T' "$baseline"..HEAD | cmp - "$here/idream-stages"

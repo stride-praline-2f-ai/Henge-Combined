@@ -123,3 +123,19 @@ jobs:
           clang -Ithird_party/libzip/lib -Ibuild/mac-restore/deps/libzip -Ithird_party/libplist/include -c host/ipsw_validate.c -o build/boundary.o
           swiftc -swift-version 5 -parse-as-library -import-objc-header host/ipsw_validate.h ios/Henge/MachineStorageSafety.swift ios/Henge/RestoreImageValidation.swift ../integration/tests/manifest_boundary.swift build/boundary.o build/mac-restore/libhengerestore.a -lz -o build/manifest-boundary
           python3 ../integration/tests/manifest_boundary.py
+      - name: Segmented translation, invalidation, native differential and spill checks
+        if: success() || failure()
+        working-directory: engine
+        run: |
+          set -euo pipefail
+          ulimit -s 65520
+          make -j4 build/test_segment_jit build/test_segment_mmu build/test_segment_exc build/test_segment_mem
+          for mode in 0 1; do
+            for test in jit mmu exc mem; do
+              HV_COMPACT_JIT_METADATA=$mode build/test_segment_$test
+            done
+          done
+          clang -std=gnu11 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -Icore tests/test_trans_cache.c core/trans_cache.c -o build/cache
+          build/cache
+          clang -std=gnu11 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -Icore ../integration/review/combined230/spill_ranges.c -o build/ranges
+          build/ranges
