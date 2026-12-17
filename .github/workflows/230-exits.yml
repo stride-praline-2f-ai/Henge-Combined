@@ -1,4 +1,4 @@
-name: Verify Combined 230 loop exit defaults
+name: Audit Combined 230 loop exits and GPU task deletion
 on:
   push:
     branches: [codex/230-gap-check]
@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   arm64:
-    runs-on: xcode-27
+    runs-on: macos-26
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
