@@ -16,6 +16,18 @@ Based on main db34150. The public 231 IPA and SOURCE.txt matched the handoff dig
 
 10. Stage 4 adapts review/blkdev9/command-retry.patch. Reserve the worker copy before effects, cool down to one attempt per 63 polls, compact legacy commands in place. bash tests/test_command_retry.sh passed ASan/UBSan with wrap, 20,005 failed polls and dependent recovery. Permanent exhaustion leaves the command pending. Real device OOM still needs testing. Revert stage 4 for the old path.
 
+11. Stage 5 adds uncached final-path validation to Installer and RestoreImageValidation after exclusive promotion. Added three ownership and reopen assertions to test-install-safety. No deletion or migration of existing files. Old copies without provenance, cloud provider, 128 MiB cancellation and removal during I/O remain unresolved. Revert stage 5 to remove the second pass.
+
+12. Stage 6 ports #232 header snapshot and bounded names to iDream and releases sticky keys on interruption. ASan exposed the old 17-byte literal read as 18 in test_dt_fixup. Padded the fixture and passed the entire sanitized suite including wrapped offset and short header. Keep existing scanner join. No NVRAM edits without stopped-state and backup recovery proof. Revert stage 6 together with its tests.
+
+13. Stage 7 adds user-requested Shared discovery, import without overwriting a same-name app, scoped metadata and case lookup. ASan/UBSan test_bundle_path passed. App homes and process directory untouched. External media and translated relative I/O need device validation. Remove stage 7 to restore original discovery.
+
+14. Stage 8 adds a physical wheel switch, serializes microphone permission and route callbacks and prevents delayed reactivation. Reviewed #191, #209, #216, #217 and #236. Keep existing pointer routing until external scaling is verified. Bluetooth, route changes and revocation require hardware. Revert stage 8 or keep wheel enabled.
+
+15. Stage 9 limits the #152/#188 archive approach to native presentation. Explicit HV_PVG_ARCHIVE=1 only. Key includes OS, device, source and layout, 8 MiB cache budget, regular compilation fallback. Guest pipelines excluded. Remove the key for rollback. Cold/warm device timings and invalidation remain open.
+
+16. Stage 10 adapts #176 RX batching alone. Keep the existing drawable cooldown and socket defaults. Added Guest access switches for local helper, clipboard, location, Bonjour, microphone and camera. Default off at next boot. Delay late camera permission callbacks and reduce polling without a helper. tests/test_rx_batch.py exercises partial, empty and wrapped queues. Real DNS, multicast, WebDAV and reconnect overhead require a live guest. Revert stage 10 for old network code.
+
 # Henge Combined 231 · 17 December 2026
 
 [User guide and source attribution](release/BUILD-231.md) · [ARM64 build and tests](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/50042248676) · [Original six items](review/combined230/remaining.md)

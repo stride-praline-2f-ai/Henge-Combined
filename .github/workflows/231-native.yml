@@ -94,3 +94,14 @@ jobs:
           MTL_DEBUG_LAYER=1 build/test_pvg_compute_dispatch
           clang -fobjc-arc -framework Metal -framework Foundation tests/test_pvg_guest_shadow_blur.m -o build/shadow
           MTL_DEBUG_LAYER=1 build/shadow
+      - name: Verify guest data, bundle roots and network backpressure
+        if: success() || failure()
+        working-directory: engine
+        run: |
+          set -euo pipefail
+          python3 ../integration/tests/test_rx_batch.py
+          clang -Wall -Werror -Itl/dmg -fsanitize=address,undefined -fno-sanitize-recover=all tests/test_bundle_path.c -o build/bundle
+          build/bundle
+          clang -Ihost -Icore -Idevices -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all tests/test_dt_fixup.c host/dt_fixup.c devices/platform.c devices/serial.c -o build/dt
+          build/dt
+          make -j4 test-install-safety test-ipsw-validation test-tl-glue
