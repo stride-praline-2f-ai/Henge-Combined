@@ -22,6 +22,10 @@ Build 250 at 7ee9e4b is the rollback release. The new target is a fresh guest. E
 
 **259 · 19.** Reviewed #87, #103, #108, #135, #190, #216 and #240. Adapted #135 (148b1f5) for an opt-in Standard live mode, debounced scene and external screen, no boot or identity changes. Serialized event 4 and stale-ack rejection. Only acknowledged geometry drives layout, zoom and input. Preserve pending and acknowledged state in this engine's snapshots. Desktop Retina and Native keep fixed sizing. Added board test for coalescing, stale ack, event type and restore. Local retry regression passed. Leave switch off on untested displays.
 
+**260 · 21, 24.** The local presenter also renders Remote. Bypass its pressure cap while capturing. Added HV_CURSOR_POOL=1 for detached, fully rewritten BGRA glyphs only. Per-renderer one-texture limit, exact pitch, size, offset and all physical pages, retain through every completion, epoch retirement on pressure and command error. No reuse of guest views or IOSurfaces. The Metal host test delays completion with a shared event and checks changed pages, reuse and trim. Keep absent for original allocation.
+
+**261 · 25, 27, 28.** Added a native two-thread fixture forcing 2,048 page and range races with the same ASID, alternating physical pages and write access. Verify each peer acknowledgement, block an unsafe switch override and check all 4,096 words in the AMX range. Existing two-segment wrap and per-stage native differential checks retained. No Rosetta entitlement changes or OpenGL guest-kernel patch. Prior #126 assessment and CPU benchmarks remain in the 250 log.
+
 # Henge Combined 250 · Published 17 December 2026
 
 **[Download the verified IPA](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/download/idream-0.0.3-session-250/Henge-Combined-Ultimate.ipa)** · [Release and source](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/tag/idream-0.0.3-session-250) · [Upgrade and limitations](release/IDREAM.md) · [Public verification](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/50058268441)

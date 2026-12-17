@@ -58,6 +58,7 @@ ios/Henge/NativeTouchSession.swift
 ios/Henge/NativeTouchSurface.swift
 ios/Henge/ProcessActivity.swift
 ios/Henge/Remote/RemoteHost.swift
+ios/Henge/Remote/RemoteMedia.m
 ios/Henge/Remote/RemoteWire.swift
 ios/Henge/RestoreImageValidation.swift
 ios/Henge/SessionView.swift
@@ -87,6 +88,7 @@ tests/test_pvg_compute_dispatch.m
 tests/test_pvg_guest_shadow_blur.m
 tests/test_pvg_lifecycle.m
 tests/test_pvg_linear_layout.c
+tests/test_remap_ack.c
 tests/test_remote_wire.swift
 tests/test_restore_image_validation.swift
 tests/test_segment_exc.c

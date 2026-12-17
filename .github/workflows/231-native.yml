@@ -130,8 +130,9 @@ jobs:
         run: |
           set -euo pipefail
           ulimit -s 65520
-          make -j4 build/test_segment_jit build/test_segment_mmu build/test_segment_exc build/test_segment_mem
+          make -j4 build/test_segment_jit build/test_segment_mmu build/test_segment_exc build/test_segment_mem build/test_remap_ack
           for mode in 0 1; do
+            HV_SWITCH_FLUSH=1 HV_COMPACT_JIT_METADATA=$mode build/test_remap_ack
             for test in jit mmu exc mem; do
               HV_COMPACT_JIT_METADATA=$mode build/test_segment_$test
             done
