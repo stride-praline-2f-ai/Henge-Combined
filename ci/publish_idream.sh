@@ -113,6 +113,32 @@ if [[ "$tag" != idream-0.0.3-session-231 ]]; then
     grep -E 'tl glue: [[:digit:]]+ copied, output [[:digit:]]+ bytes, 0 failures' "$extra"
     grep -F 'tl glue exit: 0 failures' "$extra"
 fi
+if (( ${tag##*-} >= 271 )); then
+    [[ "$commit" == "$native_sha" ]]
+    grep -Fx 'Power profiles: 768 combinations, heat recovery, sampling gaps and manual policies passed' "$work/checks/battery-profile.log"
+    grep -Fx 'Device report: bounded rotation, ordering, automatic incident, recovery, partial and private fields passed' "$work/checks/device-report.log"
+    grep -Fx 'All 39 graphics fields match in Metal, Swift and offline analysis' "$work/checks/device-report.log"
+    test "$(grep -Fc 'Instruction fetch: all 262144 positions twice, second bank and alignment abort passed' "$extra")" = 2
+    test "$(grep -Fc 'RAM descriptor: alias fallback and full reset poison checks passed' "$extra")" = 2
+    grep -F 'Live parking: 200 disable races passed' "$extra"
+    grep -F 'Wait policy: expiry, elapsed spin, 10 ms ceiling, live modes and overrides passed' "$extra"
+    test "$(grep -Fc 'Live timer: six policy changes, WFI progress, pause and resume exercised' "$extra")" = 2
+    read -r comparison < release/comparison.txt
+    [[ "$comparison" =~ ^[0-9]+$ ]]
+    endpoint="repos/$GH_REPO/actions/runs/$comparison"
+    gh api "$endpoint" | jq -e --arg sha "$commit" '
+      .head_sha==$sha and .path==".github/workflows/energy-comparison.yml" and
+      .head_branch=="codex/performance-268" and .conclusion=="success"'
+    gh api "$endpoint/jobs" | jq -e '
+      .jobs | length==1 and all(.[]; .name=="arm64" and .conclusion=="success" and all(.steps[]; .conclusion=="success"))'
+    read -r artifact digest < <(gh api "$endpoint/artifacts" | jq -er '
+        [.artifacts[]|select(.name=="cpu-comparison" and (.expired|not))]|max_by(.id)|[.id,.digest]|@tsv')
+    [[ "$artifact" =~ ^[0-9]+$ && "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+    gh api "repos/$GH_REPO/actions/artifacts/$artifact/zip" > "$work/cpu.zip"
+    echo "${digest#sha256:}  $work/cpu.zip" | sha256sum -c -
+    unzip -q "$work/cpu.zip" -d "$work/checks/cpu"
+    python3 tools/performance/validate.py "$work/checks/cpu" "$engine" "$tree" | tee "$work/checks/medians.csv"
+fi
 if (( ${tag##*-} >= 266 )); then
     grep -Fx 'Intel CPU: feature gating, 16 branch tables and four TSO/APF barrier modes passed' "$work/checks/session.log"
     grep -Fx 'Standalone GL: 192 packed readbacks, split bindings and failure restores passed' "$work/checks/session.log"
@@ -239,6 +265,10 @@ if (( ${tag##*-} >= 266 )); then
     for check in desktop_display_page mapper_lifetime web_layout; do
         CC=clang python3 "tests/test_$check.py" "$work/recheck/Henge" | tee "$work/checks/$check.log"
     done
+fi
+if (( ${tag##*-} >= 271 )); then
+    tar -C "$work/recheck" -xzf "$rep/henge-source.tar.gz" Henge/ios/Henge/DeviceReport.swift
+    PYTHONDONTWRITEBYTECODE=1 python3 tests/test_device_report.py "$work/recheck/Henge" | tee "$work/checks/report-analysis.log"
 fi
 cp -r ci tests tools release review .github README.md DEVELOPMENT_STATUS.md LICENSE "$work/"
 tar -C "$work" -czf "$work/assets/$src" build checks full-build.log ci tests tools release review .github README.md DEVELOPMENT_STATUS.md LICENSE
