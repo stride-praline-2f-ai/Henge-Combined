@@ -1,10 +1,10 @@
 # Henge Combined Ultimate
 
-**[Download Build 230 · Henge-Combined-Ultimate.ipa](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/download/idream-0.0.3-session-230/Henge-Combined-Ultimate.ipa)** · [Prerelease, source and checksums](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/tag/idream-0.0.3-session-230) · [Test results](DEVELOPMENT_STATUS.md)
+**[Download Build 231 · Henge-Combined-Ultimate.ipa](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/download/idream-0.0.3-session-231/Henge-Combined-Ultimate.ipa)** · [Prerelease, source and checksums](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/tag/idream-0.0.3-session-231) · [Test results](DEVELOPMENT_STATUS.md)
 
-[Remaining work ranked by effort and risk](review/combined230/remaining.md)
+[Six changes in this build](release/BUILD-231.md) · [Original 28-item audit](review/combined230/remaining.md)
 
-This community build starts from **iDream v0.0.3 build 212**. Build 230 adds power controls, more cache choices and interrupted download recovery while keeping the iDream CPU engine, display shader, Desktop Retina, manual pause, save, automatic reopen, startup screen and optional **Henge Remote**.
+This community build starts from **iDream v0.0.3 build 212**. Build 231 shows which power settings will apply, clears stale overrides and checks installers before creating a Mac. It fixes GPU task deletion and removes a legacy display event that could disconnect the guest display. Desktop Retina, manual pause, Save & Close, automatic reopen and optional **Henge Remote** are preserved.
 
 [Upstream comparison and integration decisions](review/combined230/README.md) · 17 December 2026
 
@@ -18,7 +18,7 @@ The same Mac showed blank pages at 2 virtual CPUs and 15,416 MB on build 227. Th
 
 On Apple Silicon, a controlled test made all 123,904 pixels of a tile transparent on 227. The same case passed on 228. The original iDream renderer also failed that synthetic case, despite working on the reported Mac. **Guest Safari on build 228 is still unconfirmed on the M4 iPad.**
 
-**Check the installed build** in iDream Settings, under **External SSD & Hardware → Version** just above Diagnostic Logs. Build 230 shows `0.0.3 (Build 230)`. The IPA filename is the same across releases. Build 230 keeps the 228 renderer.
+**Check the installed build** in iDream Settings, under **External SSD & Hardware → Version** just above Diagnostic Logs. Build 231 shows `0.0.3 (Build 231)`. The IPA filename is the same across releases. Build 231 preserves the 228 WebKit changes and fixes deletion of GPU tasks.
 
 Before upgrading, resume any saved session in its original build, shut down macOS normally and back up the virtual disk and auxiliary storage. Use the new download and the same signing identity and bundle ID. Keep the installed app and its data in place.
 
@@ -30,7 +30,9 @@ In iDream on iPad, **Settings → Memory Quota → Increased Memory Entitlement*
 
 ## Power and memory
 
-In Settings, **Power Mode → Automatic** follows iOS Low Power Mode when the virtual Mac starts. **Battery** requests 30 Hz, turns off the CPU priority boost and idle spin, and allows sleep during longer waits. **Standard** uses your tuning settings. A previous henge-env.txt overrides these choices. Move it out of the app's Documents folder before starting the Mac if you want the controls to take effect. The app now logs CPU and wakeup deltas. Battery life and temperature still need device measurements.
+In **Settings → Performance & Engine Tuning**, check **Next Mac start**. Automatic follows iOS Low Power Mode when the virtual Mac starts. Battery requests 30 Hz, turns off priority boost and idle spin and lets CPUs sleep during long waits. Standard uses your saved preferences. If a tuning file is present, **Use henge-env.txt overrides** lets you switch it off without deleting it. File entries take priority while enabled.
+
+**Session Details** shows the startup power choice, requested refresh, CPU settings, RAM allocation, heat state and JIT reservation. The preview changes with Low Power Mode. Running CPU settings stay in place until the next Mac start. Battery and temperature need physical measurement.
 
 Keep your working 4 vCPUs and 8 or 12 GB on the M4. The standalone default JIT cache remains 1536 MB on the reported iPad. Additional manual options are 768, 1280 and 1792 MB. The maximum address reservation grows by 256 MiB. Larger caches cost memory and require restarting iDream. This release also fixes staggered two-finger right clicks and reuses verified complete restore downloads after interruption.
 

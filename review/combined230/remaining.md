@@ -2,9 +2,9 @@
 
 17 December 2026 · [Source comparison](README.md) · [Full PR table](pr-coverage.tsv) · [File comparison](engines.tsv) · [Live branches](branches-live.tsv)
 
-**First fix GPU task deletion and stale overrides, then test the idle timer in Battery mode.** Start collecting the power baseline in parallel. Keep 230's saved-session format, Remote, Apple-silicon app mode and Desktop Retina. Separate the large CPU change from graphics and USB changes so a regression can be attributed to one subsystem.
+**Update · [Build 231](../../release/BUILD-231.md) implements items 1–6. The following is the original build 230 assessment.** Start collecting the power baseline in parallel. Keep 230's saved-session format, Remote, Apple-silicon app mode and Desktop Retina. Separate the large CPU change from graphics and USB changes so a regression can be attributed to one subsystem.
 
-This is an audit of the [published build](../../release/idream.tsv). Earlier Combined work used another engine. A feature in an archived branch, an earlier roadmap or a review patch may be absent from this IPA. Every experimental patch linked below is outside the release build. Grades reflect engineering effort and validation risk. A short code change can still need a device test.
+This is an audit of [build 230](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/tag/idream-0.0.3-session-230). Earlier Combined work used another engine. A feature in an archived branch, an earlier roadmap or a review patch may be absent from this IPA. Every experimental patch linked below is outside the release build. Grades reflect engineering effort and validation risk. A short code change can still need a device test.
 
 ## What is already present
 

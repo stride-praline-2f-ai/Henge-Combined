@@ -1,10 +1,10 @@
 # What to bring into Henge Combined after build 230
 
-[Ranked remaining work and new checks](remaining.md)
+[Update · six changes in build 231](../../release/BUILD-231.md) · [Original ranked work and checks](remaining.md)
 
 17 December 2026 · [BlkDev9/Henge](blkdev9.md) · [iDream source](idream.md) · [iDream releases](releases.md) · [Current build](../../README.md)
 
-**Keep Combined 230 as the integration base. Start with the idle timer and safer installer handling.** These changes address a reported problem and a reproduced data loss case without changing CPU translation, saved state or the renderer. Keep the current app identity, JIT helper, manual pause, Save and Close, automatic reopen, Focus launch, encrypted Remote and Desktop Retina without MetalFX. None of the review patches is active in the published app.
+**Keep Combined 230 as the integration base. Start with the idle timer and safer installer handling.** These changes address a reported problem and a reproduced data loss case without changing CPU translation, saved state or the renderer. Keep the current app identity, JIT helper, manual pause, Save and Close, automatic reopen, Focus launch, encrypted Remote and Desktop Retina without MetalFX. The review patches were isolated from build 230.
 
 ## Why these sources need separate treatment
 
