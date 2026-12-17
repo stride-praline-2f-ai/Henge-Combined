@@ -26,6 +26,12 @@ Build 250 at 7ee9e4b is the rollback release. The new target is a fresh guest. E
 
 **261 · 25, 27, 28.** Added a native two-thread fixture forcing 2,048 page and range races with the same ASID, alternating physical pages and write access. Verify each peer acknowledgement, block an unsafe switch override and check all 4,096 words in the AMX range. Existing two-segment wrap and per-stage native differential checks retained. No Rosetta entitlement changes or OpenGL guest-kernel patch. Prior #126 assessment and CPU benchmarks remain in the 250 log.
 
+[Native 259](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/50078956087) passed the supplementary gates including stopped NVRAM recovery, exclusive local ownership, mode acknowledgement, reconfigure and state restoration. [Session 259](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/50078957258) caught a platform-specific UIView reference when compiling the display router on macOS.
+
+**262 · 16, 22.** Implemented bounded per-session WebDAV write locks, 1 h expiry, renewal, conflicting token refusal and clearing on reset. Reject linked path components, root changes and unsafe overwrite destinations. Stage copies before rename. Enforce clipboard and location opt-ins in the host and arm guest pasteboard polling only on consent. Retest the real Unix socket with a disposable folder. The protocol is scoped to the guest, not an externally accessible server. No NAT forwarding change. Confirm Finder and removable-media behaviour on hardware.
+
+**263 · 19, 22, 26.** Read the connected scene on UIKit and the selected layer bounds on the native host. Added external size checks. Manual Paste types when clipboard sharing is disabled. No stream probes through links, and require space reservation for a new Apple spill file. Local cache ASan/UBSan passed. Reconstruct and rerun all checks. Revert 262–263 as a pair to undo WebDAV changes or turn off sharing entirely.
+
 # Henge Combined 250 · Published 17 December 2026
 
 **[Download the verified IPA](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/download/idream-0.0.3-session-250/Henge-Combined-Ultimate.ipa)** · [Release and source](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/tag/idream-0.0.3-session-250) · [Upgrade and limitations](release/IDREAM.md) · [Public verification](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/50058268441)

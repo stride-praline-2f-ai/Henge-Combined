@@ -117,7 +117,7 @@ jobs:
           set -euo pipefail
           grep -F '** BUILD SUCCEEDED **' build/DerivedData.buildlog
           files=build/DerivedData/Build/Intermediates.noindex/Henge.build/Release-iphoneos/Henge.build/Objects-normal/arm64/Henge.SwiftFileList
-          for source in VirtualMac MacSettingsView Machines PortableMachineManifest Hardware Installer RemoteHost RemoteWire RemoteViewer RemoteSettings LaunchResume MacLaunchScreen BootDisplay ManualSessionAction SessionView SettingsView InstantResume HengeApp HomeView; do
+          for source in NativeTouchSurface NativeTouchSession DisplayRouter VirtualMac MacSettingsView Machines PortableMachineManifest Hardware Installer RemoteHost RemoteWire RemoteViewer RemoteSettings LaunchResume MacLaunchScreen BootDisplay ManualSessionAction SessionView SettingsView InstantResume HengeApp HomeView; do
             grep -F "/$source.swift" "$files"
           done
           packages=build/DerivedData/SourcePackages

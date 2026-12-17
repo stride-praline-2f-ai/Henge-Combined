@@ -33,6 +33,7 @@ host/dt_fixup.c
 host/enter.S
 host/jit_region.c
 host/jit_region.h
+host/main.c
 host/native_touch.c
 host/native_touch.h
 host/net_slirp.c
@@ -76,6 +77,7 @@ tests/test_bundle_path.c
 tests/test_classify.c
 tests/test_command_retry.c
 tests/test_command_retry.sh
+tests/test_display_router.swift
 tests/test_dt_fixup.c
 tests/test_jit_metadata.c
 tests/test_mem.c

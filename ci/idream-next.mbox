@@ -1,7 +1,7 @@
 From 03ffbc18a6ffdaa8edf0250881a48f783f4902f7 Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:21:13 +0000
-Subject: [PATCH 01/30] 7 Park the VM timer on opt-in Battery startup and
+Subject: [PATCH 01/32] 7 Park the VM timer on opt-in Battery startup and
  exercise vCPU wake races
 
 ---
@@ -410,7 +410,7 @@ index 7f353bcb644d0a2385dc784d3cb6e066192dfa00..86d0ce9603968abd69aaf80ed7378a24
 From f06d2035b69ad3272b3491d69d3f99f3be59bfa7 Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:22:58 +0000
-Subject: [PATCH 02/30] 8 Adapt sundf Henge #241 staged linear views to
+Subject: [PATCH 02/32] 8 Adapt sundf Henge #241 staged linear views to
  Combined XR transfers and command storage
 
 ---
@@ -1046,7 +1046,7 @@ index 0000000000000000000000000000000000000000..546e6a9e63f812d34626c84e035d7334
 From 3cd6c502e5cccd95ae433c464915218d1852aa3c Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:23:21 +0000
-Subject: [PATCH 03/30] 9 Adapt sundf Henge #242 compute pipeline variants and
+Subject: [PATCH 03/32] 9 Adapt sundf Henge #242 compute pipeline variants and
  validate dimensions before dispatch
 
 ---
@@ -1420,7 +1420,7 @@ index 0000000000000000000000000000000000000000..762482a585de7f3e5f85c505ae43105e
 From 911613593d86cdb9aad0d5a8755c67f9088bfbb1 Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:24:13 +0000
-Subject: [PATCH 04/30] 10 Reserve ring copies before guest effects and back
+Subject: [PATCH 04/32] 10 Reserve ring copies before guest effects and back
  off retries across dependencies
 
 ---
@@ -1658,7 +1658,7 @@ index 0000000000000000000000000000000000000000..ce8470d81c0ccead9d007adddb3714ec
 From 6671f77388e13f8a7ab6d59fb7a250f2b0302245 Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:25:51 +0000
-Subject: [PATCH 05/30] 11 Re-open and revalidate the exclusively promoted
+Subject: [PATCH 05/32] 11 Re-open and revalidate the exclusively promoted
  managed installer before use
 
 ---
@@ -1756,7 +1756,7 @@ index ea7cdb9389da74573066da73d1a88e78f50f4ac6..83c2e784a2eb568eadb5f49754f3a36a
 From 9437afa875db8d293877f0fb2aebca4b13c24085 Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:26:26 +0000
-Subject: [PATCH 06/30] 12 Snapshot device-tree bounds, cap string reads and
+Subject: [PATCH 06/32] 12 Snapshot device-tree bounds, cap string reads and
  release sticky keys on interruption
 
 ---
@@ -1882,7 +1882,7 @@ index c0a1d86eb44439dc07aa719a5c0be5f24b3ad394..bde70ce5164526dafef692c593e02564
 From fc933417c4ad57397d1c040fee99515e1f4c6fbd Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:27:32 +0000
-Subject: [PATCH 07/30] 13 Discover Shared apps on request, preserve import
+Subject: [PATCH 07/32] 13 Discover Shared apps on request, preserve import
  collisions and scope bundle lookups
 
 ---
@@ -2093,7 +2093,7 @@ index 0000000000000000000000000000000000000000..f3ebc8cc628643e6ec95c849be65f8f4
 From cb3d008ba9f2ae94dbf6c051c06952c60249f9de Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:28:29 +0000
-Subject: [PATCH 08/30] 14 Add hardware wheel switch and serialize microphone
+Subject: [PATCH 08/32] 14 Add hardware wheel switch and serialize microphone
  permission, route and stop callbacks
 
 ---
@@ -2253,7 +2253,7 @@ index e3582a80875d88d36fccf1cf997c7ded0f0c858e..163b520adcba1e990ccfb07588787494
 From 94160de178c11dbdadad2069f5f944cbfbd6b159 Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:28:29 +0000
-Subject: [PATCH 09/30] 15 Isolate opt-in Metal binary archive to fixed native
+Subject: [PATCH 09/32] 15 Isolate opt-in Metal binary archive to fixed native
  presentation pipelines
 
 ---
@@ -2366,7 +2366,7 @@ index c7b5f9f93868e1ae4be7173013cc00fa0cd10092..3fd57efa535a50f0fc04766ade518f51
 From 6c647159b463a020f9113faf301aeb8860c39260 Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:29:21 +0000
-Subject: [PATCH 10/30] 16 Batch up to 32 received frames per poll and start
+Subject: [PATCH 10/32] 16 Batch up to 32 received frames per poll and start
  guest helpers only on consent
 
 ---
@@ -2695,7 +2695,7 @@ index 163b520adcba1e990ccfb075887874943faf6b14..d96855cdac2aef9733a08e0c1f6fd7b1
 From 15ae47d78353ac51a5dccc7999a84d904c87bdcd Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:31:49 +0000
-Subject: [PATCH 11/30] 17 Hold thermal wait policy through recovery and report
+Subject: [PATCH 11/32] 17 Hold thermal wait policy through recovery and report
  measured runtime headroom
 
 ---
@@ -2837,7 +2837,7 @@ index d7fd9dae3e3b03e627fefd382ef45dff39d642f7..2e51e69990efaa38f09aa5397a0870d2
 From 46e55445f87cbd95542bfb74e98ab561475c74fe Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:31:49 +0000
-Subject: [PATCH 12/30] 18 Add opt-in acknowledged balloon relief with bounds,
+Subject: [PATCH 12/32] 18 Add opt-in acknowledged balloon relief with bounds,
  timeout and recovery delay
 
 ---
@@ -2947,7 +2947,7 @@ index 2e51e69990efaa38f09aa5397a0870d2a85adc17..4316fc39908ae518bd0d9c88a6d6073f
 From ec2ed7499250752bde8249fb67f75ae6dc9b7be7 Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:35:33 +0000
-Subject: [PATCH 13/30] 19 Keep pointer and display geometry paired across
+Subject: [PATCH 13/32] 19 Keep pointer and display geometry paired across
  scene changes and cancel interrupted contacts
 
 ---
@@ -3018,7 +3018,7 @@ index 19b63c60c46bd66c832a10170e8247cc4c4e6722..49e1fa84d9484f1b7c1c90e18f105b9a
 From be5ca640cc3ca3215df76d1e939ce01f66ccb97f Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:35:33 +0000
-Subject: [PATCH 14/30] 21 Respect manual brightness changes when Remote
+Subject: [PATCH 14/32] 21 Respect manual brightness changes when Remote
  blackout ends
 
 ---
@@ -3075,7 +3075,7 @@ index 8c98bf552ae58eeb6f89c9a4997e1a4413ca9ec1..5fcfd26fb0d78fde3c0f76ca839779fb
 From 90b5e9e410312411e0d5026bf0a0c570879064ee Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:35:33 +0000
-Subject: [PATCH 15/30] 22 Refuse growth with a live save or invalid GPT and
+Subject: [PATCH 15/32] 22 Refuse growth with a live save or invalid GPT and
  preserve original recovery bytes
 
 ---
@@ -3168,7 +3168,7 @@ index e6060c36ced6f9453194bcefacaca6366cd5b1e0..dcc0e4f044c1a81de73caa6542c7406e
 From 535ed527fdc85c9b0980a7196cf97229a47b61e4 Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:35:33 +0000
-Subject: [PATCH 16/30] 23 Serialize standalone JIT ownership with VM startup
+Subject: [PATCH 16/32] 23 Serialize standalone JIT ownership with VM startup
  before changing shared mappings
 
 ---
@@ -3291,7 +3291,7 @@ index 7bf0b0e39c88d69da4f3660090cae8367f844126..8594379bf0de1ef239db59616a409f1b
 From f3cb8a5807d6cf3f469cd59ed9c514c527ea1e72 Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:35:33 +0000
-Subject: [PATCH 17/30] 24 Preserve last valid software frame and cursor on
+Subject: [PATCH 17/32] 24 Preserve last valid software frame and cursor on
  allocation failure without changing GPU fences
 
 ---
@@ -3373,7 +3373,7 @@ index 3fd57efa535a50f0fc04766ade518f513003628b..0d3e00a42c8eea7f6e7ec2b8cc86875c
 From 965ce13578933065c950120402cbf08857768880 Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:36:46 +0000
-Subject: [PATCH 18/30] =?UTF-8?q?Read=20translated=20instruction=20waterma?=
+Subject: [PATCH 18/32] =?UTF-8?q?Read=20translated=20instruction=20waterma?=
  =?UTF-8?q?rk=20with=20the=20allocator=E2=80=99s=20atomic=20access?=
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
@@ -3414,7 +3414,7 @@ index ff5887a35e14dee8670231e976ce9145707bd54e..9b8b3c8081cf558e9e78592ac0d5534c
 From c9d097f4c2d3e5fbb6e3013103eae31a1474d824 Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:41:28 +0000
-Subject: [PATCH 19/30] Retire the allocated cursor copy on failed restore and
+Subject: [PATCH 19/32] Retire the allocated cursor copy on failed restore and
  bound saved pitch
 
 ---
@@ -3449,7 +3449,7 @@ index 0d3e00a42c8eea7f6e7ec2b8cc86875ccb3d397f..79921c880f2d1ebe0b3269cbf7813a8b
 From 8037246a0109891b622c39517c1613f3e1c1b377 Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 14:22:00 +0000
-Subject: [PATCH 20/30] =?UTF-8?q?25=E2=80=9328=20Integrate=20BlkDev9=209b5?=
+Subject: [PATCH 20/32] =?UTF-8?q?25=E2=80=9328=20Integrate=20BlkDev9=209b5?=
  =?UTF-8?q?85f8=20segmented=20engine,=20ARM64=20entry,=20GIC,=20plan=20cac?=
  =?UTF-8?q?he=20and=20AMX=20filter=20with=20Combined=20metadata=20and=20ma?=
  =?UTF-8?q?ndatory=20switch=20flushes?=
@@ -16607,7 +16607,7 @@ index 0000000000000000000000000000000000000000..11b8172cea27ea78c3bb00dc870ba7f7
 From 6500ae5c95b4ba7247da321cc468dcf72fd4288f Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 14:24:21 +0000
-Subject: [PATCH 21/30] 20 Port iDream 22fc07e five-port USB, consent-gated
+Subject: [PATCH 21/32] 20 Port iDream 22fc07e five-port USB, consent-gated
  companion, bounded retry, Pencil pressure and hover
 
 ---
@@ -19838,7 +19838,7 @@ index 0000000000000000000000000000000000000000..cccd1c061468fe63c074be60c8e279c5
 From 0fc61d633e7ffd1d56bffdb5896ae943f3e88f40 Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 14:29:35 +0000
-Subject: [PATCH 22/30] =?UTF-8?q?7,=2017,=2020,=2025=E2=80=9327=20Guard=20?=
+Subject: [PATCH 22/32] =?UTF-8?q?7,=2017,=2020,=2025=E2=80=9327=20Guard=20?=
  =?UTF-8?q?reservations=20across=20restarts,=20preserve=20thermal=20wait?=
  =?UTF-8?q?=20selection,=20stop=20idle=20touch=20wakeups=20and=20bound=20p?=
  =?UTF-8?q?er-Mac=20plan=20storage?=
@@ -20386,7 +20386,7 @@ index 31c024be2176e92ce4097ccffdc595f0ff2fe3f4..2ca563b998df17767019a2080a6b081c
 From da9bc3c1e3258c0999218de7aed7815a40c63275 Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 14:33:22 +0000
-Subject: [PATCH 23/30] 17, 18, 26 Stream sparse restore, measure per-CPU work
+Subject: [PATCH 23/32] 17, 18, 26 Stream sparse restore, measure per-CPU work
  and JIT extent, reject corrupt or oversized saved plans
 
 ---
@@ -20746,7 +20746,7 @@ index 11b8172cea27ea78c3bb00dc870ba7f773a82ca5..3e42c69df35e7fdb61f8fb293523c36f
 From 0ec15355aac9afd9e26079d67c7d3a32561424a1 Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 14:36:19 +0000
-Subject: [PATCH 24/30] 7, 15, 17, 18, 24 Apply hysteresis to pacing and CPU
+Subject: [PATCH 24/32] 7, 15, 17, 18, 24 Apply hysteresis to pacing and CPU
  scheduling, sample JIT residency, trim derivatives and expose opt-ins
 
 ---
@@ -21114,7 +21114,7 @@ index 4316fc39908ae518bd0d9c88a6d6073fe35ea621..a2d4bd826dfe2a658af8f70dcf04d1bc
 From 085df5895bd17538990d0e33b4033e7d3ebb319e Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 14:36:19 +0000
-Subject: [PATCH 25/30] 27 Retain local range stashes and top-address
+Subject: [PATCH 25/32] 27 Retain local range stashes and top-address
  protection with walk cache invalidation and exercise both kernel scans
 
 ---
@@ -21212,7 +21212,7 @@ index 5a9c583774f84054f90d124f2a25661bdbbcb402..59f61bf7b5f9795c4746e5d44a7ab7a1
 From 0b48db56b669db0eae72ef9d8836bf904f05ea71 Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 14:37:50 +0000
-Subject: [PATCH 26/30] 12 Add stopped local NVRAM exchange, fail closed on
+Subject: [PATCH 26/32] 12 Add stopped local NVRAM exchange, fail closed on
  snapshots and retain both files
 
 ---
@@ -21429,7 +21429,7 @@ index 86d0ce9603968abd69aaf80ed7378a246e1c1244..56ad6b16071883a7843463f66218fdf2
 From 256130d79d3bd9ff6e4b1f4f88222da7888e3d56 Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 14:39:13 +0000
-Subject: [PATCH 27/30] 11 Limit superseded restore cleanup to reopened local
+Subject: [PATCH 27/32] 11 Limit superseded restore cleanup to reopened local
  downloads with exclusive descriptor provenance
 
 ---
@@ -21562,7 +21562,7 @@ index 83c2e784a2eb568eadb5f49754f3a36ab9e3b02f..a719dea668bdda7d863775ae1e7d2a1e
 From 3d1e166f089dc7784710808b08e4c9c44489ef5c Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 14:42:39 +0000
-Subject: [PATCH 28/30] 19 Adapt #135 event 4, coalesce scene sizes and adopt
+Subject: [PATCH 28/32] 19 Adapt #135 event 4, coalesce scene sizes and adopt
  only acknowledged modes with saved state and touch cancellation
 
 ---
@@ -21949,7 +21949,7 @@ index 03b1e2e252caf19b1a40d68e9114ebef0443c088..639313b68d275f9263d4f33bcff91e6f
 From 2fe8e2fb0b42c8d4da7a801def078ee8b0ccdddd Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 14:45:09 +0000
-Subject: [PATCH 29/30] 21, 24 Keep Remote pacing and lease detached BGRA glyph
+Subject: [PATCH 29/32] 21, 24 Keep Remote pacing and lease detached BGRA glyph
  textures through GPU completion under HV_CURSOR_POOL
 
 ---
@@ -22154,7 +22154,7 @@ index 93ec98206304a2ea2d56995e0e4a4493489a75ca..e5df89ae7eba4a37a5e617a74e19cbc8
 From 3eaf366b0a730d06904104137c4dee112051a31f Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 14:46:15 +0000
-Subject: [PATCH 30/30] 25, 27, 28 Exercise peer invalidation during active
+Subject: [PATCH 30/32] 25, 27, 28 Exercise peer invalidation during active
  walks, stale ASID permissions, thermal parks and the AMX safety boundary
 
 ---
@@ -22268,3 +22268,752 @@ index 0000000000000000000000000000000000000000..21b65e8804cdd479a211f4781cb8a5dd
 +    puts("Remap: 2048 same-ASID remaps, permissions and acknowledgements, 4096 AMX encodings passed");
 +    return 0;
 +}
+
+From 9d046cbfc3e96c1b41b7fe44648dedc6d3ba0ed4 Mon Sep 17 00:00:00 2001
+From: Aaqil Ayman <retiree-heaters7r@icloud.com>
+Date: Thu, 17 Dec 2026 14:51:40 +0000
+Subject: [PATCH 31/32] 16, 22 Enforce session WebDAV locks, safer copy
+ promotion and guest clipboard consent, suspend unused pasteboard polling
+
+---
+ host/main.c                 |   2 +
+ host/share.c                | 228 ++++++++++++++++++++++++++++++------
+ host/share.h                |   1 +
+ ios/Henge/Native/henge-vm.c |   1 +
+ ios/Henge/Native/henge-vm.h |   1 +
+ ios/Henge/Sharing.swift     |   1 +
+ tests/test_native_touch.c   |  61 ++++++++++
+ tools/henge-agent.m         |  19 ++-
+ 8 files changed, 273 insertions(+), 41 deletions(-)
+
+diff --git a/host/main.c b/host/main.c
+index 467e0dae7fe3144101fe5bbeaae2b223718c5e12..ccb7d033d48b01c96dd4043ad6a5e58eb6f01175 100644
+--- a/host/main.c
++++ b/host/main.c
+@@ -1147,6 +1147,8 @@ int main(int argc, char **argv) {
+     if (share_folder) {
+         char sock[256];
+         snprintf(sock, sizeof sock, "%s.sock", share_folder);
++        hv_share_consent(getenv("HV_CLIPBOARD") && atoi(getenv("HV_CLIPBOARD")) == 1,
++                         getenv("HV_LOCATION") && atoi(getenv("HV_LOCATION")) == 1);
+         if (hv_share_start(share_folder, sock, getenv("HV_AGENT")) == 0) hv_net_set_share_socket(sock);
+     }
+     if (hv_vm_create(&vc, err, sizeof err) != 0) {
+diff --git a/host/share.c b/host/share.c
+index a7d6a49ef117c862dcda2563c79a665eaa04f625..973f0e942718d13c6215f9ab7ab8cc0a595f25b0 100644
+--- a/host/share.c
++++ b/host/share.c
+@@ -7,7 +7,7 @@
+    /.henge/ is not part of the folder. It has the clipboard, where the helper inside macOS (tools/henge-agent.m)
+    waits for the device's clipboard and sends the guest's, and what it takes to install that helper.
+ 
+-   Locks are accepted but not enforced: macOS only writes to a server that offers them, and there is one client. */
++   Bounded session locks are enforced for writes to shared paths. */
+ #include "share.h"
+ #include "native_touch.h"
+ 
+@@ -37,6 +37,9 @@
+ #define TEMP_PREFIX ".henge-put-"
+ 
+ static char root[PATH_MAX];
++static struct stat root_identity;
++static void reset_locks(void);
++static _Atomic unsigned dav_epoch;
+ static char agent_path[PATH_MAX], touch_agent_path[PATH_MAX];
+ 
+ /* ---- the clipboard ---- */
+@@ -47,8 +50,14 @@ static char *device_clip; /* the device's, for the guest */
+ static unsigned long device_seq;
+ static char *guest_clip; /* the guest's, until the device takes it */
+ static time_t agent_seen;
++static _Atomic int allow_clipboard, allow_location;
++void hv_share_consent(int clipboard, int location) {
++    allow_clipboard = !!clipboard;
++    allow_location = !!location;
++}
+ 
+ void hv_share_set_clipboard(const char *text) {
++    if (!allow_clipboard) return;
+     pthread_mutex_lock(&clip_mu);
+     free(device_clip);
+     device_clip = strdup(text);
+@@ -81,6 +90,8 @@ static unsigned long loc_seq;
+ static int loc_valid;
+ 
+ void hv_share_reset_session(void) {
++    hv_share_consent(0, 0);
++    reset_locks();
+     pthread_mutex_lock(&clip_mu);
+     free(device_clip);
+     free(guest_clip);
+@@ -100,6 +111,7 @@ void hv_share_set_location(double lat, double lon, double alt, double acc, doubl
+     if (!isfinite(lat) || !isfinite(lon) || !isfinite(alt) || !isfinite(acc) || !isfinite(ts)) return;
+     if (lat < -90.0 || lat > 90.0 || lon < -180.0 || lon > 180.0 || acc < 0.0) return;
+     pthread_mutex_lock(&loc_mu);
++    if (!allow_location) { pthread_mutex_unlock(&loc_mu); return; }
+     loc_lat = lat;
+     loc_lon = lon;
+     loc_alt = alt;
+@@ -125,7 +137,8 @@ typedef struct Request {
+     char path[PATH_MAX];   /* decoded */
+     char query[128];
+     char destination[PATH_MAX]; /* decoded path */
+-    char if_header[256];
++    char if_header[1024], lock_token[128];
++    unsigned epoch;
+     long long length;
+     int chunked, expect_continue, close, overwrite, depth;
+     long long range_from, range_to; /* -1: none */
+@@ -334,6 +347,8 @@ static int decode_path(const char *in, char *out, size_t cap) {
+     for (const char *s = out; s; s = strchr(s + 1, '/')) {
+         const char *part = s + 1, *end = strchr(part, '/');
+         size_t len = end ? (size_t)(end - part) : strlen(part);
++        if ((!len && end) || (len == 1 && *part == '.') ||
++            !strncasecmp(part, TEMP_PREFIX, strlen(TEMP_PREFIX))) return -1;
+         if (len == 2 && part[0] == '.' && part[1] == '.') return -1;
+     }
+     return 0;
+@@ -342,6 +357,18 @@ static int decode_path(const char *in, char *out, size_t cap) {
+ static int local_path(const char *path, char *out, size_t cap) {
+     int n = snprintf(out, cap, "%s%s", root, path);
+     if (n < 0 || (size_t)n >= cap) return -1;
++    struct stat st;
++    if (lstat(root, &st) || !S_ISDIR(st.st_mode) || st.st_dev != root_identity.st_dev || st.st_ino != root_identity.st_ino) return -1;
++    for (char *component = out + strlen(root) + 1; *component;) {
++        char *slash = strchr(component, '/');
++        if (slash) *slash = 0;
++        int rc = lstat(out, &st), absent = rc && errno == ENOENT;
++        if (slash) *slash = '/';
++        if (rc) { if (!absent || (slash && slash[1])) return -1; break; }
++        if (st.st_dev != root_identity.st_dev || (!S_ISDIR(st.st_mode) && (!S_ISREG(st.st_mode) || st.st_nlink != 1))) return -1;
++        if (!slash) break;
++        component = slash + 1;
++    }
+     while (n > 1 && out[n - 1] == '/') out[--n] = 0;
+     return 0;
+ }
+@@ -514,6 +541,7 @@ static int do_put(Conn *c, Request *r) {
+     body_ready(c, r);
+     static const size_t piece = 256 * 1024;
+     char *buf = malloc(piece);
++    if (!buf) { close(fd); unlink(temp); return -1; }
+     int full = 0;
+     for (;;) {
+         ssize_t got = body_read(c, r, buf, piece);
+@@ -538,7 +566,7 @@ static int do_put(Conn *c, Request *r) {
+     }
+     free(buf);
+     close(fd);
+-    if (full || rename(temp, local) != 0) {
++    if (full || r->epoch != dav_epoch || local_path(r->path, local, sizeof local) || rename(temp, local) != 0) {
+         unlink(temp);
+         return respond_empty(c, r, 507, "Insufficient Storage");
+     }
+@@ -556,7 +584,7 @@ static int do_delete(Conn *c, Request *r) {
+     if (body_discard(c, r) != 0) return -1;
+     char local[PATH_MAX];
+     if (strcmp(r->path, "/") == 0 || local_path(r->path, local, sizeof local) != 0) return respond_empty(c, r, 403, "Forbidden");
+-    if (remove_path(local) != 0) return errno == ENOENT ? respond_empty(c, r, 404, "Not Found") : respond_empty(c, r, 403, "Forbidden");
++    if (r->epoch != dav_epoch || remove_path(local) != 0) return errno == ENOENT ? respond_empty(c, r, 404, "Not Found") : respond_empty(c, r, 403, "Forbidden");
+     return respond_empty(c, r, 204, "No Content");
+ }
+ 
+@@ -564,7 +592,7 @@ static int do_mkcol(Conn *c, Request *r) {
+     if (body_discard(c, r) != 0) return -1;
+     char local[PATH_MAX];
+     if (local_path(r->path, local, sizeof local) != 0) return respond_empty(c, r, 403, "Forbidden");
+-    if (mkdir(local, 0755) == 0) return respond_empty(c, r, 201, "Created");
++    if (r->epoch == dav_epoch && mkdir(local, 0755) == 0) return respond_empty(c, r, 201, "Created");
+     if (errno == EEXIST) return respond_empty(c, r, 405, "Method Not Allowed");
+     if (errno == ENOENT) return respond_empty(c, r, 409, "Conflict");
+     return respond_empty(c, r, 403, "Forbidden");
+@@ -574,38 +602,129 @@ static int do_move_copy(Conn *c, Request *r, int move) {
+     if (body_discard(c, r) != 0) return -1;
+     char from[PATH_MAX], to[PATH_MAX];
+     struct stat st;
+-    if (!r->destination[0] || strcmp(r->path, "/") == 0 || local_path(r->path, from, sizeof from) != 0 ||
++    if (!r->destination[0] || r->epoch != dav_epoch || strcmp(r->path, "/") == 0 || local_path(r->path, from, sizeof from) != 0 ||
+         local_path(r->destination, to, sizeof to) != 0)
+         return respond_empty(c, r, 400, "Bad Request");
+     if (stat(from, &st) != 0) return respond_empty(c, r, 404, "Not Found");
+     int existed = stat(to, &st) == 0;
+     if (existed && !r->overwrite) return respond_empty(c, r, 412, "Precondition Failed");
+-    if (existed && strcmp(from, to) != 0 && remove_path(to) != 0) return respond_empty(c, r, 403, "Forbidden");
+-    int rc = move ? rename(from, to) : copyfile(from, to, NULL, COPYFILE_ALL | COPYFILE_RECURSIVE);
++    // Never erase the destination before a successful move or copy.
++    if (!strcmp(from, to)) return respond_empty(c, r, 403, "Forbidden");
++    size_t len = strlen(from);
++    if (strlen(to) > len && !strncasecmp(from, to, len) && to[len] == '/')
++        return respond_empty(c, r, 409, "Conflict");
++    int rc;
++    if (move) rc = r->overwrite ? rename(from, to) : renamex_np(from, to, RENAME_EXCL);
++    else {
++        char staging[PATH_MAX];
++        const char *slash = strrchr(to, '/');
++        if (!slash || snprintf(staging, sizeof staging, "%.*s/" TEMP_PREFIX "%08x%08x",
++               (int)(slash - to), to, arc4random(), arc4random()) >= (int)sizeof staging)
++            return respond_empty(c, r, 414, "URI Too Long");
++        rc = copyfile(from, staging, NULL, COPYFILE_ALL | COPYFILE_RECURSIVE | COPYFILE_NOFOLLOW | COPYFILE_EXCL);
++        if (!rc) {
++            rc = r->epoch != dav_epoch || local_path(r->destination, to, sizeof to) ||
++                 (r->overwrite ? rename(staging, to) : renamex_np(staging, to, RENAME_EXCL));
++            if (rc) remove_path(staging);
++        }
++    }
+     if (rc != 0) return errno == ENOENT ? respond_empty(c, r, 409, "Conflict") : respond_empty(c, r, 403, "Forbidden");
+     return existed ? respond_empty(c, r, 204, "No Content") : respond_empty(c, r, 201, "Created");
+ }
+ 
++/* The lock table belongs to this share session. Short mutex sections only:
++   a slow upload must not prevent reads, helper requests or session teardown. */
++enum { DAV_LIMIT = 64 };
++typedef struct { char path[PATH_MAX], token[64]; time_t expires; } DavLock;
++static DavLock dav_locks[DAV_LIMIT];
++static const Request *writing[DAV_LIMIT];
++static pthread_mutex_t dav_mu = PTHREAD_MUTEX_INITIALIZER;
++
++static void reset_locks(void) {
++    pthread_mutex_lock(&dav_mu);
++    ++dav_epoch;
++    memset(dav_locks, 0, sizeof dav_locks);
++    pthread_mutex_unlock(&dav_mu);
++}
++static time_t dav_now(void) {
++    struct timespec t;
++    clock_gettime(CLOCK_MONOTONIC, &t);
++    return t.tv_sec;
++}
++static int dav_related(const char *a, const char *b) {
++    if (!*a || !*b) return 0;
++    size_t n = strlen(a), m = strlen(b);
++    return !strncasecmp(a, b, n < m ? n : m) &&
++           (n == m || n == 1 || m == 1 || (n < m ? b[n] : a[m]) == '/');
++}
++static int dav_covers(const Request *r, const char *path) {
++    return dav_related(r->path, path) || dav_related(r->destination, path);
++}
++static int dav_token(const Request *r, const DavLock *lock) {
++    char match[80];
++    snprintf(match, sizeof match, "<%s>", lock->token);
++    if (!strcmp(r->method, "UNLOCK")) return !strcmp(r->lock_token, match);
++    return strstr(r->if_header, match) && !strcasestr(r->if_header, "Not ");
++}
++static int dav_begin(Request *r) {
++    pthread_mutex_lock(&dav_mu);
++    time_t now = dav_now();
++    int slot = -1;
++    for (int i = 0; i < DAV_LIMIT; ++i) {
++        const Request *other = writing[i];
++        if (!other) slot = i;
++        else if (dav_covers(other, r->path) || dav_covers(other, r->destination)) { slot = -1; break; }
++        DavLock *l = &dav_locks[i];
++        if (l->expires <= now) l->path[0] = 0;
++        if (l->path[0] && dav_covers(r, l->path) && !dav_token(r, l)) { slot = -1; break; }
++    }
++    if (slot >= 0) { writing[slot] = r; r->epoch = dav_epoch; }
++    pthread_mutex_unlock(&dav_mu);
++    return slot;
++}
++static void dav_end(int slot) {
++    pthread_mutex_lock(&dav_mu);
++    writing[slot] = NULL;
++    pthread_mutex_unlock(&dav_mu);
++}
++
+ static int do_lock(Conn *c, Request *r) {
+     if (body_discard(c, r) != 0) return -1;
+-    static unsigned long counter;
+-    char token[128];
+-    const char *open_ = strchr(r->if_header, '<'), *end = open_ ? strchr(open_, '>') : NULL;
+-    if (open_ && end && (size_t)(end - open_) < sizeof token) { /* a refresh keeps its token */
+-        snprintf(token, sizeof token, "%.*s", (int)(end - open_ - 1), open_ + 1);
+-    } else {
+-        snprintf(token, sizeof token, "opaquelocktoken:henge-%lx-%lx", (unsigned long)time(NULL), __atomic_add_fetch(&counter, 1, __ATOMIC_RELAXED));
++    char local[PATH_MAX], token[64];
++    if (local_path(r->path, local, sizeof local)) return respond_empty(c, r, 403, "Forbidden");
++    int status = 200, unlock = !strcmp(r->method, "UNLOCK");
++    pthread_mutex_lock(&dav_mu);
++    DavLock *found = NULL, *empty = NULL;
++    for (int i = 0; i < DAV_LIMIT; i++) {
++        if (!dav_locks[i].path[0]) empty = &dav_locks[i];
++        else if (!strcasecmp(dav_locks[i].path, r->path)) found = &dav_locks[i];
+     }
+-    int status = 200;
+-    char local[PATH_MAX];
+-    struct stat st;
+-    if (local_path(r->path, local, sizeof local) != 0) return respond_empty(c, r, 403, "Forbidden");
+-    if (stat(local, &st) != 0) { /* locking a name that isn't there makes an empty file */
+-        int fd = open(local, O_CREAT | O_WRONLY, 0644);
+-        if (fd < 0) return respond_empty(c, r, 409, "Conflict");
+-        close(fd);
+-        status = 201;
++    if (dav_epoch != r->epoch || (found && !dav_token(r, found)) ||
++        (!found && (unlock || r->if_header[0] || !empty))) {
++        pthread_mutex_unlock(&dav_mu);
++        return respond_empty(c, r, 409, "Conflict");
+     }
++    if (unlock) {
++        found->path[0] = 0;
++        pthread_mutex_unlock(&dav_mu);
++        return respond_empty(c, r, 204, "No Content");
++    }
++    if (!found) {
++        struct stat st;
++        if (lstat(local, &st) != 0) {
++            int fd = open(local, O_CREAT | O_EXCL | O_NOFOLLOW | O_WRONLY, 0644);
++            if (fd < 0) { pthread_mutex_unlock(&dav_mu); return respond_empty(c, r, 409, "Conflict"); }
++            close(fd);
++            status = 201;
++        }
++        found = empty;
++        snprintf(found->path, sizeof found->path, "%s", r->path);
++        snprintf(found->token, sizeof found->token, "opaquelocktoken:henge-%08x%08x%08x%08x",
++                 arc4random(), arc4random(), arc4random(), arc4random());
++    }
++    found->expires = dav_now() + 3600;
++    snprintf(token, sizeof token, "%s", found->token);
++    pthread_mutex_unlock(&dav_mu);
+     Text t = {0};
+     addf(&t, "<?xml version=\"1.0\" encoding=\"utf-8\"?><D:prop xmlns:D=\"DAV:\"><D:lockdiscovery><D:activelock>"
+              "<D:locktype><D:write/></D:locktype><D:lockscope><D:exclusive/></D:lockscope><D:depth>0</D:depth>"
+@@ -725,13 +844,14 @@ static int clipboard_get(Conn *c, Request *r) {
+     until.tv_nsec = now.tv_usec * 1000;
+     pthread_mutex_lock(&clip_mu);
+     agent_seen = time(NULL);
+-    while (device_seq <= since && pthread_cond_timedwait(&clip_cond, &clip_mu, &until) != ETIMEDOUT) {}
++    while (since == device_seq && pthread_cond_timedwait(&clip_cond, &clip_mu, &until) != ETIMEDOUT) {}
+     agent_seen = time(NULL);
+     unsigned long seq = device_seq;
+-    char *text = seq > since && device_clip ? strdup(device_clip) : NULL;
++    int enabled = allow_clipboard;
++    char *text = enabled && seq > since && device_clip ? strdup(device_clip) : NULL;
+     pthread_mutex_unlock(&clip_mu);
+-    char headers[64];
+-    snprintf(headers, sizeof headers, "X-Henge-Seq: %lu\r\n", seq);
++    char headers[96];
++    snprintf(headers, sizeof headers, "X-Henge-Seq: %lu\r\nX-Henge-Clipboard: %d\r\n", seq, enabled);
+     int rc = text ? respond(c, r, 200, "OK", headers, text, strlen(text)) : respond(c, r, 204, "No Content", headers, NULL, 0);
+     free(text);
+     return rc;
+@@ -742,6 +862,11 @@ static int clipboard_put(Conn *c, Request *r) {
+     char *text = body_small(c, r, &len);
+     if (!text) return -1;
+     pthread_mutex_lock(&clip_mu);
++    if (!allow_clipboard) {
++        free(text);
++        pthread_mutex_unlock(&clip_mu);
++        return respond_empty(c, r, 403, "Forbidden");
++    }
+     free(guest_clip);
+     guest_clip = text;
+     agent_seen = time(NULL);
+@@ -762,7 +887,7 @@ static int location_get(Conn *c, Request *r) {
+     pthread_mutex_lock(&loc_mu);
+     while ((!loc_valid || loc_seq <= since) && pthread_cond_timedwait(&loc_cond, &loc_mu, &until) != ETIMEDOUT) {}
+     unsigned long seq = loc_seq;
+-    int has_new = (loc_valid && seq > since);
++    int has_new = allow_location && loc_valid && seq > since;
+     char payload[256];
+     int plen = 0;
+     if (has_new) {
+@@ -860,6 +985,7 @@ static int read_request(Conn *c, Request *r) {
+         else if (header_is(line, "Connection", &v)) r->close = strcasestr(v, "close") != NULL || r->close;
+         else if (header_is(line, "Depth", &v)) r->depth = v[0] == '0' ? 0 : 1;
+         else if (header_is(line, "Overwrite", &v)) r->overwrite = v[0] != 'F' && v[0] != 'f';
++        else if (header_is(line, "Lock-Token", &v)) snprintf(r->lock_token, sizeof r->lock_token, "%s", v);
+         else if (header_is(line, "If", &v)) snprintf(r->if_header, sizeof r->if_header, "%s", v);
+         else if (header_is(line, "Destination", &v)) {
+             const char *p = v;
+@@ -883,7 +1009,7 @@ static int read_request(Conn *c, Request *r) {
+     return 1;
+ }
+ 
+-static int handle(Conn *c, Request *r) {
++static int dispatch_request(Conn *c, Request *r) {
+     if (!strncmp(r->path, "/.henge/", 8)) return serve_henge(c, r);
+     const char *m = r->method;
+     if (!strcmp(m, "OPTIONS")) {
+@@ -899,19 +1025,36 @@ static int handle(Conn *c, Request *r) {
+     if (!strcmp(m, "MKCOL")) return do_mkcol(c, r);
+     if (!strcmp(m, "MOVE")) return do_move_copy(c, r, 1);
+     if (!strcmp(m, "COPY")) return do_move_copy(c, r, 0);
+-    if (!strcmp(m, "LOCK")) return do_lock(c, r);
+-    if (!strcmp(m, "UNLOCK")) {
+-        if (body_discard(c, r) != 0) return -1;
+-        return respond_empty(c, r, 204, "No Content");
+-    }
++    if (!strcmp(m, "LOCK") || !strcmp(m, "UNLOCK")) return do_lock(c, r);
+     if (body_discard(c, r) != 0) return -1;
+     return respond_empty(c, r, 405, "Method Not Allowed");
+ }
+ 
++static int handle(Conn *c, Request *r) {
++    if (!strncmp(r->path, "/.henge/", 8) || !strcmp(r->method, "GET") || !strcmp(r->method, "HEAD") ||
++        !strcmp(r->method, "PROPFIND") || !strcmp(r->method, "OPTIONS")) return dispatch_request(c, r);
++    size_t n = strlen(r->path);
++    if (n > 1 && r->path[n-1] == '/') r->path[n-1] = 0;
++    n = strlen(r->destination);
++    if (n > 1 && r->destination[n-1] == '/') r->destination[n-1] = 0;
++    if (!strcmp(r->destination, "/") || !strncmp(r->destination, "/.henge/", 8)) {
++        r->close = 1;
++        return respond_empty(c, r, 403, "Forbidden");
++    }
++    int slot = dav_begin(r);
++    if (slot < 0) {
++        r->close = 1;
++        return respond_empty(c, r, 423, "Locked");
++    }
++    int result = dispatch_request(c, r);
++    dav_end(slot);
++    return result;
++}
++
+ static void *connection(void *arg) {
+     Conn *c = arg;
+     Request *r = malloc(sizeof *r);
+-    for (;;) {
++    while (r) {
+         int got = read_request(c, r);
+         if (got <= 0) {
+             if (got < 0) {
+@@ -943,6 +1086,10 @@ static void *listener(void *arg) {
+         int on = 1;
+         setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on);
+         Conn *c = calloc(1, sizeof *c);
++        if (!c) { close(fd); continue; }
++        struct timeval bound = {.tv_sec = 60};
++        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &bound, sizeof bound);
++        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &bound, sizeof bound);
+         c->fd = fd;
+         pthread_t t;
+         pthread_attr_t a;
+@@ -959,8 +1106,11 @@ static void *listener(void *arg) {
+ 
+ int hv_share_start(const char *folder, const char *socket_path, const char *agent) {
+     static int started;
+-    if (started) return 0;
+-    if (!realpath(folder, root)) return -1;
++    char path[PATH_MAX];
++    if (!realpath(folder, path)) return -1;
++    if (started) return strcmp(path, root) ? -1 : 0;
++    if (lstat(path, &root_identity) || !S_ISDIR(root_identity.st_mode)) return -1;
++    strcpy(root, path);
+     if (agent) snprintf(agent_path, sizeof agent_path, "%s", agent);
+     const char *leaf = agent ? strrchr(agent, '/') : NULL;
+     if (leaf && (size_t)(leaf - agent) + sizeof "/henge-touch-agent.tar.gz" <= sizeof touch_agent_path)
+@@ -980,7 +1130,7 @@ int hv_share_start(const char *folder, const char *socket_path, const char *agen
+     }
+     chmod(socket_path, 0600);
+     pthread_t t;
+-    pthread_create(&t, NULL, listener, (void *)(intptr_t)server);
++    if (pthread_create(&t, NULL, listener, (void *)(intptr_t)server)) { close(server); unlink(socket_path); return -1; }
+     pthread_detach(t);
+     started = 1;
+     return 0;
+diff --git a/host/share.h b/host/share.h
+index 25c39f08bc4bb88478b385f62fc58de999bf67e2..a9219dd163ed5d0cb9593df18476487233c1f6ba 100644
+--- a/host/share.h
++++ b/host/share.h
+@@ -11,6 +11,7 @@ int hv_share_start(const char *folder, const char *socket_path, const char *agen
+ 
+ /* The device's clipboard, for the guest to pick up. */
+ void hv_share_reset_session(void);
++void hv_share_consent(int clipboard, int location);
+ void hv_share_set_clipboard(const char *text);
+ /* What the guest last copied, once: a malloc'd string, or NULL if nothing is new. */
+ char *hv_share_take_clipboard(void);
+diff --git a/ios/Henge/Native/henge-vm.c b/ios/Henge/Native/henge-vm.c
+index 08aef00ffd3cd66f548da888af0bc77602227a51..ecd4d3e0eae2d5dfea520cb330194546d9688be5 100644
+--- a/ios/Henge/Native/henge-vm.c
++++ b/ios/Henge/Native/henge-vm.c
+@@ -504,6 +504,7 @@ int henge_vm_guest_el0(void) {
+     return found;
+ }
+ 
++void henge_vm_share_consent(int clipboard, int location) { hv_share_consent(clipboard, location); }
+ void henge_vm_share_reset(void) { hv_net_set_share_socket(NULL); hv_share_reset_session(); }
+ void henge_vm_share(const char *folder, const char *socket_path, const char *agent) {
+     if (hv_share_start(folder, socket_path, agent) == 0) hv_net_set_share_socket(socket_path);
+diff --git a/ios/Henge/Native/henge-vm.h b/ios/Henge/Native/henge-vm.h
+index d4b9d1b7b7d3b811b51bdab9a26918f90ea13444..e18fb2a20d96a8db4f02441b3b9d936ef1924970 100644
+--- a/ios/Henge/Native/henge-vm.h
++++ b/ios/Henge/Native/henge-vm.h
+@@ -76,6 +76,7 @@ int henge_vm_guest_el0(void);              /* any CPU running user code right no
+ /* The shared folder and clipboard (host/share.c). henge_vm_share goes before henge_vm_boot; agent may be NULL.
+    henge_share_take_clipboard returns what the guest copied, once: a malloc'd string, or NULL. */
+ void henge_vm_share_reset(void);
++void henge_vm_share_consent(int clipboard, int location);
+ void henge_vm_share(const char *folder, const char *socket_path, const char *agent);
+ void henge_share_set_clipboard(const char *text);
+ char *henge_share_take_clipboard(void);
+diff --git a/ios/Henge/Sharing.swift b/ios/Henge/Sharing.swift
+index d96855cdac2aef9733a08e0c1f6fd7b1ad6695ad..7e493ff0ebeec7f4f6a3cf9a349c4611187d0baf 100644
+--- a/ios/Henge/Sharing.swift
++++ b/ios/Henge/Sharing.swift
+@@ -26,6 +26,7 @@ enum Sharing {
+     static func prepare() {
+         henge_vm_share_reset()
+         guard allowed("folder") else { return }
++        henge_vm_share_consent(allowed("clipboard") ? 1 : 0, allowed("location") ? 1 : 0)
+         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+         // A Unix socket's path can't be long, so the short temporary folder.
+         let socket = (NSTemporaryDirectory() as NSString).appendingPathComponent("s.sock")
+diff --git a/tests/test_native_touch.c b/tests/test_native_touch.c
+index 2ca563b998df17767019a2080a6b081c3be2f12d..f62c0f8bd0a5850cf7e5f18be7f05e2d28a5dbd0 100644
+--- a/tests/test_native_touch.c
++++ b/tests/test_native_touch.c
+@@ -36,6 +36,57 @@ static void *delayed_contact(void *generation) {
+     return NULL;
+ }
+ static void *parked_get(void *unused) { (void)unused; next(); return NULL; }
++static void webdav(const char *method, const char *path, const char *headers, char *reply, const char *endpoint) {
++    struct sockaddr_un addr = {.sun_family = AF_UNIX};
++    snprintf(addr.sun_path, sizeof addr.sun_path, "%s", endpoint);
++    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
++    assert(fd >= 0 && !connect(fd, (struct sockaddr *)&addr, sizeof addr));
++    char request[1024];
++    int length = snprintf(request, sizeof request,
++        "%s %s HTTP/1.1\r\nHost: 10.0.2.4\r\nConnection: close\r\nContent-Length: 0\r\n%s\r\n", method, path, headers);
++    assert(length > 0 && length < (int)sizeof request && write(fd, request, length) == length);
++    size_t used = 0;
++    while (used < 4095) {
++        ssize_t got = read(fd, reply+used, 4095-used);
++        if (got <= 0) break;
++        used += got;
++    }
++    reply[used] = 0;
++    close(fd);
++}
++static void test_webdav(const char *dir, const char *endpoint) {
++    char response[4096], token[100], header[256], link[1024];
++    snprintf(link, sizeof link, "%s/shortcut", dir);
++    assert(!symlink("/tmp", link));
++    webdav("GET", "/shortcut/", "", response, endpoint);
++    assert(strstr(response, "404 Not Found"));
++    assert(!unlink(link));
++    webdav("LOCK", "/work", "", response, endpoint);
++    assert(strstr(response, "201 Created"));
++    char *lock = strstr(response, "Lock-Token: <");
++    assert(lock && sscanf(lock, "Lock-Token: <%99[^>]>", token) == 1);
++    webdav("PUT", "/work", "", response, endpoint);
++    assert(strstr(response, "423 Locked"));
++    webdav("DELETE", "/work", "If: (<wrong>)\r\n", response, endpoint);
++    assert(strstr(response, "423 Locked"));
++    snprintf(header, sizeof header, "If: (<%s>)\r\n", token);
++    webdav("LOCK", "/work", header, response, endpoint);
++    assert(strstr(response, "200 OK") && strstr(response, token));
++    webdav("PUT", "/work", header, response, endpoint);
++    assert(strstr(response, "204 No Content"));
++    snprintf(header, sizeof header, "Lock-Token: <%s>\r\n", token);
++    webdav("UNLOCK", "/work", header, response, endpoint);
++    assert(strstr(response, "204 No Content"));
++    webdav("LOCK", "/work", "", response, endpoint);
++    assert(strstr(response, "200 OK") && !strstr(response, token));
++    hv_share_reset_session();
++    webdav("UNLOCK", "/work", header, response, endpoint);
++    assert(strstr(response, "409 Conflict"));
++    webdav("DELETE", "/work", "", response, endpoint);
++    assert(strstr(response, "204 No Content"));
++    puts("WebDAV: linked root, lock enforcement, renewal, release and session reset passed");
++}
++
+ static void http_bytes(const char *path, const void *body, size_t length, char *result, size_t size, const char *socket_path) {
+     int fd = socket(AF_UNIX, SOCK_STREAM, 0); assert(fd >= 0);
+     struct sockaddr_un address = {.sun_family = AF_UNIX};
+@@ -195,7 +246,17 @@ int main(void) {
+     FILE *archive = fopen(touch_path, "wb"); assert(archive);
+     fputs("touch archive fixture", archive); assert(fclose(archive) == 0);
+     assert(hv_share_start(directory, socket_path, agent_path) == 0);
++    test_webdav(directory, socket_path);
+     char response[65536], body[256]; /* the install script is several pages of shell */
++    http("/.henge/clipboard", "denied", response, sizeof response, socket_path);
++    assert(strstr(response, "403 Forbidden") && !hv_share_take_clipboard());
++    hv_share_consent(1, 0);
++    http("/.henge/clipboard", "allowed", response, sizeof response, socket_path);
++    char *permitted = hv_share_take_clipboard();
++    assert(permitted && !strcmp(permitted, "allowed"));
++    free(permitted);
++    hv_share_reset_session();
++    puts("Clipboard consent: denied, allowed and reset passed");
+     http("/.henge/touch-agent", NULL, response, sizeof response, socket_path);
+     assert(strstr(response, "200 OK") && strstr(response, "touch archive fixture"));
+     http("/.henge/install", NULL, response, sizeof response, socket_path);
+diff --git a/tools/henge-agent.m b/tools/henge-agent.m
+index 364c0b15a6a353933e7c65008035f6c340929981..abea464ceb95b40db2d4a46b068a7c788af3c176 100644
+--- a/tools/henge-agent.m
++++ b/tools/henge-agent.m
+@@ -26,6 +26,7 @@ static int send_all(int fd, const void *p, size_t n) {
+     return 0;
+ }
+ 
++static void permitClipboard(BOOL enable);
+ static NSData *request(NSString *method, NSString *path, NSData *body, int *status, unsigned long *seq) {
+     int fd = socket(AF_INET, SOCK_STREAM, 0);
+     if (fd < 0) return nil;
+@@ -58,6 +59,8 @@ static NSData *request(NSString *method, NSString *path, NSData *body, int *stat
+     if (end.location == NSNotFound) return nil;
+     NSString *headers = [[NSString alloc] initWithData:[all subdataWithRange:NSMakeRange(0, end.location)] encoding:NSUTF8StringEncoding];
+     if (sscanf(headers.UTF8String, "HTTP/1.1 %d", status) != 1) return nil;
++    if ([method isEqual:@"GET"] && [path hasPrefix:@"/.henge/clipboard?"])
++        permitClipboard([headers containsString:@"X-Henge-Clipboard: 1"]);
+     NSRange found = [headers rangeOfString:@"X-Henge-Seq: "];
+     if (found.location != NSNotFound && seq) *seq = strtoul(headers.UTF8String + NSMaxRange(found), NULL, 10);
+     NSUInteger start = NSMaxRange(end);
+@@ -73,6 +76,7 @@ static void followDevice(void) {
+         unsigned long now = seq;
+         NSData *body = request(@"GET", [NSString stringWithFormat:@"/.henge/clipboard?since=%lu", first ? ULONG_MAX >> 1 : seq], nil, &status, &now);
+         if (!body) {
++            permitClipboard(NO);
+             sleep(5);
+             continue;
+         }
+@@ -168,6 +172,19 @@ static void checkClipboard(void) {
+     });
+ }
+ 
++static void permitClipboard(BOOL enable) {
++    dispatch_async(dispatch_get_main_queue(), ^{
++        static NSTimer *timer;
++        if (!enable) { [timer invalidate]; timer = nil; return; }
++        if (timer) return;
++        lastChange = NSPasteboard.generalPasteboard.changeCount;
++        timer = [NSTimer scheduledTimerWithTimeInterval:1 repeats:YES block:^(NSTimer *tick) {
++            (void)tick; checkClipboard();
++        }];
++        timer.tolerance = 0.2;
++    });
++}
++
+ static NSString *mountPoint(void) { return [NSHomeDirectory() stringByAppendingPathComponent:@"Henge"]; }
+ 
+ static void keepMounted(void) {
+@@ -232,11 +249,9 @@ int main(void) {
+         NSString *dir = [b.bundleURL.pathExtension isEqual:@"app"] ? b.bundleURL.URLByDeletingLastPathComponent.path : b.executablePath.stringByDeletingLastPathComponent;
+         NSString *cmp = [dir stringByAppendingPathComponent:@"Henge Touch Agent.app/Contents/MacOS/henge-touch-agent"];
+         if (@available(macOS 15.0, *)) { [NSThread detachNewThreadWithBlock:^{ superviseTouch(cmp); }]; }
+-        lastChange = NSPasteboard.generalPasteboard.changeCount;
+         dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ followDevice(); });
+         dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ followLocation(); });
+         keepMounted();
+-        [NSTimer scheduledTimerWithTimeInterval:1 repeats:YES block:^(NSTimer *timer) { (void)timer; checkClipboard(); }];
+         [NSTimer scheduledTimerWithTimeInterval:30 repeats:YES block:^(NSTimer *timer) { (void)timer; keepMounted(); }];
+         [NSRunLoop.mainRunLoop run];
+     }
+
+From d586334537aa178e9a81c66e20a35542561ef039 Mon Sep 17 00:00:00 2001
+From: Aaqil Ayman <retiree-heaters7r@icloud.com>
+Date: Thu, 17 Dec 2026 14:52:20 +0000
+Subject: [PATCH 32/32] 19, 22, 26 Route external screen geometry on both
+ platforms, preserve manual typing and allocate optional spill backing before
+ mapping
+
+---
+ core/machine.c                  |  6 +++---
+ core/trans_cache.c              |  9 ++++++++-
+ ios/Henge/DisplayRouter.swift   | 12 ++++++++++--
+ ios/Henge/Sharing.swift         |  2 +-
+ tests/test_display_router.swift |  3 +++
+ 5 files changed, 25 insertions(+), 7 deletions(-)
+
+diff --git a/core/machine.c b/core/machine.c
+index 9df1b421559ccd44810ba2e552e87f771d8010ec..4cb4fa0a19e9e6cb277ecace2ff0cfadfa9fbcba 100644
+--- a/core/machine.c
++++ b/core/machine.c
+@@ -4,6 +4,7 @@
+ #include <mach/mach_time.h>
+ #include <os/os_sync_wait_on_address.h>
+ #include <pthread/qos.h>
++#include <sys/stat.h>
+ #include <TargetConditionals.h>
+ #include <sched.h>
+ #include <stdatomic.h>
+@@ -593,9 +594,8 @@ static int init_rest(HvMachine *m) {
+                can be: say which it is, so "not one of this build's" is not printed for the ordinary
+                case of a cache that has never been written and nobody goes looking for a version
+                mismatch that is not there. */
+-            int present = 0;
+-            FILE *probe = fopen(lp, "rb");
+-            if (probe) { present = 1; fclose(probe); }
++            struct stat cache_file;
++            int present = !lstat(lp, &cache_file) && S_ISREG(cache_file.st_mode);
+             if (hv_trans_cache_load(&m->trans_cache, lp) == 0)
+                 fprintf(stderr, "hengevm: trans cache: %zu plans (%.1f MB) from %s\n", m->trans_cache.count,
+                         (double)m->trans_cache.arena_len / (1024.0 * 1024.0), lp);
+diff --git a/core/trans_cache.c b/core/trans_cache.c
+index 387849b51c024f66cfcf1a169594394283c3940b..c9e8c14979651498aefa66cfa21186c5b7dbf134 100644
+--- a/core/trans_cache.c
++++ b/core/trans_cache.c
+@@ -692,7 +692,14 @@ int hv_trans_cache_spill(HvTransCache *c, const char *path, size_t mb) {
+     struct HvTransSpill *s = calloc(1, sizeof *s);
+     if (fd < 0 || !s) { free(s); if (fd >= 0) close(fd); free(spill_path); return -1; }
+     if (!reuse) {
+-        if (ftruncate(fd, 0) != 0 || ftruncate(fd, (off_t)len) != 0) { close(fd); free(s); free(spill_path); return -1; }
++        if (ftruncate(fd, 0) != 0) { close(fd); free(s); free(spill_path); return -1; }
++#if defined(__APPLE__) && defined(F_PREALLOCATE)
++        // A sparse shared mapping can fault if the volume fills. The spill
++        // is optional, so establish available backing before mapping it.
++        fstore_t store = {.fst_flags = F_ALLOCATEALL, .fst_posmode = F_PEOFPOSMODE, .fst_length = (off_t)len};
++        if (fcntl(fd, F_PREALLOCATE, &store) < 0) { close(fd); free(s); free(spill_path); return -1; }
++#endif
++        if (ftruncate(fd, (off_t)len) != 0) { close(fd); free(s); free(spill_path); return -1; }
+         unsigned char head[56];
+         memset(head, 0, sizeof head);
+         put_u32(head + 0, HV_TRANS_SPILL_MAGIC);
+diff --git a/ios/Henge/DisplayRouter.swift b/ios/Henge/DisplayRouter.swift
+index 522a3fb0c6d749b80190904522107f89dd5a6085..ed75c02dab1d6c9113b91bca847c99134e18ee31 100644
+--- a/ios/Henge/DisplayRouter.swift
++++ b/ios/Henge/DisplayRouter.swift
+@@ -1,5 +1,8 @@
+ import SwiftUI
+ import QuartzCore
++#if canImport(UIKit)
++import UIKit
++#endif
+ 
+ /// Owned by SessionView, and shared with its display accessory. Only one layer
+ /// receives frames; the phone's input views stay alive when the monitor takes over.
+@@ -8,8 +11,13 @@ final class DisplayRouter: ObservableObject {
+     @Published private(set) var isExternal = false
+ 
+     var outputSize: CGSize? {
+-        guard isExternal, let selected, let view = layers[selected]?.delegate as? UIView else { return nil }
+-        return view.window?.windowScene?.coordinateSpace.bounds.size
++        guard isExternal, let selected, let layer = layers[selected] else { return nil }
++#if canImport(UIKit)
++        if let view = layer.delegate as? UIView, let scene = view.window?.windowScene {
++            return scene.coordinateSpace.bounds.size
++        }
++#endif
++        return layer.bounds.isEmpty ? nil : layer.bounds.size
+     }
+ 
+     private var targets = DisplayTargetSelection()
+diff --git a/ios/Henge/Sharing.swift b/ios/Henge/Sharing.swift
+index 7e493ff0ebeec7f4f6a3cf9a349c4611187d0baf..90bc5db72e72b3a050676fde2cd92592bc380bae 100644
+--- a/ios/Henge/Sharing.swift
++++ b/ios/Henge/Sharing.swift
+@@ -55,7 +55,7 @@ enum Sharing {
+     /// Text from this device, pasted at the Mac's cursor. Without the helper it is typed, as far as the keyboard can.
+     static func paste(_ text: String) {
+         Task { @MainActor in
+-            if helperRunning {
++            if helperRunning && allowed("folder") && allowed("clipboard") {
+                 henge_share_set_clipboard(text)
+                 try? await Task.sleep(nanoseconds: 180_000_000) // for the helper to put it on the Mac's clipboard
+                 Keys.chord(Keys.command, "v")
+diff --git a/tests/test_display_router.swift b/tests/test_display_router.swift
+index a8b450668de0229c146329bd00747ccabdd1acf9..17f0e100224eab2b631b4ab5c30956da983583f9 100644
+--- a/tests/test_display_router.swift
++++ b/tests/test_display_router.swift
+@@ -16,8 +16,11 @@ struct DisplayRouterTests {
+         func engineShows(_ layer: CAMetalLayer) -> Bool { engineLayer == Unmanaged.passUnretained(layer).toOpaque() }
+ 
+         router.connect(phone, layer: phoneLayer, role: .device)
++        monitorLayer.bounds = CGRect(x: 0, y: 0, width: 1360, height: 768)
++        precondition(router.outputSize == nil)
+         router.connect(monitor, layer: monitorLayer, role: .external)
+         precondition(engineShows(monitorLayer) && router.isExternal)
++        precondition(router.outputSize == monitorLayer.bounds.size)
+ 
+         // Two monitors (USB-C and AirPlay): the later one shows the Mac. Disconnecting one
+         // monitor's surface leaves the other showing it, not the phone.
