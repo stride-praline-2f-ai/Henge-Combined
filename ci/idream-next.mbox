@@ -1,7 +1,7 @@
 From 03ffbc18a6ffdaa8edf0250881a48f783f4902f7 Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:21:13 +0000
-Subject: [PATCH 01/22] 7 Park the VM timer on opt-in Battery startup and
+Subject: [PATCH 01/25] 7 Park the VM timer on opt-in Battery startup and
  exercise vCPU wake races
 
 ---
@@ -410,7 +410,7 @@ index 7f353bcb644d0a2385dc784d3cb6e066192dfa00..86d0ce9603968abd69aaf80ed7378a24
 From f06d2035b69ad3272b3491d69d3f99f3be59bfa7 Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:22:58 +0000
-Subject: [PATCH 02/22] 8 Adapt sundf Henge #241 staged linear views to
+Subject: [PATCH 02/25] 8 Adapt sundf Henge #241 staged linear views to
  Combined XR transfers and command storage
 
 ---
@@ -1046,7 +1046,7 @@ index 0000000000000000000000000000000000000000..546e6a9e63f812d34626c84e035d7334
 From 3cd6c502e5cccd95ae433c464915218d1852aa3c Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:23:21 +0000
-Subject: [PATCH 03/22] 9 Adapt sundf Henge #242 compute pipeline variants and
+Subject: [PATCH 03/25] 9 Adapt sundf Henge #242 compute pipeline variants and
  validate dimensions before dispatch
 
 ---
@@ -1420,7 +1420,7 @@ index 0000000000000000000000000000000000000000..762482a585de7f3e5f85c505ae43105e
 From 911613593d86cdb9aad0d5a8755c67f9088bfbb1 Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:24:13 +0000
-Subject: [PATCH 04/22] 10 Reserve ring copies before guest effects and back
+Subject: [PATCH 04/25] 10 Reserve ring copies before guest effects and back
  off retries across dependencies
 
 ---
@@ -1658,7 +1658,7 @@ index 0000000000000000000000000000000000000000..ce8470d81c0ccead9d007adddb3714ec
 From 6671f77388e13f8a7ab6d59fb7a250f2b0302245 Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:25:51 +0000
-Subject: [PATCH 05/22] 11 Re-open and revalidate the exclusively promoted
+Subject: [PATCH 05/25] 11 Re-open and revalidate the exclusively promoted
  managed installer before use
 
 ---
@@ -1756,7 +1756,7 @@ index ea7cdb9389da74573066da73d1a88e78f50f4ac6..83c2e784a2eb568eadb5f49754f3a36a
 From 9437afa875db8d293877f0fb2aebca4b13c24085 Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:26:26 +0000
-Subject: [PATCH 06/22] 12 Snapshot device-tree bounds, cap string reads and
+Subject: [PATCH 06/25] 12 Snapshot device-tree bounds, cap string reads and
  release sticky keys on interruption
 
 ---
@@ -1882,7 +1882,7 @@ index c0a1d86eb44439dc07aa719a5c0be5f24b3ad394..bde70ce5164526dafef692c593e02564
 From fc933417c4ad57397d1c040fee99515e1f4c6fbd Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:27:32 +0000
-Subject: [PATCH 07/22] 13 Discover Shared apps on request, preserve import
+Subject: [PATCH 07/25] 13 Discover Shared apps on request, preserve import
  collisions and scope bundle lookups
 
 ---
@@ -2093,7 +2093,7 @@ index 0000000000000000000000000000000000000000..f3ebc8cc628643e6ec95c849be65f8f4
 From cb3d008ba9f2ae94dbf6c051c06952c60249f9de Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:28:29 +0000
-Subject: [PATCH 08/22] 14 Add hardware wheel switch and serialize microphone
+Subject: [PATCH 08/25] 14 Add hardware wheel switch and serialize microphone
  permission, route and stop callbacks
 
 ---
@@ -2253,7 +2253,7 @@ index e3582a80875d88d36fccf1cf997c7ded0f0c858e..163b520adcba1e990ccfb07588787494
 From 94160de178c11dbdadad2069f5f944cbfbd6b159 Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:28:29 +0000
-Subject: [PATCH 09/22] 15 Isolate opt-in Metal binary archive to fixed native
+Subject: [PATCH 09/25] 15 Isolate opt-in Metal binary archive to fixed native
  presentation pipelines
 
 ---
@@ -2366,7 +2366,7 @@ index c7b5f9f93868e1ae4be7173013cc00fa0cd10092..3fd57efa535a50f0fc04766ade518f51
 From 6c647159b463a020f9113faf301aeb8860c39260 Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:29:21 +0000
-Subject: [PATCH 10/22] 16 Batch up to 32 received frames per poll and start
+Subject: [PATCH 10/25] 16 Batch up to 32 received frames per poll and start
  guest helpers only on consent
 
 ---
@@ -2695,7 +2695,7 @@ index 163b520adcba1e990ccfb075887874943faf6b14..d96855cdac2aef9733a08e0c1f6fd7b1
 From 15ae47d78353ac51a5dccc7999a84d904c87bdcd Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:31:49 +0000
-Subject: [PATCH 11/22] 17 Hold thermal wait policy through recovery and report
+Subject: [PATCH 11/25] 17 Hold thermal wait policy through recovery and report
  measured runtime headroom
 
 ---
@@ -2837,7 +2837,7 @@ index d7fd9dae3e3b03e627fefd382ef45dff39d642f7..2e51e69990efaa38f09aa5397a0870d2
 From 46e55445f87cbd95542bfb74e98ab561475c74fe Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:31:49 +0000
-Subject: [PATCH 12/22] 18 Add opt-in acknowledged balloon relief with bounds,
+Subject: [PATCH 12/25] 18 Add opt-in acknowledged balloon relief with bounds,
  timeout and recovery delay
 
 ---
@@ -2947,7 +2947,7 @@ index 2e51e69990efaa38f09aa5397a0870d2a85adc17..4316fc39908ae518bd0d9c88a6d6073f
 From ec2ed7499250752bde8249fb67f75ae6dc9b7be7 Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:35:33 +0000
-Subject: [PATCH 13/22] 19 Keep pointer and display geometry paired across
+Subject: [PATCH 13/25] 19 Keep pointer and display geometry paired across
  scene changes and cancel interrupted contacts
 
 ---
@@ -3018,7 +3018,7 @@ index 19b63c60c46bd66c832a10170e8247cc4c4e6722..49e1fa84d9484f1b7c1c90e18f105b9a
 From be5ca640cc3ca3215df76d1e939ce01f66ccb97f Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:35:33 +0000
-Subject: [PATCH 14/22] 21 Respect manual brightness changes when Remote
+Subject: [PATCH 14/25] 21 Respect manual brightness changes when Remote
  blackout ends
 
 ---
@@ -3075,7 +3075,7 @@ index 8c98bf552ae58eeb6f89c9a4997e1a4413ca9ec1..5fcfd26fb0d78fde3c0f76ca839779fb
 From 90b5e9e410312411e0d5026bf0a0c570879064ee Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:35:33 +0000
-Subject: [PATCH 15/22] 22 Refuse growth with a live save or invalid GPT and
+Subject: [PATCH 15/25] 22 Refuse growth with a live save or invalid GPT and
  preserve original recovery bytes
 
 ---
@@ -3168,7 +3168,7 @@ index e6060c36ced6f9453194bcefacaca6366cd5b1e0..dcc0e4f044c1a81de73caa6542c7406e
 From 535ed527fdc85c9b0980a7196cf97229a47b61e4 Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:35:33 +0000
-Subject: [PATCH 16/22] 23 Serialize standalone JIT ownership with VM startup
+Subject: [PATCH 16/25] 23 Serialize standalone JIT ownership with VM startup
  before changing shared mappings
 
 ---
@@ -3291,7 +3291,7 @@ index 7bf0b0e39c88d69da4f3660090cae8367f844126..8594379bf0de1ef239db59616a409f1b
 From f3cb8a5807d6cf3f469cd59ed9c514c527ea1e72 Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:35:33 +0000
-Subject: [PATCH 17/22] 24 Preserve last valid software frame and cursor on
+Subject: [PATCH 17/25] 24 Preserve last valid software frame and cursor on
  allocation failure without changing GPU fences
 
 ---
@@ -3373,7 +3373,7 @@ index 3fd57efa535a50f0fc04766ade518f513003628b..0d3e00a42c8eea7f6e7ec2b8cc86875c
 From 965ce13578933065c950120402cbf08857768880 Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:36:46 +0000
-Subject: [PATCH 18/22] =?UTF-8?q?Read=20translated=20instruction=20waterma?=
+Subject: [PATCH 18/25] =?UTF-8?q?Read=20translated=20instruction=20waterma?=
  =?UTF-8?q?rk=20with=20the=20allocator=E2=80=99s=20atomic=20access?=
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
@@ -3414,7 +3414,7 @@ index ff5887a35e14dee8670231e976ce9145707bd54e..9b8b3c8081cf558e9e78592ac0d5534c
 From c9d097f4c2d3e5fbb6e3013103eae31a1474d824 Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:41:28 +0000
-Subject: [PATCH 19/22] Retire the allocated cursor copy on failed restore and
+Subject: [PATCH 19/25] Retire the allocated cursor copy on failed restore and
  bound saved pitch
 
 ---
@@ -3449,7 +3449,7 @@ index 0d3e00a42c8eea7f6e7ec2b8cc86875ccb3d397f..79921c880f2d1ebe0b3269cbf7813a8b
 From 8037246a0109891b622c39517c1613f3e1c1b377 Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 14:22:00 +0000
-Subject: [PATCH 20/22] =?UTF-8?q?25=E2=80=9328=20Integrate=20BlkDev9=209b5?=
+Subject: [PATCH 20/25] =?UTF-8?q?25=E2=80=9328=20Integrate=20BlkDev9=209b5?=
  =?UTF-8?q?85f8=20segmented=20engine,=20ARM64=20entry,=20GIC,=20plan=20cac?=
  =?UTF-8?q?he=20and=20AMX=20filter=20with=20Combined=20metadata=20and=20ma?=
  =?UTF-8?q?ndatory=20switch=20flushes?=
@@ -16607,7 +16607,7 @@ index 0000000000000000000000000000000000000000..11b8172cea27ea78c3bb00dc870ba7f7
 From 6500ae5c95b4ba7247da321cc468dcf72fd4288f Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 14:24:21 +0000
-Subject: [PATCH 21/22] 20 Port iDream 22fc07e five-port USB, consent-gated
+Subject: [PATCH 21/25] 20 Port iDream 22fc07e five-port USB, consent-gated
  companion, bounded retry, Pencil pressure and hover
 
 ---
@@ -19838,7 +19838,7 @@ index 0000000000000000000000000000000000000000..cccd1c061468fe63c074be60c8e279c5
 From 0fc61d633e7ffd1d56bffdb5896ae943f3e88f40 Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 14:29:35 +0000
-Subject: [PATCH 22/22] =?UTF-8?q?7,=2017,=2020,=2025=E2=80=9327=20Guard=20?=
+Subject: [PATCH 22/25] =?UTF-8?q?7,=2017,=2020,=2025=E2=80=9327=20Guard=20?=
  =?UTF-8?q?reservations=20across=20restarts,=20preserve=20thermal=20wait?=
  =?UTF-8?q?=20selection,=20stop=20idle=20touch=20wakeups=20and=20bound=20p?=
  =?UTF-8?q?er-Mac=20plan=20storage?=
@@ -20382,3 +20382,829 @@ index 31c024be2176e92ce4097ccffdc595f0ff2fe3f4..2ca563b998df17767019a2080a6b081c
      submit(e, 1, 0.2); submit(e, 1, 0.8); submit(e, 0, 0);
      next(); assert(strstr(json, "0.800000000")); assert(strstr(json, "\"id\":1"));
      next(); assert(strstr(json, "\"contacts\":[]"));
+
+From da9bc3c1e3258c0999218de7aed7815a40c63275 Mon Sep 17 00:00:00 2001
+From: Aaqil Ayman <retiree-heaters7r@icloud.com>
+Date: Thu, 17 Dec 2026 14:33:22 +0000
+Subject: [PATCH 23/25] 17, 18, 26 Stream sparse restore, measure per-CPU work
+ and JIT extent, reject corrupt or oversized saved plans
+
+---
+ core/trans_cache.c          | 26 +++++++++++-
+ core/trans_cache.h          |  4 +-
+ host/jit_region.c           |  2 +-
+ host/snapshot.c             | 82 ++++++++++++++++++++++++++++---------
+ ios/Henge/Native/henge-vm.c |  8 ++--
+ tests/test_trans_cache.c    | 18 +++++++-
+ 6 files changed, 111 insertions(+), 29 deletions(-)
+
+diff --git a/core/trans_cache.c b/core/trans_cache.c
+index 0e6901110d55ab6144ef2e06b30ae490e4b2bbad..387849b51c024f66cfcf1a169594394283c3940b 100644
+--- a/core/trans_cache.c
++++ b/core/trans_cache.c
+@@ -447,6 +447,13 @@ static size_t spill_record_len(size_t blob) { return (SPILL_REC + blob + 7u) & ~
+ /* Publish a record under one key. The oldest slot in the probe window is reused when the window is
+    full, so repeated writes to one key keep the newest records reachable. */
+ /* Integrity of serialized records, independent of the guest instruction hash. */
++/* Version 7 has a rolling checksum over every entry and the grouped arena.
++   This catches torn writes and bit flips in otherwise parseable instructions.
++   The app reads only its own private cache. This is not authentication. */
++static uint64_t plan_digest(uint64_t h, const unsigned char *data, size_t n) {
++    while (n--) h = (h ^ *data++) * UINT64_C(1099511628211);
++    return h;
++}
+ static uint32_t plan_checksum(const unsigned char *data, size_t n) {
+     uint32_t h = 2166136261u;
+     while (n--) h = (h ^ *data++) * 16777619u;
+@@ -954,6 +961,7 @@ static int dump_file(HvTransCache *c, const char *path, int stopped) {
+     if (!f && fd >= 0) { close(fd); unlink(tmp); }
+     if (!f) { free(tmp); free(entries); if (!stopped) free(arena); free(order); return -1; }
+     int ok = 1;
++    uint64_t digest = UINT64_C(14695981039346656037);
+     unsigned char head[8], word[8];
+     put_u32(head, HV_TRANS_CACHE_MAGIC);
+     put_u32(head + 4, HV_TRANS_CACHE_VERSION);
+@@ -978,6 +986,7 @@ static int dump_file(HvTransCache *c, const char *path, int stopped) {
+            ones a boot runs first and so exactly the ones worth keeping -- because the eviction's first
+            pass ("the oldest plan nothing replayed this boot") finds nothing replayed yet. */
+         rec[37] = (unsigned char)(e->used ? 1 : 0);
++        digest = plan_digest(digest, rec, sizeof rec);
+         if (fwrite(rec, 1, sizeof rec, f) != sizeof rec) { ok = 0; break; }
+     }
+     /* The blobs, in the grouped order: the gap before each one is at most 7 bytes of alignment. */
+@@ -985,12 +994,16 @@ static int dump_file(HvTransCache *c, const char *path, int stopped) {
+     for (size_t k = 0; ok && k < count; k++) {
+         if (!order[k].len) continue;
+         size_t at = entries[order[k].idx].plan_off;
++        for (size_t j = written; j < at; j++) digest *= UINT64_C(1099511628211);
++        digest = plan_digest(digest, arena + order[k].old_off, order[k].len);
+         for (; written < at; written++)
+             if (fputc(0, f) == EOF) { ok = 0; break; }
+         if (!ok) break;
+         if (fwrite(arena + order[k].old_off, 1, order[k].len, f) != order[k].len) { ok = 0; break; }
+         written = at + order[k].len;
+     }
++    put_u64(word, digest);
++    if (ok && fwrite(word, 1, 8, f) != 8) ok = 0;
+     if (fflush(f) != 0 || fsync(fileno(f))) ok = 0;
+     if (fclose(f) != 0) ok = 0;
+     if (ok && rename(tmp, path) != 0) ok = 0;
+@@ -1027,6 +1040,7 @@ int hv_trans_cache_load(HvTransCache *c, const char *path) {
+     if (!f) close(fd);
+     if (!f) return -1;
+     int ok = 1;
++    uint64_t digest = UINT64_C(14695981039346656037);
+     unsigned char head[8], word[8];
+     uint64_t fingerprint = 0, count = 0, arena_len = 0;
+     if (fread(head, 1, 8, f) != 8 || get_u32(head) != HV_TRANS_CACHE_MAGIC ||
+@@ -1038,7 +1052,8 @@ int hv_trans_cache_load(HvTransCache *c, const char *path) {
+     if (ok && (fread(word, 1, 8, f) != 8)) ok = 0;
+     if (ok) arena_len = get_u64(word);
+     /* A count or a plan arena larger than this build could ever write is not one of ours. */
+-    if (ok && (count > (1u << 21) || count * 40ull + arena_len > (512ull << 20))) ok = 0;
++    if (ok && (count > (1u << 21) || arena_len > (256ull << 20) || count * 40ull + arena_len > (512ull << 20))) ok = 0;
++    if (ok && c->arena_capacity == (64u << 20) && (arena_len > c->arena_capacity || count > (1u << 17))) ok = 0;
+     if (ok && fingerprint != c->fingerprint) ok = 0;
+     /* Exactly header, entries and plans, and nothing else. The length is checked here rather than
+        by reading one byte past the arena, because the plans are mapped below, not read. */
+@@ -1047,7 +1062,7 @@ int hv_trans_cache_load(HvTransCache *c, const char *path) {
+         if (fseek(f, 0, SEEK_END) != 0) ok = 0;
+         else {
+             long end = ftell(f);
+-            if (end < 0 || (size_t)end != arena_off + (size_t)arena_len) ok = 0;
++            if (end < 0 || (size_t)end != arena_off + (size_t)arena_len + 8) ok = 0;
+         }
+     }
+     HvTransCache n;
+@@ -1057,6 +1072,7 @@ int hv_trans_cache_load(HvTransCache *c, const char *path) {
+         n.recording = c->recording;
+         size_t cap = (size_t)count + (size_t)count / 8 + 256;   /* room to keep learning this boot */
+         if (cap > (1u << 21)) cap = 1u << 21;
++        if (c->arena_capacity == (64u << 20)) cap = 1u << 17;
+         if (cap < (size_t)count) cap = (size_t)count;
+         n.entries = calloc(cap, sizeof *n.entries);
+         if (!n.entries) ok = 0;
+@@ -1067,6 +1083,7 @@ int hv_trans_cache_load(HvTransCache *c, const char *path) {
+         unsigned char rec[40];
+         HvTransCacheEntry *e = &n.entries[i];
+         if (fread(rec, 1, sizeof rec, f) != sizeof rec) { ok = 0; break; }
++        digest = plan_digest(digest, rec, sizeof rec);
+         e->va = get_u64(rec + 0);
+         e->pa = get_u64(rec + 8);
+         e->hash = get_u64(rec + 16);
+@@ -1104,6 +1121,11 @@ int hv_trans_cache_load(HvTransCache *c, const char *path) {
+             }
+         }
+     }
++    if (ok) {
++        digest = plan_digest(digest, n.arena, (size_t)arena_len);
++        if (fseek(f, (long)(arena_off + arena_len), SEEK_SET) != 0 ||
++            fread(word, 1, 8, f) != 8 || digest != get_u64(word)) ok = 0;
++    }
+     if (ok) n.count = (size_t)count;
+     n.arena_len = (size_t)arena_len;
+     /* Every plan must parse: one that does not means the file is not one of ours. */
+diff --git a/core/trans_cache.h b/core/trans_cache.h
+index 79eb8634203103325152c5edc6feb93145703104..3bc9ae48c1b2a06eda2395eec2d27da1593597ce 100644
+--- a/core/trans_cache.h
++++ b/core/trans_cache.h
+@@ -28,7 +28,7 @@
+    emitter. */
+ 
+ #define HV_TRANS_CACHE_MAGIC   0x48565443u   /* "HVTC" */
+-#define HV_TRANS_CACHE_VERSION 6u
++#define HV_TRANS_CACHE_VERSION 7u
+ /* Bump with any change to what hv_translate_emit writes or to this file's layout: a file from
+    another emitter must not be replayed. Version 4 is the bump that follows replay no longer
+    placing what it fills: a file written before it can hold blocks whose second placement recorded
+@@ -42,7 +42,7 @@
+    replaying one would refuse every plan (a cache that is silently empty is worse than one that is
+    made again). hv_translate_emitter_stamp (core/translate.c) is part of the fingerprint as well, so
+    a change to the emitter refuses the file even when nobody remembered this line. */
+-#define HV_TRANS_CACHE_FORMAT  "henge-trans-6"
++#define HV_TRANS_CACHE_FORMAT  "henge-trans-7"
+ 
+ /* The spill file's own magic and version: it holds the same plan blobs, in a different container. */
+ #define HV_TRANS_SPILL_MAGIC   0x50535648u   /* "HVSP" */
+diff --git a/host/jit_region.c b/host/jit_region.c
+index 68d65829f1bf647233e8d1df92347a1f805f4243..2230a3e957c61a583b0d7bfd6e8759fc106e6512 100644
+--- a/host/jit_region.c
++++ b/host/jit_region.c
+@@ -214,6 +214,6 @@ void hv_jit_evict_done(HvJitRegion *region) {
+ 
+ size_t hv_jit_extent(const HvJitRegion *region) {
+     if (region->wrapped) return (size_t)region->seg_words * region->nseg;
+-    size_t used = region->used, cap = region_cap(region);
++    size_t used = __atomic_load_n(&region->used, __ATOMIC_RELAXED), cap = region_cap(region);
+     return used < cap ? used : cap;
+ }
+diff --git a/host/snapshot.c b/host/snapshot.c
+index 13c2ac514fdbdf3dd096cb694d2304b3a7a02b2f..cdff5b09d9921fb454764aca65d7624844b5e3ea 100644
+--- a/host/snapshot.c
++++ b/host/snapshot.c
+@@ -254,15 +254,16 @@ typedef struct Slot {
+     void *scratch;
+ } Slot;
+ 
+-static int slots_alloc(Slot *s, int n) {
+-    size_t scratch = compression_encode_scratch_buffer_size(COMPRESSION_LZ4);
+-    size_t dscratch = compression_decode_scratch_buffer_size(COMPRESSION_LZ4);
+-    if (dscratch > scratch) scratch = dscratch;
++static int slots_alloc(Slot *s, int n, int packing) {
++    size_t scratch = packing ? compression_encode_scratch_buffer_size(COMPRESSION_LZ4) : 0;
+     for (int i = 0; i < n; i++) {
+-        s[i].stage = malloc(CHUNK_BYTES);
+         s[i].out = malloc(CHUNK_BYTES);
+-        s[i].scratch = malloc(scratch ? scratch : 1);
+-        if (!s[i].stage || !s[i].out || !s[i].scratch) return -1;
++        if (!s[i].out) return -1;
++        if (packing) {
++            s[i].stage = malloc(CHUNK_BYTES);
++            s[i].scratch = malloc(scratch ? scratch : 1);
++            if (!s[i].stage || !s[i].scratch) return -1;
++        }
+     }
+     return 0;
+ }
+@@ -320,7 +321,7 @@ static int save_ram(W *w, HvRam *ram, uint64_t *stored_pages, int file_backed) {
+     w_raw(w, &rh, sizeof rh);
+     Slot set[2][BATCH];
+     memset(set, 0, sizeof set);
+-    if (slots_alloc(set[0], BATCH) || slots_alloc(set[1], BATCH)) {
++    if (slots_alloc(set[0], BATCH, 1) || slots_alloc(set[1], BATCH, 1)) {
+         slots_free(set[0], BATCH), slots_free(set[1], BATCH);
+         return w->err = ENOMEM, -1;
+     }
+@@ -388,20 +389,63 @@ static int save_ram(W *w, HvRam *ram, uint64_t *stored_pages, int file_backed) {
+     return w->err ? -1 : 0;
+ }
+ 
++/* Decode straight into runs of saved guest pages. A hole keeps its existing contents. */
+ static int chunk_unpack(Slot *s, uint8_t *base, uint64_t size) {
+     uint64_t from = (uint64_t)s->h.index * CHUNK_BYTES;
+     if (from >= size) return -1;
+     uint32_t pages = (uint32_t)((size - from < CHUNK_BYTES ? size - from : CHUNK_BYTES) / PAGE);
+     size_t raw = (size_t)s->h.stored * PAGE;
+-    const uint8_t *src = s->out;
+-    if (!s->h.raw) {
+-        if (compression_decode_buffer(s->stage, CHUNK_BYTES, s->out, s->h.bytes, s->scratch, COMPRESSION_LZ4) != raw) return -1;
+-        src = s->stage;
+-    } else if (s->h.bytes != raw) return -1;
+-    uint32_t k = 0;
+-    for (uint32_t i = 0; i < pages && k < s->h.stored; i++)
+-        if (s->h.bitmap[i / 8] & (1u << (i % 8))) memcpy(base + from + (uint64_t)i * PAGE, src + (uint64_t)k++ * PAGE, PAGE);
+-    return k == s->h.stored ? 0 : -1;
++    if (s->h.raw > 1 || s->h.stored > pages || !!raw != !!s->h.bytes) return -1;
++    for (uint32_t i = pages; i < CHUNK_PAGES; ++i)
++        if (s->h.bitmap[i / 8] & (1u << (i % 8))) return -1;
++    if (!raw) {
++        for (size_t i = 0; i < sizeof s->h.bitmap; ++i) if (s->h.bitmap[i]) return -1;
++        return s->h.raw ? -1 : 0;
++    }
++    compression_stream stream = {0};
++    compression_status status = COMPRESSION_STATUS_OK;
++    if (s->h.raw) {
++        if (s->h.bytes != raw) return -1;
++    } else {
++        if (compression_stream_init(&stream, COMPRESSION_STREAM_DECODE, COMPRESSION_LZ4) != COMPRESSION_STATUS_OK) return -1;
++        stream.src_ptr = s->out;
++        stream.src_size = s->h.bytes;
++    }
++
++    int result = -1;
++    size_t used = 0;
++    for (uint32_t i = 0; i < pages;) {
++        if (!(s->h.bitmap[i / 8] & (1u << (i % 8)))) {
++            i++;
++            continue;
++        }
++        uint32_t first = i++;
++        while (i < pages && (s->h.bitmap[i / 8] & (1u << (i % 8)))) i++;
++        size_t bytes = (size_t)(i - first) * PAGE;
++        if (bytes > raw - used) goto done;
++        uint8_t *dst = base + from + (uint64_t)first * PAGE;
++        if (s->h.raw) memcpy(dst, s->out + used, bytes);
++        else {
++            stream.dst_ptr = dst;
++            stream.dst_size = bytes;
++            status = compression_stream_process(&stream, COMPRESSION_STREAM_FINALIZE);
++            if (status == COMPRESSION_STATUS_ERROR || stream.dst_size) goto done;
++        }
++        used += bytes;
++    }
++    if (used != raw) goto done;
++    if (!s->h.raw && status != COMPRESSION_STATUS_END) {
++        /* The last run can fill exactly before the codec consumes its end marker. */
++        uint8_t extra;
++        stream.dst_ptr = &extra;
++        stream.dst_size = 1;
++        if (compression_stream_process(&stream, COMPRESSION_STREAM_FINALIZE) != COMPRESSION_STATUS_END || !stream.dst_size) goto done;
++    }
++    if (!s->h.raw && stream.src_size) goto done;
++    result = 0;
++done:
++    if (!s->h.raw) compression_stream_destroy(&stream);
++    return result;
+ }
+ 
+ static double read_secs, unpack_secs; /* for the log: reading, and decompressing alongside */
+@@ -414,7 +458,7 @@ static int load_ram(R *r, HvRam *ram) {
+     if (rh.pa != ram->pa || rh.size != ram->size || rh.chunk_pages != CHUNK_PAGES || rh.nchunks != nchunks) return r->err = EINVAL, -1;
+     Slot set[2][BATCH];
+     memset(set, 0, sizeof set);
+-    if (slots_alloc(set[0], BATCH) || slots_alloc(set[1], BATCH)) {
++    if (slots_alloc(set[0], BATCH, 0) || slots_alloc(set[1], BATCH, 0)) {
+         slots_free(set[0], BATCH), slots_free(set[1], BATCH);
+         return r->err = ENOMEM, -1;
+     }
+@@ -442,7 +486,7 @@ static int load_ram(R *r, HvRam *ram) {
+         dispatch_group_async(unpacking, q, ^{
+             double t1 = mono();
+             dispatch_apply(n, q, ^(size_t k) {
+-                if (sl[k].h.stored && chunk_unpack(&sl[k], base, size)) bad = 1;
++                if (chunk_unpack(&sl[k], base, size)) bad = 1;
+             });
+             unpacked += mono() - t1;
+         });
+diff --git a/ios/Henge/Native/henge-vm.c b/ios/Henge/Native/henge-vm.c
+index 5bb416290057d779573c988af645bca9bf673be8..5f58003b3d49f6fdb5e570b48b463ca5316fb3d0 100644
+--- a/ios/Henge/Native/henge-vm.c
++++ b/ios/Henge/Native/henge-vm.c
+@@ -94,7 +94,7 @@ static void on_exit(int reason, int sync_failed) {
+     case HV_HALT_PANIC: exit_outcome = HENGE_VM_OUTCOME_PANIC; break;
+     }
+     if (sync_failed) exit_outcome = HENGE_VM_OUTCOME_STORAGE_ERROR;
+-    stopped_blocks = hv_vm_machine()->stats.blocks;
++    stopped_blocks = hv_stats_blocks(hv_vm_machine());
+     stopped_tx = hv_net_tx_frames;
+     stopped_rx = hv_net_rx_frames;
+     /* The restore stack owns separate USB workers for the installer session.
+@@ -267,7 +267,7 @@ static int boot_or_resume(const char *rom, const char *disk, const char *aux, ui
+         (!mkdir(root, 0700) || errno == EEXIST) && !lstat(root, &st) &&
+         S_ISDIR(st.st_mode) && st.st_uid == geteuid() && !(st.st_mode & 0077) &&
+         !statvfs(root, &fs) && (uint64_t)fs.f_bavail * fs.f_frsize >= (512ull << 20) &&
+-        (unsigned)snprintf(plan, sizeof plan, "%s/%016llx-%016llx.v6", root,
++        (unsigned)snprintf(plan, sizeof plan, "%s/%016llx-%016llx.v7", root,
+                            (unsigned long long)ecid, (unsigned long long)seed) < sizeof plan) {
+         c.plan_path = plan;
+         c.spill_mb = mode == 2 ? 128 : 0;
+@@ -431,7 +431,7 @@ int henge_vm_knob(const char *name, int value) {
+ }
+ uint64_t henge_vm_blocks(void) {
+     pthread_rwlock_rdlock(&api_lock);
+-    uint64_t result = state == 1 ? hv_vm_machine()->stats.blocks : stopped_blocks;
++    uint64_t result = state == 1 ? hv_stats_blocks(hv_vm_machine()) : stopped_blocks;
+     pthread_rwlock_unlock(&api_lock);
+     return result;
+ }
+@@ -574,7 +574,7 @@ long henge_vm_translated_mb(void) {
+     HvMachine *m = hv_vm_machine();
+     long mb = -1;
+     if (!pthread_mutex_trylock(&m->tr_mu)) {
+-        mb = (long)(__atomic_load_n(&m->jit.used, __ATOMIC_RELAXED) >> 18); /* 32-bit instruction words */
++        mb = (long)(hv_jit_extent(&m->jit) >> 18); /* 32-bit instruction words */
+         pthread_mutex_unlock(&m->tr_mu);
+     }
+     pthread_rwlock_unlock(&api_lock);
+diff --git a/tests/test_trans_cache.c b/tests/test_trans_cache.c
+index 11b8172cea27ea78c3bb00dc870ba7f773a82ca5..3e42c69df35e7fdb61f8fb293523c36f6cddcfb4 100644
+--- a/tests/test_trans_cache.c
++++ b/tests/test_trans_cache.c
+@@ -102,6 +102,22 @@ int main(void) {
+     c.fingerprint = hv_trans_cache_fingerprint(NULL, 0, "test", 4);
+     CHECK(c.fingerprint != 0);
+     CHECK(hv_trans_cache_dump(&c, tmp_path()) == 0);
++    for (int offset = 0; offset < 2; ++offset) {
++        FILE *flip = fopen(tmp_path(), "r+b");
++        CHECK(flip != NULL);
++        if (flip) {
++            CHECK(fseek(flip, offset ? -17 : 37, offset ? SEEK_END : SEEK_SET) == 0);
++            int b = fgetc(flip);
++            CHECK(b >= 0 && !fseek(flip, -1, SEEK_CUR) && fputc(b ^ 1, flip) != EOF);
++            fclose(flip);
++            HvTransCache corrupt;
++            CHECK(!hv_trans_cache_init(&corrupt, 0, 0));
++            corrupt.fingerprint = c.fingerprint;
++            CHECK(hv_trans_cache_load(&corrupt, tmp_path()) == -1 && !corrupt.count);
++            hv_trans_cache_free(&corrupt);
++            CHECK(!hv_trans_cache_dump_stopped(&c, tmp_path()));
++        }
++    }
+     HvTransCache c2;
+     memset(&c2, 0, sizeof c2);
+     CHECK(hv_trans_cache_init(&c2, 0, 0) == 0);
+@@ -167,7 +183,7 @@ int main(void) {
+        filled (a patched branch into that run's host address), 4 holds the exit stub's slot
+        address in its words, and 5 holds a byte-at-a-time hash and no `used` bit. All are of a run
+        that is gone, or of values this build would never compute. */
+-    for (int ver = 3; ver <= 5; ver++) {
++    for (int ver = 3; ver <= 6; ver++) {
+         f = fopen(tmp_path(), "rb+");
+         CHECK(f != NULL);
+         if (f) {
+
+From 0ec15355aac9afd9e26079d67c7d3a32561424a1 Mon Sep 17 00:00:00 2001
+From: Aaqil Ayman <retiree-heaters7r@icloud.com>
+Date: Thu, 17 Dec 2026 14:36:19 +0000
+Subject: [PATCH 24/25] 7, 15, 17, 18, 24 Apply hysteresis to pacing and CPU
+ scheduling, sample JIT residency, trim derivatives and expose opt-ins
+
+---
+ core/machine.c                  |  9 ++++++++-
+ core/machine.h                  | 12 ++++++++++--
+ devices/pvg_lite.h              |  1 +
+ devices/pvg_metal.m             | 30 ++++++++++++++++++++++++++++++
+ ios/Henge/EngineTuning.swift    | 16 +++++++++++++++-
+ ios/Henge/Native/henge-vm.c     | 25 +++++++++++++++++++++++++
+ ios/Henge/Native/henge-vm.h     |  2 ++
+ ios/Henge/ProcessActivity.swift | 21 +++++++++++++++++++++
+ ios/Henge/SessionView.swift     | 17 ++++++++++++++++-
+ ios/Henge/SettingsView.swift    |  8 ++++++++
+ tests/test_power_mode.swift     | 11 +++++++++++
+ 11 files changed, 147 insertions(+), 5 deletions(-)
+
+diff --git a/core/machine.c b/core/machine.c
+index 2c1b46a7c0cc9fdd6d836f941af584cf1166c457..9df1b421559ccd44810ba2e552e87f771d8010ec 100644
+--- a/core/machine.c
++++ b/core/machine.c
+@@ -104,7 +104,14 @@ static const char *plan_destination(const HvMachine *m) {
+    HvQos.thread_up. HV_EFFICIENCY_POINTER=default|utility|off: see HvQos.pointer_class (default on iOS, off on the
+    Mac tool, like HV_EFFICIENCY). Inert while HV_EFFICIENCY is off, which is now the default: hv_qos_pointer returns
+    at once then. */
+-int hv_qos_base = QOS_CLASS_DEFAULT;
++_Atomic int hv_qos_base = QOS_CLASS_DEFAULT;
++_Atomic int hv_host_conserve;
++void hv_host_priority(HvPerCpu *p, int conserve) {
++    // Only a vCPU can change its own class. An explicit class or guest
++    // efficiency policy wins over this host-only pressure response.
++    qos_class_t target = conserve ? QOS_CLASS_DEFAULT : (qos_class_t)atomic_load(&hv_qos_base);
++    if (!pthread_set_qos_class_self_np(target, 0)) p->qos_have = conserve;
++}
+ 
+ static void qos_init(HvMachine *m) {
+     HvQos *q = &m->qos;
+diff --git a/core/machine.h b/core/machine.h
+index 5eadb6134f3ce99488730476eb454395aed3c620..9e6fe87b23e6086a722bd014ad06d4cc10fd008a 100644
+--- a/core/machine.h
++++ b/core/machine.h
+@@ -2,6 +2,7 @@
+ #define HENGEVM_MACHINE_H
+ 
+ #include <errno.h>
++#include <stdatomic.h>
+ #include <pthread.h>
+ #include <stdlib.h>
+ #include <stdint.h>
+@@ -765,14 +766,21 @@ void hv_machine_power_off_asked(HvMachine *m);
+ void hv_cpu_wake(HvCpu *cpu);
+ /* Efficiency cores (HvQos): the class the host gave the CPU threads (hv_vm_cpu_qos sets it before they start), user
+    input (any thread), and each CPU thread's own look at whether to change class (it may only change its own). */
+-extern int hv_qos_base;
++extern _Atomic int hv_qos_base;
++extern _Atomic int hv_host_conserve;
++void hv_host_priority(HvPerCpu *p, int conserve);
+ uint64_t mach_absolute_time(void);
+ void hv_qos_input(HvMachine *m);
+ void hv_qos_pointer(HvMachine *m); /* a pointer move: hv_qos_input unless HV_EFFICIENCY_POINTER */
+ void hv_qos_follow(HvCpu *cpu, uint64_t now);
+ static inline void hv_qos_check(HvCpu *cpu) {
+     HvMachine *m = cpu->m;
+-    if (!m->qos.on || !cpu->pc_state) return;
++    if (!cpu->pc_state) return;
++    if (!m->qos.on) {
++        int conserve = atomic_load_explicit(&hv_host_conserve, memory_order_relaxed);
++        if (conserve != cpu->pc_state->qos_have) hv_host_priority(cpu->pc_state, conserve);
++        return;
++    }
+     uint64_t now = mach_absolute_time();
+     if (now >= __atomic_load_n(&m->qos.eval_at, __ATOMIC_RELAXED) ||
+         __atomic_load_n(&m->qos.apply, __ATOMIC_RELAXED) != cpu->pc_state->qos_have)
+diff --git a/devices/pvg_lite.h b/devices/pvg_lite.h
+index 7150c681487384fa8cc6b2a07269ac4cd8777d6f..039352abf10d3eabd3ebf1af69f2279a257f58bb 100644
+--- a/devices/pvg_lite.h
++++ b/devices/pvg_lite.h
+@@ -44,6 +44,7 @@ void hv_pvg_metal_set_cursor_style(HvPvgMetal *m, int scale, int sharp);
+ void hv_pvg_lite_set_cursor_style(HvPvgLite *p, int scale, int sharp);
+ /* Frames go to this CAMetalLayer from now on, drawn by the GPU. Any thread. */
+ void hv_pvg_metal_set_layer(HvPvgMetal *m, void *layer);
++void hv_pvg_metal_budget(int limit, int trim);
+ uint64_t hv_pvg_metal_gpu_frames(HvPvgMetal *m);
+ void hv_pvg_lite_task_pages(HvPvgLite *p, uint32_t task, uint64_t first, uint64_t n, uint32_t *out);
+ int hv_pvg_lite_pages_match(HvPvgLite *p, uint32_t task, uint64_t first, uint64_t n, const uint32_t *saved);
+diff --git a/devices/pvg_metal.m b/devices/pvg_metal.m
+index 79921c880f2d1ebe0b3269cbf7813a8b3793ecf5..b90efe54ce470e5c8f948c3d96437b08598d1752 100644
+--- a/devices/pvg_metal.m
++++ b/devices/pvg_metal.m
+@@ -18,6 +18,12 @@
+ #include <sys/utsname.h>
+ 
+ /* 1080p shrunk onto a phone would make a normal pointer a few dots across; an iPad's screen needs less. */
++static _Atomic int host_limit;
++static _Atomic unsigned trim_request;
++void hv_pvg_metal_budget(int limit, int trim) {
++    atomic_store(&host_limit, limit == 30 ? 30 : 0);
++    if (trim) atomic_fetch_add(&trim_request, 1);
++}
+ static _Atomic int hv_cursor_scale_val = 0;
+ static _Atomic int hv_cursor_sharp_val = -1;
+ 
+@@ -203,6 +209,8 @@ enum { OBJ_BUFFER = 1, OBJ_TEXTURE = 2, OBJ_FUNCTION = 6, OBJ_SERIALIZED = 7, OB
+     _Atomic int stopping;
+     dispatch_group_t completions;
+     id<MTLCommandBuffer> last_cb;
++    unsigned trim_seen;
++    double last_present;
+     NSMutableData *command_cache; /* serial worker only */
+     double encode_time, gpu_wait_time;
+     NSMutableSet<HvObject *> *bound_linear_reads, *bound_linear_writes;
+@@ -2804,6 +2812,16 @@ static Rec segment_records(NSData *data, NSUInteger length, uint32_t *info) {
+             if (o && o->surface && o->surface->iosurface) queue_planes(o, YES, &transfers);
+             for (; o; o = o->parent) o->guest_stale = YES;
+         }
++    unsigned requested = atomic_load(&trim_request);
++    if (requested != trim_seen) {
++        trim_seen = requested;
++        command_cache = nil;
++        // Only evict derivative state, on the serial worker. Commands retain
++        // their own pipeline state and no guest mappings are touched.
++        void (^drop)(id) = ^(id entry) { ((HvObject *)entry)->compute_variants = nil; };
++        for (unsigned i = 0; i < 512; i++) [task_tables[i] forEachObject:drop];
++        for (HvTaskObjectTable *table in extra_tasks.allValues) [table forEachObject:drop];
++    }
+     id e = nil; /* the open encoder */
+     uint32_t etype = 0;
+     NSMutableDictionary<NSNumber *, NSData *> *pending = nbuf > 1 && has_linear_copies ? [NSMutableDictionary dictionary] : nil;
+@@ -3194,6 +3212,17 @@ static id<MTLRenderPipelineState> screen_state(id<MTLDevice> gpu, MTLRenderPipel
+             os_unfair_lock_unlock(&screen_lock);
+             return;
+         }
++        // Throttle only this local presenter. Coalesce updates before taking
++        // the drawable. The guest, completion stamps and Remote run independently.
++        int hz = atomic_load(&host_limit);
++        double delay = hz ? last_present + 1.0 / hz - now_seconds() : 0;
++        if (delay > 0 && delay <= 1.0 / 30) {
++            os_unfair_lock_unlock(&screen_lock);
++            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)), presenter, ^{
++                if (!atomic_load(&self->stopping)) [self presentLoop];
++            });
++            return;
++        }
+         screen_dirty = NO;
+         CAMetalLayer *target = layer; // retained across nextDrawable and a concurrent disconnect
+         uint64_t generation = layer_generation, requests = screen_requests;
+@@ -3333,6 +3362,7 @@ static id<MTLRenderPipelineState> screen_state(id<MTLDevice> gpu, MTLRenderPipel
+         // returned must not be followed by a commit to its old target.
+         os_unfair_lock_lock(&screen_lock);
+         if (layer_generation == generation && layer == target) {
++            last_present = now_seconds();
+             [cb presentDrawable:drawable];
+             [cb commit];
+             gpu_frames++;
+diff --git a/ios/Henge/EngineTuning.swift b/ios/Henge/EngineTuning.swift
+index 5a5756103b4200a5a4ef4985012b052e90776f6d..71d3a3c37ace7ac4f02e37dca7826d4953604d9d 100644
+--- a/ios/Henge/EngineTuning.swift
++++ b/ios/Henge/EngineTuning.swift
+@@ -133,8 +133,12 @@ enum EngineTuning {
+         previous.originals.removeAll()
+         let file = overrides(documents: documents)
+         let useFile = (d.object(forKey: useFileKey) as? Bool) ?? true
++        var options = useFile ? file : Overrides()
++        if d.bool(forKey: "henge.parkIdle"), options.values["HV_IDLE_TIMER"] == nil {
++            options.values["HV_IDLE_TIMER"] = "1"
++        }
+         let choice = decision(policy: PowerPolicy(rawValue: d.string(forKey: powerKey) ?? "") ?? .automatic,
+-                              lowPower: lowPower, requestedHz: d.integer(forKey: refreshKey), file: file, useFile: useFile,
++                              lowPower: lowPower, requestedHz: d.integer(forKey: refreshKey), file: options, useFile: true,
+                               boost: d.bool(forKey: pCoreQosKey), fastWake: d.bool(forKey: wfiSpinKey))
+         var env = defaults
+ #if os(iOS)
+@@ -157,6 +161,16 @@ enum EngineTuning {
+         let docs = documents ?? FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+         // GPU command trace: on while Documents/trace-on exists (it is checked every frame, so it can be toggled live).
+         env["HV_PVG_TRACE_FILE"] = docs.appendingPathComponent("trace-on").path
++        func optionalSetting(_ key: String, _ value: String) {
++            guard getenv(key) == nil, !useFile || file.values[key] == nil else { return }
++            previous.originals.updateValue(nil, forKey: key)
++            env[key] = value
++        }
++        if d.bool(forKey: "henge.pipelineArchive") { optionalSetting("HV_PVG_ARCHIVE", "1") }
++        if d.bool(forKey: "henge.memoryRelief"), !useFile || file.values["HV_BALLOON"] == nil {
++            optionalSetting("HV_BALLOON", "0")
++            optionalSetting("HV_AUTO_RELIEF", "1")
++        }
+         if useFile {
+             for (key, value) in file.values {
+                 if env[key] == nil && key != "HV_SUPERBLOCKS" {
+diff --git a/ios/Henge/Native/henge-vm.c b/ios/Henge/Native/henge-vm.c
+index 5f58003b3d49f6fdb5e570b48b463ca5316fb3d0..7b532ccbdb6a485937cf0201f6dcde6074d1dfe2 100644
+--- a/ios/Henge/Native/henge-vm.c
++++ b/ios/Henge/Native/henge-vm.c
+@@ -7,6 +7,8 @@
+ #include "henge-vm.h"
+ 
+ #include <os/proc.h>
++#include <mach/mach.h>
++#include <mach/vm_map.h>
+ #include <TargetConditionals.h>
+ #include <stdio.h>
+ #include <pthread.h>
+@@ -569,6 +571,29 @@ void henge_vm_set_display_layer(void *layer) {
+        Main-thread layer detachment need not wait for disk/GPU teardown. */
+     hv_vm_set_display_layer(layer);
+ }
++void henge_vm_budget(int pace, int normal_priority, int trim) {
++    atomic_store(&hv_host_conserve, !!normal_priority);
++    hv_pvg_metal_budget(pace, trim);
++}
++
++// Count the executable mapping once, never its writable alias. Fail closed
++// for a partial, merged or unavailable VM region. No memory is faulted in.
++long henge_vm_resident_jit_mb(void) {
++    if (!lock_running()) return -1;
++    const HvJitRegion *jit = &hv_vm_machine()->jit;
++    vm_address_t at = (vm_address_t)jit->base, first = at;
++    vm_size_t size = 0;
++    natural_t depth = 0;
++    struct vm_region_submap_info_64 info;
++    mach_msg_type_number_t count = VM_REGION_SUBMAP_INFO_COUNT_64;
++    long result = -1;
++    if (vm_region_recurse_64(mach_task_self(), &at, &size, &depth, (vm_region_recurse_info_t)&info, &count) == KERN_SUCCESS &&
++        count >= VM_REGION_SUBMAP_INFO_COUNT_64 && !info.is_submap && at == first && size == jit->capacity * 4)
++        result = (long)(((uint64_t)info.pages_resident * vm_page_size) >> 20);
++    pthread_rwlock_unlock(&api_lock);
++    return result;
++}
++
+ long henge_vm_translated_mb(void) {
+     if (!lock_running()) return -1;
+     HvMachine *m = hv_vm_machine();
+diff --git a/ios/Henge/Native/henge-vm.h b/ios/Henge/Native/henge-vm.h
+index 828f6506cccdda6a22d9a89ccb584898a682a61d..e91dc82c36950dc9c42fa0c6a84c2503708d763b 100644
+--- a/ios/Henge/Native/henge-vm.h
++++ b/ios/Henge/Native/henge-vm.h
+@@ -134,6 +134,8 @@ int henge_vm_snapshot(uint8_t *bgra, int width, int height);
+ void henge_vm_set_display_layer(void *layer);
+ /// How many frames have gone to it.
+ long henge_vm_translated_mb(void);
++long henge_vm_resident_jit_mb(void);
++void henge_vm_budget(int pace, int normal_priority, int trim);
+ uint64_t henge_vm_gpu_frames(void);
+ int henge_vm_boot_display(const uint8_t **pixels, int *width, int *height, int *stride);
+ void henge_vm_free_display(const uint8_t *pixels);
+diff --git a/ios/Henge/ProcessActivity.swift b/ios/Henge/ProcessActivity.swift
+index c6f29478644a7834439c599ac7a8c271f3edcbdc..1e1fdd73ec2d8c7a009c7c0b6c5eb2222a56e834 100644
+--- a/ios/Henge/ProcessActivity.swift
++++ b/ios/Henge/ProcessActivity.swift
+@@ -86,3 +86,24 @@ struct PressureRelief {
+         return target
+     }
+ }
++
++/// Sample once per existing resource report. A single noisy quota reading
++/// does not throttle the session. OS pressure and heat are immediate.
++struct HostBudget {
++    private var lowSamples = 0
++    private var calmSince: TimeInterval?
++    private(set) var limited = false
++    mutating func update(available: Int, resident: Int, gpu: Int, phone: Bool,
++                         pressure: Bool, hot: Bool, now: TimeInterval) -> Bool {
++        let reserve = min(768, (phone ? 384 : 256) + max(0, resident) / 8 + max(0, gpu) / 4)
++        lowSamples = available > 0 && available < reserve ? min(3, lowSamples + 1) : 0
++        if pressure || hot || lowSamples >= 3 {
++            limited = true
++            calmSince = nil
++        } else if available >= reserve + 192 {
++            if calmSince == nil { calmSince = now }
++            if now - (calmSince ?? now) >= 30 { limited = false }
++        } else { calmSince = nil }
++        return limited
++    }
++}
+diff --git a/ios/Henge/SessionView.swift b/ios/Henge/SessionView.swift
+index f573f8c71b7895ae8818f0442f71e6a82b43c29b..2275a20d686b720df025221ab11cac023ab25bac 100644
+--- a/ios/Henge/SessionView.swift
++++ b/ios/Henge/SessionView.swift
+@@ -1060,6 +1060,7 @@ struct SessionView: View {
+         if Sharing.allowed("bonjour") { MdnsBridge.shared.start() }
+         if Sharing.allowed("microphone") { MicForwarder.shared.register() }
+         if Sharing.allowed("camera") { CameraForwarder.shared.register() }
++        henge_vm_budget(0, 0, 0)
+         tuning = EngineTuning.apply()
+         henge_vm_plan_mode(Int32(clamping: UserDefaults.standard.integer(forKey: "henge.planMode")))
+         var heatHold = HeatHold()
+@@ -1171,6 +1172,10 @@ struct SessionView: View {
+         var relief = PressureRelief()
+         let useRelief = getenv("HV_BALLOON").map { String(cString: $0) } == "0"
+             && getenv("HV_AUTO_RELIEF").map { String(cString: $0) } == "1"
++        var budget = HostBudget()
++        let adaptive = tuning?.policy != .standard
++        let canPace = adaptive && tuning?.keys.contains("HV_HZ") == false
++        let canSchedule = adaptive && tuning?.qos == "init" && tuning?.keys.contains("HV_QOS") == false
+         var lastBlocks = henge_vm_blocks()
+         var lastTime = ProcessInfo.processInfo.systemUptime
+         var powerSample: ProcessActivity? = ProcessActivity.capture()
+@@ -1242,7 +1247,17 @@ struct SessionView: View {
+                     memory.refresh()
+                     let gpuMB = (gpu?.currentAllocatedSize ?? 0) >> 20
+                     let codeMB = henge_vm_translated_mb()
+-                    HengeLog.log("resources", "available \(memory.availableAppRAMMB) MiB, pressure \(memory.pressure.text), Metal \(gpuMB) MiB, translated \(codeMB) MiB (-1 busy), thermal hold \(held), LPM \(EngineTuning.hostLowPower)")
++                    let resident = Int(henge_vm_resident_jit_mb())
++                    let before = budget.limited
++                    let limit = budget.update(available: memory.availableAppRAMMB, resident: resident,
++                        gpu: Int(gpuMB), phone: UIDevice.current.userInterfaceIdiom == .phone,
++                        pressure: memory.pressure == .warning || memory.pressure == .critical,
++                        hot: heat == .serious || heat == .critical, now: now)
++                    if before != limit {
++                        henge_vm_budget(limit && canPace ? 30 : 0, limit && canSchedule ? 1 : 0, limit ? 1 : 0)
++                        HengeLog.log("resources", "budget limit \(limit), pacing \(canPace), priority \(canSchedule), resident JIT \(resident) MiB")
++                    }
++                    HengeLog.log("resources", "available \(memory.availableAppRAMMB) MiB, pressure \(memory.pressure.text), Metal \(gpuMB) MiB, translated \(codeMB) MiB, resident JIT \(resident) MiB (-1 busy), thermal hold \(held), LPM \(EngineTuning.hostLowPower)")
+                     HengeLog.log("perf", "blocks/s \(String(format: "%.0f", rate)), GPU frame updates \(gpuFrames &- lastGPUFrames) in \(String(format: "%.2f", now - lastGPUSample))s, "
+                                  + "network tx \(tx), rx \(rx), dns \(henge_vm_dns(0)) answered \(henge_vm_dns(2)) unanswered, "
+                                  + "thermal \(Self.thermalLabel(heat)), \(activity)")
+diff --git a/ios/Henge/SettingsView.swift b/ios/Henge/SettingsView.swift
+index 6559fc4c9914716951a6706d5f88bb3c75794e82..f99357fc5113597cbbaf5590c6b6862e483a6fc9 100644
+--- a/ios/Henge/SettingsView.swift
++++ b/ios/Henge/SettingsView.swift
+@@ -55,6 +55,9 @@ struct SettingsView: View {
+     @AppStorage(EngineTuning.wfiSpinKey) private var wfiSpin = false
+     @AppStorage(EngineTuning.superblocksKey) private var superblocks = true
+     @AppStorage(EngineTuning.compactJitMetadataKey) private var compactJitMetadata = (ProcessInfo.processInfo.physicalMemory < (10_000 << 20))
++    @AppStorage("henge.parkIdle") private var parkIdle = false
++    @AppStorage("henge.pipelineArchive") private var pipelineArchive = false
++    @AppStorage("henge.memoryRelief") private var memoryRelief = false
+     @AppStorage("henge.planMode") private var planMode = 0
+     @AppStorage(JITBootstrap.codeCacheKey) private var codeCacheMB = JITBootstrap.defaultCodeCacheMB
+     @AppStorage(DeskAppearance.key) private var appearance = DeskAppearance.system
+@@ -199,6 +202,11 @@ struct SettingsView: View {
+                     Toggle(L10n.text("Faster Virtual Disk Writes"), isOn: $fastFlush)
+                     Toggle(L10n.text("Faster Idle Wakeup (Slightly Higher Power Use)"), isOn: $wfiSpin)
+                     Toggle(L10n.text("Superblocks Translation Optimization (Experimental)"), isOn: $superblocks)
++                    Toggle("Park idle timer in Battery mode", isOn: $parkIdle)
++                    Toggle("Cache display pipelines", isOn: $pipelineArchive)
++                    Toggle("Allow guest memory relief", isOn: $memoryRelief)
++                    Text("Experimental. Change memory relief only after shutting down the Mac. Keep the same setting for a saved session. Automatic and Battery can temporarily limit local presentation to 30 fps under heat or memory pressure.")
++                        .font(.footnote).foregroundStyle(.secondary)
+                     Picker("Translation plans", selection: $planMode) {
+                         Text("Off").tag(0)
+                         Text("64 MiB per Mac").tag(1)
+diff --git a/tests/test_power_mode.swift b/tests/test_power_mode.swift
+index 4316fc39908ae518bd0d9c88a6d6073fe35ea621..a2d4bd826dfe2a658af8f70dcf04d1bc74d57919 100644
+--- a/tests/test_power_mode.swift
++++ b/tests/test_power_mode.swift
+@@ -77,6 +77,17 @@ struct PowerModeTests {
+         precondition(hold.update(hot: true, now: 31))
+         precondition(hold.update(hot: false, now: 60))
+         precondition(!hold.update(hot: false, now: 61))
++        for phone in [false, true] {
++            var budget = HostBudget()
++            func sample(_ t: Double, _ free: Int, _ pressure: Bool = false) -> Bool {
++                budget.update(available: free, resident: 512, gpu: 256, phone: phone, pressure: pressure, hot: false, now: t)
++            }
++            precondition(!sample(0, 0) && !sample(1, 420) && !sample(2, 420))
++            precondition(sample(3, 420) == phone)
++            precondition(sample(4, 1400, true) && sample(5, 1400) && sample(34, 1400))
++            precondition(!sample(35, 1400))
++        }
++        print("Host budget: phone and tablet pressure, delayed release passed")
+         let a = ProcessActivity(cpuNS: 10_000_000, interrupt: 4, idle: 1)
+         let b = ProcessActivity(cpuNS: 18_500_000, interrupt: 7, idle: 3)
+         let c = ProcessActivity(cpuNS: 20_000_000, interrupt: nil, idle: nil)
+
+From 085df5895bd17538990d0e33b4033e7d3ebb319e Mon Sep 17 00:00:00 2001
+From: Aaqil Ayman <retiree-heaters7r@icloud.com>
+Date: Thu, 17 Dec 2026 14:36:19 +0000
+Subject: [PATCH 25/25] 27 Retain local range stashes and top-address
+ protection with walk cache invalidation and exercise both kernel scans
+
+---
+ core/mmu.c       | 22 ++++++++++++++++++++--
+ core/mmu.h       |  1 +
+ core/sysreg.c    |  4 +---
+ tests/test_mmu.c |  3 +++
+ 4 files changed, 25 insertions(+), 5 deletions(-)
+
+diff --git a/core/mmu.c b/core/mmu.c
+index cc07fbaf8f1e9b6f3f859c659d40cd8fa97097dd..a9751ccb4bc14304352b0baffdd112a58910e6a6 100644
+--- a/core/mmu.c
++++ b/core/mmu.c
+@@ -835,18 +835,36 @@ void hv_ijc_drop_va(HvCpu *cpu, uint64_t va, int asid) {
+ 
+ static void stash_drop_va(HvPerCpu *p, uint64_t va, int asid);
+ 
+-void hv_tlb_flush_va_asid(HvCpu *cpu, uint64_t va, int asid) {
++static void flush_page_slots(HvCpu *cpu, uint64_t va, int asid) {
+     /* Tagged addresses may sit in any slot's tag byte, so check by the low 56 bits. */
+     uint32_t idx = (va >> HV_TLB_PAGE_BITS) & (HV_TLB_SIZE - 1);
+     hv_ijc_drop_va(cpu, va, asid);
+     wc_drop_page(cpu, va);
+-    if (!((va >> 55) & 1)) hv_tlb_stash_drop(cpu, asid);
+     for (int el = 0; el < 3; el++) {
+         HvTlbEntry *e = hv_tlb_ent(cpu, idx, el);
+         memset(e, 0x80, sizeof *e);
+     }
+ }
+ 
++void hv_tlb_flush_va_asid(HvCpu *cpu, uint64_t va, int asid) {
++    if (!((va >> 55) & 1)) hv_tlb_stash_drop(cpu, asid);
++    flush_page_slots(cpu, va, asid);
++}
++
++void hv_tlb_flush_small_range(HvCpu *cpu, uint64_t va, uint64_t len, int asid) {
++    if (!len) return;
++    uint64_t first = va & ~(uint64_t)PAGE_MASK;
++    /* Only this CPU saves/restores its stashes. One generation change per
++       range makes the same stashes stale as one per page. Remote invalidations
++       still use their own walk-sequence checks; live slots remain per-page. */
++    if (!((va >> 55) & 1)) hv_tlb_stash_drop(cpu, asid);
++    uint64_t pages = ((va & PAGE_MASK) + len + PAGE_MASK) >> HV_TLB_PAGE_BITS;
++    uint64_t until_top = ((UINT64_MAX - first) >> HV_TLB_PAGE_BITS) + 1;
++    if (pages > until_top) pages = until_top; /* kernel ranges ending at 2^64 must not wrap into user VAs */
++    for (uint64_t i = 0; i < pages; i++)
++        flush_page_slots(cpu, first + (i << HV_TLB_PAGE_BITS), asid);
++}
++
+ /* One page (a TLBI by VA): as hv_tlb_flush_va_asid, but in the stashes only that page's entries go,
+    not every entry of the address space (macOS 27 sends tens of thousands a second, and each made a
+    process refill its whole TLB the next time it ran). */
+diff --git a/core/mmu.h b/core/mmu.h
+index ce25898e1365ad172d8c77a52011d80b649f1161..31762f923a44269cbf4417c4d20b30ef5fb624e5 100644
+--- a/core/mmu.h
++++ b/core/mmu.h
+@@ -72,6 +72,7 @@ void hv_ijc_drop_asid(HvCpu *cpu, uint16_t asid);
+ /* TTBR0 changed: use the new address space's user entries. */
+ void hv_ijc_switch(HvCpu *cpu);
+ void hv_tlb_flush_va_asid(HvCpu *cpu, uint64_t va, int asid); /* asid -1: every address space */
++void hv_tlb_flush_small_range(HvCpu *cpu, uint64_t va, uint64_t len, int asid);
+ void hv_tlb_flush_va_page(HvCpu *cpu, uint64_t va, int asid);
+ int hv_tlb_check_all(HvCpu *cpu); /* one page: stashes lose only its entries */
+ void hv_ijc_drop_va(HvCpu *cpu, uint64_t va, int asid);
+diff --git a/core/sysreg.c b/core/sysreg.c
+index 1c16fd8a8d6f186e58adfb6037d6ec1f3b9e81b1..ffa520e7648a0166ad05ff95e0466a34f4f6c223 100644
+--- a/core/sysreg.c
++++ b/core/sysreg.c
+@@ -379,9 +379,7 @@ void hv_tlbi_apply(HvCpu *cpu, uint32_t op1, uint32_t crn, uint32_t crm, uint32_
+                 hv_ijc_drop_range(cpu, va, len, all_asids ? -1 : (int)(xt >> 48));
+             }
+         } else {
+-            uint64_t first = va & ~((1ull << HV_TLB_PAGE_BITS) - 1);
+-            for (uint64_t p = first; p < va + len; p += 1ull << HV_TLB_PAGE_BITS)
+-                hv_tlb_flush_va_asid(cpu, p, all_asids ? -1 : (int)(xt >> 48));
++            hv_tlb_flush_small_range(cpu, va, len, all_asids ? -1 : (int)(xt >> 48));
+         }
+         return;
+     }
+diff --git a/tests/test_mmu.c b/tests/test_mmu.c
+index 5a9c583774f84054f90d124f2a25661bdbbcb402..59f61bf7b5f9795c4746e5d44a7ab7a17ff199e9 100644
+--- a/tests/test_mmu.c
++++ b/tests/test_mmu.c
+@@ -250,6 +250,9 @@ int main(void) {
+         const uint64_t base = 0xfffffe0040000000ull;
+         for (int r = 0; r < 2; r++) {
+             hv_tlb_flush(&cpu);
++            /* The fixture seeds entries directly. Force the full-scan overflow path.
++               test_segment_mmu independently exercises the live fill list. */
++            cpu.nkernel_fills = HV_KERNEL_FILLS + 1;
+             const int32_t ks[6] = {0, 1, (int32_t)ranges[r].pages / 2, (int32_t)ranges[r].pages - 1, (int32_t)ranges[r].pages, (int32_t)ranges[r].pages + 300};
+             for (int k = 0; k < 6; k++) {
+                 uint64_t va = base + ((uint64_t)ks[k] << 14);
