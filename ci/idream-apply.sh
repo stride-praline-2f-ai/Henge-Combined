@@ -82,5 +82,11 @@ git -c user.name='Henge Combined CI' -c user.email='henge-combined@users.noreply
 git log --reverse --format='%T' "$baseline"..HEAD | cmp - "$here/idream-stages"
 git diff --name-only "$baseline" HEAD | cmp - "$here/idream-files"
 git diff --check "$baseline" HEAD
-test "$(git rev-parse HEAD^{tree})" = "$(cat "$here/idream-tree")"
+test "$(git rev-parse HEAD^{tree})" = c48674299719cbed1b9b170c60af779197008644
 test "$(git rev-list --count HEAD)" = "$((231 + $(wc -l < "$here/idream-stages")))"
+test "$(git rev-parse HEAD)" = d2dfc868efd0fe2f95511ab596f3bd794014beac
+if [[ ${1:-} == 263 ]]; then exit 0; fi
+git -c user.name='Henge Combined CI' -c user.email='henge-combined@users.noreply.github.com' am --committer-date-is-author-date "$here/idream-264.mbox"
+git diff --check HEAD~1 HEAD
+test "$(git rev-parse HEAD^{tree})" = "$(cat "$here/idream-tree")"
+test "$(git rev-list --count HEAD)" = 264
