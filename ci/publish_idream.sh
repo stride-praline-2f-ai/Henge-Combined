@@ -29,6 +29,24 @@ for receipt in "$rep/source.txt" "$work/checks/source.txt"; do
     grep -Fx idream_base=6c70d830263d7501013c809c4f2661c66c26ddab "$receipt"
 done
 grep -Fx husk_commit=a1c8039673101202e96566110d407ff9408cd3a1 "$rep/source.txt"
+# These extra host tests are separate from the iOS build. Check the exact
+# engine before including their complete log with the release source.
+if [[ "$tag" == idream-0.0.3-session-231 ]]; then
+    native=50043138169
+    gh api "repos/$GH_REPO/actions/runs/$native" | jq -e '
+      .head_sha=="364c9f29fdfd2ee35be27d99155d518cda9fa69d" and
+      .path==".github/workflows/231-native.yml" and .conclusion=="success"'
+    job=$(gh api "repos/$GH_REPO/actions/runs/$native/jobs" | jq -er '
+      .jobs | select(length==1) | .[0] | select(.name=="arm64" and .conclusion=="success"
+        and all(.steps[]; .conclusion=="success")) | .id')
+    extra="$work/checks/additional-native.log"
+    gh api "repos/$GH_REPO/actions/jobs/$job/logs" > "$extra"
+    grep -F "$tree" "$extra"
+    grep -F 'JIT advice: all checks passed' "$extra"
+    grep -F 'JIT metadata: 454 checks, 0 failures' "$extra"
+    test "$(grep -c 'JIT reinitialize: 79 checks, 0 failures' "$extra")" = 2
+    grep -F 'Metal lifecycle: 6 cycles, 384 GPU completions drained' "$extra"
+fi
 grep -Fx 'GPU task deletion: 5 neighbouring IDs and reuse passed' "$work/checks/webkit.log"
 grep -Fx 'IPSW validation: 22 checks, 0 failures' "$work/checks/installer.log"
 grep -Fx 'Restore image cache/ownership: 36 checks, 0 failures' "$work/checks/installer.log"
