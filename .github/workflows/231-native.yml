@@ -33,6 +33,7 @@ jobs:
             echo "DEVELOPER_DIR=$latest" >> "$GITHUB_ENV"
           fi
           xcodebuild -version
+          python3 -c 'import subprocess; assert tuple(map(int,subprocess.check_output(["xcrun","--sdk","iphoneos","--show-sdk-version"],text=True).strip().split("."))) >= (27,2)'
           bash ../integration/ci/idream-apply.sh
           git rev-parse HEAD HEAD^{tree}
       - name: Build the Mac samples with the iOS parent environment

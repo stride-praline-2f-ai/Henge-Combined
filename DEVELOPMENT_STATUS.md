@@ -28,6 +28,34 @@ Based on main db34150. The public 231 IPA and SOURCE.txt matched the handoff dig
 
 16. Stage 10 adapts #176 RX batching alone. Keep the existing drawable cooldown and socket defaults. Added Guest access switches for local helper, clipboard, location, Bonjour, microphone and camera. Default off at next boot. Delay late camera permission callbacks and reduce polling without a helper. tests/test_rx_batch.py exercises partial, empty and wrapped queues. Real DNS, multicast, WebDAV and reconnect overhead require a live guest. Revert stage 10 for old network code.
 
+## Integrated test candidate 249
+
+Reconstructed 7874658555c7c61756ae1eace3101498f1e73b6e, tree 84eaa91926987ae6c5e55ee96877a8913e1da855. Verify with ci/idream-apply.sh, then the ARM64 session and native workflows. The [235 session suite](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/50052251086/job/154301404512) passed for 7–10 only. No production receipt transferred.
+
+17. Stages 11 and 18 add 30 seconds of recovery hysteresis to thermal wait policy, measure available app memory, Metal allocation, translated code occupancy and pressure on the existing telemetry tick. No guest resizing or automatic CPU changes. JIT occupancy is not physical commitment. Validate sustained pacing and QoS on the two devices before changing them. Revert 11 and 18 to remove the hold and telemetry.
+
+18. Stage 12 implements bounded automatic relief with HV_BALLOON=0 and HV_AUTO_RELIEF=1 only. 64 MiB increments require guest acknowledgement, cap at one sixteenth of RAM and 256/512 MiB, abandon at 15 seconds without progress and wait 60 seconds for recovery. Keep both keys absent on ordinary Macs. Production snapshots already separate packing, writing and waiting and have no translation dump. Device balloon and GPU pressure recovery unverified.
+
+19. Stage 13 keeps saved guest dimensions, resets host contacts on resize and cancellation, and bounds transient empty layouts. Do not adopt #240 reboot semantics. Mode acknowledgements, external monitor coordinates and Duo hardware remain open. Revert 13 for previous gesture handling.
+
+20. Separate [five-port experiment](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/50053941853) compares iDream bb78655 and BlkDev9 9b585f8. The first run exposed three- versus four-argument sharing, a missing signature gate and different mouse wheel APIs. Retest with matching APIs plus the complete fork suite. An enlarged HvXhci changes host/snapshot.c's fingerprint and serialized ranges. Keep the four-port controller until migration, guest companion and Pencil tests pass.
+
+21. Stage 14 avoids overriding a manual brightness adjustment during blackout. Exercise encrypted Remote, click, generation and standby tests in idream-session. No Focus unlock or physical reconnect claims. Revert stage 14 to restore unconditional brightness reset.
+
+22. Stage 15 adds stopped-save, checksum, table range, overlapping partition and media checks before growth. Removes the pre-commit recovery wipe. No automatic filesystem changes, repair or inbound port. Real SSD loss, WebDAV lock continuity, NAT and IPv6 remain unverified. Keep a verified backup and avoid expansion until hardware testing. Revert stage 15 to isolate.
+
+23. Stage 16 reserves standalone JIT ownership under the VM lifecycle lock before modifying mappings. test-tl-glue, sample builds and native JIT checks in CI. Window selectors, LiveContainer and entitlement variants need device evidence. Revert stage 16 as a unit with test stubs.
+
+24. Stage 17 makes fallback frame and cursor allocations fail without replacing valid data. No pooling or asynchronous alias reuse until Metal lifetime and first-frame tests cover guest remapping on hardware. Revert stage 17 for the previous allocation path.
+
+25. BlkDev9 9b585f8 two-segment 32 KiB wrap test passed in the [isolated run](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/50053941853/job/154307204856). Integration held for concurrent invalidation and compatibility of the changed CPU and device state. Keep the 231 translator.
+
+26. The same isolated job passed per-machine and spill experiments with the fork's plan format and sanitizers. No spill enabled, no raw executable restore. Pairing and interrupted writes during a real save still need proof.
+
+27. #157, #186, #196, #218 and #250 remain independent alternatives. Native JIT, memory, MMU and exception fixtures passed on the isolated fork. ASID reuse and concurrent remap ordering are not established. Retain current process-switch flushes and no direct aliases.
+
+28. AMX, Rosetta and guest OpenGL #126 remain separate from standalone graphics. Keep the current feature set pending guest feature, page-size, fault and snapshot compatibility. The standalone loader and host Remote HEVC cannot establish guest support.
+
 # Henge Combined 231 · 17 December 2026
 
 [User guide and source attribution](release/BUILD-231.md) · [ARM64 build and tests](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/50042248676) · [Original six items](review/combined230/remaining.md)

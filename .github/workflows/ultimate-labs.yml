@@ -16,6 +16,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
+          fetch-depth: 0
           path: fork
           repository: BlkDev9/Henge
           ref: 9b585f8f8f318eb38f30d5a60b1392f30bb032f9
@@ -59,6 +60,13 @@ jobs:
           ./cache
           clang -std=gnu11 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -Icore "$repo/spill_ranges.c" -o ranges
           ./ranges
+      - name: Test the fork's full wheel and four-argument sharing interfaces
+        if: success() || failure()
+        working-directory: fork
+        run: |
+          set -eu
+          make -j4 build/test_usb_touchscreen test-native-touch
+          build/test_usb_touchscreen
       - name: Check companion packaging and contact lifecycle
         if: success() || failure()
         working-directory: touch

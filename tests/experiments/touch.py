@@ -3,7 +3,17 @@ from pathlib import Path
 f = Path('../fork/tests')
 for file in ('test_native_touch.c','test_native_touch_session.swift','native_touch_session_stub.swift','test_native_touch_packaging.py'):
     Path('tests',file).write_bytes((f/file).read_bytes())
-s=(f/'test_usb_touchscreen.c').read_text()
+from subprocess import check_output
+s=check_output(['git','-C','../fork','show','2304af355173a76fc197efe18273a487c4a5c6ce:tests/test_usb_touchscreen.c'],text=True)
+# Keep the four-argument share test against the fork below. iDream uses
+# three arguments and needs a signature check before replacing the companion.
+test=Path('tests/test_native_touch.c')
+test.write_text(test.read_text().replace("socket_path, agent_path, NULL)", "socket_path, agent_path)"))
+share=Path("host/share.c")
+before='then rm -rf '
+after=r'then codesign --verify --strict \"$T/Henge Touch Agent.app\" || exit 1; rm -rf '
+assert share.read_text().count(before + r'\"$D/Henge Touch Agent.app') == 1
+share.write_text(share.read_text().replace(before + r'\"$D/Henge Touch Agent.app', after + r'\"$D/Henge Touch Agent.app'))
 s=s.replace('control_as(x, 3, type','control_as(x, 4, type').replace('prepare_slot(x, 3);','prepare_slot(x, 4);')
 s=s.replace('0x470','0x480').replace('port-4 touchscreen','port-5 touchscreen').replace('fourth device','fifth device')
 a=s.index('    /* Three ports')

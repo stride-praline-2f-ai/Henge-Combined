@@ -1,7 +1,7 @@
 From 03ffbc18a6ffdaa8edf0250881a48f783f4902f7 Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:21:13 +0000
-Subject: [PATCH 01/10] 7 Park the VM timer on opt-in Battery startup and
+Subject: [PATCH 01/18] 7 Park the VM timer on opt-in Battery startup and
  exercise vCPU wake races
 
 ---
@@ -410,7 +410,7 @@ index 7f353bcb644d0a2385dc784d3cb6e066192dfa00..86d0ce9603968abd69aaf80ed7378a24
 From f06d2035b69ad3272b3491d69d3f99f3be59bfa7 Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:22:58 +0000
-Subject: [PATCH 02/10] 8 Adapt sundf Henge #241 staged linear views to
+Subject: [PATCH 02/18] 8 Adapt sundf Henge #241 staged linear views to
  Combined XR transfers and command storage
 
 ---
@@ -1046,7 +1046,7 @@ index 0000000000000000000000000000000000000000..546e6a9e63f812d34626c84e035d7334
 From 3cd6c502e5cccd95ae433c464915218d1852aa3c Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:23:21 +0000
-Subject: [PATCH 03/10] 9 Adapt sundf Henge #242 compute pipeline variants and
+Subject: [PATCH 03/18] 9 Adapt sundf Henge #242 compute pipeline variants and
  validate dimensions before dispatch
 
 ---
@@ -1420,7 +1420,7 @@ index 0000000000000000000000000000000000000000..762482a585de7f3e5f85c505ae43105e
 From 911613593d86cdb9aad0d5a8755c67f9088bfbb1 Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:24:13 +0000
-Subject: [PATCH 04/10] 10 Reserve ring copies before guest effects and back
+Subject: [PATCH 04/18] 10 Reserve ring copies before guest effects and back
  off retries across dependencies
 
 ---
@@ -1658,7 +1658,7 @@ index 0000000000000000000000000000000000000000..ce8470d81c0ccead9d007adddb3714ec
 From 6671f77388e13f8a7ab6d59fb7a250f2b0302245 Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:25:51 +0000
-Subject: [PATCH 05/10] 11 Re-open and revalidate the exclusively promoted
+Subject: [PATCH 05/18] 11 Re-open and revalidate the exclusively promoted
  managed installer before use
 
 ---
@@ -1756,7 +1756,7 @@ index ea7cdb9389da74573066da73d1a88e78f50f4ac6..83c2e784a2eb568eadb5f49754f3a36a
 From 9437afa875db8d293877f0fb2aebca4b13c24085 Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:26:26 +0000
-Subject: [PATCH 06/10] 12 Snapshot device-tree bounds, cap string reads and
+Subject: [PATCH 06/18] 12 Snapshot device-tree bounds, cap string reads and
  release sticky keys on interruption
 
 ---
@@ -1882,7 +1882,7 @@ index c0a1d86eb44439dc07aa719a5c0be5f24b3ad394..bde70ce5164526dafef692c593e02564
 From fc933417c4ad57397d1c040fee99515e1f4c6fbd Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:27:32 +0000
-Subject: [PATCH 07/10] 13 Discover Shared apps on request, preserve import
+Subject: [PATCH 07/18] 13 Discover Shared apps on request, preserve import
  collisions and scope bundle lookups
 
 ---
@@ -2093,7 +2093,7 @@ index 0000000000000000000000000000000000000000..f3ebc8cc628643e6ec95c849be65f8f4
 From cb3d008ba9f2ae94dbf6c051c06952c60249f9de Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:28:29 +0000
-Subject: [PATCH 08/10] 14 Add hardware wheel switch and serialize microphone
+Subject: [PATCH 08/18] 14 Add hardware wheel switch and serialize microphone
  permission, route and stop callbacks
 
 ---
@@ -2253,7 +2253,7 @@ index e3582a80875d88d36fccf1cf997c7ded0f0c858e..163b520adcba1e990ccfb07588787494
 From 94160de178c11dbdadad2069f5f944cbfbd6b159 Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:28:29 +0000
-Subject: [PATCH 09/10] 15 Isolate opt-in Metal binary archive to fixed native
+Subject: [PATCH 09/18] 15 Isolate opt-in Metal binary archive to fixed native
  presentation pipelines
 
 ---
@@ -2366,7 +2366,7 @@ index c7b5f9f93868e1ae4be7173013cc00fa0cd10092..3fd57efa535a50f0fc04766ade518f51
 From 6c647159b463a020f9113faf301aeb8860c39260 Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:29:21 +0000
-Subject: [PATCH 10/10] 16 Batch up to 32 received frames per poll and start
+Subject: [PATCH 10/18] 16 Batch up to 32 received frames per poll and start
  guest helpers only on consent
 
 ---
@@ -2691,3 +2691,722 @@ index 163b520adcba1e990ccfb075887874943faf6b14..d96855cdac2aef9733a08e0c1f6fd7b1
              self.stopLocked()
          }
      }
+
+From 15ae47d78353ac51a5dccc7999a84d904c87bdcd Mon Sep 17 00:00:00 2001
+From: Aaqil Ayman <retiree-heaters7r@icloud.com>
+Date: Thu, 17 Dec 2026 12:31:49 +0000
+Subject: [PATCH 11/18] 17 Hold thermal wait policy through recovery and report
+ measured runtime headroom
+
+---
+ ios/Henge/Native/henge-vm.c     | 11 +++++++++++
+ ios/Henge/Native/henge-vm.h     |  1 +
+ ios/Henge/ProcessActivity.swift | 11 +++++++++++
+ ios/Henge/SessionView.swift     | 18 +++++++++++++++---
+ tests/test_power_mode.swift     |  7 +++++++
+ 5 files changed, 45 insertions(+), 3 deletions(-)
+
+diff --git a/ios/Henge/Native/henge-vm.c b/ios/Henge/Native/henge-vm.c
+index 5cc1451ff915418cdc37a03bc6a9e8d208eb6c65..a5fa666f043df5e0b8d0bf3afde7b687a92a95b1 100644
+--- a/ios/Henge/Native/henge-vm.c
++++ b/ios/Henge/Native/henge-vm.c
+@@ -539,6 +539,17 @@ void henge_vm_set_display_layer(void *layer) {
+        Main-thread layer detachment need not wait for disk/GPU teardown. */
+     hv_vm_set_display_layer(layer);
+ }
++long henge_vm_translated_mb(void) {
++    if (!lock_running()) return -1;
++    HvMachine *m = hv_vm_machine();
++    long mb = -1;
++    if (!pthread_mutex_trylock(&m->tr_mu)) {
++        mb = (long)(m->jit.used >> 18); /* 32-bit instruction words */
++        pthread_mutex_unlock(&m->tr_mu);
++    }
++    pthread_rwlock_unlock(&api_lock);
++    return mb;
++}
+ uint64_t henge_vm_gpu_frames(void) {
+     if (!lock_running()) return 0;
+     uint64_t result = hv_vm_gpu_frames();
+diff --git a/ios/Henge/Native/henge-vm.h b/ios/Henge/Native/henge-vm.h
+index a25477ac89c7cab05fc075bfd869aa5c44c69019..fca5a160ec115eab1d88dd5929be5559c1ea41d9 100644
+--- a/ios/Henge/Native/henge-vm.h
++++ b/ios/Henge/Native/henge-vm.h
+@@ -131,6 +131,7 @@ int henge_vm_snapshot(uint8_t *bgra, int width, int height);
+ /// Where the Mac's GPU frames go: a CAMetalLayer. Keep it alive while the machine runs.
+ void henge_vm_set_display_layer(void *layer);
+ /// How many frames have gone to it.
++long henge_vm_translated_mb(void);
+ uint64_t henge_vm_gpu_frames(void);
+ int henge_vm_boot_display(const uint8_t **pixels, int *width, int *height, int *stride);
+ void henge_vm_free_display(const uint8_t *pixels);
+diff --git a/ios/Henge/ProcessActivity.swift b/ios/Henge/ProcessActivity.swift
+index 7dda1a478883151b83878b6414fd9f1c42d1a384..59c198aa7888797550999d6f3eed802589089116 100644
+--- a/ios/Henge/ProcessActivity.swift
++++ b/ios/Henge/ProcessActivity.swift
+@@ -41,3 +41,14 @@ struct ProcessActivity {
+         return text
+     }
+ }
++
++/// Run from the existing session tick, without another timer.
++struct HeatHold {
++    private var until: TimeInterval = 0
++    private(set) var active = false
++    mutating func update(hot: Bool, now: TimeInterval) -> Bool {
++        if hot { until = now + 30 }
++        active = hot || now < until
++        return active
++    }
++}
+diff --git a/ios/Henge/SessionView.swift b/ios/Henge/SessionView.swift
+index c5c6e5847f2b1ab5ead5f3560a5a071b3d7c3871..d9ab219a8db599f1806ec14327c4eb0f5c2a9d57 100644
+--- a/ios/Henge/SessionView.swift
++++ b/ios/Henge/SessionView.swift
+@@ -1,5 +1,6 @@
+ import SwiftUI
+ import GameController
++import Metal
+ 
+ /// A running Mac. Upright, its screen sits above a trackpad; on its side the screen fills the device
+ /// and is its own trackpad. Zoomed in, the screen fills the device either way and follows the pointer.
+@@ -984,8 +985,6 @@ struct SessionView: View {
+     }
+ 
+     private func applyHostHeat(_ state: ProcessInfo.ThermalState) {
+-        let high = state == .serious || state == .critical
+-        henge_vm_set_host_thermal_pressure(high ? 1 : 0)
+         thermalState = state
+         HengeLog.log("session", "thermal state: \(Self.thermalLabel(state))")
+     }
+@@ -1043,7 +1042,13 @@ struct SessionView: View {
+         if Sharing.allowed("microphone") { MicForwarder.shared.register() }
+         if Sharing.allowed("camera") { CameraForwarder.shared.register() }
+         tuning = EngineTuning.apply()
+-        applyHostHeat(ProcessInfo.processInfo.thermalState)
++        var heatHold = HeatHold()
++        let memory = GuestMemoryMonitor.shared
++        let gpu = MTLCreateSystemDefaultDevice()
++        let initialHeat = ProcessInfo.processInfo.thermalState
++        applyHostHeat(initialHeat)
++        henge_vm_set_host_thermal_pressure(heatHold.update(hot: initialHeat == .serious || initialHeat == .critical,
++                                                        now: ProcessInfo.processInfo.systemUptime) ? 1 : 0)
+         var configuredMac = liveMac
+         if configuredMac.ensureHardwareIdentity() {
+             Machines.shared.update(configuredMac)
+@@ -1157,6 +1162,9 @@ struct SessionView: View {
+                 continue
+             }
+             let heat = ProcessInfo.processInfo.thermalState
++            let previous = heatHold.active
++            let held = heatHold.update(hot: heat == .serious || heat == .critical, now: ProcessInfo.processInfo.systemUptime)
++            if held != previous { henge_vm_set_host_thermal_pressure(held ? 1 : 0) }
+             if heat.rawValue != thermalState.rawValue {
+                 applyHostHeat(heat)
+             }
+@@ -1200,6 +1208,10 @@ struct SessionView: View {
+                     let nextSample = ProcessActivity.capture()
+                     let activity = now - lastGPUSample > 15 ? "process sample reset" : nextSample.report(since: powerSample)
+                     powerSample = nextSample
++                    memory.refresh()
++                    let gpuMB = (gpu?.currentAllocatedSize ?? 0) >> 20
++                    let codeMB = henge_vm_translated_mb()
++                    HengeLog.log("resources", "available \(memory.availableAppRAMMB) MiB, pressure \(memory.pressure.text), Metal \(gpuMB) MiB, translated \(codeMB) MiB (-1 busy), thermal hold \(held), LPM \(EngineTuning.hostLowPower)")
+                     HengeLog.log("perf", "blocks/s \(String(format: "%.0f", rate)), GPU frame updates \(gpuFrames &- lastGPUFrames) in \(String(format: "%.2f", now - lastGPUSample))s, "
+                                  + "network tx \(tx), rx \(rx), dns \(henge_vm_dns(0)) answered \(henge_vm_dns(2)) unanswered, "
+                                  + "thermal \(Self.thermalLabel(heat)), \(activity)")
+diff --git a/tests/test_power_mode.swift b/tests/test_power_mode.swift
+index d7fd9dae3e3b03e627fefd382ef45dff39d642f7..2e51e69990efaa38f09aa5397a0870d2a85adc17 100644
+--- a/tests/test_power_mode.swift
++++ b/tests/test_power_mode.swift
+@@ -55,6 +55,13 @@ struct PowerModeTests {
+         try FileManager.default.removeItem(at: file)
+         check(true, battery)
+         precondition(read("HV_IDLE_TIMER") == "0")
++        var hold = HeatHold()
++        precondition(!hold.update(hot: false, now: 1))
++        precondition(hold.update(hot: true, now: 2))
++        precondition(hold.update(hot: false, now: 31))
++        precondition(hold.update(hot: true, now: 31))
++        precondition(hold.update(hot: false, now: 60))
++        precondition(!hold.update(hot: false, now: 61))
+         let a = ProcessActivity(cpuNS: 10_000_000, interrupt: 4, idle: 1)
+         let b = ProcessActivity(cpuNS: 18_500_000, interrupt: 7, idle: 3)
+         let c = ProcessActivity(cpuNS: 20_000_000, interrupt: nil, idle: nil)
+
+From 46e55445f87cbd95542bfb74e98ab561475c74fe Mon Sep 17 00:00:00 2001
+From: Aaqil Ayman <retiree-heaters7r@icloud.com>
+Date: Thu, 17 Dec 2026 12:31:49 +0000
+Subject: [PATCH 12/18] 18 Add opt-in acknowledged balloon relief with bounds,
+ timeout and recovery delay
+
+---
+ ios/Henge/ProcessActivity.swift | 34 +++++++++++++++++++++++++++++++++
+ ios/Henge/SessionView.swift     | 11 +++++++++++
+ tests/test_power_mode.swift     | 15 +++++++++++++++
+ 3 files changed, 60 insertions(+)
+
+diff --git a/ios/Henge/ProcessActivity.swift b/ios/Henge/ProcessActivity.swift
+index 59c198aa7888797550999d6f3eed802589089116..c6f29478644a7834439c599ac7a8c271f3edcbdc 100644
+--- a/ios/Henge/ProcessActivity.swift
++++ b/ios/Henge/ProcessActivity.swift
+@@ -52,3 +52,37 @@ struct HeatHold {
+         return active
+     }
+ }
++
++/// Only eligible with an explicitly enabled zero-target balloon. Never
++/// escalate a request until the previous target is acknowledged.
++struct PressureRelief {
++    private(set) var target = 0
++    private(set) var stalled = false
++    private var issued: TimeInterval = 0
++    private var calmSince: TimeInterval?
++    mutating func sample(pressure: Int, actual: Int, ram: Int, now: TimeInterval) -> Int? {
++        guard actual >= 0, ram >= 2048 else { return nil }
++        if pressure == 0 {
++            if calmSince == nil { calmSince = now }
++            guard now - (calmSince ?? now) >= 60 else { return nil }
++            stalled = false
++            guard target != 0 else { return nil }
++            target = 0
++            return 0
++        }
++        calmSince = nil
++        guard !stalled, actual <= target else { return nil }
++        if target > actual {
++            guard now - issued >= 15 else { return nil }
++            stalled = true
++            target = 0
++            return 0
++        }
++        if target > 0 && now - issued < 10 { return nil }
++        let limit = min(ram / 16, pressure >= 2 ? 512 : 256)
++        guard target < limit else { return nil }
++        target = min(target + 64, limit)
++        issued = now
++        return target
++    }
++}
+diff --git a/ios/Henge/SessionView.swift b/ios/Henge/SessionView.swift
+index d9ab219a8db599f1806ec14327c4eb0f5c2a9d57..d69a043576f8d8f3b072752dc25d1ae56211342f 100644
+--- a/ios/Henge/SessionView.swift
++++ b/ios/Henge/SessionView.swift
+@@ -1148,6 +1148,9 @@ struct SessionView: View {
+         var used = configuredMac
+         used.lastUsed = started
+         Machines.shared.update(used)
++        var relief = PressureRelief()
++        let useRelief = getenv("HV_BALLOON").map { String(cString: $0) } == "0"
++            && getenv("HV_AUTO_RELIEF").map { String(cString: $0) } == "1"
+         var lastBlocks = henge_vm_blocks()
+         var lastTime = ProcessInfo.processInfo.systemUptime
+         var powerSample: ProcessActivity? = ProcessActivity.capture()
+@@ -1161,6 +1164,14 @@ struct SessionView: View {
+                 try? await Task.sleep(nanoseconds: 100_000_000)
+                 continue
+             }
++            if useRelief && state == 1 && memory.pressure != .unknown && !manuallyPaused {
++                let severity = memory.pressure == .critical ? 2 : memory.pressure == .warning ? 1 : 0
++                if let target = relief.sample(pressure: severity, actual: henge_vm_balloon(-1),
++                                              ram: Int(bootRAM), now: ProcessInfo.processInfo.systemUptime) {
++                    let handed = henge_vm_balloon(target)
++                    HengeLog.log("memory", "guest target \(target) MiB, returned \(handed) MiB, stalled \(relief.stalled)")
++                }
++            }
+             let heat = ProcessInfo.processInfo.thermalState
+             let previous = heatHold.active
+             let held = heatHold.update(hot: heat == .serious || heat == .critical, now: ProcessInfo.processInfo.systemUptime)
+diff --git a/tests/test_power_mode.swift b/tests/test_power_mode.swift
+index 2e51e69990efaa38f09aa5397a0870d2a85adc17..4316fc39908ae518bd0d9c88a6d6073fe35ea621 100644
+--- a/tests/test_power_mode.swift
++++ b/tests/test_power_mode.swift
+@@ -55,6 +55,21 @@ struct PowerModeTests {
+         try FileManager.default.removeItem(at: file)
+         check(true, battery)
+         precondition(read("HV_IDLE_TIMER") == "0")
++        var relief = PressureRelief()
++        precondition(relief.sample(pressure: 2, actual: -1, ram: 8248, now: 0) == nil)
++        precondition(relief.sample(pressure: 2, actual: 0, ram: 8248, now: 1) == 64)
++        precondition(relief.sample(pressure: 2, actual: 0, ram: 8248, now: 12) == nil)
++        precondition(relief.sample(pressure: 2, actual: 0, ram: 8248, now: 16) == 0)
++        precondition(relief.sample(pressure: 2, actual: 0, ram: 8248, now: 46) == nil)
++        precondition(relief.sample(pressure: 0, actual: 0, ram: 8248, now: 47) == nil)
++        precondition(relief.sample(pressure: 0, actual: 0, ram: 8248, now: 107) == nil)
++        for i in 0..<8 {
++            precondition(relief.sample(pressure: 2, actual: i*64, ram: 8248, now: 110 + Double(10*i)) == (i+1)*64)
++        }
++        precondition(relief.sample(pressure: 2, actual: 512, ram: 8248, now: 211) == nil)
++        precondition(relief.sample(pressure: 0, actual: 512, ram: 8248, now: 212) == nil)
++        precondition(relief.sample(pressure: 0, actual: 512, ram: 8248, now: 272) == 0)
++        print("Pressure acknowledgement, cap, stall and recovery passed")
+         var hold = HeatHold()
+         precondition(!hold.update(hot: false, now: 1))
+         precondition(hold.update(hot: true, now: 2))
+
+From ec2ed7499250752bde8249fb67f75ae6dc9b7be7 Mon Sep 17 00:00:00 2001
+From: Aaqil Ayman <retiree-heaters7r@icloud.com>
+Date: Thu, 17 Dec 2026 12:35:33 +0000
+Subject: [PATCH 13/18] 19 Keep pointer and display geometry paired across
+ scene changes and cancel interrupted contacts
+
+---
+ ios/Henge/SessionView.swift |  6 +++---
+ ios/Henge/Trackpad.swift    | 17 +++++++++++++++--
+ 2 files changed, 18 insertions(+), 5 deletions(-)
+
+diff --git a/ios/Henge/SessionView.swift b/ios/Henge/SessionView.swift
+index d69a043576f8d8f3b072752dc25d1ae56211342f..995a73b845bb9a673137194d79685177d3736b68 100644
+--- a/ios/Henge/SessionView.swift
++++ b/ios/Henge/SessionView.swift
+@@ -112,8 +112,8 @@ struct SessionView: View {
+         let _ = interfaceLocale
+         GeometryReader { geo in
+             let insets = geo.safeAreaInsets
+-            let full = CGSize(width: geo.size.width + insets.leading + insets.trailing,
+-                              height: geo.size.height + insets.top + insets.bottom)
++            let full = CGSize(width: max(1, geo.size.width + insets.leading + insets.trailing),
++                              height: max(1, geo.size.height + insets.top + insets.bottom))
+             let landscape = full.width > full.height
+             let layout = Layout(
+                 full: full,
+@@ -405,7 +405,7 @@ struct SessionView: View {
+                 toolsY = 0
+                 pad = .zero
+             } else {
+-                let width = full.width - 16
++                let width = max(1, full.width - 16)
+                 let height = width / aspect
+                 screen = CGRect(x: 8, y: insets.top + 6, width: width, height: height)
+                 touch = screen
+diff --git a/ios/Henge/Trackpad.swift b/ios/Henge/Trackpad.swift
+index 19b63c60c46bd66c832a10170e8247cc4c4e6722..49e1fa84d9484f1b7c1c90e18f105b9a8c299b3c 100644
+--- a/ios/Henge/Trackpad.swift
++++ b/ios/Henge/Trackpad.swift
+@@ -49,7 +49,12 @@ struct Trackpad: UIViewRepresentable {
+         private let mediumBuzz = UIImpactFeedbackGenerator(style: .medium)
+         private var touchesLogged = 0
+ 
+-        var screenRect: CGRect = .zero
++        var screenRect: CGRect = .zero {
++            didSet {
++                guard oldValue != .zero, oldValue.size != screenRect.size else { return }
++                cancelContacts()
++            }
++        }
+         var pointerSpeed: Double = 1.0
+         var scrollSpeed: Double = 0.3
+         var reverseScrolling: Bool = false
+@@ -134,7 +139,15 @@ struct Trackpad: UIViewRepresentable {
+         }
+ 
+         override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+-            endTouches(touches)
++            cancelContacts()
++        }
++
++        private func cancelContacts() {
++            cancelHold()
++            cancelFourFingerHold()
++            flushPendingClickRelease()
++            let reset = engine.cancelAll(tsMs: SillTouchEngine.ms(ProcessInfo.processInfo.systemUptime))
++            execute(reset.actions)
+         }
+ 
+         private func endTouches(_ touches: Set<UITouch>) {
+
+From be5ca640cc3ca3215df76d1e939ce01f66ccb97f Mon Sep 17 00:00:00 2001
+From: Aaqil Ayman <retiree-heaters7r@icloud.com>
+Date: Thu, 17 Dec 2026 12:35:33 +0000
+Subject: [PATCH 14/18] 21 Respect manual brightness changes when Remote
+ blackout ends
+
+---
+ ios/Henge/Remote/RemoteHost.swift | 4 +++-
+ ios/Henge/Remote/RemoteWire.swift | 4 ++++
+ tests/test_remote_wire.swift      | 3 +++
+ 3 files changed, 10 insertions(+), 1 deletion(-)
+
+diff --git a/ios/Henge/Remote/RemoteHost.swift b/ios/Henge/Remote/RemoteHost.swift
+index fd406bdff51e8653bbbb79b8b3e0f6dece254367..6ba184c54576709596385859057acf3cc80dd654 100644
+--- a/ios/Henge/Remote/RemoteHost.swift
++++ b/ios/Henge/Remote/RemoteHost.swift
+@@ -253,7 +253,9 @@ enum HRSettings {
+         hidden=true
+     }
+     func reveal() {
+-        if let value=previousBrightness { UIScreen.main.brightness=value }
++        if let value=previousBrightness, HRStandby.shouldRestoreBrightness(current: Double(UIScreen.main.brightness)) {
++            UIScreen.main.brightness=value
++        }
+         previousBrightness=nil; hidden=false
+     }
+     func cancelGrace() {
+diff --git a/ios/Henge/Remote/RemoteWire.swift b/ios/Henge/Remote/RemoteWire.swift
+index 1e67fe88572fb6899cf8d51d0ab11f1d1ebcbbec..713bf50a229f9b3df9ca360cf2b1ed78a3450a5e 100644
+--- a/ios/Henge/Remote/RemoteWire.swift
++++ b/ios/Henge/Remote/RemoteWire.swift
+@@ -35,6 +35,10 @@ struct HRPair {
+ // Applies only while this generation is foreground and ready to save.
+ // A manually opened Mac has no deadline until a viewer has connected.
+ struct HRStandby {
++    static func shouldRestoreBrightness(current: Double) -> Bool {
++        // A brightness adjustment while streaming belongs to the user.
++        current.isFinite && current == 0
++    }
+     static func seconds(enabled: Bool, automatic: Bool, disconnected: Bool) -> Int? {
+         guard enabled else { return nil }
+         if disconnected { return 60 }
+diff --git a/tests/test_remote_wire.swift b/tests/test_remote_wire.swift
+index 8c98bf552ae58eeb6f89c9a4997e1a4413ca9ec1..5fcfd26fb0d78fde3c0f76ca839779fb9306e8b7 100644
+--- a/tests/test_remote_wire.swift
++++ b/tests/test_remote_wire.swift
+@@ -3,6 +3,9 @@ import Network
+ 
+ @main struct RemoteTests {
+     static func main() throws {
++        precondition(HRStandby.shouldRestoreBrightness(current: 0))
++        precondition(!HRStandby.shouldRestoreBrightness(current: 0.4))
++        precondition(!HRStandby.shouldRestoreBrightness(current: .nan))
+         let pair = HRPair()
+         precondition(pair.secret.count == 16 && HRPair(pair.code)?.secret == pair.secret)
+         precondition(HRPair("123") == nil && HRPair.tailnet("100.64.0.1") && !HRPair.tailnet("1.1.1.1"))
+
+From 90b5e9e410312411e0d5026bf0a0c570879064ee Mon Sep 17 00:00:00 2001
+From: Aaqil Ayman <retiree-heaters7r@icloud.com>
+Date: Thu, 17 Dec 2026 12:35:33 +0000
+Subject: [PATCH 15/18] 22 Refuse growth with a live save or invalid GPT and
+ preserve original recovery bytes
+
+---
+ ios/Henge/Machines.swift | 50 ++++++++++++++++++++++++++++++----------
+ 1 file changed, 38 insertions(+), 12 deletions(-)
+
+diff --git a/ios/Henge/Machines.swift b/ios/Henge/Machines.swift
+index e6060c36ced6f9453194bcefacaca6366cd5b1e0..dcc0e4f044c1a81de73caa6542c7406e5131c773 100644
+--- a/ios/Henge/Machines.swift
++++ b/ios/Henge/Machines.swift
+@@ -462,6 +462,10 @@ final class Machines: ObservableObject {
+             lastError = "Connect \"\(mac.externalDriveName ?? "External Drive")\" before resizing the disk."
+             return
+         }
++        guard (try? InstantResume.snapshotExists(for: mac)) == false else {
++            lastError = "Resume and shut down this Mac before expanding its disk. Check that its storage is connected."
++            return
++        }
+         let diskURL = mac.disk
+         let approvedRoot = mac.isExternal ? ExternalDriveRegistry.shared.rootFolder(for: mac.id) : Self.root
+         let driveTarget = mac.isExternal ? ExternalDriveRegistry.shared.driveTarget(for: mac.id) : nil
+@@ -548,6 +552,17 @@ final class Machines: ObservableObject {
+             let partEntryLBA = readUInt64LE(primaryGPT, at: 72)
+             let numEntries = Int(readUInt32LE(primaryGPT, at: 80))
+             let entrySize = Int(readUInt32LE(primaryGPT, at: 84))
++            let headerCRC = readUInt32LE(primaryGPT, at: 16)
++            var checkedHeader = primaryGPT
++            writeUInt32LE(0, into: &checkedHeader, at: 16)
++            let sectors = UInt64(oldBytes / 512)
++            guard sectors >= 68, oldBytes % 512 == 0, oldAltLBA == sectors - 1,
++                  readUInt64LE(primaryGPT, at: 24) == 1, partEntryLBA >= 2, partEntryLBA < sectors,
++                  entrySize >= 128, entrySize <= 1048576, entrySize.isMultiple(of: 8),
++                  numEntries > 0, numEntries <= 1048576 / entrySize,
++                  gptCRC32(checkedHeader, length: headerSize) == headerCRC else {
++                throw NSError(domain: "Henge", code: 1, userInfo: [NSLocalizedDescriptionKey: "The GPT layout or checksum is invalid. No disk changes were made."])
++            }
+             let partArrayBytes = numEntries * entrySize
+             guard partArrayBytes > 0, partArrayBytes <= 1024 * 1024 else {
+                 throw NSError(domain: "Henge", code: 1, userInfo: [NSLocalizedDescriptionKey: "Invalid GPT partition entry table size."])
+@@ -561,7 +576,27 @@ final class Machines: ObservableObject {
+                 throw NSError(domain: "Henge", code: 1, userInfo: [NSLocalizedDescriptionKey: "Failed to read GPT partition entries."])
+             }
+ 
+-            guard ftruncate(fd, off_t(newBytes)) == 0 else {
++            let firstUsable = readUInt64LE(primaryGPT, at: 40)
++            let lastUsable = readUInt64LE(primaryGPT, at: 48)
++            let tableSectors = UInt64((partArrayBytes + 511) / 512)
++            guard gptCRC32(partEntries, length: partArrayBytes) == readUInt32LE(primaryGPT, at: 88),
++                  firstUsable >= partEntryLBA + tableSectors, firstUsable <= lastUsable,
++                  lastUsable < oldAltLBA, oldAltLBA - lastUsable > tableSectors else {
++                throw NSError(domain: "Henge", code: 1, userInfo: [NSLocalizedDescriptionKey: "Partition table validation failed. The disk was left unchanged."])
++            }
++            var ranges = [ClosedRange<UInt64>]()
++            for i in 0..<numEntries {
++                let start = i * entrySize
++                if partEntries[start..<(start + 16)].allSatisfy({ $0 == 0 }) { continue }
++                let lo = readUInt64LE(partEntries, at: start + 32)
++                let hi = readUInt64LE(partEntries, at: start + 40)
++                guard lo >= firstUsable, hi <= lastUsable, lo <= hi,
++                      !ranges.contains(where: { $0.overlaps(lo...hi) }) else {
++                    throw NSError(domain: "Henge", code: 1, userInfo: [NSLocalizedDescriptionKey: "Invalid partition boundaries. The disk was left unchanged."])
++                }
++                ranges.append(lo...hi)
++            }
++            guard driveTarget?.isAvailable != false, ftruncate(fd, off_t(newBytes)) == 0 else {
+                 throw NSError(domain: "Henge", code: 1, userInfo: [NSLocalizedDescriptionKey: "Failed to extend disk.img (check free storage space)."])
+             }
+ 
+@@ -631,17 +666,8 @@ final class Machines: ObservableObject {
+                                 }
+                                 copied += Int64(r)
+                             }
+-                            // Clear stale APFS superblocks at the old recovery offset
+-                            let wipeBytes = Int(min(totalCopyBytes, 64 << 20))
+-                            memset(buf, 0, min(wipeBytes, chunkSize))
+-                            var wiped = 0
+-                            while wiped < wipeBytes {
+-                                let toWipe = min(chunkSize, wipeBytes - wiped)
+-                                let w = pwrite(fd, buf, toWipe, oldByteOffset + off_t(wiped))
+-                                if w < 0 && errno == EINTR { continue }
+-                                guard w > 0 else { break }
+-                                wiped += w
+-                            }
++                            // Retain the old recovery bytes until the guest reuses the free space.
++                            guard fsync(fd) == 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+                             writeUInt64LE(newStartLBA, into: &partEntries, at: base + 32)
+                             writeUInt64LE(newEndLBA, into: &partEntries, at: base + 40)
+                         }
+
+From 535ed527fdc85c9b0980a7196cf97229a47b61e4 Mon Sep 17 00:00:00 2001
+From: Aaqil Ayman <retiree-heaters7r@icloud.com>
+Date: Thu, 17 Dec 2026 12:35:33 +0000
+Subject: [PATCH 16/18] 23 Serialize standalone JIT ownership with VM startup
+ before changing shared mappings
+
+---
+ ios/Henge/Native/henge-tl-app.m |  4 ++--
+ ios/Henge/Native/henge-tl.c     |  2 +-
+ ios/Henge/Native/henge-vm.c     | 12 +++++++++++-
+ ios/Henge/Native/henge-vm.h     |  1 +
+ tests/test_tl_app.m             |  1 +
+ tests/test_tl_glue.c            |  1 +
+ 6 files changed, 17 insertions(+), 4 deletions(-)
+
+diff --git a/ios/Henge/Native/henge-tl-app.m b/ios/Henge/Native/henge-tl-app.m
+index 8c47ef05578216e9bbd759cd275bf43b29304241..38d00a100fe8def66fa8df2dd863ffd450dba081 100644
+--- a/ios/Henge/Native/henge-tl-app.m
++++ b/ios/Henge/Native/henge-tl-app.m
+@@ -162,6 +162,7 @@ int henge_tl_app_load(const char *app_path, char *err, size_t errlen) {
+             return snprintf(err, errlen, "Google Chrome needs the largest code cache (Settings > Performance > Code cache: 1.5 GB). Chromium runs in less."), -1;
+         HengeTlInfo info;
+         if (henge_tl_info(app_path, &info, err, errlen)) return -1;
++        if (!henge_vm_claim_app()) return snprintf(err, errlen, "A Mac or an app already owns this session."), -1;
+         static TlHost host;
+         memset(&host, 0, sizeof host);
+         size_t keep = (size_t)16 << 20; /* the region's start stays QEMU's way of finding it; the rest is the app's */
+@@ -186,8 +187,7 @@ int henge_tl_app_load(const char *app_path, char *err, size_t errlen) {
+ #else
+         if (getenv("HK_SURFACE_COPY")) hk_surfaces_as_images(); /* the Mac test of the iOS way */
+ #endif
+-        atomic_store(&henge_tl_ran, 1);
+-        henge_tl_mark_ran();
++            henge_tl_mark_ran();
+         fprintf(stderr, "henge: tl: loading the app %s\n", info.executable);
+         g_exe = tl_load(&host, info.executable, err, errlen);
+         if (!g_exe) return -1;
+diff --git a/ios/Henge/Native/henge-tl.c b/ios/Henge/Native/henge-tl.c
+index 3b7551920b99b81cef1ca3db0fbcfb942292c381..ed88c595f83f2a1c29d0400c4463ee438ee54f12 100644
+--- a/ios/Henge/Native/henge-tl.c
++++ b/ios/Henge/Native/henge-tl.c
+@@ -249,6 +249,7 @@ int henge_tl_run(const char *path, const char *out_path, char *err, size_t errle
+     HengeDualMapping *jit = henge_ios_jit_get_mapping();
+     if (!jit || !jit->rw_addr || !jit->rx_addr) return snprintf(err, errlen, "Turn on JIT first."), -1;
+     if (jit->size < 4 * (size_t)TL_REGION) return snprintf(err, errlen, "The JIT region is too small."), -1;
++    if (!henge_vm_claim_app()) return snprintf(err, errlen, "A Mac or an app already owns this session."), -1;
+     TlHost host;
+     memset(&host, 0, sizeof host);
+     size_t at = jit->size - TL_REGION;
+@@ -257,7 +258,6 @@ int henge_tl_run(const char *path, const char *out_path, char *err, size_t errle
+     host.shim_lookup = shim_lookup;
+     host.log = log_line;
+     /* From here part of the JIT region may be remapped for the program's data: no Mac in this launch. */
+-    atomic_store(&henge_tl_ran, 1);
+     atomic_store(&runs, 1);
+     fprintf(stderr, "henge: tl: loading %s\n", path);
+     TlImage *exe = tl_load(&host, path, err, errlen);
+diff --git a/ios/Henge/Native/henge-vm.c b/ios/Henge/Native/henge-vm.c
+index a5fa666f043df5e0b8d0bf3afde7b687a92a95b1..ff5887a35e14dee8670231e976ce9145707bd54e 100644
+--- a/ios/Henge/Native/henge-vm.c
++++ b/ios/Henge/Native/henge-vm.c
+@@ -104,13 +104,23 @@ static void on_exit(int reason, int sync_failed) {
+     pthread_rwlock_unlock(&api_lock);
+ }
+ 
++/* Serialize the irreversible standalone mapping claim with begin_start. */
++int henge_vm_claim_app(void) {
++    pthread_rwlock_wrlock(&api_lock);
++    int ok = (state == 0 || state == 2) && !installer_session && !atomic_load(&henge_tl_ran);
++    if (ok) atomic_store(&henge_tl_ran, 1);
++    pthread_rwlock_unlock(&api_lock);
++    return ok;
++}
++
+ /* Holds api_lock through creation so UI snapshots cannot see a partial board. */
+ static int begin_start(char *err, size_t errlen) {
++    pthread_rwlock_wrlock(&api_lock);
+     if (atomic_load(&henge_tl_ran)) {
++        pthread_rwlock_unlock(&api_lock);
+         snprintf(err, errlen, "A Mac app ran in this launch. Quit Henge (swipe it away) and open it again to start a Mac.");
+         return -1;
+     }
+-    pthread_rwlock_wrlock(&api_lock);
+     if ((state != 0 && state != 2) || installer_session) {
+         snprintf(err, errlen, "%s", installer_session
+                  ? "The installer is still attached. Quit Henge and open it again before starting a Mac."
+diff --git a/ios/Henge/Native/henge-vm.h b/ios/Henge/Native/henge-vm.h
+index fca5a160ec115eab1d88dd5929be5559c1ea41d9..081a32ad29a5d1f194b6c9fe7c2aab8b6504ae57 100644
+--- a/ios/Henge/Native/henge-vm.h
++++ b/ios/Henge/Native/henge-vm.h
+@@ -42,6 +42,7 @@ int henge_vm_saved_ok(const char *path, const char *ident, uint64_t *bytes, int6
+    Normal guests are fully released before state 2; installer sessions retain
+    their restore stack and can_start stays false. */
+ int henge_vm_state(void);
++int henge_vm_claim_app(void);
+ /* A new generation starts with each successful boot, even in the same view. */
+ uint64_t henge_vm_generation(void);
+ int henge_vm_can_start(void);
+diff --git a/tests/test_tl_app.m b/tests/test_tl_app.m
+index 906650c14bcd9a696d97a4297a46dd9fe8c7ac97..24ff6749ca767cc5a5d55bd80f044f40393b49af 100644
+--- a/tests/test_tl_app.m
++++ b/tests/test_tl_app.m
+@@ -20,6 +20,7 @@
+ static HvJitRegion jit;
+ static HengeDualMapping mapping;
+ _Atomic int henge_tl_ran;
++int henge_vm_claim_app(void) { return !atomic_exchange(&henge_tl_ran, 1); }
+ int henge_vm_state(void) { return 0; }
+ HengeDualMapping *henge_ios_jit_get_mapping(void) { return &mapping; }
+ /* The Mac has room enough; TEST_TL_ROOM=1 holds what the phone holds (with TL_MAX_MAP_GB=8, about as tight as iOS):
+diff --git a/tests/test_tl_glue.c b/tests/test_tl_glue.c
+index 7bf0b0e39c88d69da4f3660090cae8367f844126..8594379bf0de1ef239db59616a409f1baa9392d1 100644
+--- a/tests/test_tl_glue.c
++++ b/tests/test_tl_glue.c
+@@ -15,6 +15,7 @@
+ static HvJitRegion jit;
+ static HengeDualMapping mapping;
+ _Atomic int henge_tl_ran;
++int henge_vm_claim_app(void) { return !atomic_exchange(&henge_tl_ran, 1); }
+ int henge_vm_state(void) { return 0; }
+ HengeDualMapping *henge_ios_jit_get_mapping(void) { return &mapping; }
+ static int failures;
+
+From f3cb8a5807d6cf3f469cd59ed9c514c527ea1e72 Mon Sep 17 00:00:00 2001
+From: Aaqil Ayman <retiree-heaters7r@icloud.com>
+Date: Thu, 17 Dec 2026 12:35:33 +0000
+Subject: [PATCH 17/18] 24 Preserve last valid software frame and cursor on
+ allocation failure without changing GPU fences
+
+---
+ devices/pvg_metal.m | 20 ++++++++++++++------
+ 1 file changed, 14 insertions(+), 6 deletions(-)
+
+diff --git a/devices/pvg_metal.m b/devices/pvg_metal.m
+index 3fd57efa535a50f0fc04766ade518f513003628b..0d3e00a42c8eea7f6e7ec2b8cc86875ccb3d397f 100644
+--- a/devices/pvg_metal.m
++++ b/devices/pvg_metal.m
+@@ -2916,6 +2916,7 @@ static const uint8_t *half_to_byte(void) {
+     int mode = hv_half_mode_get();
+     if (tables[mode]) return tables[mode];
+     uint8_t *t = malloc(65536);
++    if (!t) return NULL;
+     for (uint32_t i = 0; i < 65536; i++) {
+         uint16_t bits = (uint16_t)i;
+         __fp16 h;
+@@ -2938,17 +2939,18 @@ static const uint8_t *half_to_byte(void) {
+     memcpy(&hx, (const uint8_t *)a + 0x24, 2), memcpy(&hy, (const uint8_t *)a + 0x26, 2);
+     if (!w || !h || w > 512 || h > 512 || stride < (uint64_t)w * 4 || stride > 8192) return;
+     uint8_t *bits = malloc((size_t)stride * h);
+-    if (hv_pvg_lite_task_read(lite, 0, off, bits, (uint32_t)stride * h)) {
++    if (!bits || hv_pvg_lite_task_read(lite, 0, off, bits, (uint32_t)stride * h)) {
+         free(bits);
+         [self complain:@"pointer image unreadable"];
+         return;
+     }
+-    free(cursor);
+     MTLTextureDescriptor *ct = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm width:w height:h mipmapped:NO];
+     ct.storageMode = MTLStorageModeShared;
+     id<MTLTexture> glyph = [device newTextureWithDescriptor:ct];
++    if (!glyph) { free(bits); return; }
+     [glyph replaceRegion:MTLRegionMake2D(0, 0, w, h) mipmapLevel:0 withBytes:bits bytesPerRow:(NSUInteger)stride];
+     os_unfair_lock_lock(&screen_lock);
++    free(cursor);
+     cursor = bits, cursor_w = w, cursor_h = h, cursor_stride = (uint32_t)stride, cursor_hot_x = hx, cursor_hot_y = hy;
+     cursor_tex = glyph;
+     os_unfair_lock_unlock(&screen_lock);
+@@ -3370,10 +3372,14 @@ static id<MTLRenderPipelineState> screen_state(id<MTLDevice> gpu, MTLRenderPipel
+     NSUInteger bpp = surface->fourcc == 'RGhA' ? 8 : 4, row = surface->row;
+     uint32_t w = surface->surface_w, h = surface->surface_h;
+     if (!frame || !base || frame_w != w || frame_h != h) {
++        if (!w || !h || w > SIZE_MAX / h / 4) return;
++        uint8_t *next_base = malloc((size_t)w * h * 4);
++        uint8_t *next_frame = calloc((size_t)w * h, 4);
++        if (!next_base || !next_frame) { free(next_base); free(next_frame); return; }
+         free(base);
+-        base = malloc((size_t)w * h * 4);
++        base = next_base;
+         uint8_t *old = frame;
+-        frame = calloc((size_t)w * h, 4); /* the old one may be on screen for a moment yet: a small leak beats a crash */
++        frame = next_frame;
+         if (old) {
+             if (!retired_frames) retired_frames = [NSMutableArray new];
+             [retired_frames addObject:[NSValue valueWithPointer:old]];
+@@ -3383,8 +3389,9 @@ static id<MTLRenderPipelineState> screen_state(id<MTLDevice> gpu, MTLRenderPipel
+     }
+     uint8_t *out = base;
+     const uint8_t *src = surface->mapped + surface->first;
+-    const uint8_t *lut = half_to_byte();
+     if (bpp == 8) {
++        const uint8_t *lut = half_to_byte();
++        if (!lut) return;
+         for (uint32_t y = 0; y < h; y++) {
+             const uint16_t *in = (const uint16_t *)(src + y * row);
+             uint8_t *o = out + (size_t)y * w * 4;
+@@ -3806,7 +3813,8 @@ void hv_pvg_metal_set_display_state(HvPvgMetal *m, const void *in, size_t len) {
+                                                                                               width:d.cursor_w height:d.cursor_h mipmapped:NO];
+                 ct.storageMode = MTLStorageModeShared;
+                 glyph = [r->device newTextureWithDescriptor:ct];
+-                [glyph replaceRegion:MTLRegionMake2D(0, 0, d.cursor_w, d.cursor_h) mipmapLevel:0 withBytes:copy bytesPerRow:d.cursor_stride];
++                if (!glyph) { free(bits); return; }
++    [glyph replaceRegion:MTLRegionMake2D(0, 0, d.cursor_w, d.cursor_h) mipmapLevel:0 withBytes:copy bytesPerRow:d.cursor_stride];
+             }
+             os_unfair_lock_lock(&r->screen_lock);
+             if (copy) {
+
+From 965ce13578933065c950120402cbf08857768880 Mon Sep 17 00:00:00 2001
+From: Aaqil Ayman <retiree-heaters7r@icloud.com>
+Date: Thu, 17 Dec 2026 12:36:46 +0000
+Subject: [PATCH 18/18] =?UTF-8?q?Read=20translated=20instruction=20waterma?=
+ =?UTF-8?q?rk=20with=20the=20allocator=E2=80=99s=20atomic=20access?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ ios/Henge/Native/henge-tl-app.m | 2 +-
+ ios/Henge/Native/henge-vm.c     | 2 +-
+ 2 files changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/ios/Henge/Native/henge-tl-app.m b/ios/Henge/Native/henge-tl-app.m
+index 38d00a100fe8def66fa8df2dd863ffd450dba081..e27236409000a5cc192f564b036690f5895b9b11 100644
+--- a/ios/Henge/Native/henge-tl-app.m
++++ b/ios/Henge/Native/henge-tl-app.m
+@@ -187,7 +187,7 @@ int henge_tl_app_load(const char *app_path, char *err, size_t errlen) {
+ #else
+         if (getenv("HK_SURFACE_COPY")) hk_surfaces_as_images(); /* the Mac test of the iOS way */
+ #endif
+-            henge_tl_mark_ran();
++        henge_tl_mark_ran();
+         fprintf(stderr, "henge: tl: loading the app %s\n", info.executable);
+         g_exe = tl_load(&host, info.executable, err, errlen);
+         if (!g_exe) return -1;
+diff --git a/ios/Henge/Native/henge-vm.c b/ios/Henge/Native/henge-vm.c
+index ff5887a35e14dee8670231e976ce9145707bd54e..9b8b3c8081cf558e9e78592ac0d5534c56cbcb0d 100644
+--- a/ios/Henge/Native/henge-vm.c
++++ b/ios/Henge/Native/henge-vm.c
+@@ -554,7 +554,7 @@ long henge_vm_translated_mb(void) {
+     HvMachine *m = hv_vm_machine();
+     long mb = -1;
+     if (!pthread_mutex_trylock(&m->tr_mu)) {
+-        mb = (long)(m->jit.used >> 18); /* 32-bit instruction words */
++        mb = (long)(__atomic_load_n(&m->jit.used, __ATOMIC_RELAXED) >> 18); /* 32-bit instruction words */
+         pthread_mutex_unlock(&m->tr_mu);
+     }
+     pthread_rwlock_unlock(&api_lock);
