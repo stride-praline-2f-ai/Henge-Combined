@@ -93,8 +93,10 @@ jobs:
           build/linear
           make -j4 build/test_pvg_compute_dispatch
           MTL_DEBUG_LAYER=1 build/test_pvg_compute_dispatch
-          clang -fobjc-arc -framework Metal -framework Foundation tests/test_pvg_guest_shadow_blur.m -o build/shadow
-          MTL_DEBUG_LAYER=1 build/shadow
+          python3 ../integration/tests/shadow_host.py
+          make -j4 -f Makefile -f ../integration/tests/metal_host.mk build/shadow_host build/linear_host
+          MTL_DEBUG_LAYER=1 build/linear_host
+          MTL_DEBUG_LAYER=1 build/shadow_host
       - name: Verify guest data, bundle roots and network backpressure
         if: success() || failure()
         working-directory: engine
