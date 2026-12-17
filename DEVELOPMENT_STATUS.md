@@ -1,4 +1,10 @@
-# Henge Combined 272 · Release checks
+# Henge Combined 272 · Published and verified
+
+**[Download Henge-Combined-Ultimate.ipa](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/download/idream-0.0.3-session-272/Henge-Combined-Ultimate.ipa)** · [Source and tests](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/download/idream-0.0.3-session-272/Henge-Combined-Ultimate-source-and-tests.tar.gz) · [SHA-256 manifest](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/download/idream-0.0.3-session-272/SHA256SUMS.txt) · [Source pins](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/download/idream-0.0.3-session-272/SOURCE.txt)
+
+The [publisher](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/50137692039) passed at 75c43e6. One public prerelease was published. Its tag points to c395ce1. A fresh download from the public URLs passed all three SHA-256 entries. The IPA matched the tested artifact byte for byte and passed ZIP integrity and archive checks again. The extracted engine matched all 1,289 entries from the clean reconstruction including file types, modes and links. The source tarball includes the licence, dependencies, build and verification logs, device report reader and comparison data. No on-device trial was conducted.
+
+## Release checks
 
 The [build and session run](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/50134292056), [supplemental ARM64 suite](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/50134291258) and [independent audit](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/50137380910) passed. Integration `c395ce1719619e1303d391a1e98efeec87196e8f` reconstructs `9c72be365e6f1b52b70e2694209d11e78c5f0dce`, tree `3ad9564c3c5edd502acd98f48824dda1c63b370b`. Xcode 27.3 used the 27.3 iPhoneOS SDK. The 14,169,006-byte ad-hoc IPA has SHA-256 `294c06df4fdca6c1bfec94a4ca3a5a1dadc79dab6ec400b0841ab288e6d1652e`. Before publication the downloaded engine and local reconstruction matched across 1,289 entries. The independent audit verified the host app, extension, 53 ZIP entries and 34 resource seals.
 
