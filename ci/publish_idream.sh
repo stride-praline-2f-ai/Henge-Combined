@@ -40,7 +40,19 @@ if [[ "$tag" == idream-0.0.3-session-231 ]]; then
       .jobs | select(length==1) | .[0] | select(.name=="arm64" and .conclusion=="success"
         and all(.steps[]; .conclusion=="success")) | .id')
     extra="$work/checks/additional-native.log"
-    gh api "repos/$GH_REPO/actions/jobs/$job/logs" > "$extra"
+    [[ "$job" == 154270207116 ]]
+    # Fetch the archive as binary. The CLI rejects terminal control sequences
+    # in raw text responses, including colour from the standard Actions runner.
+    gh api "repos/$GH_REPO/actions/runs/$native/logs" > "$work/native.zip"
+    python3 - "$work/native.zip" "$extra" <<'PYEXTRA'
+from pathlib import Path
+import re, sys, zipfile
+with zipfile.ZipFile(sys.argv[1]) as archive:
+    if archive.testzip() is not None:
+        raise ValueError("damaged native job log")
+    [job] = [n for n in archive.namelist() if "/" not in n and n.endswith(".txt")]
+    Path(sys.argv[2]).write_bytes(re.sub(rb"\x1b\[[0-9;]*m", b"", archive.read(job)))
+PYEXTRA
     grep -F "$tree" "$extra"
     grep -F 'JIT advice: all checks passed' "$extra"
     grep -F 'JIT metadata: 454 checks, 0 failures' "$extra"
