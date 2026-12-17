@@ -1,0 +1,1009 @@
+From 8e0e7c4f6577c026ad779f3b2673a1b2d3aa5936 Mon Sep 17 00:00:00 2001
+From: Henge Combined CI <henge-combined@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 19:02:54 +0000
+Subject: [PATCH] Trace renderer failure sites and pipeline delays and preserve
+ JIT, Remote and background outcomes
+
+---
+ devices/pvg_metal.m               | 150 +++++++++++++++++-------------
+ ios/Henge/DeviceReport.swift      |  28 ++++--
+ ios/Henge/InstantResume.swift     |  14 ++-
+ ios/Henge/JIT/JITBootstrap.swift  |  15 +++
+ ios/Henge/Remote/RemoteHost.swift |  10 +-
+ ios/Henge/SessionView.swift       |  20 +++-
+ tests/test_device_report.swift    |  11 +++
+ 7 files changed, 166 insertions(+), 82 deletions(-)
+
+diff --git a/devices/pvg_metal.m b/devices/pvg_metal.m
+index 14c38e3..92d17d2 100644
+--- a/devices/pvg_metal.m
++++ b/devices/pvg_metal.m
+@@ -23,7 +23,9 @@
+ enum ReportCounter { RExec, RComplete, RFailure, RLastError, RMap, RUpload, RAlpha, RClear,
+     RPending, RReadbackRace, RBlitFail, RMissing, RCompute, RNoSurface, RNoDrawable,
+     RReplaced, RPresent, RWaitMax, RGap, RGapMax, RException, RWarning, RScanout,
+-    RDeferred, RPresented, RPresentError, RPrepareFail, RCount };
++    RDeferred, RPresented, RPresentError, RPrepareFail,
++    RFirstWarning, RLastWarning, REncodeMax, RCommitMax, RPresentMax, RComputeBuild, RComputeHit,
++    RArchiveLoaded, RArchiveStored, RArchiveFallback, RShaderMax, RRetryLimit, RCount };
+ static _Atomic uint64_t report_values[RCount];
+ #define REPORT(k) atomic_fetch_add_explicit(&report_values[k], 1, memory_order_relaxed)
+ static void report_max(int index, uint64_t n) {
+@@ -349,7 +351,7 @@ static HvGlyphLease *glyph_acquire(HvGlyphPool *pool, NSData *key) {
+     unsigned shots;
+     dispatch_source_t shot_timer;
+ }
+-- (void)complain:(NSString *)what;
++- (void)complainAt:(unsigned)line message:(NSString *)what;
+ - (HvObject *)object:(uint32_t)ref task:(uint32_t)task;
+ - (void)drawCursor;
+ - (BOOL)hasDisplayLayer;
+@@ -581,8 +583,13 @@ static MTLTextureDescriptor *descriptor_v2(const uint8_t *d) {
+ 
+ @implementation HvReplay
+ 
+-- (void)complain:(NSString *)what {
++- (void)complainAt:(unsigned)line message:(NSString *)what {
+     REPORT(RWarning);
++    // Record exact call sites in the matching source, never guest-controlled strings.
++    uint64_t none = 0;
++    atomic_compare_exchange_strong_explicit(&report_values[RFirstWarning], &none, line,
++                                            memory_order_relaxed, memory_order_relaxed);
++    atomic_store_explicit(&report_values[RLastWarning], line, memory_order_relaxed);
+     if ([complaints containsObject:what]) return;
+     [complaints addObject:what];
+     fprintf(stderr, "hengevm: pvg-metal: %s\n", what.UTF8String);
+@@ -597,14 +604,14 @@ static MTLTextureDescriptor *descriptor_v2(const uint8_t *d) {
+         NSError *err = nil;
+         id<MTLLibrary> lib = [device newLibraryWithSource:@"#include <metal_stdlib>\nkernel void hv_stand_in() {}\n" options:nil error:&err];
+         stand_in = [lib newFunctionWithName:@"hv_stand_in"];
+-        if (!stand_in) [self complain:[NSString stringWithFormat:@"stand-in kernel: %@", err.localizedDescription]];
++        if (!stand_in) [self complainAt:__LINE__ message:[NSString stringWithFormat:@"stand-in kernel: %@", err.localizedDescription]];
+     }
+     return stand_in;
+ }
+ 
+ - (id)makeFunction:(uint64_t)at task:(uint32_t)task {
+     if (getenv("HV_PVG_FAIL_LIBS")) { /* testing: every library refused, as an OS that cannot load them does */
+-        [self complain:@"library: refused (HV_PVG_FAIL_LIBS)"];
++        [self complainAt:__LINE__ message:@"library: refused (HV_PVG_FAIL_LIBS)"];
+         return nil;
+     }
+     struct __attribute__((packed)) { uint64_t off; uint32_t len; uint32_t tag, size; } h;
+@@ -633,7 +640,7 @@ static MTLTextureDescriptor *descriptor_v2(const uint8_t *d) {
+             try = [lib mutableCopy];
+             const char *why = NULL;
+             if (hv_metallib_relabel(try.mutableBytes, try.length, stage, &why) <= 0) continue;
+-            if (why) [self complain:[NSString stringWithFormat:@"library: relabelled (stage %d) only in part: %s", stage, why]];
++            if (why) [self complainAt:__LINE__ message:[NSString stringWithFormat:@"library: relabelled (stage %d) only in part: %s", stage, why]];
+         }
+         dispatch_data_t data = dispatch_data_create(try.bytes, try.length, NULL, DISPATCH_DATA_DESTRUCTOR_DEFAULT);
+         err = nil;
+@@ -641,15 +648,15 @@ static MTLTextureDescriptor *descriptor_v2(const uint8_t *d) {
+         if (library) loaded_at = stage;
+         if (!library && !first_err) first_err = err;
+         if (library && (stage != start_stage || (stage && first_err == nil && !getenv("HV_PVG_RELABEL_QUIET")))) {
+-            [self complain:[NSString stringWithFormat:@"library: loaded relabelled for iOS 17 (stage %d; as sent: %@)", stage,
++            [self complainAt:__LINE__ message:[NSString stringWithFormat:@"library: loaded relabelled for iOS 17 (stage %d; as sent: %@)", stage,
+                                                       first_err.localizedDescription ?: @"not tried"]];
+             start_stage = stage;
+         } else if (!library && stage) {
+-            [self complain:[NSString stringWithFormat:@"library: relabelled (stage %d): %@", stage, err.localizedDescription]];
++            [self complainAt:__LINE__ message:[NSString stringWithFormat:@"library: relabelled (stage %d): %@", stage, err.localizedDescription]];
+         }
+     }
+     if (!library) {
+-        [self complain:[NSString stringWithFormat:@"library: %@", (first_err ?: err).localizedDescription]];
++        [self complainAt:__LINE__ message:[NSString stringWithFormat:@"library: %@", (first_err ?: err).localizedDescription]];
+         return nil;
+     }
+     {   /* m4 fork: while tracing, keep each library macOS sends, to read its shaders on a Mac. Also, unless
+@@ -682,13 +689,13 @@ static MTLTextureDescriptor *descriptor_v2(const uint8_t *d) {
+         id descriptor = tag == 0xe ? [spi newRenderPipelineDescriptorWithSerializedData:data deserializationContext:ctx]
+                                    : [spi newTileRenderPipelineDescriptorWithSerializedData:data deserializationContext:ctx];
+         if (!descriptor || ctx->failure) {
+-            [self complain:[NSString stringWithFormat:@"pipeline descriptor %u: %@", tag, ctx->failure]];
++            [self complainAt:__LINE__ message:[NSString stringWithFormat:@"pipeline descriptor %u: %@", tag, ctx->failure]];
+             return nil;
+         }
+         NSError *err = nil;
+         id state = tag == 0xe ? [device newRenderPipelineStateWithDescriptor:descriptor error:&err]
+                               : [device newRenderPipelineStateWithTileDescriptor:descriptor options:MTLPipelineOptionNone reflection:nil error:&err];
+-        if (!state) [self complain:[NSString stringWithFormat:@"pipeline %u: %@", tag, err.localizedDescription]];
++        if (!state) [self complainAt:__LINE__ message:[NSString stringWithFormat:@"pipeline %u: %@", tag, err.localizedDescription]];
+         if (tag == 0xe && getenv("HV_SHADER_DUMP") && atoi(getenv("HV_SHADER_DUMP"))) { /* m4 fork: blend state as this iOS read it */
+             MTLRenderPipelineDescriptor *rp = descriptor;
+             for (int i = 0; i < 4; i++) {
+@@ -715,12 +722,12 @@ static MTLTextureDescriptor *descriptor_v2(const uint8_t *d) {
+         ctx->standIn = [self computeStandIn];
+         id descriptor = [spi newComputePipelineDescriptorWithSerializedData:data deserializationContext:ctx];
+         if (!descriptor || ctx->failure) {
+-            [self complain:[NSString stringWithFormat:@"compute descriptor: %@", ctx->failure]];
++            [self complainAt:__LINE__ message:[NSString stringWithFormat:@"compute descriptor: %@", ctx->failure]];
+             return nil;
+         }
+         NSError *err = nil;
+         id state = [device newComputePipelineStateWithDescriptor:descriptor options:MTLPipelineOptionNone reflection:nil error:&err];
+-        if (!state) [self complain:[NSString stringWithFormat:@"compute pipeline: %@", err.localizedDescription]];
++        if (!state) [self complainAt:__LINE__ message:[NSString stringWithFormat:@"compute pipeline: %@", err.localizedDescription]];
+         else {
+             o->compute_descriptor = descriptor;
+             objc_setAssociatedObject(state, "hvname", [NSString stringWithFormat:@"compute %@", [[descriptor computeFunction] name]], OBJC_ASSOCIATION_RETAIN);
+@@ -748,7 +755,7 @@ static MTLTextureDescriptor *descriptor_v2(const uint8_t *d) {
+         memcpy(lod, w + 5, 8);
+         d.lodMinClamp = lod[0], d.lodMaxClamp = lod[1];
+         id s = [device newSamplerStateWithDescriptor:d];
+-        if (!s) [self complain:@"sampler failed"];
++        if (!s) [self complainAt:__LINE__ message:@"sampler failed"];
+         return s;
+     }
+     if (tag == 0xd) return [device newFence];
+@@ -771,7 +778,7 @@ static MTLTextureDescriptor *descriptor_v2(const uint8_t *d) {
+         }
+         return [device newDepthStencilStateWithDescriptor:d];
+     }
+-    [self complain:[NSString stringWithFormat:@"serialized object tag %u", tag]];
++    [self complainAt:__LINE__ message:[NSString stringWithFormat:@"serialized object tag %u", tag]];
+     return nil;
+ }
+ 
+@@ -789,9 +796,9 @@ static MTLTextureDescriptor *descriptor_v2(const uint8_t *d) {
+     if (!heap && d.hazardTrackingMode == MTLHazardTrackingModeTracked) { /* not every GPU tracks placement heaps */
+         d.hazardTrackingMode = MTLHazardTrackingModeDefault;
+         heap = [device newHeapWithDescriptor:d];
+-        [self complain:@"placement heaps here cannot be tracked"];
++        [self complainAt:__LINE__ message:@"placement heaps here cannot be tracked"];
+     }
+-    if (!heap) { [self complain:[NSString stringWithFormat:@"heap of %llu bytes failed", h.length]]; return; }
++    if (!heap) { [self complainAt:__LINE__ message:[NSString stringWithFormat:@"heap of %llu bytes failed", h.length]]; return; }
+     o->object = heap;
+     o->heap_whole = [heap newBufferWithLength:(NSUInteger)h.length options:MTLResourceStorageModePrivate offset:0];
+     o->length = (h.length + 0x3fff) & ~0x3fffull;
+@@ -810,7 +817,7 @@ static MTLTextureDescriptor *descriptor_v2(const uint8_t *d) {
+     o->parent = parent;
+     o->object = [heap newBufferWithLength:(NSUInteger)h.length options:MTLResourceStorageModePrivate offset:(NSUInteger)h.offset];
+     if (!o->object) {
+-        [self complain:[NSString stringWithFormat:@"heap buffer: %llu bytes at %llu of ref %u failed", h.length, h.offset, h.heap]];
++        [self complainAt:__LINE__ message:[NSString stringWithFormat:@"heap buffer: %llu bytes at %llu of ref %u failed", h.length, h.offset, h.heap]];
+         o->object = [device newBufferWithLength:(NSUInteger)h.length options:MTLResourceStorageModePrivate];
+     }
+ }
+@@ -823,7 +830,7 @@ static MTLTextureDescriptor *descriptor_v2(const uint8_t *d) {
+     if (!map_pages(self, task, o)) return;
+     o->plain_buffer = YES;
+     o->object = buffer_over_mapping(self, o);
+-    if (!o->object) [self complain:@"buffer failed"];
++    if (!o->object) [self complainAt:__LINE__ message:@"buffer failed"];
+ }
+ 
+ - (void)makeTexture:(HvObject *)o at:(uint64_t)at size:(uint32_t)size task:(uint32_t)task {
+@@ -840,9 +847,9 @@ static MTLTextureDescriptor *descriptor_v2(const uint8_t *d) {
+     memcpy(&o->tex_stride, layout + 12, 8);
+     o->tex_block_h = layout[0x15];
+     uint32_t table = o->tex_mips * 36;
+-    if (12 + 0x18 + table + 12 > size) { [self complain:@"texture entry too small"]; return; }
++    if (12 + 0x18 + table + 12 > size) { [self complainAt:__LINE__ message:@"texture entry too small"]; return; }
+     o->tex_layout = malloc(table);
+-    if (!o->tex_layout) { [self complain:@"texture layout allocation failed"]; return; }
++    if (!o->tex_layout) { [self complainAt:__LINE__ message:@"texture layout allocation failed"]; return; }
+     memcpy(o->tex_layout, layout + 0x18, table);
+     const uint8_t *rec = layout + 0x18 + table;
+     uint32_t tag = *(const uint32_t *)rec;
+@@ -851,7 +858,7 @@ static MTLTextureDescriptor *descriptor_v2(const uint8_t *d) {
+     t.usage |= MTLTextureUsageShaderRead;
+     o->object = [device newTextureWithDescriptor:t];
+     o->guest_backed = YES;
+-    if (!o->object) [self complain:[NSString stringWithFormat:@"texture format %lu %lux%lu failed", (unsigned long)t.pixelFormat, (unsigned long)t.width, (unsigned long)t.height]];
++    if (!o->object) [self complainAt:__LINE__ message:[NSString stringWithFormat:@"texture format %lu %lux%lu failed", (unsigned long)t.pixelFormat, (unsigned long)t.width, (unsigned long)t.height]];
+ }
+ 
+ /* A texture over a buffer: {tag 9, size, ref, buffer ref, offset, bytes per row, description}. */
+@@ -864,7 +871,7 @@ static MTLTextureDescriptor *descriptor_v2(const uint8_t *d) {
+         MTLTextureDescriptor *t = h.tag == 0x34 ? descriptor_v2(desc) : descriptor_v1(desc);
+         t.storageMode = MTLStorageModePrivate;
+         o->object = [device newTextureWithDescriptor:t];
+-        if (!o->object) [self complain:[NSString stringWithFormat:@"texture format %lu %lux%lu samples %lu failed", (unsigned long)t.pixelFormat, (unsigned long)t.width, (unsigned long)t.height, (unsigned long)t.sampleCount]];
++        if (!o->object) [self complainAt:__LINE__ message:[NSString stringWithFormat:@"texture format %lu %lux%lu samples %lu failed", (unsigned long)t.pixelFormat, (unsigned long)t.width, (unsigned long)t.height, (unsigned long)t.sampleCount]];
+         return;
+     }
+     if (h.tag == 0x15 || h.tag == 0x38) { /* in a heap: {tag, size, ref, heap, description, offset after 0x24 or 0x2c} */
+@@ -878,7 +885,7 @@ static MTLTextureDescriptor *descriptor_v2(const uint8_t *d) {
+         o->parent = parent;
+         o->object = [heap newTextureWithDescriptor:t offset:(NSUInteger)offset];
+         if (!o->object) {
+-            [self complain:[NSString stringWithFormat:@"heap texture format %lu %lux%lu at %llu of ref %u failed", (unsigned long)t.pixelFormat, (unsigned long)t.width, (unsigned long)t.height, offset, h.buffer]];
++            [self complainAt:__LINE__ message:[NSString stringWithFormat:@"heap texture format %lu %lux%lu at %llu of ref %u failed", (unsigned long)t.pixelFormat, (unsigned long)t.width, (unsigned long)t.height, offset, h.buffer]];
+             t.storageMode = MTLStorageModePrivate;
+             o->object = [device newTextureWithDescriptor:t];
+         }
+@@ -889,7 +896,7 @@ static MTLTextureDescriptor *descriptor_v2(const uint8_t *d) {
+         memcpy(&v, &h.offset, sizeof v);
+         HvObject *parent = [self object:h.buffer task:task];
+         id<MTLTexture> from = parent ? parent->object : nil;
+-        if (!from) { [self complain:[NSString stringWithFormat:@"view of nothing (tag %u, ref %u)", h.tag, h.buffer]]; return; }
++        if (!from) { [self complainAt:__LINE__ message:[NSString stringWithFormat:@"view of nothing (tag %u, ref %u)", h.tag, h.buffer]]; return; }
+         o->parent = parent;
+         o->surface = parent->surface;
+         o->mapped_plane = parent->mapped_plane;
+@@ -899,7 +906,7 @@ static MTLTextureDescriptor *descriptor_v2(const uint8_t *d) {
+         else if (h.tag == 8) o->object = [from newTextureViewWithPixelFormat:(MTLPixelFormat)v.format textureType:(MTLTextureType)v.type levels:levels slices:slices];
+         else o->object = [from newTextureViewWithPixelFormat:(MTLPixelFormat)v.format textureType:(MTLTextureType)v.type levels:levels slices:slices
+                                                      swizzle:safe_swizzle(v.swizzle, (const uint8_t *)&v, sizeof v, "view")];
+-        if (!o->object) [self complain:[NSString stringWithFormat:@"view tag %u of format %lu as %u failed", h.tag, (unsigned long)from.pixelFormat, v.format]];
++        if (!o->object) [self complainAt:__LINE__ message:[NSString stringWithFormat:@"view tag %u of format %lu as %u failed", h.tag, (unsigned long)from.pixelFormat, v.format]];
+         return;
+     }
+     if (h.tag != 9 && h.tag != 0x37) {
+@@ -907,12 +914,12 @@ static MTLTextureDescriptor *descriptor_v2(const uint8_t *d) {
+         hv_pvg_lite_task_read(lite, task, at, w, sizeof w);
+         NSMutableString *m = [NSMutableString stringWithFormat:@"serialized texture tag %u:", h.tag];
+         for (int i = 0; i < 24; i++) [m appendFormat:@" %08x", w[i]];
+-        [self complain:m];
++        [self complainAt:__LINE__ message:m];
+         return;
+     }
+     HvObject *b = [self object:h.buffer task:task];
+     id<MTLBuffer> buffer = b ? b->object : nil;
+-    if (!buffer || ![buffer conformsToProtocol:@protocol(MTLBuffer)]) { [self complain:@"linear texture without a buffer"]; return; }
++    if (!buffer || ![buffer conformsToProtocol:@protocol(MTLBuffer)]) { [self complainAt:__LINE__ message:@"linear texture without a buffer"]; return; }
+     MTLTextureDescriptor *t = h.tag == 0x37 ? descriptor_v2(h.d) : descriptor_v1(h.d);
+     t.resourceOptions = buffer.resourceOptions;
+     set_framebuffer_only(t, NO);
+@@ -940,7 +947,7 @@ static MTLTextureDescriptor *descriptor_v2(const uint8_t *d) {
+             o->linear_row = h.row;
+         }
+     }
+-    if (!o->object) [self complain:[NSString stringWithFormat:@"linear texture format %lu row %llu failed", (unsigned long)t.pixelFormat, h.row]];
++    if (!o->object) [self complainAt:__LINE__ message:[NSString stringWithFormat:@"linear texture format %lu row %llu failed", (unsigned long)t.pixelFormat, h.row]];
+ }
+ 
+ /* A multi-plane surface as a real IOSurface, laid out as the guest laid it out.
+@@ -1262,7 +1269,7 @@ static unsigned sync_iosurface(HvObject *s) {
+     NSNumber *key = @(mapping);
+     HvObject *surface = nil;
+     const uint8_t *desc = hv_pvg_lite_surface(lite, (uint32_t)mapping);
+-    if (!desc) { [self complain:[NSString stringWithFormat:@"surface %llu has no descriptor", mapping]]; return nil; }
++    if (!desc) { [self complainAt:__LINE__ message:[NSString stringWithFormat:@"surface %llu has no descriptor", mapping]]; return nil; }
+     uint32_t list, first;
+     uint64_t alloc, row;
+     /* macOS 15 and later: u64 allocation, width, height and row at 0x18..0x30, plane count at 0x3e, first byte at 0x60.
+@@ -1307,7 +1314,7 @@ static unsigned sync_iosurface(HvObject *s) {
+     uint32_t *pages = hv_pvg_surface_pages(lite, read_surface_list, list, n);
+     surface->pages = pages; /* release on every failure path */
+     if (!pages || vm_allocate(mach_task_self(), &mapped_base, surface->length, VM_FLAGS_ANYWHERE) != KERN_SUCCESS) {
+-        [self complain:[NSString stringWithFormat:@"surface %llu has no pages", mapping]];
++        [self complainAt:__LINE__ message:[NSString stringWithFormat:@"surface %llu has no pages", mapping]];
+         return nil;
+     }
+     surface->mapped = (uint8_t *)mapped_base;
+@@ -1323,7 +1330,7 @@ static unsigned sync_iosurface(HvObject *s) {
+     }
+     if (kr == KERN_SUCCESS) kr = hv_pvg_flush_run(&run, hv_pvg_remap);
+     if (kr != KERN_SUCCESS) {
+-        [self complain:[NSString stringWithFormat:@"surface %llu: cannot map guest pages (%d)", mapping, kr]];
++        [self complainAt:__LINE__ message:[NSString stringWithFormat:@"surface %llu: cannot map guest pages (%d)", mapping, kr]];
+         return nil; /* surface still owns the entire reservation, including any pages already remapped */
+     }
+     surface->object = [device newBufferWithBytesNoCopy:surface->mapped length:surface->length options:MTLResourceStorageModeShared
+@@ -1332,7 +1339,7 @@ static unsigned sync_iosurface(HvObject *s) {
+     if (planes >= 2) {
+         surface->alloc = alloc;
+         if (!plane_layout(surface, desc, compact)) {
+-            [self complain:@"invalid multi-plane layout"];
++            [self complainAt:__LINE__ message:@"invalid multi-plane layout"];
+             return nil;
+         }
+         NSData *pk = plane_key(surface, pages, n, desc, compact);
+@@ -1345,7 +1352,7 @@ static unsigned sync_iosurface(HvObject *s) {
+             entry->host = CFBridgingRelease(make_iosurface(surface, desc, compact));
+             if (!entry->host && complete && direct_tile(surface)) entry->direct = surface->object;
+             if (!entry->host && !entry->direct) {
+-                [self complain:@"cannot create multi-plane IOSurface"];
++                [self complainAt:__LINE__ message:@"cannot create multi-plane IOSurface"];
+                 return nil;
+             }
+             if (complete) planar[pk] = entry;
+@@ -1434,7 +1441,7 @@ static unsigned sync_iosurface(HvObject *s) {
+     else if (surface->plane_count > 1 && !paired_xr(t.pixelFormat)) {
+         /* Do not let a truncated descriptor silently redirect alpha into colour. */
+         if (surface->fourcc != 'b3a8' || (pixel_bytes(t.pixelFormat) != 1 && pixel_bytes(t.pixelFormat) != 4)) {
+-            [self complain:@"incomplete multi-plane texture record"];
++            [self complainAt:__LINE__ message:@"incomplete multi-plane texture record"];
+             return;
+         }
+         plane = pixel_bytes(t.pixelFormat) == 1;
+@@ -1443,7 +1450,7 @@ static unsigned sync_iosurface(HvObject *s) {
+     if (plane0 < 0) plane0 = getenv("HV_PVG_PLANE0") != NULL;
+     if (plane0) plane = 0;
+     if (surface->plane_count && plane >= surface->plane_count) {
+-        [self complain:@"invalid multi-plane texture index"];
++        [self complainAt:__LINE__ message:@"invalid multi-plane texture index"];
+         return;
+     }
+     o->mapped_plane = plane;
+@@ -1486,7 +1493,7 @@ static unsigned sync_iosurface(HvObject *s) {
+     else if (linear_texture_fits(device, t, surface->first, surface->row, ((id<MTLBuffer>)surface->object).length))
+         o->object = [(id<MTLBuffer>)surface->object newTextureWithDescriptor:t offset:surface->first bytesPerRow:surface->row];
+     if (!o->object) {
+-        [self complain:[NSString stringWithFormat:@"surface %llu: format %lu row %llu not possible", h.mapping, (unsigned long)t.pixelFormat, surface->row]];
++        [self complainAt:__LINE__ message:[NSString stringWithFormat:@"surface %llu: format %lu row %llu not possible", h.mapping, (unsigned long)t.pixelFormat, surface->row]];
+         t.storageMode = MTLStorageModePrivate;
+         o->object = [device newTextureWithDescriptor:t]; /* something to bind: it stays empty */
+     }
+@@ -1592,7 +1599,7 @@ static unsigned sync_iosurface(HvObject *s) {
+         hv_pvg_lite_task_read(lite, task, at, w, sizeof w);
+         NSMutableString *m = [NSMutableString stringWithFormat:@"object type %u size %u:", type, size];
+         for (int i = 0; i < 24; i++) [m appendFormat:@" %08x", w[i]];
+-        [self complain:m];
++        [self complainAt:__LINE__ message:m];
+         break;
+     }
+     }
+@@ -1902,7 +1909,7 @@ typedef struct {
+             if (ref) [m appendFormat:@" c%d ref %u %s %lux%lu fmt %lu load %lu store %lu usage %lu", i, ref, c.texture ? "ok" : "MISSING", (unsigned long)c.texture.width, (unsigned long)c.texture.height, (unsigned long)c.texture.pixelFormat, (unsigned long)c.loadAction, (unsigned long)c.storeAction, (unsigned long)c.texture.usage];
+         }
+         [m appendFormat:@" depth ref %u stencil ref %u", U32(0), U32(0x28)];
+-        [self complain:m];
++        [self complainAt:__LINE__ message:m];
+     }
+     return e;
+ }
+@@ -2303,7 +2310,7 @@ typedef struct {
+         break;
+     }
+     default:
+-        [self complain:[NSString stringWithFormat:@"render command %u (%u bytes) skipped", tag, r.size]];
++        [self complainAt:__LINE__ message:[NSString stringWithFormat:@"render command %u (%u bytes) skipped", tag, r.size]];
+         break;
+     }
+ }
+@@ -2326,18 +2333,20 @@ typedef struct {
+ 
+         NSNumber *key = @(threads);
+         state = bound_compute->compute_variants[key];
++        if (state) REPORT(RComputeHit);
+         if (!state) {
+             MTLComputePipelineDescriptor *desc = [original copy];
+             desc.maxTotalThreadsPerThreadgroup = threads;
+             NSError *error = nil;
+             state = [device newComputePipelineStateWithDescriptor:desc options:MTLPipelineOptionNone reflection:nil error:&error];
+             if (!state || state.maxTotalThreadsPerThreadgroup < threads)
+-                [self complain:[NSString stringWithFormat:@"compute %@ cannot run %lu threads per group: %@",
++                [self complainAt:__LINE__ message:[NSString stringWithFormat:@"compute %@ cannot run %lu threads per group: %@",
+                                 desc.computeFunction.name, (unsigned long)threads, error.localizedDescription ?: @"host pipeline limit"]];
+             if (!state) return NO; /* A compiler error can be transient. Retry on the next dispatch. */
+             if (!bound_compute->compute_variants) bound_compute->compute_variants = [NSMutableDictionary dictionary];
+             if (bound_compute->compute_variants.count >= 16) [bound_compute->compute_variants removeAllObjects];
+             bound_compute->compute_variants[key] = state;
++            if (state.maxTotalThreadsPerThreadgroup >= threads) REPORT(RComputeBuild);
+         }
+         if (state.maxTotalThreadsPerThreadgroup < threads) return NO;
+     }
+@@ -2461,7 +2470,7 @@ typedef struct {
+     case 219: /* not a command the framework knows either, though the guest sends it */
+         break;
+     default:
+-        [self complain:[NSString stringWithFormat:@"compute command %u (%u bytes) skipped", tag, r.size]];
++        [self complainAt:__LINE__ message:[NSString stringWithFormat:@"compute command %u (%u bytes) skipped", tag, r.size]];
+         break;
+     }
+ }
+@@ -2529,7 +2538,7 @@ static BOOL xr_copy_pair(id<MTLDevice> dev, id<MTLBlitCommandEncoder> e,
+         break;
+     }
+     case 300: { /* buffer to texture */
+-        if (r.size < 0x58) { [self complain:@"truncated buffer to texture copy"]; break; }
++        if (r.size < 0x58) { [self complainAt:__LINE__ message:@"truncated buffer to texture copy"]; break; }
+         id<MTLBuffer> b = [self get:U32(0) task:task];
+         HvObject *dst = [self object:U32(4) task:task];
+         id<MTLTexture> t = dst ? dst->object : nil;
+@@ -2554,7 +2563,7 @@ static BOOL xr_copy_pair(id<MTLDevice> dev, id<MTLBlitCommandEncoder> e,
+         break;
+     }
+     case 302: { /* texture to buffer */
+-        if (r.size < 0x56) { [self complain:@"truncated texture to buffer copy"]; break; }
++        if (r.size < 0x56) { [self complainAt:__LINE__ message:@"truncated texture to buffer copy"]; break; }
+         HvObject *src = [self object:U32(0) task:task];
+         id<MTLTexture> t = src ? src->object : nil;
+         id<MTLBuffer> b = [self get:U32(4) task:task];
+@@ -2568,7 +2577,7 @@ static BOOL xr_copy_pair(id<MTLDevice> dev, id<MTLBlitCommandEncoder> e,
+         break;
+     }
+     case 303: { /* texture to texture */
+-        if (r.size < 0x58) { [self complain:@"truncated texture copy"]; break; }
++        if (r.size < 0x58) { [self complainAt:__LINE__ message:@"truncated texture copy"]; break; }
+         HvObject *src = [self object:U32(0) task:task];
+         id<MTLTexture> a = src ? src->object : nil;
+         HvObject *dst = [self object:U32(4) task:task];
+@@ -2609,7 +2618,7 @@ static BOOL xr_copy_pair(id<MTLDevice> dev, id<MTLBlitCommandEncoder> e,
+     case 308: case 309: case 310: case 311: case 314: case 315: /* hints, and syncing memory Apple GPUs share */
+         break;
+     default:
+-        [self complain:[NSString stringWithFormat:@"blit command %u (%u bytes) skipped", tag, r.size]];
++        [self complainAt:__LINE__ message:[NSString stringWithFormat:@"blit command %u (%u bytes) skipped", tag, r.size]];
+         break;
+     }
+ }
+@@ -2627,7 +2636,7 @@ static BOOL xr_copy_pair(id<MTLDevice> dev, id<MTLBlitCommandEncoder> e,
+         HvObject *to = [self object:U32(at) task:task];
+         refresh_pages(self, task, to);
+         uint64_t where = U64(at + 4);
+-        if (!to || !to->mapped || where + 16 > to->length) { [self complain:@"heap size query: no buffer"]; return; }
++        if (!to || !to->mapped || where + 16 > to->length) { [self complainAt:__LINE__ message:@"heap size query: no buffer"]; return; }
+         MTLSizeAndAlign sa = [device heapTextureSizeAndAlignWithDescriptor:t];
+         uint64_t v[2] = {sa.size, sa.align};
+         memcpy(to->mapped + where, v, 16);
+@@ -2642,7 +2651,7 @@ static BOOL xr_copy_pair(id<MTLDevice> dev, id<MTLBlitCommandEncoder> e,
+     uint8_t *out = to && to->mapped && off + 28 <= to->length ? to->mapped + off : NULL;
+     id obj = [self get:ref task:task];
+     if (!out || !obj) {
+-        [self complain:[NSString stringWithFormat:@"info %u: ref %u buffer %u (%s, %llu bytes) offset %llu: %s", tag, ref, bufref,
++        [self complainAt:__LINE__ message:[NSString stringWithFormat:@"info %u: ref %u buffer %u (%s, %llu bytes) offset %llu: %s", tag, ref, bufref,
+                         !to ? "unknown" : to->mapped ? "mapped" : "not mapped", to ? to->length : 0, off, out ? "no object" : "no buffer"]];
+         return;
+     }
+@@ -2689,7 +2698,7 @@ static BOOL xr_copy_pair(id<MTLDevice> dev, id<MTLBlitCommandEncoder> e,
+         break;
+     }
+     default:
+-        [self complain:[NSString stringWithFormat:@"info command %u (%u bytes) skipped", tag, r.size]];
++        [self complainAt:__LINE__ message:[NSString stringWithFormat:@"info command %u (%u bytes) skipped", tag, r.size]];
+         break;
+     }
+ }
+@@ -2765,7 +2774,7 @@ static BOOL xr_copy_pair(id<MTLDevice> dev, id<MTLBlitCommandEncoder> e,
+     if (len < 8 || len > (64u << 20)) return nil;
+     NSMutableData *data = [NSMutableData dataWithLength:(NSUInteger)len];
+     if (!data || hv_pvg_lite_task_read(lite, task, off, data.mutableBytes, (uint32_t)len)) {
+-        [self complain:@"command buffer unreadable"];
++        [self complainAt:__LINE__ message:@"command buffer unreadable"];
+         return nil;
+     }
+     return data;
+@@ -2818,7 +2827,7 @@ static Rec segment_records(NSData *data, NSUInteger length, uint32_t *info) {
+         uint64_t bytes;
+         memcpy(&bytes, bufs + b * 16 + 8, 8);
+         if (bytes > (64u << 20) - prefetched) {
+-            [self complain:@"linear binding lookahead exceeded"];
++            [self complainAt:__LINE__ message:@"linear binding lookahead exceeded"];
+             return;
+         }
+         prefetched += bytes;
+@@ -2854,7 +2863,7 @@ static Rec segment_records(NSData *data, NSUInteger length, uint32_t *info) {
+     if (len < 12) return NO;
+     uint32_t task = a[0], nres = a[1], nbuf = a[2];
+     if (12 + nres * 8ull + nbuf * 16ull > len) { /* never quietly: a lost job is a frame that never gets drawn */
+-        [self complain:[NSString stringWithFormat:@"exec of %u bytes dropped: task %u, %u resources, %u buffers", len, task, nres, nbuf]];
++        [self complainAt:__LINE__ message:[NSString stringWithFormat:@"exec of %u bytes dropped: task %u, %u resources, %u buffers", len, task, nres, nbuf]];
+         return NO;
+     }
+     ++binding_epoch;
+@@ -2927,8 +2936,8 @@ static Rec segment_records(NSData *data, NSUInteger length, uint32_t *info) {
+             [pending removeObjectForKey:@(b)];
+         } else {
+             NSMutableData *copy = hv_pvg_command_storage(&command_cache, (NSUInteger)blen);
+-            if (!copy) { [self complain:@"command buffer storage unavailable"]; continue; }
+-            if (hv_pvg_lite_task_read(lite, task, off, copy.mutableBytes, (uint32_t)blen)) { [self complain:@"command buffer unreadable"]; continue; }
++            if (!copy) { [self complainAt:__LINE__ message:@"command buffer storage unavailable"]; continue; }
++            if (hv_pvg_lite_task_read(lite, task, off, copy.mutableBytes, (uint32_t)blen)) { [self complainAt:__LINE__ message:@"command buffer unreadable"]; continue; }
+             segment = copy;
+         }
+         uint32_t info;
+@@ -2944,7 +2953,7 @@ static Rec segment_records(NSData *data, NSUInteger length, uint32_t *info) {
+                 if (sz < 8 || q + sz > end) break;
+                 Rec r = {q + 8, sz - 8};
+                 if (type == 4) [self info:tag rec:r task:task];
+-                else [self complain:[NSString stringWithFormat:@"encoder type %u command %u (%u bytes) skipped", type, tag, sz]];
++                else [self complainAt:__LINE__ message:[NSString stringWithFormat:@"encoder type %u command %u (%u bytes) skipped", type, tag, sz]];
+                 q += sz;
+             }
+             continue;
+@@ -2968,7 +2977,7 @@ static Rec segment_records(NSData *data, NSUInteger length, uint32_t *info) {
+                     else if (tag == 34 && size >= 12) pre_imageblock = U32(0);
+                     else if (tag == 35 && size >= 12) pre_threadgroup = U32(0);
+                     else if (tag == 36 && size >= 12) pre_tile_w = U32(0) & 0xffff, pre_tile_h = U32(0) >> 16;
+-                    else if (tag == 33 || tag == 32) [self complain:[NSString stringWithFormat:@"pass description %u (%u bytes) not done", tag, size]];
++                    else if (tag == 33 || tag == 32) [self complainAt:__LINE__ message:[NSString stringWithFormat:@"pass description %u (%u bytes) not done", tag, size]];
+                 } else if (etype == 0 && tag == 26) {
+                     [self endEncoder:e commandBuffer:cb task:task];
+                     e = nil;
+@@ -2984,7 +2993,7 @@ static Rec segment_records(NSData *data, NSUInteger length, uint32_t *info) {
+                 p += size;
+             }
+         } @catch (NSException *x) {
+-            [self complain:[NSString stringWithFormat:@"exception: %@", x.reason]];
++            [self complainAt:__LINE__ message:[NSString stringWithFormat:@"exception: %@", x.reason]];
+             failed++; REPORT(RException);
+         }
+         if (!e || !more) { [self endEncoder:e commandBuffer:cb task:task]; e = nil; }
+@@ -3011,6 +3020,8 @@ static Rec segment_records(NSData *data, NSUInteger length, uint32_t *info) {
+     double t2 = now_seconds();
+     encode_time += t1 - t_begin, gpu_wait_time += t2 - t1;
+     REPORT(RExec);
++    if (t1 - t_begin >= 0.001) report_max(REncodeMax, (uint64_t)((t1 - t_begin) * 1000));
++    if (t2 - t1 >= 0.001) report_max(RCommitMax, (uint64_t)((t2 - t1) * 1000));
+     if (++execs % 2000 == 0) {
+         static double t0;
+         if (!t0) t0 = now_seconds();
+@@ -3058,7 +3069,7 @@ static const uint8_t *half_to_byte(void) {
+     uint8_t *bits = malloc(bytes);
+     if (!bits || hv_pvg_lite_task_read(lite, 0, off, bits, (uint32_t)stride * h)) {
+         free(bits);
+-        [self complain:@"pointer image unreadable"];
++        [self complainAt:__LINE__ message:@"pointer image unreadable"];
+         return;
+     }
+     MTLTextureDescriptor *ct = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm width:w height:h mipmapped:NO];
+@@ -3167,7 +3178,7 @@ static id<MTLBinaryArchive> screen_archive(id<MTLDevice> gpu, NSURL **destinatio
+     if ([attrs.fileType isEqualToString:NSFileTypeRegular] && attrs.fileSize <= (8u << 20)) {
+         options.url = url;
+         id<MTLBinaryArchive> found = [gpu newBinaryArchiveWithDescriptor:options error:NULL];
+-        if (found) return found;
++        if (found) { REPORT(RArchiveLoaded); return found; }
+         options.url = nil;
+     }
+     *destination = url;
+@@ -3182,6 +3193,7 @@ static id<MTLRenderPipelineState> screen_state(id<MTLDevice> gpu, MTLRenderPipel
+         copy.binaryArchives = @[archive];
+         id state = [gpu newRenderPipelineStateWithDescriptor:copy error:NULL];
+         if (state) return state;
++        REPORT(RArchiveFallback);
+     }
+     return [gpu newRenderPipelineStateWithDescriptor:desc error:error];
+ }
+@@ -3189,8 +3201,9 @@ static id<MTLRenderPipelineState> screen_state(id<MTLDevice> gpu, MTLRenderPipel
+ - (BOOL)prepareScreenForLayer:(CAMetalLayer *)target {
+     if (!screen_pipe || !linear_pipe || !cursor_pipe) {
+         NSError *err = nil;
++        double shader_start = now_seconds();
+         id<MTLLibrary> lib = [device newLibraryWithSource:screen_shaders options:nil error:&err];
+-        if (!lib) { [self complain:[NSString stringWithFormat:@"screen shaders: %@", err.localizedDescription]]; return NO; }
++        if (!lib) { [self complainAt:__LINE__ message:[NSString stringWithFormat:@"screen shaders: %@", err.localizedDescription]]; return NO; }
+         MTLRenderPipelineDescriptor *d = [MTLRenderPipelineDescriptor new];
+         NSURL *destination = nil;
+         id<MTLBinaryArchive> archive = screen_archive(device, &destination);
+@@ -3207,6 +3220,7 @@ static id<MTLRenderPipelineState> screen_state(id<MTLDevice> gpu, MTLRenderPipel
+         d.colorAttachments[0].sourceAlphaBlendFactor = MTLBlendFactorOne;
+         d.colorAttachments[0].destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+         cursor_pipe = screen_state(device, d, archive, destination != nil, &err);
++        report_max(RShaderMax, (uint64_t)((now_seconds() - shader_start) * 1000));
+         MTLSamplerDescriptor *sd = [MTLSamplerDescriptor new];
+         sd.minFilter = sd.magFilter = MTLSamplerMinMagFilterLinear;
+         screen_sampler = [device newSamplerStateWithDescriptor:sd];
+@@ -3220,11 +3234,11 @@ static id<MTLRenderPipelineState> screen_state(id<MTLDevice> gpu, MTLRenderPipel
+                 unsigned long long total = 0;
+                 for (NSURL *file in [fm contentsOfDirectoryAtURL:dir includingPropertiesForKeys:nil options:0 error:NULL])
+                     total += [fm attributesOfItemAtPath:file.path error:NULL].fileSize;
+-                if (total <= (8u << 20)) [fm moveItemAtURL:temp toURL:destination error:NULL];
++                if (total <= (8u << 20) && [fm moveItemAtURL:temp toURL:destination error:NULL]) REPORT(RArchiveStored);
+             }
+             [fm removeItemAtURL:temp error:NULL];
+         }
+-        if (!screen_pipe || !linear_pipe || !cursor_pipe || !screen_sampler || !cursor_sampler) { [self complain:[NSString stringWithFormat:@"screen pipelines: %@", err.localizedDescription]]; return NO; }
++        if (!screen_pipe || !linear_pipe || !cursor_pipe || !screen_sampler || !cursor_sampler) { [self complainAt:__LINE__ message:[NSString stringWithFormat:@"screen pipelines: %@", err.localizedDescription]]; return NO; }
+     }
+     // Pipelines are shared, but a newly connected monitor has a fresh layer.
+     if (prepared_layer != target) {
+@@ -3280,7 +3294,7 @@ static id<MTLRenderPipelineState> screen_state(id<MTLDevice> gpu, MTLRenderPipel
+ - (void)showOnLayer:(uint64_t)mapping {
+     REPORT(RScanout);
+     HvObject *surface = hv_pvg_lite_old_driver(lite) ? [self currentSurface:mapping] : (surfaces[@(mapping)] ?: [self newSurface:mapping]); /* not met yet: a resumed machine's screen */
+-    if (!surface) { REPORT(RNoSurface); [self complain:[NSString stringWithFormat:@"swap to unknown surface %llu", mapping]]; return; }
++    if (!surface) { REPORT(RNoSurface); [self complainAt:__LINE__ message:[NSString stringWithFormat:@"swap to unknown surface %llu", mapping]]; return; }
+     on_screen = mapping;
+     BOOL half = surface->fourcc == 'RGhA';
+     if (!screen_tex) fprintf(stderr, "hengevm: display scanout format %s (%ux%u)\n",
+@@ -3292,7 +3306,7 @@ static id<MTLRenderPipelineState> screen_state(id<MTLDevice> gpu, MTLRenderPipel
+         t.usage = MTLTextureUsageShaderRead;
+         if (linear_texture_fits(device, t, surface->first, surface->row, ((id<MTLBuffer>)surface->object).length))
+             surface->scanout = [(id<MTLBuffer>)surface->object newTextureWithDescriptor:t offset:surface->first bytesPerRow:surface->row];
+-        if (!surface->scanout) { REPORT(RNoSurface); [self complain:[NSString stringWithFormat:@"no scanout for surface %llu, row %llu", mapping, surface->row]]; return; }
++        if (!surface->scanout) { REPORT(RNoSurface); [self complainAt:__LINE__ message:[NSString stringWithFormat:@"no scanout for surface %llu, row %llu", mapping, surface->row]]; return; }
+     }
+     os_unfair_lock_lock(&screen_lock);
+     screen_tex = surface->scanout, screen_half = half, screen_w = surface->surface_w, screen_h = surface->surface_h;
+@@ -3374,6 +3388,7 @@ static id<MTLRenderPipelineState> screen_state(id<MTLDevice> gpu, MTLRenderPipel
+                 if (!drawable_retry_deadline) drawable_retry_deadline = now + 2;
+                 BOOL exhausted = now >= drawable_retry_deadline;
+                 if (exhausted) {
++                    REPORT(RRetryLimit);
+                     drawable_retry_cooldown = now + 1;
+                     // A fresh frame/cursor event received while nextDrawable waited
+                     // must not lose its wakeup at the transition into cooldown.
+@@ -3490,6 +3505,7 @@ static id<MTLRenderPipelineState> screen_state(id<MTLDevice> gpu, MTLRenderPipel
+             last_present = stamp;
+             REPORT(RPresent);
+             [cb addCompletedHandler:^(id<MTLCommandBuffer> result) {
++                report_max(RPresentMax, (uint64_t)((now_seconds() - stamp) * 1000));
+                 if (result.status == MTLCommandBufferStatusCompleted) REPORT(RPresented);
+                 else {
+                     REPORT(RPresentError);
+@@ -3529,7 +3545,7 @@ static id<MTLRenderPipelineState> screen_state(id<MTLDevice> gpu, MTLRenderPipel
+     }
+     late = NO;
+     HvObject *surface = hv_pvg_lite_old_driver(lite) ? [self currentSurface:mapping] : (surfaces[@(mapping)] ?: [self newSurface:mapping]); /* not met yet: a resumed machine's screen */
+-    if (!surface) { REPORT(RNoSurface); [self complain:[NSString stringWithFormat:@"swap to unknown surface %llu", mapping]]; return; }
++    if (!surface) { REPORT(RNoSurface); [self complainAt:__LINE__ message:[NSString stringWithFormat:@"swap to unknown surface %llu", mapping]]; return; }
+     last_capture = now;
+     [last_cb waitUntilCompleted]; /* the CPU copies the pixels here, so the GPU must be done with them */
+     NSUInteger bpp = surface->fourcc == 'RGhA' ? 8 : 4, row = surface->row;
+@@ -3712,7 +3728,7 @@ void hv_pvg_metal_submit(HvPvgMetal *m, HvPvgLite *lite, uint32_t ch, uint32_t *
+                             memmove(a43 + 3 + i * 2, args + 3 + i * 6, 8);
+                         memmove(a43 + 3 + nres * 2, args + 3 + nres * 6, nbuf * 16ull);
+                         gpu_completes = [r exec:a43 length:len43 channel:ch stamp:cmd[2]];
+-                    } else [r complain:[NSString stringWithFormat:@"command 0x37 of %u bytes: %u resources, %u buffers do not fit", n, nres, nbuf]];
++                    } else [r complainAt:__LINE__ message:[NSString stringWithFormat:@"command 0x37 of %u bytes: %u resources, %u buffers do not fit", n, nres, nbuf]];
+                 } else if ((op == 0x25 || op == 0x28) && n >= 8) { /* {task, ref} or {task, tag, size, ref} */
+                     uint32_t ref = op == 0x25 ? args[1] : (n >= 16 ? args[3] : 0);
+                     [[r existingTaskTable:args[0]] removeObjectForRef:ref];
+@@ -3745,7 +3761,7 @@ void hv_pvg_metal_submit(HvPvgMetal *m, HvPvgLite *lite, uint32_t ch, uint32_t *
+                     }
+                 }
+             } @catch (NSException *x) {
+-                [r complain:[NSString stringWithFormat:@"exception: %@", x.reason]];
++                [r complainAt:__LINE__ message:[NSString stringWithFormat:@"exception: %@", x.reason]];
+             }
+             if (!gpu_completes) [r finishChannel:ch stamp:cmd[2]];
+             free(cmd);
+diff --git a/ios/Henge/DeviceReport.swift b/ios/Henge/DeviceReport.swift
+index cdb9c8e..331cbec 100644
+--- a/ios/Henge/DeviceReport.swift
++++ b/ios/Henge/DeviceReport.swift
+@@ -5,12 +5,16 @@ import Foundation
+ /// Only fixed identifiers, build metadata, elapsed times and integers can enter.
+ final class DeviceReport: @unchecked Sendable {
+     enum Event: String, Codable {
++        case jitResult, backgroundPause, backgroundSave, backgroundExpiry, backgroundResume
+         case graphics, displayRequest, touch, pressureRequest, paused, resumed, superseded
+         case launch, preparing, waitingForJIT, boot, bootFailure, restoreFailure, running, display
+         case pause, resume, save, saved, actionFailure, stopped, renderFault, context, observation, sample, policy
+         case inactive, active, background, memoryWarning, remoteConnected, remoteDisconnected
+     }
+     enum Field: String, CaseIterable {
++        case firstWarningLine, lastWarningLine, encodeMaxMs, commitMaxMs, presentCompletionMaxMs, computeBuilt
++        case computeReused, archiveLoaded, archiveStored, archiveFallback, shaderSetupMaxMs, drawableRetryLimit
++        case jitRoute, snapshotMiB, remoteRate, remoteAudioSkipped, remoteInputs, remoteHidden
+         case wfiWaits, ackWaits, translations, planReplays, tsoTranslations, apfTranslations, evictions, flushes
+         case balloonActual, balloonStalled, touchRequested, touchStatus, touchReady, helper, externalDisplay, followDisplay, windows
+         case vcpu, ramMiB, width, height, intel, restored, external, jitMiB, plan, hz, mode, overrideMask
+@@ -144,7 +148,9 @@ struct RenderHistory {
+         .alphaPresent,.alphaEmpty,.alphaPending,.staleReadbacks,.copyFailures,.missingAttachments,
+         .computeSkipped,.missingSurface,.missingDrawable,.replacedLayer,.presents,.drawableWaitMaxMs,
+         .gapsOver100ms,.maxSubmitGapMs,.exceptions,.renderWarnings,.swaps,.throttled,
+-        .presentCompleted,.presentErrors,.pipelineFailure]
++        .presentCompleted,.presentErrors,.pipelineFailure,
++        .firstWarningLine,.lastWarningLine,.encodeMaxMs,.commitMaxMs,.presentCompletionMaxMs,.computeBuilt,
++        .computeReused,.archiveLoaded,.archiveStored,.archiveFallback,.shaderSetupMaxMs,.drawableRetryLimit]
+     private var totals: [F:Int64] = [:]
+     private var windows = 0
+     mutating func flush(log: DeviceReport = .shared) {
+@@ -154,6 +160,12 @@ struct RenderHistory {
+         windows = 0
+         totals.removeAll(keepingCapacity: true)
+     }
++    mutating func suspend(log: DeviceReport = .shared) {
++        flush(log: log)
++        before.removeAll(keepingCapacity: true)
++        previous = nil
++        after = 0; noPresent = 0; last = 0; cooldown = 0
++    }
+     private var before = [[F:Int64]]()
+     private var after = 0
+     private var previous: Double?
+@@ -165,10 +177,7 @@ struct RenderHistory {
+         guard counters.count == Self.keys.count else { return }
+         defer { previous = active ? now : nil }
+         guard active else {
+-            flush(log: log)
+-            previous = nil
+-            before.removeAll(keepingCapacity: true)
+-            after = 0; noPresent = 0; last = 0; cooldown = 0
++            suspend(log: log)
+             return
+         }
+         var sample = Dictionary(uniqueKeysWithValues: zip(Self.keys, counters.map { Int64(bitPattern: $0) }))
+@@ -191,13 +200,18 @@ struct RenderHistory {
+         if n(.maxSubmitGapMs) >= 250 && n(.swaps) >= 5 { cause |= 64 }
+         if dt > 2500 { cause |= 128 }
+         if n(.renderWarnings) > 0 { cause |= 256 }
++        if n(.encodeMaxMs) >= 100 || n(.commitMaxMs) >= 100 { cause |= 512 }
++        if n(.presentCompletionMaxMs) >= 100 { cause |= 1024 }
++        if n(.drawableRetryLimit) > 0 { cause |= 2048 }
+         sample[.causeMask] = cause
+         for key in Self.keys {
+             let v = n(key)
+             switch key {
+-            case .lastGpuError:
++            case .firstWarningLine:
++                if v != 0 && totals[key] == nil { totals[key] = v }
++            case .lastGpuError, .lastWarningLine:
+                 if v != 0 { totals[key] = v }
+-            case .drawableWaitMaxMs, .maxSubmitGapMs:
++            case .drawableWaitMaxMs, .maxSubmitGapMs, .encodeMaxMs, .commitMaxMs, .presentCompletionMaxMs, .shaderSetupMaxMs:
+                 totals[key] = max(totals[key, default: 0], v)
+             default:
+                 if v != 0 { totals[key, default: 0] &+= v }
+diff --git a/ios/Henge/InstantResume.swift b/ios/Henge/InstantResume.swift
+index 8d7d8ed..a1b58f0 100644
+--- a/ios/Henge/InstantResume.swift
++++ b/ios/Henge/InstantResume.swift
+@@ -123,7 +123,9 @@ enum InstantResume {
+         queue.async {
+             guard henge_vm_generation() == generation else { return }
+             var buffer = [CChar](repeating: 0, count: 256)
+-            if henge_vm_pause(&buffer, buffer.count) != 0 { HengeLog.log("resume", "not paused: \(String(cString: buffer))") }
++            let result = henge_vm_pause(&buffer, buffer.count)
++            DeviceReport.shared.record(.backgroundPause, [.result:Int64(result)])
++            if result != 0 { HengeLog.log("resume", "not paused: \(String(cString: buffer))") }
+         }
+     }
+ 
+@@ -134,6 +136,7 @@ enum InstantResume {
+         let generation = henge_vm_generation()
+         var task = UIBackgroundTaskIdentifier.invalid
+         task = UIApplication.shared.beginBackgroundTask(withName: "Henge save") {
++            DeviceReport.shared.record(.backgroundExpiry)
+             UIApplication.shared.endBackgroundTask(task)
+             task = .invalid
+         }
+@@ -150,12 +153,15 @@ enum InstantResume {
+             /* Paused already, unless Henge went straight to the background. */
+             var rc = henge_vm_state() == 4 ? 0 : henge_vm_pause(&buffer, buffer.count)
+             if rc == 0 { rc = henge_vm_save(path, id, &buffer, buffer.count) }
+-            let took = String(format: "%.1f", Date().timeIntervalSince(t0))
++            let elapsed = Date().timeIntervalSince(t0)
++            let took = String(format: "%.1f", elapsed)
+             if rc == 0 {
+                 UserDefaults.standard.set(mac.id.uuidString, forKey: LaunchResume.lastSavedKey)
+                 let bytes = (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? Int64) ?? 0
++                DeviceReport.shared.record(.backgroundSave, [.result:0,.durationMs:Int64(elapsed*1000),.snapshotMiB:bytes >> 20])
+                 HengeLog.log("resume", "saved the Mac in \(took) s (\(ByteText.string(UInt64(max(bytes, 0)))))")
+             } else {
++                DeviceReport.shared.record(.backgroundSave, [.result:Int64(rc),.durationMs:Int64(elapsed*1000)])
+                 HengeLog.log("resume", "not saved after \(took) s: \(String(cString: buffer))")
+             }
+         }
+@@ -167,7 +173,9 @@ enum InstantResume {
+         let generation = henge_vm_generation()
+         queue.async {
+             guard henge_vm_generation() == generation, henge_vm_state() == 4 else { return }
+-            if henge_vm_continue() == 0 {
++            let result = henge_vm_continue()
++            DeviceReport.shared.record(.backgroundResume, [.result:Int64(result)])
++            if result == 0 {
+                 discardConsumed(for: mac)
+                 HengeLog.log("resume", "back: the Mac runs on")
+             } else {
+diff --git a/ios/Henge/JIT/JITBootstrap.swift b/ios/Henge/JIT/JITBootstrap.swift
+index 9e32c4b..62bf02d 100644
+--- a/ios/Henge/JIT/JITBootstrap.swift
++++ b/ios/Henge/JIT/JITBootstrap.swift
+@@ -113,6 +113,7 @@ enum JITBootstrap {
+     /// recovering from that in-process -- without a debugger there is no
+     /// executable memory at all, and asking again later is precisely what does
+     /// not work. So claim it first and hold it.
++    private static let reportWait: Void = DeviceReport.shared.record(.waitingForJIT)
+     @discardableResult
+     static func prewarm() -> Bool {
+         if prewarmed { return true }
+@@ -121,9 +122,16 @@ enum JITBootstrap {
+         // so it does not wait for CS_DEBUGGED there if jailbroken: Dopamine hides that flag from apps unless
+         // "Allow JIT in Apps" is on, while still letting them run code they wrote.
+         guard isDebuggerAttached || (canGrantOwnJIT && !selfGrantTried) else {
++            _ = reportWait
+             HengeLog.log("jit", "no debugger attached yet; not prewarming")
+             return false
+         }
++        let began = ProcessInfo.processInfo.systemUptime
++        var route: Int64 = 0, result: Int64 = -1
++        defer {
++            DeviceReport.shared.record(.jitResult, [.jitRoute:route,.result:result,.jitMiB:Int64(jitBytes >> 20),
++                .durationMs:Int64((ProcessInfo.processInfo.systemUptime-began)*1000)])
++        }
+         if isDebuggerAttached { debuggedPrewarmTried = true }
+         if !isDebuggerAttached { selfGrantTried = true }
+         // Before iOS 26, unless StikDebug's script is what attached, no brk: TrollStore's enable-jit (and its Open with JIT)
+@@ -133,6 +141,7 @@ enum JITBootstrap {
+         if canGrantOwnJIT && !stikDebugMayServiceTraps {
+             selfGrantTried = true
+             if mapJITWorks {
++                route = 1; result = 0
+                 HengeLog.log("jit", "not trapping for a JIT region (no StikDebug); MAP_JIT executes here")
+                 lastFailure = nil
+                 return true
+@@ -141,7 +150,9 @@ enum JITBootstrap {
+             // process or a jailbreak allows -- made here, with no brk for an attach that answers none (#148)
+             HengeLog.log("jit", "not trapping for a JIT region (no StikDebug); MAP_JIT does not execute here, trying plain memory")
+             prepareCompressedHeap()
++            route = 2
+             if henge_ios_jit_prewarm_self(jitBytes) {
++                result = 0
+                 prewarmed = true
+                 lastFailure = nil
+                 HengeLog.log("jit", "JIT region made by Henge itself (\(henge_ios_jit_self_route().map { String(cString: $0) } ?? "self"))")
+@@ -153,7 +164,9 @@ enum JITBootstrap {
+         HengeLog.log("jit", "claiming \(jitBytes / (1024 * 1024)) MiB of JIT memory now, "
+                          + "before the guest download -- StikDebug does not stay attached")
+         prepareCompressedHeap()
++        route = 3
+         let ok = henge_ios_jit_prewarm(jitBytes)
++        if ok { result = 0 }
+         if !ok { releaseUnusedCompressedHeap() }
+         if ok {
+             prewarmed = true
+@@ -161,6 +174,7 @@ enum JITBootstrap {
+             detachIfDone()
+         }
+         else if henge_ios_jit_failed_above_low_limit() {
++            result = -2
+             let mb = jitBytes / (1024 * 1024)
+             if isLiveContainer {
+                 lastFailure = "JIT code cache (\(mb) MB) does not fit in LiveContainer (max ~1400 MB below 0x7000000000). Do not set more than 1 GB: open Settings > Performance > Code cache, set it to 512 MB or 1 GB, and restart the app."
+@@ -168,6 +182,7 @@ enum JITBootstrap {
+                 lastFailure = "Not enough low address space for a \(mb) MB JIT code cache. Open Settings > Performance > Code cache, lower it to 512 MB or 1 GB, and restart iDream."
+             }
+         } else if mapJITWorks {
++            route = 4; result = 0
+             // Not a failure worth reporting: this is the ordinary shape of an
+             // iOS that does not need a trap servicer. QEMU maps its own buffer
+             // with MAP_JIT a moment later and runs exactly as well.
+diff --git a/ios/Henge/Remote/RemoteHost.swift b/ios/Henge/Remote/RemoteHost.swift
+index c0519c4..a8e2733 100644
+--- a/ios/Henge/Remote/RemoteHost.swift
++++ b/ios/Henge/Remote/RemoteHost.swift
+@@ -59,6 +59,9 @@ enum HRSettings {
+     private var work: Task<Void,Never>?, grace: Task<Void,Never>?
+     private var previousBrightness: CGFloat?
+     private var audioPending = 0
++    private(set) var audioSkipped: Int64 = 0
++    private(set) var inputsReceived: Int64 = 0
++    private(set) var frameLimit = 0
+     private var reserveAttempt: UInt64?
+ 
+     // Called from the existing session tick. A failed save must never
+@@ -159,12 +162,15 @@ enum HRSettings {
+     }
+     private func begin(_ remote: HRLink) {
+         cancelGrace()
++        audioSkipped = 0
++        inputsReceived = 0
+         connected=true
+         status="Sharing with paired device"
+         let prefs = UserDefaults.standard
+         sound = prefs.bool(forKey:HRSettings.sound)
+         let cap = [1280,1920,2560,3840].contains(prefs.integer(forKey:HRSettings.edge)) ? prefs.integer(forKey:HRSettings.edge) : 1920
+         let rate = prefs.integer(forKey:HRSettings.fps) == 60 ? 60 : 30
++        frameLimit = rate
+         hr_begin(Int32(cap),Int32(rate),sound) { [weak remote] data, release in
+             guard let remote else { return }
+             guard let data else {
+@@ -183,7 +189,7 @@ enum HRSettings {
+                 if self.sound {
+                     for _ in 0..<HRHost.audioBatch {
+                         guard let pcm = hr_audio() else { break }
+-                        if self.audioPending >= 6 { continue }
++                        if self.audioPending >= 6 { self.audioSkipped &+= 1; continue }
+                         self.audioPending+=1
+                         remote.send(.audio,pcm) { [weak self,weak remote] in
+                             DispatchQueue.main.async {
+@@ -206,6 +212,7 @@ enum HRSettings {
+                     if appliedRate != limit {
+                         hr_rate(Int32(limit))
+                         appliedRate = limit
++                        self.frameLimit = limit
+                     }
+                     if hr_needs_redraw() { self.refresh() }
+                 }
+@@ -228,6 +235,7 @@ enum HRSettings {
+         if alive { apply(event) }
+     }
+     private func apply(_ event: HRInput) {
++        inputsReceived &+= 1
+         if event.action != .key && up != nil { flushClick() }
+         switch event.action {
+         case .tap, .click:
+diff --git a/ios/Henge/SessionView.swift b/ios/Henge/SessionView.swift
+index ff6ed1d..2178f24 100644
+--- a/ios/Henge/SessionView.swift
++++ b/ios/Henge/SessionView.swift
+@@ -1083,11 +1083,13 @@ struct SessionView: View {
+ 
+     private func run(viewport: CGSize) async {
+         let journal = DeviceReport.shared
++        var initialCounters = [UInt64](repeating: 0, count: RenderHistory.keys.count)
++        initialCounters.withUnsafeMutableBufferPointer { henge_vm_render_counters($0.baseAddress, UInt32($0.count)) }
+         let launchClock = ProcessInfo.processInfo.systemUptime
+         journal.record(.preparing)
+-        var reachedGuest = false
++        var reachedGuest = false, recordedFailure = false
+         defer {
+-            if !reachedGuest && !Task.isCancelled {
++            if !reachedGuest && !recordedFailure && !Task.isCancelled {
+                 journal.record(.bootFailure, [.durationMs:Int64((ProcessInfo.processInfo.systemUptime-launchClock)*1000),
+                                                .state:Int64(state)])
+             }
+@@ -1125,6 +1127,7 @@ struct SessionView: View {
+         runningMac = liveMac
+         requestedRAMMB = liveMac.effectiveRAMMB
+         if liveMac.isExternal && !Machines.shared.ensureExternalAccess(for: liveMac) {
++            recordedFailure = true
+             journal.record(.bootFailure, [.result:-101])
+             error = L10n.format("External SSD (%@) is disconnected. Connect it and try again.", String(describing: liveMac.externalDriveName ?? L10n.text("External Drive")))
+             return
+@@ -1135,6 +1138,7 @@ struct SessionView: View {
+         let ram = GuestMemory.prepare(liveMac)
+         HengeLog.log("session", "available memory \(henge_available_memory() >> 20) MB")
+         guard ram >= 1024 else {
++            recordedFailure = true
+             journal.record(.bootFailure, [.result:-102,.availableMiB:Int64(henge_available_memory() >> 20)])
+             error = GuestMemory.lastFailure ?? L10n.format("Could not map the requested %@ of RAM. Check local storage and try again.", String(describing: GuestRAMBudget.text(requestedRAMMB)))
+             return
+@@ -1249,6 +1253,7 @@ struct SessionView: View {
+             if rc == 0 {
+                 HengeLog.log("resume", String(format: "resumed in %.1f s", Date().timeIntervalSince(t0)))
+             } else {
++                recordedFailure = true
+                 journal.record(.restoreFailure, [.result:Int64(rc)])
+                 let reason = restored.1
+                 HengeLog.log("resume", "could not resume (\(reason)); snapshot retained")
+@@ -1263,6 +1268,7 @@ struct SessionView: View {
+             }
+         }
+         if rc != 0 {
++            recordedFailure = true
+             journal.record(.bootFailure, [.result:Int64(rc)])
+             error = String(cString: buffer)
+             return
+@@ -1293,8 +1299,7 @@ struct SessionView: View {
+         let cpuFields: [DeviceReport.Field] = [.ackWaits,.wfiWaits,.translations,.planReplays,
+                                                 .tsoTranslations,.apfTranslations,.evictions,.flushes]
+         var cpuCounts = [UInt64](repeating: 0, count: cpuFields.count)
+-        var counters = [UInt64](repeating: 0, count: RenderHistory.keys.count)
+-        counters.withUnsafeMutableBufferPointer { henge_vm_render_counters($0.baseAddress, UInt32($0.count)) }
++        var counters = initialCounters
+         var previousRemote = false
+         var lastPressure = -2
+         var lastHeat = -2
+@@ -1322,6 +1327,7 @@ struct SessionView: View {
+         while !Task.isCancelled {
+             state = henge_vm_state()
+             if busy != nil || state == 3 || state == 4 { /* starting, stopping, or paused while Henge is in the background */
++                renders.suspend()
+                 powerSample = nil
+                 discharge = DischargeWindow()
+                 if dischargeText != nil { dischargeText = nil }
+@@ -1495,6 +1501,12 @@ struct SessionView: View {
+                     stats[.balloonStalled] = relief.stalled ? 1 : 0
+                     stats[.balloonTarget] = Int64(relief.target)
+                     stats[.remote] = remote ? 1 : 0
++                    if remote {
++                        stats[.remoteRate] = Int64(HRHost.shared.frameLimit)
++                        stats[.remoteInputs] = HRHost.shared.inputsReceived
++                        stats[.remoteAudioSkipped] = HRHost.shared.audioSkipped
++                        stats[.remoteHidden] = HRHost.shared.hidden ? 1 : 0
++                    }
+                     stats[.activeCpu] = Int64(henge_vm_cpus_on())
+                     stats[.guestUser] = Int64(henge_vm_guest_el0())
+                     stats[.tx] = Int64(clamping: tx)
+diff --git a/tests/test_device_report.swift b/tests/test_device_report.swift
+index cff3ca9..147f091 100644
+--- a/tests/test_device_report.swift
++++ b/tests/test_device_report.swift
+@@ -18,6 +18,17 @@ import Foundation
+         precondition(graphics.count == 1 && graphics[0].fields["windows"] == 10 && graphics[0].fields["missingAttachments"] == 1)
+         precondition(samples.count == 12 && samples[5].event == .renderFault && samples[5].fields["causeMask"] == 2)
+         precondition(samples.filter { $0.event == .context }.count == 10)
++        var late = [UInt64](repeating: 0, count: RenderHistory.keys.count)
++        late[RenderHistory.keys.firstIndex(of: .presentCompletionMaxMs)!] = 160
++        late[RenderHistory.keys.firstIndex(of: .firstWarningLine)!] = 423
++        late[RenderHistory.keys.firstIndex(of: .lastWarningLine)!] = 450
++        history.suspend(log: timeline)
++        history.observe(late, at: 300, active: true, pressure: 1, heat: 2, cap: 30, remote: true, log: timeline)
++        history.suspend(log: timeline)
++        _ = try await timeline.export(to: report)
++        let final = try Data(contentsOf: report).split(separator: 10).map { try JSONDecoder().decode(DeviceReport.Row.self, from: Data($0)) }
++        precondition(final.last?.fields["firstWarningLine"] == 423 && final.last?.fields["lastWarningLine"] == 450)
++        precondition(final.last?.fields["causeMask"] == 1024 && final.last?.fields["windows"] == 1)
+         let r = DeviceReport(directory: dir, limit: 4096, device: "iPad16,5")
+         let out = dir.appendingPathComponent("snapshot.jsonl")
+         for i in 0..<400 { r.record(.sample, [.cpuMs:Int64(i)]) }

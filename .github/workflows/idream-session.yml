@@ -263,6 +263,7 @@ jobs:
           build/test_battery_profile ../integration/release/battery/henge-env.txt | tee ../reports/battery-profile.log
           swiftc -swift-version 5 ios/Henge/DeviceReport.swift tests/test_device_report.swift -o build/test_device_report
           build/test_device_report | tee ../reports/device-report.log
+          python3 ../integration/tests/test_device_report.py . | tee -a ../reports/device-report.log
           swiftc -swift-version 5 ios/Henge/EngineTuning.swift ios/Henge/ProcessActivity.swift tests/test_power_mode.swift -o build/test_power_mode
           build/test_power_mode | tee -a ../reports/battery-profile.log
           xcrun swiftc -typecheck -swift-version 5 -target arm64-apple-ios17.0 -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" ios/Henge/ProcessActivity.swift
