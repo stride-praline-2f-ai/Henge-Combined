@@ -3,6 +3,7 @@
 // Reset before each workload, never inside the steady-state timed loop.
 #include "harness.h"
 #include <assert.h>
+#include <stdlib.h>
 #include <time.h>
 DECLARE_PROGRAM(bench_calls);
 DECLARE_PROGRAM(bench_mem);
