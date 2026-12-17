@@ -1,5 +1,11 @@
 # Henge Combined 263 · Fresh Mac
 
+**[Published 17 December 2026](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/tag/idream-0.0.3-session-263)** · [IPA](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/download/idream-0.0.3-session-263/Henge-Combined-Ultimate.ipa) · [Source and tests](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/download/idream-0.0.3-session-263/Henge-Combined-Ultimate-source-and-tests.tar.gz) · [SHA-256 manifest](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/download/idream-0.0.3-session-263/SHA256SUMS.txt)
+
+The [publisher](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/50115078413) at 4153ac7 checked the exact package, session, native and independent audit receipts. The release tag points to d39408716b32d0a7f3e82727672a7b859574e430. The publisher and an independent public download both matched all 14,068,309 bytes of the tested IPA. Its SHA-256 is `b23e1e8fcce9d6fbe3858fbeea51a989f55ea9ec9c4ecb15fa8bfec4ca5cf604`. The public SOURCE.txt matches the packaging job.
+
+Verified every public checksum, then checked the source tarball for dependencies, license, native and audit logs. The extracted public engine matched all 1,280 entries from a clean reconstruction including permissions and link targets. Repeated the 53-entry package audit and all three rejection tests on the public IPA. No device credentials, production guest or physical target were available.
+
 This section supersedes earlier integration decisions for the new guest. All 22 items have a disposition below. Source and host tests cover only the stated paths. Physical validation and unrestricted guest compatibility remain open. Use the [fresh Mac guide](release/IDREAM.md) and [device protocol](release/DEVICE-VALIDATION.md). No old Mac, saved RAM or personal data is needed. Do not mix snapshots across versions.
 
 | Items | Integrated work | Limits and minimum remaining evidence |
