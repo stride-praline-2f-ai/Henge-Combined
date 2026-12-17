@@ -4,6 +4,8 @@
 
 This community build starts from **iDream v0.0.3 build 212**. Build 230 adds power controls, more cache choices and interrupted download recovery while keeping the iDream CPU engine, display shader, Desktop Retina, manual pause, save, automatic reopen, startup screen and optional **Henge Remote**.
 
+[Upstream comparison and integration decisions](review/combined230/README.md) · 17 December 2026
+
 [Preview the startup screen](review/launch-1280x832.png) · SwiftUI render at 1280 × 832 from the ARM64 test job.
 
 ## Safari page rendering

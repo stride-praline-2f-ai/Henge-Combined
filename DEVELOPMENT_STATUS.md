@@ -1,3 +1,11 @@
+# Upstream review · 17 December 2026
+
+[Decisions and test evidence](review/combined230/README.md) · [BlkDev9](review/combined230/blkdev9.md) · [iDream](review/combined230/idream.md) · [Release audit](review/combined230/releases.md)
+
+Build 230 remains the published app. Reviewed BlkDev9 9b585f8, iDream 6082c3e, all five release records and the four published IPAs against the reconstructed engine below. The [ARM64 comparison](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/50035171260) preserved eight upstream failures in 60 targets. Combined and BlkDev9 passed their suites. [Separate Xcode 27.3 tests](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/50036316707) passed for an isolated Combined idle timer and fork cache fixes.
+
+Next, trial the timer in Battery mode and validate installer replacement before deleting superseded managed copies. The storage migration reproduced data loss in temporary folders. Keep VM storage and backups independent. No user files were deleted. The review patches are outside the release build. Physical power savings, guest rendering and Apple Account sign-in remain unverified on a new build.
+
 # Combined 230 · 16 December 2026
 
 [ARM64 package and regression workflow](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/49746356049) · [Upgrade and signing](release/IDREAM.md) · [iDream change inventory](review/idream89/README.md) · [Power policy and input changes](review/blkdev9/README.md)
