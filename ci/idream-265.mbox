@@ -1,0 +1,597 @@
+From 04e7bb02b5fe49d891669dc4538a146376ceed4f Mon Sep 17 00:00:00 2001
+From: Henge Combined CI <henge-combined@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 17:50:02 +0000
+Subject: [PATCH] Protect GL readbacks, add Remote reserve saving and verify
+ emitted ARM barriers
+
+---
+ Makefile                              |  4 +-
+ ios/Henge/GuestMemory.swift           |  4 ++
+ ios/Henge/Remote/RemoteHost.swift     | 21 ++++++++-
+ ios/Henge/Remote/RemoteSettings.swift |  4 +-
+ ios/Henge/Remote/RemoteWire.swift     |  3 ++
+ ios/Henge/SessionView.swift           |  4 ++
+ tests/test_apf.c                      | 40 ++++++++++++++++
+ tests/test_gl_readback.c              | 58 +++++++++++++++++++++++
+ tests/test_remote_wire.swift          |  9 ++++
+ tests/test_virtual_mac_memory.swift   |  4 ++
+ tl/shim/appkit/HKGLReadback.h         | 54 +++++++++++++++++++++
+ tl/shim/appkit/HKOpenGL.m             | 68 +++++++++++++++------------
+ 12 files changed, 239 insertions(+), 34 deletions(-)
+ create mode 100644 tests/test_gl_readback.c
+ create mode 100644 tl/shim/appkit/HKGLReadback.h
+
+diff --git a/Makefile b/Makefile
+index 1f06443..f5c7891 100644
+--- a/Makefile
++++ b/Makefile
+@@ -12,7 +12,7 @@ ENGINE = $(CORE) $(HOST)
+ METAL_LIBS = -framework Foundation -framework QuartzCore -framework Metal -framework IOSurface -framework CoreGraphics -framework ImageIO -framework UniformTypeIdentifiers
+ 
+ TESTS = $(B)/test_classify $(B)/test_jit_region $(B)/test_operands $(B)/test_jit $(B)/test_mem \
+-        $(B)/test_mmu $(B)/test_exc $(B)/test_devices $(B)/test_dt_fixup $(B)/test_shutdown $(B)/test_legacy_vmm $(B)/test_serial $(B)/test_platform $(B)/test_apf
++        $(B)/test_mmu $(B)/test_exc $(B)/test_devices $(B)/test_dt_fixup $(B)/test_shutdown $(B)/test_legacy_vmm $(B)/test_serial $(B)/test_platform $(B)/test_apf $(B)/test_gl_readback
+ 
+ all: $(TESTS) $(B)/hengevm $(B)/hengevm-ref $(B)/hvsparse
+ 
+@@ -159,6 +159,8 @@ $(B)/test_serial: tests/test_serial.c devices/serial.c devices/serial.h | $(B)
+ 	$(CC) $(CFLAGS) tests/test_serial.c devices/serial.c -o $@
+ $(B)/test_platform: tests/test_platform.c devices/platform.c devices/platform.h devices/serial.c devices/serial.h | $(B)
+ 	$(CC) $(CFLAGS) tests/test_platform.c devices/platform.c devices/serial.c -o $@
++$(B)/test_gl_readback: tests/test_gl_readback.c tl/shim/appkit/HKGLReadback.h | $(B)
++	$(CC) $(CFLAGS) -Werror $< -o $@
+ $(B)/test_%: tests/test_%.c tests/%_programs.S tests/harness.S tests/harness.h $(ENGINE)
+ 	$(CC) $(CFLAGS) -Itests tests/test_$*.c tests/$*_programs.S tests/harness.S $(ENGINE) -o $@
+ 
+diff --git a/ios/Henge/GuestMemory.swift b/ios/Henge/GuestMemory.swift
+index df4ac60..b7d2862 100644
+--- a/ios/Henge/GuestMemory.swift
++++ b/ios/Henge/GuestMemory.swift
+@@ -1,4 +1,8 @@
++#if canImport(Darwin)
+ import Darwin
++#else
++import Glibc
++#endif
+ import Foundation
+ 
+ enum GuestMemory {
+diff --git a/ios/Henge/Remote/RemoteHost.swift b/ios/Henge/Remote/RemoteHost.swift
+index 6ba184c..c0519c4 100644
+--- a/ios/Henge/Remote/RemoteHost.swift
++++ b/ios/Henge/Remote/RemoteHost.swift
+@@ -5,6 +5,7 @@ import UIKit
+ import Combine
+ 
+ enum HRSettings {
++    static let reserve = "hr.saveOnReserve"
+     static let role = "hr.role", automatic = "hr.openClient", curtain = "hr.curtain"
+     static let save = "hr.save", sound = "hr.sound", fps = "hr.fps", edge = "hr.edge"
+     static let address = "hr.tailnetAddress"
+@@ -58,6 +59,20 @@ enum HRSettings {
+     private var work: Task<Void,Never>?, grace: Task<Void,Never>?
+     private var previousBrightness: CGFloat?
+     private var audioPending = 0
++    private var reserveAttempt: UInt64?
++
++    // Called from the existing session tick. A failed save must never
++    // repeatedly stop a reconnected session or discard the running VM.
++    func checkReserve() {
++        guard connected, alive, reserveAttempt != generation,
++              UIApplication.shared.applicationState == .active,
++              HRStandby.onReserve(enabled: UserDefaults.standard.bool(forKey: HRSettings.reserve),
++                  level: UIDevice.current.batteryLevel, unplugged: UIDevice.current.batteryState == .unplugged)
++        else { return }
++        reserveAttempt = generation
++        suspendHosting()
++        requestSave.send(generation)
++    }
+     private var nextAttempt = 0.0
+     private var sound = false
+     private var localGeneration: UInt64?
+@@ -162,6 +177,7 @@ enum HRSettings {
+         refresh()
+         work = Task { [weak self,weak remote] in
+             var next = 0.0
++            var appliedRate = rate
+             while !Task.isCancelled {
+                 guard let self, let remote, self.link === remote, self.alive else { return }
+                 if self.sound {
+@@ -187,7 +203,10 @@ enum HRSettings {
+                         return
+                     }
+                     let limit = thermal == .serious || p.isLowPowerModeEnabled ? 15 : thermal == .fair ? min(30,rate) : rate
+-                    hr_rate(Int32(limit))
++                    if appliedRate != limit {
++                        hr_rate(Int32(limit))
++                        appliedRate = limit
++                    }
+                     if hr_needs_redraw() { self.refresh() }
+                 }
+                 do { try await Task.sleep(nanoseconds:self.sound ? 16_000_000 : 100_000_000) } catch { return }
+diff --git a/ios/Henge/Remote/RemoteSettings.swift b/ios/Henge/Remote/RemoteSettings.swift
+index 337179d..1260f1f 100644
+--- a/ios/Henge/Remote/RemoteSettings.swift
++++ b/ios/Henge/Remote/RemoteSettings.swift
+@@ -5,6 +5,7 @@ struct RemoteSettings: View {
+     @AppStorage(HRSettings.automatic) private var autoClient=false
+     @AppStorage(HRSettings.curtain) private var curtain=false
+     @AppStorage(HRSettings.sound) private var audio=false
++    @AppStorage(HRSettings.reserve) private var reserve=false
+     @AppStorage(HRSettings.save) private var save=false
+     @AppStorage(HRSettings.fps) private var fps=30
+     @AppStorage(HRSettings.edge) private var edge=1920
+@@ -81,10 +82,11 @@ struct RemoteSettings: View {
+         Section {
+             Toggle("Reopen Saved Mac on Activation",isOn:$reopen)
+             Toggle("Save & Close After Disconnect",isOn:$save)
++            Toggle("Save & Close at 10% While Streaming",isOn:$reserve)
+             Toggle("Black Out Host While Connected",isOn:$curtain)
+             Toggle("Share Guest Audio",isOn:$audio)
+         } header: { Text("Session") }
+-        footer: { Text("Use a Focus automation to open this app. Host mode can reopen a saved Mac after returning from the background. With automatic saving enabled here, the Mac saves after 60 seconds disconnected or if no device connects within 150 seconds of an automatic reopen. Tap Keep Open to cancel. Double-tap the black screen to reveal the Mac. Audio also plays locally.") }
++        footer: { Text("Use a Focus automation to open this app. Host mode can reopen a saved Mac after returning from the background. With automatic saving enabled here, the Mac saves after 60 seconds disconnected or if no device connects within 150 seconds of an automatic reopen. Tap Keep Open to cancel. Double-tap the black screen to reveal the Mac. At 10% or below, the optional battery safeguard disconnects the viewer and attempts to save once per Mac session while unplugged. A failed save leaves the Mac open. Audio also plays locally.") }
+         Section {
+             Picker("Maximum long edge",selection:$edge) {
+                 ForEach([1280,1920,2560,3840],id:\.self) { Text("\($0) px").tag($0) }
+diff --git a/ios/Henge/Remote/RemoteWire.swift b/ios/Henge/Remote/RemoteWire.swift
+index 713bf50..33bbc97 100644
+--- a/ios/Henge/Remote/RemoteWire.swift
++++ b/ios/Henge/Remote/RemoteWire.swift
+@@ -35,6 +35,9 @@ struct HRPair {
+ // Applies only while this generation is foreground and ready to save.
+ // A manually opened Mac has no deadline until a viewer has connected.
+ struct HRStandby {
++    static func onReserve(enabled: Bool, level: Float, unplugged: Bool) -> Bool {
++        enabled && unplugged && (0...0.10).contains(level)
++    }
+     static func shouldRestoreBrightness(current: Double) -> Bool {
+         // A brightness adjustment while streaming belongs to the user.
+         current.isFinite && current == 0
+diff --git a/ios/Henge/SessionView.swift b/ios/Henge/SessionView.swift
+index f4f36c6..ea5b23f 100644
+--- a/ios/Henge/SessionView.swift
++++ b/ios/Henge/SessionView.swift
+@@ -1254,6 +1254,10 @@ struct SessionView: View {
+                 try? await Task.sleep(nanoseconds: scenePhase == .background ? 1_000_000_000 : 250_000_000)
+                 continue
+             }
++            if state == 1 && !manuallyPaused && scenePhase == .active && HRSettings.isHost {
++                HRHost.shared.checkReserve()
++                if busy != nil { continue }
++            }
+             if useRelief && state == 1 && memory.pressure != .unknown && !manuallyPaused {
+                 let severity = memory.pressure == .critical ? 2 : memory.pressure == .warning ? 1 : 0
+                 if let target = relief.sample(pressure: severity, actual: henge_vm_balloon(-1),
+diff --git a/tests/test_apf.c b/tests/test_apf.c
+index 0f4fc21..0f4dc2b 100644
+--- a/tests/test_apf.c
++++ b/tests/test_apf.c
+@@ -5,6 +5,42 @@
+ #include <stdlib.h>
+ 
+ #include "sysreg.h"
++#include "translate.h"
++
++static int feature_check(HvCpu *cpu, int on) {
++    const uint32_t mrs[] = {0xd53900e0, 0xd5380720, 0xd5380600}; /* AIDR, MMFR1, ISAR0 */
++    const uint64_t mask[] = {HV_AIDR, 1ull << 44, 15ull << 52};
++    const uint64_t expected[] = {on ? HV_AIDR : 0, on ? 1ull << 44 : 0, (on ? 2ull : 1ull) << 52};
++    cpu->el = 1;
++    for (unsigned i = 0; i < 3; i++) {
++        if (hv_sysreg_mrs(cpu, mrs[i], 0) || (cpu->x[0] & mask[i]) != expected[i]) {
++            printf("feature check %u, Intel %d: 0x%llx\n", i, on, (unsigned long long)cpu->x[0]);
++            return 1;
++        }
++    }
++    return 0;
++}
++
++static int barrier_check(HvMachine *m) {
++    /* Check the final placed words. The load needs DMB ISHLD afterwards
++       and the store DMB ISHST before it, with APF independently toggled. */
++    const uint32_t program[] = {0xf9400020, 0xf9000062, 0xd65f03c0};
++    for (int i = 0; i < 4; i++) {
++        HvBlock b = {.flags = (i & 1 ? HV_BLOCK_TSO : 0) | (i & 2 ? HV_BLOCK_APF : 0),
++                     .va = 0x4000, .pa = 0x4000};
++        if (hv_translate_block(m, &b, program, 3)) return 1;
++        int loads = 0, stores = 0;
++        for (uint32_t j = 0; j < hv_translate_last_words(); j++) {
++            loads += b.code[j] == 0xd50339bf;
++            stores += b.code[j] == 0xd5033abf;
++        }
++        if (loads != (i & 1) || stores != (i & 1)) {
++            printf("TSO case %d: %d load and %d store barriers\n", i, loads, stores);
++            return 1;
++        }
++    }
++    return 0;
++}
+ 
+ DECLARE_PROGRAM(apf_cases);
+ DECLARE_PROGRAM(apf_stolen);
+@@ -53,7 +89,11 @@ int main(void) {
+     ordinary.el = 0;
+     ordinary.actlr_el1 = HV_ACTLR_APFLG | HV_ACTLR_TSO;
+     if (hv_apf_on(&ordinary)) return 1;
++    if (feature_check(&ordinary, 0)) return 1;
+     m.intel_cpu = 1;
++    hv_cpu_reset(&ordinary, &m);
++    if (feature_check(&ordinary, 1) || barrier_check(&m)) return 1;
++    puts("Intel CPU: feature gating, 16 branch tables and four TSO/APF barrier modes passed");
+     hv_machine_add_ram(&m, (uint64_t)(uintptr_t)apf_programs_begin, apf_programs_finish - apf_programs_begin, (void *)apf_programs_begin, 1);
+     uint8_t *stack = aligned_alloc(16384, 65536);
+     hv_machine_add_ram(&m, (uint64_t)(uintptr_t)stack, 65536, stack, 0);
+diff --git a/tests/test_gl_readback.c b/tests/test_gl_readback.c
+new file mode 100644
+index 0000000..b414a7a
+--- /dev/null
++++ b/tests/test_gl_readback.c
+@@ -0,0 +1,58 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++#include <assert.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <string.h>
++typedef unsigned GLuint, GLenum;
++typedef int GLint;
++enum { GL_NO_ERROR, GL_FRAMEBUFFER, GL_READ_FRAMEBUFFER, GL_PACK_ALIGNMENT, GL_PACK_ROW_LENGTH,
++       GL_PACK_SKIP_ROWS, GL_PACK_SKIP_PIXELS, GL_PIXEL_PACK_BUFFER, GL_RGBA, GL_UNSIGNED_BYTE,
++       GL_READ_FRAMEBUFFER_BINDING = GL_READ_FRAMEBUFFER, GL_FRAMEBUFFER_BINDING = GL_FRAMEBUFFER,
++       GL_PIXEL_PACK_BUFFER_BINDING = GL_PIXEL_PACK_BUFFER };
++static int state[8], fail_at, check, extended, split, reads;
++static void get(GLenum key, GLint *out) {
++    assert(key < 8 && (extended || key <= GL_PACK_ALIGNMENT));
++    *out = state[key];
++}
++static void set(GLenum key, GLint v) { assert(key < 8 && (extended || key <= GL_PACK_ALIGNMENT)); state[key] = v; }
++static void bind(GLenum key, GLuint v) { set(key, (int)v); }
++static GLenum error(void) { return ++check == fail_at; }
++static void read_pixels(int x, int y, int w, int h, GLenum fmt, GLenum type, void *out) {
++    assert(!x && !y && fmt == GL_RGBA && type == GL_UNSIGNED_BYTE);
++    assert(state[split ? GL_READ_FRAMEBUFFER : GL_FRAMEBUFFER] == 77 && state[GL_PACK_ALIGNMENT] == 4);
++    if (extended) for (int i = GL_PACK_ROW_LENGTH; i <= GL_PIXEL_PACK_BUFFER; i++) assert(!state[i]);
++    if (split) assert(state[GL_FRAMEBUFFER] == 31);
++    for (int j = 0; j < h; j++)
++        for (int i = 0; i < w; i++) ((uint32_t *)out)[j*w + i] = (uint32_t)(j*w + i);
++    reads++;
++}
++static struct {
++    void (*GetIntegerv)(GLenum, GLint *);
++    void (*PixelStorei)(GLenum, GLint);
++    void (*BindFramebuffer)(GLenum, GLuint);
++    void (*BindBuffer)(GLenum, GLuint);
++    GLenum (*GetError)(void);
++    void (*ReadPixels)(int,int,int,int,GLenum,GLenum,void *);
++} R = {get, set, bind, bind, error, read_pixels};
++#include "../tl/shim/appkit/HKGLReadback.h"
++int main(void) {
++    assert(!hk_readback(-1, 1, 1, 0, 0) && !hk_readback(1, 0, 1, 0, 0));
++    assert(!hk_readback(10, 10, 0, 1, 1));
++    for (int mode = 0; mode < 3; mode++) {
++        extended = mode != 0;
++        split = mode == 2;
++        for (int h = 1; h <= 16; h++) for (fail_at = 0; fail_at <= 3; fail_at++) {
++            const int initial[] = {0,31,52,8,401,12,75,64};
++            memcpy(state, initial, sizeof state);
++            reads = check = 0;
++            const int w = 353;
++            uint32_t *pixels = (void *)hk_readback(w, h, 77, extended, split);
++            assert(!!pixels == !fail_at && reads == (fail_at == 0 || fail_at == 3));
++            assert(!memcmp(state, initial, sizeof state));
++            if (pixels) for (int y = 0; y < h; y++) for (int x = 0; x < w; x++)
++                assert(pixels[y*w + x] == (uint32_t)((h - 1 - y)*w + x));
++            free(pixels);
++        }
++    }
++    puts("Standalone GL: 192 packed readbacks, split bindings and failure restores passed");
++}
+diff --git a/tests/test_remote_wire.swift b/tests/test_remote_wire.swift
+index 5fcfd26..0025cd8 100644
+--- a/tests/test_remote_wire.swift
++++ b/tests/test_remote_wire.swift
+@@ -6,6 +6,15 @@ import Network
+         precondition(HRStandby.shouldRestoreBrightness(current: 0))
+         precondition(!HRStandby.shouldRestoreBrightness(current: 0.4))
+         precondition(!HRStandby.shouldRestoreBrightness(current: .nan))
++        for enabled in [true,false] {
++            for unplugged in [true,false] {
++                for level: Float in [-1,0,0.05,0.1,0.11,1,.nan] {
++                    let expected = enabled && unplugged && level >= 0 && level <= 0.10
++                    precondition(HRStandby.onReserve(enabled:enabled, level:level, unplugged:unplugged) == expected)
++                }
++            }
++        }
++        print("Remote battery reserve: threshold, opt-in and charging checks passed")
+         let pair = HRPair()
+         precondition(pair.secret.count == 16 && HRPair(pair.code)?.secret == pair.secret)
+         precondition(HRPair("123") == nil && HRPair.tailnet("100.64.0.1") && !HRPair.tailnet("1.1.1.1"))
+diff --git a/tests/test_virtual_mac_memory.swift b/tests/test_virtual_mac_memory.swift
+index 966508a..7556094 100644
+--- a/tests/test_virtual_mac_memory.swift
++++ b/tests/test_virtual_mac_memory.swift
+@@ -1,4 +1,8 @@
++#if canImport(Darwin)
+ import Darwin
++#else
++import Glibc
++#endif
+ import Foundation
+ 
+ enum Device {
+diff --git a/tl/shim/appkit/HKGLReadback.h b/tl/shim/appkit/HKGLReadback.h
+new file mode 100644
+index 0000000..7883c16
+--- /dev/null
++++ b/tl/shim/appkit/HKGLReadback.h
+@@ -0,0 +1,54 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++#pragma once
++#include <stdint.h>
++#include <stdlib.h>
++#include <string.h>
++
++// GL writes tightly packed RGBA8 here. Validate the entire allocation
++// before touching the caller's context, including one scratch row.
++static inline size_t hk_readback_bytes(int w, int h) {
++    if (w <= 0 || h <= 0 || (size_t)w > SIZE_MAX / 4 / ((size_t)h + 1)) return 0;
++    return (size_t)w * 4 * ((size_t)h + 1);
++}
++
++static inline void hk_flip_rows(uint8_t *pixels, size_t stride, size_t h) {
++    uint8_t *tmp = pixels + stride * h;
++    for (size_t y = 0; y < h / 2; y++) {
++        uint8_t *a = pixels + stride * y, *b = pixels + stride * (h - 1 - y);
++        memcpy(tmp, a, stride);
++        memcpy(a, b, stride);
++        memcpy(b, tmp, stride);
++    }
++}
++
++// GL ES 2 has only PACK_ALIGNMENT. Desktop GL and ES 3 also allow
++// row skips, pixel skips, a custom row length and a pixel pack buffer.
++static inline uint8_t *hk_readback(int w, int h, GLuint fbo, int extended, int split) {
++    const size_t size = hk_readback_bytes(w, h);
++    if (!size || !fbo || !R.ReadPixels || !R.GetIntegerv || !R.PixelStorei ||
++        !R.BindFramebuffer || !R.GetError || (extended && !R.BindBuffer)) return NULL;
++    uint8_t *pixels = malloc(size);
++    if (!pixels) return NULL;
++    const GLenum target = split ? GL_READ_FRAMEBUFFER : GL_FRAMEBUFFER;
++    const GLenum pack[] = {GL_PACK_ALIGNMENT, GL_PACK_ROW_LENGTH, GL_PACK_SKIP_ROWS, GL_PACK_SKIP_PIXELS};
++    const int count = extended ? 4 : 1;
++    GLint fb = 0, buffer = 0, saved[4] = {4, 0, 0, 0};
++    R.GetIntegerv(split ? GL_READ_FRAMEBUFFER_BINDING : GL_FRAMEBUFFER_BINDING, &fb);
++    for (int i = 0; i < count; i++) R.GetIntegerv(pack[i], &saved[i]);
++    if (extended) R.GetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &buffer);
++    if (R.GetError() != GL_NO_ERROR) { free(pixels); return NULL; }
++    if (buffer) R.BindBuffer(GL_PIXEL_PACK_BUFFER, 0);
++    R.BindFramebuffer(target, fbo);
++    for (int i = 0; i < count; i++) R.PixelStorei(pack[i], i ? 0 : 4);
++    int ok = R.GetError() == GL_NO_ERROR;
++    if (ok) {
++        R.ReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
++        ok = R.GetError() == GL_NO_ERROR;
++    }
++    R.BindFramebuffer(target, (GLuint)fb);
++    for (int i = 0; i < count; i++) R.PixelStorei(pack[i], saved[i]);
++    if (buffer) R.BindBuffer(GL_PIXEL_PACK_BUFFER, (GLuint)buffer);
++    if (!ok) { free(pixels); return NULL; }
++    hk_flip_rows(pixels, (size_t)w * 4, (size_t)h);
++    return pixels;
++}
+diff --git a/tl/shim/appkit/HKOpenGL.m b/tl/shim/appkit/HKOpenGL.m
+index e8485ed..ff452f5 100644
+--- a/tl/shim/appkit/HKOpenGL.m
++++ b/tl/shim/appkit/HKOpenGL.m
+@@ -51,7 +51,7 @@ enum {
+     GL_POINT_SMOOTH = 0x0B10, GL_LINE_SMOOTH = 0x0B20, GL_LINE_STIPPLE = 0x0B24, GL_POLYGON_SMOOTH = 0x0B41,
+     GL_LIGHTING = 0x0B50, GL_COLOR_MATERIAL = 0x0B57, GL_FOG = 0x0B60, GL_NORMALIZE = 0x0BA1, GL_ALPHA_TEST = 0x0BC0,
+     GL_ALPHA_TEST_FUNC = 0x0BC1, GL_ALPHA_TEST_REF = 0x0BC2, GL_COLOR_LOGIC_OP = 0x0BF2, GL_TEXTURE_1D = 0x0DE0,
+-    GL_TEXTURE_2D = 0x0DE1, GL_PACK_ROW_LENGTH = 0x0D02, GL_PACK_ALIGNMENT = 0x0D05, GL_POLYGON_OFFSET_POINT = 0x2A01,
++    GL_TEXTURE_2D = 0x0DE1, GL_PACK_ROW_LENGTH = 0x0D02, GL_PACK_ALIGNMENT = 0x0D05, GL_PACK_SKIP_ROWS = 0x0D03, GL_PACK_SKIP_PIXELS = 0x0D04, GL_POLYGON_OFFSET_POINT = 0x2A01,
+     GL_POLYGON_OFFSET_LINE = 0x2A02, GL_CLIP_PLANE0 = 0x3000, GL_CLIP_PLANE5 = 0x3005, GL_MULTISAMPLE = 0x809D,
+     GL_TEXTURE_RECTANGLE = 0x84F5, GL_DEPTH_CLAMP = 0x864F, GL_VERTEX_PROGRAM_POINT_SIZE = 0x8642,
+     GL_POINT_SPRITE = 0x8861, GL_TEXTURE_CUBE_MAP_SEAMLESS = 0x884F, GL_FRAMEBUFFER_SRGB = 0x8DB9,
+@@ -350,7 +350,7 @@ typedef struct HKGLContext {
+     int surfaces;          /* 1: IOSurfaces; 0: read back; -1: not tried yet */
+     IOSurfaceRef surf[3];
+     GLuint surf_tex[3];
+-    int surf_cur;
++    int surf_cur, split_fb, pack_fields;
+     uint32_t frames;       /* HK_GL_LOG: frames shown since frames_since */
+     double frames_since;
+     GLint want_w, want_h;  /* the size its view asks for */
+@@ -411,6 +411,7 @@ static void native_make_current(HKGLContext *c) {
+ static HKGLContext *ctx_create(const HKGLPixelFormat *pf, HKGLContext *share) {
+     if (!gl_load()) return NULL;
+     HKGLContext *c = calloc(1, sizeof *c);
++    if (!c) return NULL;
+     c->magic = HK_CTX_MAGIC;
+     atomic_init(&c->refs, 1);
+     if (pf) c->pf = *pf;
+@@ -440,6 +441,8 @@ static HKGLContext *ctx_create(const HKGLPixelFormat *pf, HKGLContext *share) {
+         return NULL;
+     }
+     c->native = native;
++    c->split_fb = profile != 0x1000;
++    c->pack_fields = 1;
+ #else
+     Class eagl = NSClassFromString(@"EAGLContext");
+     id group = ctx_valid(share) ? [(__bridge id)share->native valueForKey:@"sharegroup"] : nil;
+@@ -452,6 +455,7 @@ static HKGLContext *ctx_create(const HKGLPixelFormat *pf, HKGLContext *share) {
+         return NULL;
+     }
+     c->native = (__bridge_retained void *)e;
++    c->split_fb = c->pack_fields = [(EAGLContext *)e API] == kEAGLRenderingAPIOpenGLES3;
+ #endif
+     GLLOG("OpenGL: context %p made (depth %d stencil %d profile 0x%x%s)", c, c->pf.depth, c->pf.stencil, c->pf.profile,
+           share ? ", shared" : "");
+@@ -529,7 +533,8 @@ static void fbo_ensure(HKGLContext *c, GLint w, GLint h) {
+     if (h < 1) h = 1;
+     if (c->fbo && c->w == w && c->h == h) return;
+     int fresh = !c->fbo;
+-    GLint old_fb = 0, old_rb = 0;
++    GLint old_fb = 0, old_rb = 0, old_read = 0;
++    if (c->split_fb) R.GetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &old_read);
+     R.GetIntegerv(GL_FRAMEBUFFER_BINDING, &old_fb);
+     R.GetIntegerv(GL_RENDERBUFFER_BINDING, &old_rb);
+     if (fresh) {
+@@ -552,13 +557,14 @@ static void fbo_ensure(HKGLContext *c, GLint w, GLint h) {
+     R.FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_STENCIL_ATTACHMENT, GL_RENDERBUFFER, c->depth_rb);
+     GLenum status = R.CheckFramebufferStatus(GL_FRAMEBUFFER);
+     if (status != GL_FRAMEBUFFER_COMPLETE) hk_log("OpenGL: the default framebuffer (%dx%d) is incomplete: 0x%x", w, h, status);
+-    c->w = w;
+-    c->h = h;
++    c->w = status == GL_FRAMEBUFFER_COMPLETE ? w : 0;
++    c->h = status == GL_FRAMEBUFFER_COMPLETE ? h : 0;
+     if (fresh) {
+         R.Viewport(0, 0, w, h);
+         R.Scissor(0, 0, w, h);
+     } else {
+         R.BindFramebuffer(GL_FRAMEBUFFER, (GLuint)old_fb);
++        if (c->split_fb && old_read != old_fb) R.BindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint)old_read);
+     }
+     R.BindRenderbuffer(GL_RENDERBUFFER, (GLuint)old_rb);
+     GLLOG("OpenGL: context %p default framebuffer %dx%d (fbo %u, %s)", c, w, h, c->fbo, c->surfaces ? "IOSurfaces" : "read back");
+@@ -571,7 +577,7 @@ static void fbo_ensure(HKGLContext *c, GLint w, GLint h) {
+ #if !TARGET_OS_OSX
+ static pthread_mutex_t g_bg_lock = PTHREAD_MUTEX_INITIALIZER;
+ static pthread_cond_t g_bg_cond = PTHREAD_COND_INITIALIZER;
+-static int g_background;
++static _Atomic int g_background;
+ static NSHashTable *g_contexts; /* every NSOpenGLContext (weak), under g_bg_lock */
+ #endif
+ 
+@@ -598,29 +604,15 @@ static void with_context(HKGLContext *c, void (^block)(void)) {
+ 
+ static void free_pixels(void *info, const void *data, size_t size) { free((void *)data); }
+ 
++#include "HKGLReadback.h"
+ static CGImageRef fbo_image(HKGLContext *c) {
+-    if (!c->fbo || !R.ReadPixels) return NULL;
++    uint8_t *up = hk_readback(c->w, c->h, c->fbo, c->pack_fields, c->split_fb);
++    if (!up) return NULL;
+     size_t w = (size_t)c->w, h = (size_t)c->h, stride = w * 4;
+-    GLint old_fb = 0, align = 4, row = 0, pack_buf = 0;
+-    R.GetIntegerv(GL_FRAMEBUFFER_BINDING, &old_fb);
+-    R.GetIntegerv(GL_PACK_ALIGNMENT, &align);
+-    R.GetIntegerv(GL_PACK_ROW_LENGTH, &row);
+-    R.GetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &pack_buf);
+-    while (R.GetError() != GL_NO_ERROR) {} /* the queries above may not exist on every GL: forget their errors */
+-    if (pack_buf) R.BindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+-    R.BindFramebuffer(GL_FRAMEBUFFER, c->fbo);
+-    R.PixelStorei(GL_PACK_ALIGNMENT, 4);
+-    if (row) R.PixelStorei(GL_PACK_ROW_LENGTH, 0);
+-    uint8_t *px = malloc(stride * h), *up = malloc(stride * h);
+-    R.ReadPixels(0, 0, (GLsizei)w, (GLsizei)h, GL_RGBA, GL_UNSIGNED_BYTE, px);
+-    R.BindFramebuffer(GL_FRAMEBUFFER, (GLuint)old_fb);
+-    R.PixelStorei(GL_PACK_ALIGNMENT, align);
+-    if (row) R.PixelStorei(GL_PACK_ROW_LENGTH, row);
+-    if (pack_buf) R.BindBuffer(GL_PIXEL_PACK_BUFFER, (GLuint)pack_buf);
+-    for (size_t y = 0; y < h; y++) memcpy(up + y * stride, px + (h - 1 - y) * stride, stride);
+-    free(px);
+     CGDataProviderRef dp = CGDataProviderCreateWithData(NULL, up, stride * h, free_pixels);
++    if (!dp) { free(up); return NULL; }
+     CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
++    if (!cs) { CGDataProviderRelease(dp); return NULL; }
+     CGImageRef img = CGImageCreate(w, h, 8, 32, stride, cs, kCGImageAlphaNoneSkipLast | kCGBitmapByteOrderDefault, dp, NULL,
+                                    false, kCGRenderingIntentDefault);
+     CGColorSpaceRelease(cs);
+@@ -635,17 +627,18 @@ static IOSurfaceRef fbo_surface_frame(HKGLContext *c) {
+     IOSurfaceRef done = c->surf[c->surf_cur];
+     CFRetain(done);
+     c->surf_cur = (c->surf_cur + 1) % 3;
++    const GLenum target = c->split_fb ? GL_DRAW_FRAMEBUFFER : GL_FRAMEBUFFER;
+     GLint old_fb = 0;
+     R.GetIntegerv(GL_FRAMEBUFFER_BINDING, &old_fb);
+-    if ((GLuint)old_fb != c->fbo) R.BindFramebuffer(GL_FRAMEBUFFER, c->fbo);
+-    R.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, HK_SURFACE_TARGET, c->surf_tex[c->surf_cur], 0);
+-    if ((GLuint)old_fb != c->fbo) R.BindFramebuffer(GL_FRAMEBUFFER, (GLuint)old_fb);
++    if ((GLuint)old_fb != c->fbo) R.BindFramebuffer(target, c->fbo);
++    R.FramebufferTexture2D(target, GL_COLOR_ATTACHMENT0, HK_SURFACE_TARGET, c->surf_tex[c->surf_cur], 0);
++    if ((GLuint)old_fb != c->fbo) R.BindFramebuffer(target, (GLuint)old_fb);
+     return done;
+ }
+ 
+ /* The frame to show: an IOSurface (rows bottom up: shown turned over) or a read-back image. +1. */
+ static CFTypeRef fbo_frame(HKGLContext *c) {
+-    if (!c->fbo) return NULL;
++    if (!c->fbo || c->w <= 0 || c->h <= 0) return NULL;
+     return c->surfaces ? (CFTypeRef)fbo_surface_frame(c) : (CFTypeRef)fbo_image(c);
+ }
+ 
+@@ -701,6 +694,7 @@ static HKGLContext *ctx_of(NSOpenGLContext *ctx);
+ - (instancetype)initWithAttributes:(const uint32_t *)attributes {
+     if ((self = [super init])) {
+         _pf = calloc(1, sizeof *_pf);
++        if (!_pf) return nil;
+         pf_parse(_pf, attributes);
+     }
+     return self;
+@@ -709,6 +703,7 @@ static HKGLContext *ctx_of(NSOpenGLContext *ctx);
+ - (instancetype)initWithCGLPixelFormatObj:(void *)obj {
+     if ((self = [super init])) {
+         _pf = calloc(1, sizeof *_pf);
++        if (!_pf) return nil;
+         if (pf_valid(obj)) *_pf = *(HKGLPixelFormat *)obj;
+         else pf_parse(_pf, NULL);
+         atomic_init(&_pf->refs, 1);
+@@ -1100,6 +1095,7 @@ HK_GL_FN(HKCGLError, CGLFlushDrawable, (HKGLContext *c)) {
+ HK_GL_FN(HKCGLError, CGLChoosePixelFormat, (const uint32_t *attrs, HKGLPixelFormat **out, GLint *count)) {
+     if (!out) return 10000;
+     *out = calloc(1, sizeof **out);
++    if (!*out) { if (count) *count = 0; return 10016; }
+     pf_parse(*out, attrs);
+     if (count) *count = 1;
+     return 0;
+@@ -1197,6 +1193,7 @@ HK_GL_FN(void, glDeleteFramebuffers, (GLsizei n, const GLuint *fbs)) {
+     HKGLContext *c = t_cur;
+     if (!R.DeleteFramebuffers || n <= 0 || !fbs) return;
+     GLuint *keep = malloc(sizeof *keep * (size_t)n);
++    if (!keep) return;
+     GLsizei k = 0;
+     for (GLsizei i = 0; i < n; i++)
+         if (!c || fbs[i] != c->fbo) keep[k++] = fbs[i];
+@@ -1458,7 +1455,9 @@ HK_GL_FN(void, glRenderbufferStorage, (GLenum target, GLenum format, GLsizei w,
+ static char *es_shader_source(const char *src, int fragment) {
+     if (strstr(src, "#version 100") || strstr(src, " es\n") || strstr(src, " es\r")) return strdup(src);
+     size_t len = strlen(src);
++    if (len > SIZE_MAX - 64) return NULL;
+     char *out = malloc(len + 64), *o = out;
++    if (!out) return NULL;
+     const char *p = src;
+     int head = 1, added = !fragment;
+     while (*p) {
+@@ -1506,6 +1505,7 @@ static void dump_shader(GLuint shader, const char *src, int fragment) {
+         fclose(f);
+     }
+     char *es = es_shader_source(src, fragment);
++    if (!es) return;
+     snprintf(path, sizeof path, "%s/%04d.es.%s", dir, k, ext);
+     if ((f = fopen(path, "w"))) {
+         if (!strstr(es, "#version")) fputs("#version 100\n", f);
+@@ -1518,9 +1518,14 @@ static void dump_shader(GLuint shader, const char *src, int fragment) {
+ HK_GL_FN(void, glShaderSource, (GLuint shader, GLsizei count, const GLchar *const *strings, const GLint *lengths)) {
+     if (!R.ShaderSource || count <= 0 || !strings) return;
+     size_t total = 0;
+-    for (GLsizei i = 0; i < count; i++)
+-        if (strings[i]) total += lengths && lengths[i] >= 0 ? (size_t)lengths[i] : strlen(strings[i]);
++    for (GLsizei i = 0; i < count; i++) {
++        if (!strings[i]) continue;
++        size_t n = lengths && lengths[i] >= 0 ? (size_t)lengths[i] : strlen(strings[i]);
++        if (n >= SIZE_MAX - total) return;
++        total += n;
++    }
+     char *src = malloc(total + 1), *o = src;
++    if (!src) return;
+     for (GLsizei i = 0; i < count; i++) {
+         if (!strings[i]) continue;
+         size_t n = lengths && lengths[i] >= 0 ? (size_t)lengths[i] : strlen(strings[i]);
+@@ -1537,6 +1542,7 @@ HK_GL_FN(void, glShaderSource, (GLuint shader, GLsizei count, const GLchar *cons
+ #else
+     char *es = es_shader_source(src, fragment);
+     free(src);
++    if (!es) return;
+     src = es;
+     const GLchar *one = src;
+ #endif
