@@ -50,6 +50,8 @@ jobs:
         run: |
           set -euo pipefail
           ulimit -s 65520
+          git apply --include=tests/test_ios_jit_availability.py ../integration/tests/jit-availability-231.patch
+          test "$(git diff --name-only)" = tests/test_ios_jit_availability.py
           make -k -j4 test-jit-advice test-jit-metadata test-ios-jit-availability
           for mode in 0 1; do
             HV_COMPACT_JIT_METADATA="$mode" build/test_jit_metadata --reinitialize
