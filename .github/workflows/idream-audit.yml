@@ -18,9 +18,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          RUN: '50119529744'
-          PIN: 9e6302700b0760437152a421e46f580b565c151e
-          ENGINE: 2d7cfc1e09ec2668324a06738a472fd801454868
+          RUN: '50134292056'
+          PIN: c395ce1719619e1303d391a1e98efeec87196e8f
+          ENGINE: 9c72be365e6f1b52b70e2694209d11e78c5f0dce
         run: |
           set -euo pipefail
           endpoint="repos/$GH_REPO/actions/runs/$RUN"
@@ -68,6 +68,9 @@ jobs:
           grep -Fx 'Live policy, idle overrides, unplugged intervals and laptop layout passed' artifact-tests/battery-profile.log
           grep -Fx 'Remote battery reserve: threshold, opt-in and charging checks passed' artifact-tests/remote.log
           grep -E '^apf: 40 seeds x 3 programs x .* 0 failures, [1-9][0-9]* blocks translated$' artifact-tests/session.log
+          grep -Fx 'Power profiles: 768 combinations, heat recovery, sampling gaps and manual policies passed' artifact-tests/battery-profile.log
+          grep -Fx 'Device report: bounded rotation, ordering, automatic incident, recovery, partial and private fields passed' artifact-tests/device-report.log
+          grep -Fx 'All 39 graphics fields match in Metal, Swift and offline analysis' artifact-tests/device-report.log
           sha256sum "$ipa"
           for file in "$rep"/*-source.tar.gz "$rep"/dependencies/*.tar.gz; do gzip -t "$file"; done
           python3 tests/test_verify_archive.py "$ipa" "$rep/source.txt" "$rep/henge-source.tar.gz"
@@ -78,12 +81,12 @@ jobs:
               for folder in ("", "PlugIns/HengeJITHelper.appex/"):
                   info = plistlib.loads(z.read(app + folder + 'Info.plist'))
                   print(info["CFBundleIdentifier"], info["CFBundleVersion"], info["DTSDKName"])
-                  assert info["CFBundleVersion"] == "266"
+                  assert info["CFBundleVersion"] == "272"
                   assert tuple(map(int, info["DTSDKName"].removeprefix("iphoneos").split("."))) >= (27,2)
               info = plistlib.loads(z.read(app + 'Info.plist'))
               assert all(info.get(k) for k in ('NSCameraUsageDescription','NSMicrophoneUsageDescription','NSLocationWhenInUseUsageDescription','NSLocalNetworkUsageDescription'))
               assert not any('metalfx' in name.lower() for name in z.namelist())
               exe = z.read(app + "Henge")
-              for token in (b"henge.perf.powerPolicy", b"interrupt wakeups", b"WebKit refresh:", b"HRDecoder", b"henge.perf.useOverrides", b"26C62_Restore.ipsw", b"Check Installers Again", b"HV_IDLE_TIMER", b"HV_PVG_ARCHIVE", b"HV_AUTO_RELIEF", b"henge.share.folder", b"HV_CURSOR_POOL", b"HV_JIT_SEGMENTS", b"henge.liveDisplay", b"henge.memoryRelief", b"henge-trans-7", b"X-Henge-Clipboard", b"auxiliary.previous.bin", b"henge.externalNative", b"henge.localLayout", b"hr.saveOnReserve", b"hw.optional.arm.FEAT_FlagM2"):
+              for token in (b"henge.perf.powerPolicy", b"interrupt wakeups", b"WebKit refresh:", b"HRDecoder", b"henge.perf.useOverrides", b"26C62_Restore.ipsw", b"Check Installers Again", b"HV_IDLE_TIMER", b"HV_PVG_ARCHIVE", b"HV_AUTO_RELIEF", b"henge.share.folder", b"HV_CURSOR_POOL", b"HV_JIT_SEGMENTS", b"henge.liveDisplay", b"henge.memoryRelief", b"henge-trans-7", b"X-Henge-Clipboard", b"auxiliary.previous.bin", b"henge.externalNative", b"henge.localLayout", b"hr.saveOnReserve", b"hw.optional.arm.FEAT_FlagM2", b"HengeDeviceReport", b"Henge-Diagnostics.jsonl"):
                   assert token in exe, token
           PY
