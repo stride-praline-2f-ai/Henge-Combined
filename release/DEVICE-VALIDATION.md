@@ -1,4 +1,4 @@
-# Build 266 hardware validation
+# Build 272 hardware validation
 
 Create a fresh, disposable Mac in its own folder. No data migration is necessary. Keep the original disk, auxiliary files, identity and saves together. Do not run the original and duplicate simultaneously. Keep credentials, pairing material and personal content out of logs. Stop for unexpected disk errors, a thermal warning or low battery. Never disconnect a drive during a write on a real Mac.
 
@@ -13,7 +13,7 @@ The remaining sections describe optional controlled engineering trials.
 Compare on the same device, OS, guest, display, CPU count and RAM, with the same brightness, Wi-Fi, charging state, Low Power Mode and room temperature. Allow cooling between trials. Start at a similar battery level. Use equal 40-minute intervals where safe and repeat each comparison in reverse order. Record the host app build and guest OS separately.
 
 1. For the working M4 configuration, keep Auto-adapt off and use four vCPUs with the existing 8,248 or 12,288 MiB setting. On the Duo keep its own working settings. Do not import the tablet memory budget.
-2. First compare Standard to Battery without a tuning file. Confirm the selected power policy and requested refresh in Session Details. To isolate the optional timer, repeat Battery with only **Park idle timer in Battery mode** enabled, then disable that setting and repeat. Use a cold start between policies. Automatic follows Low Power Mode during a session. Keep the Metal archive, balloon and other experiments off.
+2. First compare Standard to Battery without a tuning file. Confirm the selected power policy and requested refresh in Session Details. To isolate the optional timer, repeat Battery with only **Sleep timer when CPUs are idle** enabled, then disable that setting and repeat. Use a cold start between policies. Automatic follows Low Power Mode during a session. Keep the Metal archive, balloon and other experiments off.
 3. Use separate intervals for idle desktop, browsing, Remote streaming, an awake host with its screen blacked out and a saved, locked device. For Remote, record host and client separately. Mark missing samples unavailable. A locked host after a completed save is a separate workload.
 4. Record start and end charge in percentage points, elapsed minutes, CPU milliseconds, interrupt and idle wakeups, frames delivered, available memory, Metal allocation, translated code usage, pressure events and thermal transitions with timestamps. Sum interval counters once. Do not count the session log's cumulative values twice. Record visible stalls and audio dropouts even if the energy numbers improve. Compare repeated trials across the same workload and report variation. The build 227 report of 20 points in 40 minutes lacks matched controls.
 
