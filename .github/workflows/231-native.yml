@@ -162,5 +162,5 @@ jobs:
           clang -Ihost -DHV_TOUCH_ABSENT_SECONDS=0.3 -DHV_TOUCH_SETUP_SECONDS=1.2 tests/test_native_touch.c host/native_touch.c host/share.c -o build/touch
           build/touch
           clang -Ihost -DHV_TOUCH_READY_SECONDS=0.3 -c host/native_touch.c -o build/touch.o
-          swiftc -parse-as-library -import-objc-header host/native_touch.h tests/test_native_touch_session.swift tests/native_touch_session_stub.swift ios/Henge/NativeTouchSession.swift build/touch.o -o build/session
+          swiftc -parse-as-library -import-objc-header host/native_touch.h tests/test_native_touch_session.swift tests/native_touch_session_stub.swift ios/Henge/DeviceReport.swift ios/Henge/NativeTouchSession.swift build/touch.o -o build/session
           build/session
