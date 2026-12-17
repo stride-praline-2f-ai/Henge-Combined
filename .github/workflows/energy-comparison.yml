@@ -65,3 +65,17 @@ jobs:
                   assert len(v)==(4 if k in ('ram','load','fetch') else 12)
                   print('Paired',tree,k,statistics.median(v),'ns/op' if len(v)==4 else 'ms/batch')
           PYRESULT
+      - name: Save individual measurements and both revisions
+        run: |
+          set -euo pipefail
+          for tree in baseline engine; do
+            echo "$tree $(git -C "$tree" rev-parse HEAD) $(git -C "$tree" rev-parse HEAD^{tree})" | tee -a revisions.txt
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cpu-comparison
+          if-no-files-found: error
+          path: |
+            engine.jsonl
+            baseline.jsonl
+            revisions.txt
