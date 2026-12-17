@@ -14,6 +14,7 @@ extern const char bench_programs_begin[], bench_programs_finish[];
 static const TestProgram programs[] = {
     TEST_PROGRAM(bench_calls), TEST_PROGRAM(bench_mem), TEST_PROGRAM(bench_dispatch), TEST_PROGRAM(bench_loop), TEST_PROGRAM(bench_adjacent)
 };
+extern unsigned long long study_words;
 static HvMachine m;
 static HvCpu init, native, jit;
 static void user(HvCpu *c) { c->el=0; c->spsel=0; }
@@ -32,11 +33,11 @@ int main(void) {
         memset(stack,0,65536);
         hv_native_run(&native,p->native);
         memset(stack,0,65536);
-        uint64_t previous = m.jit.used;
+        uint64_t previous = study_words;
         assert(!run_jit(&m,p,&init,&jit,user));
         assert(jit.x[0]==native.x[0] && jit.x[5]==native.x[5]);
-        uint64_t n0=m.stats.translations;
-        const unsigned batch=128;
+        uint64_t n0=m.stats.translations, ready=study_words;
+        const unsigned batch=192;
         uint64_t c=clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID);
         uint64_t t=clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
         for(unsigned r=0;r<batch;r++){
@@ -50,8 +51,8 @@ int main(void) {
         }
         t=clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)-t;
         c=clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)-c;
-        assert(c && t && m.stats.translations==n0);
-        printf("{\"workload\":\"%s\",\"ns\":%.2f,\"thread_ns\":%.2f,\"words\":%llu}\n",p->name,(double)t/batch,(double)c/batch,(unsigned long long)(m.jit.used - previous));
+        assert(c && t && m.stats.translations==n0 && study_words==ready && ready > previous);
+        printf("{\"workload\":\"%s\",\"ns\":%.2f,\"thread_ns\":%.2f,\"words\":%llu}\n",p->name,(double)t/batch,(double)c/batch,(unsigned long long)(study_words - previous));
     }
     hv_machine_free(&m); free(stack);
     return 0;

@@ -47,12 +47,6 @@ jobs:
           ref: dbb1eee06935cfb309376323d8ce2f2dd1969981
           path: dream
           persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          repository: JacobSalih/iDream
-          ref: bb78655095d657d90e84eb22ff37cde5d052b182
-          path: tag4
-          persist-credentials: false
       - name: Compare identical ARM64 programs with warmed guest state
         run: |
           set -euo pipefail
@@ -60,7 +54,7 @@ jobs:
           test "$(git -C engine rev-parse HEAD)" = 9c72be365e6f1b52b70e2694209d11e78c5f0dce
           sysctl -n machdep.cpu.brand_string
           mkdir reports
-          for tree in blk dream tag4 engine; do
+          for tree in blk dream engine; do
             echo "$tree $(git -C "$tree" rev-parse HEAD HEAD^{tree} | paste -sd ' ' -)" | tee -a reports/revisions.txt
             cmp integration/review/forks272/bench_orig.S "$tree/tests/bench_programs.S"
             python3 - "$tree" <<'PYS'
@@ -70,42 +64,36 @@ jobs:
           s=f.read_text()
           pos=s.rindex('    .p2align 14')
           f.write_text(s[:pos]+Path('integration/review/forks272/adjacent.S').read_text()+s[pos:])
+          # Count emitted hot + cold instructions during translation, excluding chunk padding.
+          f=Path(sys.argv[1])/'core/translate.c'
+          s=f.read_text()
+          line='if (chunk_take(m, e->nhot + pad, e->ncold, &dst, &cold) != 0) return -1;'
+          assert s.count(line)==1
+          f.write_text('unsigned long long study_words;\n'+s.replace(line,line+'\n    study_words += e->nhot + e->ncold;'))
           PYS
             opts="-O2 -mcpu=apple-m1"
-            if [[ "$tree" == blk ]]; then opts="-O3 -mcpu=apple-a14"; fi
             make -C "$tree" -j4 -f Makefile -f ../integration/review/forks272/compare.mk CFLAGS="-std=c11 -Wall -Wextra -g $opts -Icore -Ihost -Idevices" build/compare_cpu build/compare_ram
           done
           python3 - <<'PYRUN'
           import itertools,subprocess,random,json,statistics,os
           from collections import defaultdict
-          variants=['blk','dream','tag4','engine']
-          def env(tree):
-              return dict(os.environ, HV_SUPERBLOCKS='1', HV_GROUPS='1' if tree=='blk' else '0')
-          for tree in variants.copy():
-              for part in ['cpu','ram']:
-                  cmd=tree+'/build/compare_'+part
-                  print('preflight',cmd,flush=True)
-                  if subprocess.run([cmd],env=env(tree),timeout=45).returncode:
-                      subprocess.run(['lldb','--batch','-o','run','-k','bt','-k','register read pc lr','--',cmd],env=env(tree),timeout=60)
-                      if tree!='tag4':raise Exception(cmd)
-                      variants.remove(tree)
-                      break
-          order=list(itertools.permutations(variants))
-          order=order*(24//len(order))
+          order=list(itertools.permutations(['blk','dream','grouped','engine']))
           random.Random(272).shuffle(order)
           rows=defaultdict(list)
           with open('reports/samples.jsonl','w') as out:
               for trial,seq in enumerate(order):
                   for tree in seq:
-                      for part in ['cpu','ram']:
-                          lines=subprocess.check_output([tree+'/build/compare_'+part],env=env(tree),text=True,timeout=45)
+                      for part in (['cpu'] if tree=='grouped' else ['cpu','ram']):
+                          real='engine' if tree=='grouped' else tree
+                          env=dict(os.environ,HV_SUPERBLOCKS='1',HV_GROUPS='1' if tree in ('blk','grouped') else '0')
+                          lines=subprocess.check_output([real+'/build/compare_'+part],env=env,text=True,timeout=45)
                           for line in lines.splitlines():
                               if not line.startswith('{'):continue
                               r=json.loads(line)
                               r.update(tree=tree,trial=trial,position=seq.index(tree))
                               print(json.dumps(r),file=out,flush=True)
                               rows[tree,r['workload']].append(r)
-          assert len(rows)==8*len(variants)
+          assert len(rows)==29
           for key,v in sorted(rows.items()):
               assert len(v)==24
               print('Result',*key,*[statistics.median(r[k] for r in v) for k in ('ns','thread_ns')])
