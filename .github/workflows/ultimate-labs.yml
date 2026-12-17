@@ -65,6 +65,7 @@ jobs:
         working-directory: fork
         run: |
           set -eu
+          python3 ../integration/tests/experiments/serve.py
           make -j4 build/test_usb_touchscreen test-native-touch
           build/test_usb_touchscreen
       - name: Check companion packaging and contact lifecycle
@@ -73,6 +74,7 @@ jobs:
         run: |
           set -eu
           python3 ../integration/tests/experiments/touch.py
+          python3 ../integration/tests/experiments/serve.py
           cmp host/native_touch.c ../fork/host/native_touch.c
           cmp ios/Henge/NativeTouchSession.swift ../fork/ios/Henge/NativeTouchSession.swift
           python3 tests/test_native_touch_packaging.py
@@ -92,3 +94,13 @@ jobs:
           printf '\t%s\n' '$(CC) $(CFLAGS) $^ $(METAL_LIBS) -o $@' >> usb.mk
           make -j4 -f Makefile -f usb.mk build/test_usb_touchscreen
           build/test_usb_touchscreen
+      - name: Time each CPU proposal and its pinned base on the same host
+        if: success() || failure()
+        run: |
+          set -eu
+          ulimit -s 65520
+          git clone -q --no-checkout https://github.com/Leviidev/Henge.git upstream
+          for n in 157 186 196 218 250; do
+            git -C upstream fetch -q origin "refs/pull/$n/head:refs/heads/pr$n"
+          done
+          python3 integration/tests/experiments/cpu.py
