@@ -85,6 +85,18 @@ For 27, running tests/test_translation_race.py from 0e6f01b locally passed deter
 * RX backpressure, bundle paths, device-tree sanitizers, standalone sample output and exit status, GPT checks and installer limits passed again. Peak RSS was 143,048,704 bytes for this particular manifest. This measures validator process memory, not a complete restore.
 * Rechecked all publisher session receipts, including byte equality of the 1280×832 launch image, against the downloaded session archive. Checked native log receipts from the exact job independently.
 
+## Archive qualification
+
+[Build 250](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/50055264852) passed both jobs, with ARM64 Xcode 27.3 and iPhoneOS SDK 27.3. [Independent audit](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/50057752258) at c314279 verified SHA-256 of each stored archive, both engine receipts, source tarball, bundle identifiers and version, SDK, privacy descriptions, resource seals and ARM64 binaries. Strict deep signature validation passed on macOS. The IPA is 13,826,550 bytes, SHA-256 c21599ec0ecdfc57c93dd94d925cc00ebbb1c94e0b527054bee32588132537da. A separate local comparison against a newly reconstructed source archive confirmed the stamp, entitlements, 52 ZIP entries and 33 resource seals. Both auditors rejected the three mutated archives. The app targets 17.0, JIT helper 26.0 and framework 17.4. These deployment settings allow 27.2.1. Signing, entitlement availability and actual device execution remain unmeasured.
+
+For the device-only gates use [the hardware protocol](release/DEVICE-VALIDATION.md) on physical targets with a disposable licensed guest. Keep the current signed installation and original Mac folder backed up. Repeat the reported working build 227 settings on the M4 first. No device battery, temperature, iCloud, Focus, guest Safari or hardware decoder result is inferred from hosted tests. No personal device or guest was accessed.
+
+The wrapper stores a git-format-patch mailbox. Its context lines intentionally preserve patch prefixes and Makefile indentation. The reconstructed engine and all changes outside the mailbox pass git diff --check.
+
+**[Isolated ARM64 results](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/50055402827)** at 148d6c5 passed every step. The fork and iDream experiments passed the original helper setup deadlines, delayed retry and fallback, hot-plug, overflow, reset and watchdog checks. A licensed guest and physical Pencil are still required to qualify port coexistence. Fork JIT wrap, exceptions, per-machine choices and spill sanitizers passed. No experimental fork objects are linked into Combined.
+
+[CPU measurements](review/combined230/cpu-250.tsv) give five-run medians in milliseconds after warmup for the JIT, memory, MMU and exception binaries for each of #157, #186, #196, #218 and #250 and its pinned base. All 40 combinations passed. These are suite timings including process launch. In particular, the JIT suites for #186 and #196 add eviction work that the original suites lack. Comparing their totals directly would misstate guest throughput. #196 also passed deterministic publication. None establishes sustained guest gains or safe concurrent mapping changes. Keep existing translation and snapshot behaviour until same-workload guest, concurrent remap, ASID and fault checks pass.
+
 # Henge Combined 231 · 17 December 2026
 
 [User guide and source attribution](release/BUILD-231.md) · [ARM64 build and tests](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/50042248676) · [Original six items](review/combined230/remaining.md)

@@ -1,10 +1,10 @@
 # Henge Combined Ultimate
 
-**[Download Build 231 · Henge-Combined-Ultimate.ipa](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/download/idream-0.0.3-session-231/Henge-Combined-Ultimate.ipa)** · [Prerelease, source and checksums](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/tag/idream-0.0.3-session-231) · [Test results](DEVELOPMENT_STATUS.md)
+**[Download Build 250 · Henge-Combined-Ultimate.ipa](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/download/idream-0.0.3-session-250/Henge-Combined-Ultimate.ipa)** · [Prerelease, source and checksums](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/tag/idream-0.0.3-session-250) · [Test results](DEVELOPMENT_STATUS.md)
 
-[Six changes in this build](release/BUILD-231.md) · [Original 28-item audit](review/combined230/remaining.md)
+[Upgrade guide and limits](release/IDREAM.md) · [Earlier changes in 231](release/BUILD-231.md) · [Original 28-item audit](review/combined230/remaining.md)
 
-This community build starts from **iDream v0.0.3 build 212**. Build 231 shows which power settings will apply, clears stale overrides and checks installers before creating a Mac. It fixes GPU task deletion and removes a legacy display event that could disconnect the guest display. Desktop Retina, manual pause, Save & Close, automatic reopen and optional **Henge Remote** are preserved.
+This community build starts from **iDream v0.0.3 build 212**. Build 250 improves GPU copies and compute dispatch, adds thermal recovery and guest access controls, and checks storage and standalone JIT ownership. The timer experiment, balloon relief and Metal archives remain opt-in. Desktop Retina, manual pause, Save & Close, automatic reopen and optional **Henge Remote** are preserved.
 
 [Upstream comparison and integration decisions](review/combined230/README.md) · 17 December 2026
 
@@ -18,7 +18,7 @@ The same Mac showed blank pages at 2 virtual CPUs and 15,416 MB on build 227. Th
 
 On Apple Silicon, a controlled test made all 123,904 pixels of a tile transparent on 227. The same case passed on 228. The original iDream renderer also failed that synthetic case, despite working on the reported Mac. **Guest Safari on build 228 is still unconfirmed on the M4 iPad.**
 
-**Check the installed build** in iDream Settings, under **External SSD & Hardware → Version** just above Diagnostic Logs. Build 231 shows `0.0.3 (Build 231)`. The IPA filename is the same across releases. Build 231 preserves the 228 WebKit changes and fixes deletion of GPU tasks.
+**Check the installed build** in iDream Settings, under **External SSD & Hardware → Version** just above Diagnostic Logs. Build 250 shows `0.0.3 (Build 250)`. The IPA filename is the same across releases. This update retains the WebKit and GPU deletion fixes.
 
 Before upgrading, resume any saved session in its original build, shut down macOS normally and back up the virtual disk and auxiliary storage. Use the new download and the same signing identity and bundle ID. Keep the installed app and its data in place.
 
@@ -74,11 +74,11 @@ For privacy, network limits, thermal policy and troubleshooting, see the [Remote
 
 ## Install and start
 
-1. Back up the virtual Mac and shut down the guest. The bundle ID is `com.henge.app`. Re-signing with the same ID can replace an earlier installation. Saved sessions are build-specific. Keep the disk and auxiliary storage together.
+1. Resume saved Macs in the original build, shut down the guest and back up the full Mac folder. The bundle ID is `com.henge.app`. Re-signing with the same ID can replace an earlier installation. Saved sessions are build-specific. Keep the disk and auxiliary storage together.
 2. Check `Henge-Combined-Ultimate.ipa` with `shasum -a 256 Henge-Combined-Ultimate.ipa` against the release checksum. The IPA is ad-hoc signed. Use a sideloading method that supports the target OS, a valid personal provisioning identity and compatible signing of the app, its JIT helper extension and embedded framework. Enable Developer Mode if the installation requires it. Preserve the debugger attachment entitlement. Increased memory and extended address space are subject to provisioning. Unsupported private signing privileges cannot be assumed.
 3. Choose the JIT method supported by that installation. Built-in StikJIT requires pairing and its helper. External StikDebug needs Henge's script. Follow the in-app connection instructions. LiveContainer has different limits and cannot use the embedded helper in the same way. Keep pairing records private.
 4. Obtain the required guest software separately, subject to its license. No Apple boot firmware or macOS installer ships in the IPA. The small sample disk image contains loader test programs. Start with a new test Mac or a backup. The app can download a restore image to a selected folder in Files. Keep that drive connected throughout the install. Guest disks remain local.
-5. For file sharing or native multitouch, use the guest setup action in session details and allow the helper inside the guest. Clipboard sync in each direction is optional. A guest is a trust boundary. Only share files and sensors with guests and programs you trust.
+5. For file sharing, enable the folder in Settings → Guest access before starting the Mac, then use the guest setup action in session details. Native five-port touch remains experimental outside this build. Clipboard sync in each direction is optional. A guest is a trust boundary. Only share files and sensors with guests and programs you trust.
 
 ## Rebuild and verify
 

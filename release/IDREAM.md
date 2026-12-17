@@ -1,28 +1,28 @@
-# Henge Combined · Build 231
+# Henge Combined · Build 250
 
-**Build 231** fixes GPU task deletion, removes a legacy display disconnect event and makes power and installer choices easier to check. It keeps the iDream 0.0.3 build 212 engine, Desktop Retina without MetalFX, encrypted Remote, pause, Save & Close and automatic reopen. Your existing Macs keep their CPU, memory and display settings.
+This community prerelease continues iDream 0.0.3 from Combined 231. It keeps native Metal, Desktop Retina, pause, Save & Close, optional reopen and encrypted Remote. It preserves the existing CPU layout and manual Mac settings. MetalFX is excluded.
 
-**New installs** still recommend macOS 27.2. The optional 27.3 catalog entry is untested and requires explicit selection. Check Installers Again retries an unreadable image without overwriting it. Preflight checks the product, build, archive and payload entries. Apple signing, guest boot and native Apple Account support remain unverified.
+**Before installing**, resume every saved Mac in the build that created the save. Shut down macOS normally, wait for disk activity to finish, then back up the complete Mac folder with its disk, auxiliary storage, ROM and configuration together. Keep your original installation. Saves are build-specific. If a save cannot be resumed, stay on the original build.
 
-[Six changes, sources and test scope](https://github.com/stride-praline-2f-ai/Henge-Combined/blob/main/release/BUILD-231.md)
+1. Compare the download with SHA256SUMS.txt before signing. Use the same signing identity and bundle ID as the existing installation. Personally re-sign StikJIT, the JIT helper extension and app together with compatible provisioning. Keep debugger attachment and the required extension relationship. The ad-hoc signatures need replacing. Do not uninstall the old app or change containers.
+2. Leave the working M4 Mac at four vCPUs, Auto-adapt off and its current 8,248 or 12,288 MiB. Keep its existing guest OS. Test a disposable copy first. Do not grow the disk or install a new guest for this update.
+3. In **Settings → Guest access**, enable only the services you want on the next Mac start. Folder and guest helper access, copying Mac text, device location, Bonjour, microphone and camera start disabled. Remote has its own controls. Share only with a trusted guest.
+4. In **Settings → Performance & Engine Tuning**, check **Next Mac start**. Battery requests 30 Hz, removes boost and idle spin and permits sleeping during long waits. Automatic uses Low Power Mode at startup. Standard preserves preferences. Enabled file overrides can take priority. Leave experimental options off for ordinary use.
 
-**Before updating**, resume any previous save in its original build, shut down macOS and back up the virtual disks and auxiliary storage. Snapshots are build-specific. The ad-hoc IPA needs personal re-signing with the app, JIT helper and embedded framework. The bundle ID is com.henge.app. Installing can replace the previous version. Supply your own licensed guest software. No Apple firmware, installation image or personal signing credential is included.
+## Changes since 231
 
-## Power and memory
+* Linear texture copies respect the final row, alpha and padding. Compute dispatch selects compatible Metal pipelines for blur and shadow workloads. Temporary command allocation failure preserves queue order and retries with a delay.
+* A 30-second thermal recovery interval limits repeated switching. Diagnostics include available app memory, memory pressure, Metal allocation and translated code usage. Network receive work runs in bounded batches. The timer sleep experiment, screen pipeline archive and acknowledged balloon relief require explicit opt-in.
+* Installers are rechecked after promotion. Disk expansion checks saved state, checksums and partition bounds before growth. Keep backups. A larger virtual disk still needs separate filesystem expansion inside macOS.
+* Shared app discovery runs on request. The standalone loader and VM serialize JIT ownership. Interruption releases sticky keys and cancels touches. Physical mouse scrolling can be disabled. Microphone route changes and stale permission callbacks receive separate handling. Remote respects a manual brightness change during blackout.
 
-In **Settings → Performance & Engine Tuning**, check **Next Mac start**. Automatic follows iOS Low Power Mode when the virtual Mac starts. Battery requests 30 Hz, turns off priority boost and idle spin and lets CPUs sleep during long waits. Standard uses your saved preferences. If a tuning file is present, **Use henge-env.txt overrides** lets you switch it off without deleting it. File entries take priority while enabled.
+## What the evidence covers
 
-**Session Details** shows the startup power choice, requested refresh, CPU settings, RAM allocation, heat state and JIT reservation. The preview changes with Low Power Mode. Running CPU settings stay in place until the next Mac start. Battery and temperature need physical measurement.
+[Build and session checks](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/50055264852) · [Additional native checks](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/50056855842) · [Independent audit](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/50057752258) · [Device test protocol](https://github.com/stride-praline-2f-ai/Henge-Combined/blob/main/release/DEVICE-VALIDATION.md) · [Item-by-item status and rollback](https://github.com/stride-praline-2f-ai/Henge-Combined/blob/main/DEVELOPMENT_STATUS.md)
 
-Keep your working 4 vCPUs and 8 or 12 GB on the M4. The standalone default JIT cache remains 1536 MB on the reported iPad. Additional manual options are 768, 1280 and 1792 MB. The maximum address reservation grows by 256 MiB. Larger caches cost memory and require restarting iDream. This release also fixes staggered two-finger right clicks and reuses verified complete restore downloads after interruption.
+The ARM64 host tests use synthetic guests, native Metal and hosted WebKit. They cannot establish Safari behaviour in a real Mac, physical Focus wake or pairing, device JIT attachment, Apple Account eligibility, battery life, sustained thermals or the behaviour of either target on 27.2.1. The timer CPU results varied. No battery saving is claimed.
 
-## WebKit texture refresh
-
-Safari briefly displayed content before the page went blank on build 227. The iPad recorded no paired copies or surface blits. Build 228 addresses two other ways the renderer could lose an update. It rechecks which surface a reused texture record points to and refreshes changed page data when a shader binds a texture omitted from the submission’s resource list.
-
-On Apple Silicon, a controlled test made all 123,904 pixels of a tile transparent on 227. The same case passed on 228. The original iDream renderer also failed that synthetic case, despite working on the reported Mac. **Guest Safari on the M4 iPad is still unconfirmed.**
-
-After a cold boot, open the same page, scroll, switch tabs and return. If it goes blank, pause once. The two useful lines in **Settings → Share henge.log** contain `WebKit refresh` and `WebKit XR totals`. Share just those lines from the current run. They contain counts without page contents or device identifiers.
+Live guest resizing, native five-port touch and Pencil, segmented translation, persistent plans, spill, speculative memory aliases and expanded guest CPU or graphics compatibility remain outside this IPA. Guest display acknowledgement and save compatibility need evidence first. No automatic NVRAM repair, installer purge, disk repair or guest update is included. Supply your own licensed guest software. Apple firmware, installers and personal signing material are excluded.
 
 ## Desktop Retina
 
@@ -41,6 +41,8 @@ A Mac running on a phone uses the current viewport at startup. If the phone is a
 
 Remote is experimental. The ARM64 checks cover authentication, encrypted loopback, input bounds, audio, HEVC packet handling and decoding, launch decisions and VM state transitions. Physical-device wake, JIT, end-to-end streaming, colour, Safari, battery and thermals on this build remain unverified. The optional private VPN mode needs a pre-existing network.
 
-[Setup](https://github.com/stride-praline-2f-ai/Henge-Combined/blob/main/README.md) · [Controls and privacy](https://github.com/stride-praline-2f-ai/Henge-Combined/blob/main/release/REMOTE.md) · [Development record](https://github.com/stride-praline-2f-ai/Henge-Combined/blob/main/DEVELOPMENT_STATUS.md) · [Build](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/50042248676)
+[Setup](https://github.com/stride-praline-2f-ai/Henge-Combined/blob/main/README.md) · [Controls and privacy](https://github.com/stride-praline-2f-ai/Henge-Combined/blob/main/release/REMOTE.md) · [Development record](https://github.com/stride-praline-2f-ai/Henge-Combined/blob/main/DEVELOPMENT_STATUS.md) · [Build](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/50055264852)
 
 The source archive contains app source, dependencies, checks, logs and licenses. Desktop sizing adapted from [henge-](https://github.com/stride-praline-2f-ai/henge-/blob/380d80766f4f86841656609ce09a28c0f0b7a024/henge-build/audit-repairs.patch#L19246-L19265). Graphics work adapted from Oliver Ames ([#187](https://github.com/Leviidev/Henge/pull/187)) and Luo Hanjun ([#207](https://github.com/Leviidev/Henge/pull/207)). Credit to JacobSalih, Leviidev and the Henge, iDream, Husk, StikJIT and StosSign contributors. Distributed under GPLv3 with individual third-party terms retained. No warranty.
+
+Additional work draws on Hartl’s timer experiment, sundf’s [linear texture](https://github.com/Leviidev/Henge/pull/241) and [compute](https://github.com/Leviidev/Henge/pull/242) changes, plus the BlkDev9 command retry experiment. Source pins, patch history and isolated comparisons are in the companion archive.
