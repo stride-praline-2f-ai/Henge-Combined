@@ -19,8 +19,17 @@ int main(void) {
     hv_cpu_reset_index(&cpu, &m, 0);
     cpu.sctlr_el1 &= ~1ull;
     cpu.el = 1;
-    const unsigned n = 4000000;
+    const unsigned n = 64000000;
     for (int mode = 0; mode <= 2; mode++) {
+        // Fault in host pages and guest translations outside the timed sample.
+        for (unsigned i=0;i<256;++i) {
+            uint64_t addr=start+16384ull*i+16380, pa;
+            uint32_t avail;
+            assert(hv_ram_lookup(&m,addr)==&m.ram[1]);
+            assert(!hv_mmu_access(&cpu,addr,HV_ACC_READ,1,&pa) && pa==addr);
+            assert(hv_mmu_fetch(&cpu,addr,&pa,&avail) && pa==addr && avail==1);
+        }
+        uint64_t scheduled = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID);
         uint64_t begin = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
         for (unsigned i = 0; i < n; i++) {
             uint64_t off = ((i * 97u) & 255u) * 16384ull + 16380;
@@ -34,7 +43,9 @@ int main(void) {
             }
         }
         uint64_t ns = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) - begin;
-        printf("{\"workload\":\"%s\",\"ns\":%.3f}\n", mode == 0 ? "ram" : mode == 1 ? "load" : "fetch", (double)ns/n);
+        uint64_t ticks = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - scheduled;
+        assert(ticks > 0 && ns > 0);
+        printf("{\"workload\":\"%s\",\"ns\":%.4f,\"thread_ns\":%.4f}\n", mode == 0 ? "ram" : mode == 1 ? "load" : "fetch", (double)ns/n,(double)ticks/n);
     }
     hv_machine_free(&m);
     free(rom);
