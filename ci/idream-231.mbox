@@ -1,0 +1,1152 @@
+From 28682ec1c0747c2dee7a0171d9fafe989860e22a Mon Sep 17 00:00:00 2001
+From: Henge Combined CI <henge-combined@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 11:23:22 +0000
+Subject: [PATCH] Correct GPU task lifetime, explain startup choices and
+ preflight macOS restores
+
+---
+ Makefile                                  |   3 +
+ devices/pvg_lite.c                        |  28 +----
+ devices/pvg_metal.m                       |   4 +-
+ host/ipsw_validate.c                      |   6 +-
+ ios/Henge/EngineTuning.swift              | 131 +++++++++++++++++-----
+ ios/Henge/InstallView.swift               |  47 +++++---
+ ios/Henge/Installer.swift                 |  90 +++++++++++----
+ ios/Henge/RestoreImageValidation.swift    |  27 ++++-
+ ios/Henge/SessionView.swift               |  34 +++++-
+ ios/Henge/SettingsView.swift              |  59 +++++++++-
+ tests/jit_programs.S                      |  31 +++++
+ tests/test_dt_fixup.c                     |   4 +-
+ tests/test_engine_tuning.swift            |  21 ++++
+ tests/test_ipsw_validation.c              |  32 +++++-
+ tests/test_jit.c                          |  26 +++++
+ tests/test_pvg_replay_cost.m              |  90 +++++++++++++++
+ tests/test_restore_image_validation.swift |   3 +
+ tests/test_web_tile.m                     |  36 ++++++
+ 18 files changed, 569 insertions(+), 103 deletions(-)
+ create mode 100644 tests/test_pvg_replay_cost.m
+
+diff --git a/Makefile b/Makefile
+index 259ed82..ffe9a66 100644
+--- a/Makefile
++++ b/Makefile
+@@ -433,3 +433,6 @@ test-jit-metadata: $(B)/test_jit_metadata
+ test-ios-jit-availability:
+ 	python3 -B tests/test_ios_jit_availability.py
+ .PHONY: test-ios-jit-availability
++
++$(B)/test_pvg_replay_cost: tests/test_pvg_replay_cost.m $(ENGINE) $(DEV)
++	$(CC) $(CFLAGS) -fobjc-arc $^ $(METAL_LIBS) -o $@
+diff --git a/devices/pvg_lite.c b/devices/pvg_lite.c
+index f4be85f..6259b46 100644
+--- a/devices/pvg_lite.c
++++ b/devices/pvg_lite.c
+@@ -89,7 +89,6 @@ struct HvPvgLite {
+     _Atomic(HvPvgMetal *) metal; /* release-published after the cached layer is applied */
+     int metal_tried;
+     uint32_t stamps_pending; /* channels Metal finished, for the next poll */
+-    uint64_t vblanks;        /* refresh events sent (HV_PVG_VBLANK) */
+     uint64_t mapper_seen;    /* mapper entries handed over already (their unmaps given to Metal) */
+     uint32_t mapper_waiting; /* mapper completions waiting for the GPU (do_mapper) */
+ };
+@@ -759,32 +758,10 @@ void hv_pvg_lite_mapper_done(HvPvgLite *p, uint64_t index) {
+ }
+ 
+ /* Device work no doorbell took care of: a channel that had to wait for another one's work. */
+-/* Experiment (HV_PVG_VBLANK=1): the display's refresh event. The guest asks for event 8 in its mask (+104) while
+-   something waits on the display's timing (a display link); without it a video wallpaper stops when nothing else
+-   draws. Sent at the mode's rate while asked for. */
+-static void vblank(HvPvgLite *p) {
+-    static int on = -1;
+-    static uint64_t period, next;
+-    if (on < 0) {
+-        on = getenv("HV_PVG_VBLANK") && atoi(getenv("HV_PVG_VBLANK"));
+-        const char *hz = getenv("HV_HZ");
+-        uint64_t r = hz && atoi(hz) > 0 ? (uint64_t)atoi(hz) : 60;
+-        period = 24000000ull / r; /* host counter ticks (24 MHz) */
+-    }
+-    if (!on || !p->display_pa) return;
+-    uint8_t *d = hv_phys_ptr(p->m, p->display_pa, 0x4000);
+-    if (!d || !(__atomic_load_n((uint32_t *)(d + 0x104), __ATOMIC_ACQUIRE) & 8)) return;
+-    uint64_t now = mach_absolute_time();
+-    if (now < next) return;
+-    next = now + period;
+-    __atomic_fetch_or((uint32_t *)(d + 0x100), 8, __ATOMIC_RELEASE);
+-    p->vblanks++;
+-    hv_gicv3_pend(p->gic, p->gfx_irq);
+-}
+-
++/* AppleParavirtDisplay handles event 8 as a disconnect (Leviidev #165).
++   Let the guest pace refresh. Never synthesize this event on a timer. */
+ void hv_pvg_lite_poll(HvPvgLite *p) {
+     if (!p) return;
+-    vblank(p);
+     uint32_t chans = p->chan_pending;
+     if (chans) {
+         p->chan_pending = 0;
+@@ -947,7 +924,6 @@ void hv_pvg_lite_debug(HvPvgLite *p, FILE *f) {
+                    *(const uint32_t *)(d + 0x100), *(const uint32_t *)(d + 0x104), *(const uint32_t *)(d + 0x108),
+                    *(const uint32_t *)(d + 0x10c), *(const uint32_t *)(d + 0xf98), *(const uint32_t *)(d + 0xfb0), d[0xfa9],
+                    *(const uint32_t *)(d + 0xfbc), *(const uint32_t *)(d + 0xfc0));
+-    fprintf(f, "devstate pvg: vblanks %llu\n", (unsigned long long)p->vblanks);
+     fprintf(f, "devstate pvg: status %x chan_pending %x draining %x stamps_pending %x root_rp %x metal %p swaps %llu\n",
+             __atomic_load_n(&p->status, __ATOMIC_ACQUIRE), p->chan_pending, p->draining, p->stamps_pending, p->root_rp,
+             (void *)atomic_load(&p->metal), (unsigned long long)p->swaps);
+diff --git a/devices/pvg_metal.m b/devices/pvg_metal.m
+index 54c3e3b..2d1c1bf 100644
+--- a/devices/pvg_metal.m
++++ b/devices/pvg_metal.m
+@@ -3259,7 +3259,9 @@ void hv_pvg_metal_submit(HvPvgMetal *m, HvPvgLite *lite, uint32_t ch, uint32_t *
+                     /* "May be thrown away": Apple's host only marks it purgeable, and the bytes stay
+                        until the system needs the memory. Here they just stay. */
+                 } else if (op == 0x20 && n >= 4) {
+-                    [r removeTask:args[0] >> 1];
++                    /* DeleteTask uses the raw ID. Only DefineTask packs a flag
++                       into bit zero (Leviidev/Henge 41d980cb, issue 102). */
++                    [r removeTask:args[0]];
+                 } else {
+                     hv_pvg_lite_command(lite, cmd, len);
+                     if (op == 8 && n >= 16) {
+diff --git a/host/ipsw_validate.c b/host/ipsw_validate.c
+index 8f37283..b0f1f4d 100644
+--- a/host/ipsw_validate.c
++++ b/host/ipsw_validate.c
+@@ -7,7 +7,7 @@
+ #include <sys/stat.h>
+ #include <zip.h>
+ 
+-enum { MAX_MANIFEST_BYTES = 16 << 20, MAX_ARCHIVE_ENTRIES = 100000, MAX_BUILD_IDENTITIES = 512 };
++enum { MAX_MANIFEST_BYTES = 128 << 20, MAX_ARCHIVE_ENTRIES = 100000, MAX_BUILD_IDENTITIES = 1024 };
+ 
+ static int has_mac_product(plist_t manifest) {
+     plist_t types = plist_dict_get_item(manifest, "SupportedProductTypes");
+@@ -46,7 +46,9 @@ static int has_identity_payloads(zip_t *archive, plist_t identity) {
+         plist_get_string_val(path_node, &path);
+         zip_stat_t st;
+         zip_stat_init(&st);
+-        if (!path || !*path || zip_stat(archive, path, 0, &st) != 0 || !(st.valid & ZIP_STAT_SIZE) || st.size == 0) {
++        if (!path || !*path || *path == '/' || strchr(path, '\\') ||
++            !strncmp(path, "../", 3) || strstr(path, "/../") || path[strlen(path)-1] == '/' ||
++            zip_stat(archive, path, 0, &st) != 0 || !(st.valid & ZIP_STAT_SIZE) || st.size == 0) {
+             valid = 0;
+         } else {
+             files++;
+diff --git a/ios/Henge/EngineTuning.swift b/ios/Henge/EngineTuning.swift
+index 5ff78f7..abf6886 100644
+--- a/ios/Henge/EngineTuning.swift
++++ b/ios/Henge/EngineTuning.swift
+@@ -33,7 +33,97 @@ enum EngineTuning {
+         "HV_STATS": "0",       // detailed CPU/MMU profiling adds work per event; opt in via henge-env.txt
+     ]
+ 
+-    static func apply(defaults d: UserDefaults = .standard, documents: URL? = nil, lowPower: Bool = hostLowPower) {
++    static let useFileKey = "henge.perf.useOverrides"
++
++    struct Overrides: Equatable {
++        var values = [String: String]()
++        var ignored = 0
++        var present = false
++    }
++
++    struct Decision {
++        let policy: PowerPolicy
++        let battery: Bool
++        let hz: Int
++        let capped: Bool
++        let keys: Set<String>
++        let ignored: Int
++        let waitMode: String
++        var source: String {
++            let mode = battery ? "Battery" : "Standard"
++            return policy == .automatic ? "Automatic · " + mode : mode
++        }
++        var refresh: String {
++            let origin = keys.contains("HV_HZ") ? "file" : battery ? "Battery" : "settings"
++            return "\(hz) Hz · " + (capped ? "display limit" : origin)
++        }
++    }
++
++    // Parse only at startup, on opening Settings or when it returns to the foreground.
++    static func overrides(documents: URL? = nil) -> Overrides {
++        let docs = documents ?? FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
++        let url = docs.appendingPathComponent("henge-env.txt")
++        var result = Overrides()
++        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path) else { return result }
++        result.present = true
++        guard attrs[.type] as? FileAttributeType == .typeRegular,
++              let size = attrs[.size] as? NSNumber, size.intValue <= 65536,
++              let text = try? String(contentsOf: url, encoding: .utf8) else {
++            result.ignored = 1
++            return result
++        }
++        for raw in text.split(whereSeparator: \.isNewline) {
++            let line = raw.prefix { $0 != "#" }.trimmingCharacters(in: .whitespaces)
++            if line.isEmpty { continue }
++            guard let eq = line.firstIndex(of: "="), !line.utf8.contains(0) else { result.ignored += 1; continue }
++            let key = line[..<eq].trimmingCharacters(in: .whitespaces)
++            let value = line[line.index(after: eq)...].trimmingCharacters(in: .whitespaces)
++            guard key.hasPrefix("HV_"), key != "HV_PVG_VBLANK",
++                  key.utf8.allSatisfy({ (65...90).contains($0) || (48...57).contains($0) || $0 == 95 }),
++                  key != "HV_HZ" || ["30","60","120"].contains(value),
++                  key != "HV_SYNC_WAIT" || ["0","1","2"].contains(value),
++                  key != "HV_WFI_SPIN" || (0...1000).contains(Int(value) ?? -1) else {
++                result.ignored += 1
++                continue
++            }
++            result.values[key] = value.replacingOccurrences(of: "{Documents}", with: docs.path)
++        }
++        return result
++    }
++
++    static func decision(policy: PowerPolicy, lowPower: Bool, requestedHz: Int,
++                         file: Overrides, useFile: Bool) -> Decision {
++        let battery = policy == .battery || (policy == .automatic && lowPower)
++        let values = useFile ? file.values : [:]
++        let selected = [30,60,120].contains(requestedHz) ? requestedHz : 60
++        let target = values["HV_HZ"].flatMap(Int.init) ?? (battery ? 30 : selected)
++        let capped = target == 120 && Device.maxDisplayRefreshHz < 120
++        return Decision(policy: policy, battery: battery, hz: capped ? 60 : target, capped: capped,
++                        keys: Set(values.keys), ignored: useFile ? file.ignored : 0,
++                        waitMode: values["HV_SYNC_WAIT"] ?? (battery ? "1" : "2"))
++    }
++
++    // Only startup writes the environment. Retain inherited values for keys that
++    // have no app default, including those removed between two Macs in one launch.
++    private final class Previous: @unchecked Sendable {
++        let lock = NSLock()
++        var originals: [String:String?] = [:]
++    }
++    private static let previous = Previous()
++
++    @discardableResult
++    static func apply(defaults d: UserDefaults = .standard, documents: URL? = nil,
++                      lowPower: Bool = hostLowPower) -> Decision {
++        previous.lock.lock()
++        defer { previous.lock.unlock() }
++        for (key, original) in previous.originals {
++            if let original { setenv(key, original, 1) } else { unsetenv(key) }
++        }
++        previous.originals.removeAll()
++        let file = overrides(documents: documents)
++        let useFile = (d.object(forKey: useFileKey) as? Bool) ?? true
++        let choice = decision(policy: PowerPolicy(rawValue: d.string(forKey: powerKey) ?? "") ?? .automatic,
++                              lowPower: lowPower, requestedHz: d.integer(forKey: refreshKey), file: file, useFile: useFile)
+         var env = defaults
+ #if os(iOS)
+         let defaultCompact = ProcessInfo.processInfo.physicalMemory < (10_000 << 20)
+@@ -42,15 +132,6 @@ enum EngineTuning {
+ #else
+         env["HV_COMPACT_JIT_METADATA"] = d.bool(forKey: compactJitMetadataKey) ? "1" : "0"
+ #endif
+-        if [30, 120].contains(d.integer(forKey: refreshKey)) {
+-            let requestedHz = d.integer(forKey: refreshKey)
+-            if requestedHz == 120 && Device.maxDisplayRefreshHz < 120 {
+-                env["HV_HZ"] = "60"
+-                HengeLog.log("tuning", "HV_HZ capped to 60 for this \(Device.maxDisplayRefreshHz) Hz display")
+-            } else {
+-                env["HV_HZ"] = String(requestedHz)
+-            }
+-        }
+         if (d.object(forKey: superblocksKey) as? Bool) ?? true { env["HV_SUPERBLOCKS"] = "1" } else { unsetenv("HV_SUPERBLOCKS") }
+         // As in BlkDev9/Henge, an unset faster-wakeup switch means zero spin.
+         if d.bool(forKey: wfiSpinKey) { env["HV_WFI_SPIN"] = "50" }
+@@ -62,9 +143,7 @@ enum EngineTuning {
+ #endif
+         if d.bool(forKey: pCoreQosKey) { env["HV_QOS"] = "ui" }
+         // Decide only before startup. Do not mutate knobs under live vCPUs.
+-        let policy = PowerPolicy(rawValue: d.string(forKey: powerKey) ?? "") ?? .automatic
+-        if policy == .battery || (policy == .automatic && lowPower) {
+-            env["HV_HZ"] = "30"
++        if choice.battery {
+             env["HV_WFI_SPIN"] = "0"
+             env["HV_SYNC_WAIT"] = "1"
+             env["HV_QOS"] = "init"
+@@ -72,20 +151,22 @@ enum EngineTuning {
+         let docs = documents ?? FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+         // GPU command trace: on while Documents/trace-on exists (it is checked every frame, so it can be toggled live).
+         env["HV_PVG_TRACE_FILE"] = docs.appendingPathComponent("trace-on").path
+-        let url = docs.appendingPathComponent("henge-env.txt")
+-        if let text = try? String(contentsOf: url, encoding: .utf8) {
+-            for raw in text.split(whereSeparator: \.isNewline) {
+-                let line = raw.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init)?
+-                    .trimmingCharacters(in: .whitespaces) ?? ""
+-                guard let eq = line.firstIndex(of: "="), eq != line.startIndex else { continue }
+-                // {Documents} stands for this folder: its absolute path changes when Henge is reinstalled.
+-                env[String(line[..<eq]).trimmingCharacters(in: .whitespaces)] = String(line[line.index(after: eq)...])
+-                    .trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "{Documents}", with: docs.path)
++        if useFile {
++            for (key, value) in file.values {
++                if env[key] == nil && key != "HV_SUPERBLOCKS" {
++                    previous.originals.updateValue(getenv(key).map { String(cString: $0) }, forKey: key)
++                }
++                env[key] = value
+             }
+         }
+-        for (k, v) in env.sorted(by: { $0.key < $1.key }) {
+-            setenv(k, v, 1)
+-            HengeLog.log("tuning", "\(k)=\(v)")
++        env["HV_HZ"] = String(choice.hz)
++        for (key, value) in env.sorted(by: { $0.key < $1.key }) {
++            setenv(key, value, 1)
++            if defaults[key] != nil || key == "HV_SUPERBLOCKS" || key == "HV_COMPACT_JIT_METADATA" {
++                HengeLog.log("tuning", "\(key)=\(value)")
++            }
+         }
++        HengeLog.log("tuning", "\(choice.source), \(choice.refresh), overrides \(choice.keys.count), ignored \(choice.ignored)")
++        return choice
+     }
+ }
+diff --git a/ios/Henge/InstallView.swift b/ios/Henge/InstallView.swift
+index 9a8baf1..c0ae746 100644
+--- a/ios/Henge/InstallView.swift
++++ b/ios/Henge/InstallView.swift
+@@ -16,7 +16,10 @@ struct InstallView: View {
+     @ObservedObject private var machines = Machines.shared
+     @State private var jitReady = JITBootstrap.ready
+     @StateObject private var display = DisplayRouter()
+-    @State private var release = MacOSRelease.all.first(where: Installer.haveImage) ?? MacOSRelease.recommended
++    @State private var release = MacOSRelease.recommended
++    @State private var scanning = true
++    @State private var pickedRelease = false
++    @Environment(\.scenePhase) private var installScene
+     @State private var name = "Mac"
+     @State private var ramMB = Device.adaptiveGuestRAMMB
+     @State private var deleteAfter = ExternalInstallStorage.shared.mode.needsExternalDrive
+@@ -53,7 +56,7 @@ struct InstallView: View {
+                     switch installer.phase {
+                     case .idle: chooser
+                     case .checking:
+-                        ProgressView(L10n.text("Preparing macOS installation…"))
++                        ProgressView("Checking \(installer.installingReleaseName) and installation storage…")
+                             .padding(20)
+                     case .downloading, .preparing, .installing: progress
+                     case .done(let text): finished(text)
+@@ -72,13 +75,24 @@ struct InstallView: View {
+                     try? await Task.sleep(nanoseconds: 1_000_000_000)
+                 }
+             }
++            .task(id: "\(refresh)-\(Installer.imageDirectory.path)-\(installer.busy)-\(installScene == .active)") {
++                guard !installer.busy, installScene == .active else { return }
++                scanning = true
++                for option in MacOSRelease.all {
++                    await Installer.inspect(option)
++                    if Task.isCancelled { return }
++                }
++                if !pickedRelease, !Installer.haveImage(release),
++                   let found = MacOSRelease.all.first(where: Installer.haveImage) {
++                    release = found
++                }
++                scanning = false
++            }
+             .fileImporter(isPresented: $pickingExternalFolder, allowedContentTypes: [.folder]) { result in
+                 if case let .success(url) = result {
+                     if extStorage.selectFolder(url) {
+                         deleteAfter = true
+-                        if !Installer.haveImage(release), let found = MacOSRelease.all.first(where: Installer.haveImage) {
+-                            release = found
+-                        }
++                        pickedRelease = false
+                     }
+                     refresh += 1
+                 }
+@@ -137,12 +151,15 @@ struct InstallView: View {
+ 
+     @ViewBuilder private var chooser: some View {
+         DeskHeading(L10n.text("Select Version"))
++        if scanning {
++            ProgressView("Checking available installers…").padding(.bottom, 10)
++        }
+         VStack(spacing: 0) {
+             ForEach(MacOSRelease.all) { r in
+                 HStack(spacing: 0) {
+-                    Button { release = r } label: { versionRow(r) }
++                    Button { pickedRelease = true; release = r } label: { versionRow(r) }
+                         .buttonStyle(.plain)
+-                    if ((Installer.haveImage(r) && Installer.isManagedImage(Installer.imagePath(r))) || Installer.partSize(r) != nil) && !installer.busy {
++                    if (Installer.isManagedImage(Installer.managedImagePath(r)) || Installer.partSize(r) != nil) && !installer.busy {
+                         Button { activeDialog = .deleteDownload(r) } label: {
+                             Image(systemName: "trash")
+                                 .font(.system(size: 15, weight: .medium))
+@@ -156,7 +173,7 @@ struct InstallView: View {
+                     }
+                 }
+                     .contextMenu {
+-                        if (Installer.haveImage(r) && Installer.isManagedImage(Installer.imagePath(r))) || Installer.partSize(r) != nil {
++                        if Installer.isManagedImage(Installer.managedImagePath(r)) || Installer.partSize(r) != nil {
+                             Button(L10n.text("Delete Download"), role: .destructive) { activeDialog = .deleteDownload(r) }
+                         }
+                     }
+@@ -412,7 +429,7 @@ struct InstallView: View {
+     }
+ 
+     private var canInstall: Bool {
+-        guard jitReady && !Device.chipTooOld && !extStorage.isClearing else { return false }
++        guard !scanning && jitReady && !Device.chipTooOld && !extStorage.isClearing else { return false }
+         if extStorage.mode.needsExternalDrive {
+             return extStorage.isConfigured && extStorage.isConnected
+         }
+@@ -448,19 +465,13 @@ struct InstallView: View {
+             VStack(alignment: .leading, spacing: 2) {
+                 HStack(spacing: 6) {
+                     Text(r.name).font(.system(size: 16, weight: .medium)).foregroundStyle(Desk.text)
+-                    if r.id == "26B123" || r.name.contains("27.2") {
++                    if r == MacOSRelease.recommended {
+                         Text(L10n.text("Recommended"))
+                             .font(.system(size: 10, weight: .bold))
+                             .padding(.horizontal, 7)
+                             .padding(.vertical, 2)
+                             .background(Desk.accent.opacity(0.22), in: Capsule())
+                             .foregroundStyle(Desk.accentLight)
+-                        Text(L10n.text("Tested • Apple ID"))
+-                            .font(.system(size: 10, weight: .bold))
+-                            .padding(.horizontal, 7)
+-                            .padding(.vertical, 2)
+-                            .background(Desk.good.opacity(0.2), in: Capsule())
+-                            .foregroundStyle(Desk.good)
+                     } else {
+                         Text(L10n.text("Untested"))
+                             .font(.system(size: 10, weight: .semibold))
+@@ -470,8 +481,12 @@ struct InstallView: View {
+                             .foregroundStyle(Desk.dim)
+                     }
+                 }
++                Text("Build \(r.id)").font(.caption).foregroundStyle(Desk.dim)
+                 if let size = Installer.imageSize(r) {
+                     Text(L10n.format("Downloaded, %@", String(describing: ByteText.string(UInt64(size))))).font(.system(size: 13)).foregroundStyle(Desk.good)
++                } else if !scanning && Installer.candidates(r).contains(where: { FileManager.default.fileExists(atPath: $0.path) }) {
++                    Text("Could not verify this copy. Check the build and drive connection before downloading again.")
++                        .font(.caption).foregroundStyle(.orange)
+                 } else if let part = Installer.partSize(r) {
+                     Text(L10n.format("Downloaded %@ of %@ (resumable)", String(describing: ByteText.string(UInt64(part))), String(describing: ByteText.string(UInt64(r.bytes)))))
+                         .font(.system(size: 13)).foregroundStyle(Desk.dim)
+diff --git a/ios/Henge/Installer.swift b/ios/Henge/Installer.swift
+index ddc82bd..53b2aed 100644
+--- a/ios/Henge/Installer.swift
++++ b/ios/Henge/Installer.swift
+@@ -13,7 +13,7 @@ struct MacOSRelease: Identifiable, Hashable {
+     var macBytes: Int64 = 24 << 30
+ 
+     /// The builds offered, oldest first. Apple's catalog (mesu.apple.com) only lists the newest;
+-    /// these are the same images from Apple's CDN, and Apple still signs them for virtual Macs.
++    /// availability and signing can change independently of this list.
+     static let all: [MacOSRelease] = [
+         /* macOS Monterey 12.6 (21G115, 2022FallFCS/fullrestores/012-40537/0EC7C669-13E9-49FB-BD64-9EECC1D174B2) installs and boots,
+            but its GPU driver (protocol 0x1f) never starts WindowServer's GPU work under Henge yet: not offered until it does. */
+@@ -32,6 +32,9 @@ struct MacOSRelease: Identifiable, Hashable {
+         MacOSRelease(id: "26B123", name: "macOS 27.2",
+                      url: URL(string: "https://updates.cdn-apple.com/2026FallFCS/c9671975-52db-4fb5-9af2-00217169ba8d/UniversalMac_27.2_26B123_Restore.ipsw")!,
+                      bytes: 24_409 << 20, note: "Tested on iPad Pro. Apple Account sign-in may be unavailable."),
++        MacOSRelease(id: "26C62", name: "macOS 27.3",
++                     url: URL(string: "https://updates.cdn-apple.com/2026FallFCS/4686dae0-e307-41d0-91de-505318423d84/UniversalMac_27.3_26C62_Restore.ipsw")!,
++                     bytes: 24_500 << 20, note: "Optional for a new Mac. Guest boot and Apple Account support are unverified."),
+     ]
+ 
+     /// Selected in the Install tab when nothing is downloaded yet: primary tested build.
+@@ -104,15 +107,23 @@ final class Installer: NSObject, ObservableObject {
+         imageDirectory.appendingPathComponent("\(r.id).ipsw")
+     }
+ 
+-    static func imagePath(_ r: MacOSRelease) -> URL {
++    static func candidates(_ r: MacOSRelease) -> [URL] {
+         let managed = managedImagePath(r)
+-        if RestoreImageValidation.shared.validatedSize(of: managed, expectedBuild: r.id) != nil {
+-            return managed
+-        }
+-        if usingExternalInstallFiles, let preexisting = ExternalInstallStorage.shared.preexistingImage(for: r) {
+-            return preexisting
++        guard usingExternalInstallFiles, let root = ExternalInstallStorage.shared.folderURL else { return [managed] }
++        return [managed, root.appendingPathComponent(r.url.lastPathComponent),
++                root.appendingPathComponent("\(r.id).ipsw")]
++    }
++
++    static func inspect(_ r: MacOSRelease) async {
++        for url in candidates(r) {
++            guard !Task.isCancelled else { return }
++            if await RestoreImageValidation.shared.inspect(url, build: r.id) != nil { return }
+         }
+-        return managed
++    }
++
++    static func imagePath(_ r: MacOSRelease) -> URL {
++        candidates(r).first { RestoreImageValidation.shared.cachedSize(of: $0, expectedBuild: r.id) != nil }
++            ?? managedImagePath(r)
+     }
+ 
+     static func isManagedImage(_ url: URL) -> Bool {
+@@ -121,7 +132,7 @@ final class Installer: NSObject, ObservableObject {
+ 
+     /// The size of the image ready for install, if a whole one is there (the listed sizes are rounded).
+     static func imageSize(_ r: MacOSRelease) -> Int64? {
+-        RestoreImageValidation.shared.validatedSize(of: imagePath(r), expectedBuild: r.id)
++        RestoreImageValidation.shared.cachedSize(of: imagePath(r), expectedBuild: r.id)
+     }
+ 
+     static func haveImage(_ r: MacOSRelease) -> Bool { imageSize(r) != nil }
+@@ -226,6 +237,14 @@ final class Installer: NSObject, ObservableObject {
+                 }
+             }
+             do {
++                let selectedRoot = Self.imageDirectory
++                let selectedDrive = mode.needsExternalDrive ? ExternalInstallStorage.shared.currentDriveTarget() : nil
++                await Self.inspect(release)
++                try Task.checkCancellation()
++                guard selectedRoot == Self.imageDirectory, mode == Self.activeMode,
++                      !mode.needsExternalDrive || selectedDrive == ExternalInstallStorage.shared.currentDriveTarget() else {
++                    throw message("Installation storage changed. Select the location again.")
++                }
+                 try checkSpace(release, diskGB: safeDiskGB)
+                 mode = Self.activeMode
+                 usedExternalFiles = Self.usingExternalInstallFiles
+@@ -241,6 +260,14 @@ final class Installer: NSObject, ObservableObject {
+                 let rom = try await BootROM.file() // before the long download, so a problem shows up at once
+                 HengeLog.log("install", "boot ROM ready (mode=\(mode.rawValue))")
+                 let ipsw = try await download(release, directory: imageDirectory, validating: installDriveTarget)
++                phase = .checking
++                guard installDriveTarget?.isAvailable != false,
++                      MachineStorageSafety.isRegularFile(ipsw, within: installDriveTarget?.rootURL ?? Machines.root),
++                      await RestoreImageValidation.shared.inspect(ipsw, build: release.id) != nil,
++                      installDriveTarget?.isAvailable != false else {
++                    throw message("Could not verify \(release.name) (\(release.id)) for VirtualMac2,1. Check the installer and storage connection.")
++                }
++                try Task.checkCancellation()
+                 phase = .preparing
+                 var mac = try await prepare(name: name, ramMB: ramMB, cpus: cpus, diskGB: safeDiskGB, rom: rom, onExternal: vmOnExternal)
+                 mac.osName = release.name
+@@ -335,10 +362,13 @@ final class Installer: NSObject, ObservableObject {
+         let dest = directory.appendingPathComponent("\(r.id).ipsw")
+         let existing = Self.imagePath(r)
+         if MachineStorageSafety.isRegularFile(existing, within: approvedRoot),
+-           RestoreImageValidation.shared.validatedSize(of: existing, expectedBuild: r.id) != nil {
++           RestoreImageValidation.shared.cachedSize(of: existing, expectedBuild: r.id) != nil {
+             HengeLog.log("install", "using the downloaded \(r.name)")
+             return existing
+         }
++        guard !FileManager.default.fileExists(atPath: dest.path) else {
++            throw message("A copy of \(r.name) could not be verified. Check the drive or remove the existing installer in Install before downloading again.")
++        }
+         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+         Machines.excludeFromBackup(directory)
+         phase = .downloading
+@@ -353,6 +383,7 @@ final class Installer: NSObject, ObservableObject {
+             guard driveTarget?.isAvailable != false else {
+                 throw message("External SSD disconnected or changed. Download stopped.")
+             }
++            phase = .downloading
+             let d = RangedDownload(url: r.url, part: part, approvedRoot: approvedRoot, validating: driveTarget) { have, total in
+                 Task { @MainActor in
+                     Installer.shared.received = have
+@@ -362,28 +393,37 @@ final class Installer: NSObject, ObservableObject {
+             do {
+                 // A previous launch can finish writing before the final rename.
+                 // Keep the same cancellation, validation and safe promotion path.
+-                if attempt == 1 && MachineStorageSafety.isRegularFile(part, within: approvedRoot)
+-                    && RestoreImageValidation.shared.validatedSize(of: part, expectedBuild: r.id) != nil {
++                if attempt == 1, MachineStorageSafety.isRegularFile(part, within: approvedRoot),
++                   await RestoreImageValidation.shared.inspect(part, build: r.id) != nil {
+                     HengeLog.log("install", "reusing verified restore download")
+                 } else {
+                     try await d.run()
+                 }
+                 try Task.checkCancellation()
+-                guard RestoreImageValidation.shared.validatedSize(of: part, expectedBuild: r.id) != nil else {
+-                    throw RestoreDownloadError.invalidImage
++                phase = .checking
++                let verified = await RestoreImageValidation.shared.inspect(part, build: r.id)
++                try Task.checkCancellation()
++                guard driveTarget?.isAvailable != false else {
++                    throw message("External SSD disconnected. Reconnect it and try again.")
++                }
++                guard verified != nil else {
++                    throw RestoreDownloadError.invalidImage(r.name, r.id)
+                 }
+                 try Task.checkCancellation()
+-                if FileManager.default.fileExists(atPath: dest.path) {
+-                    guard RestoreImageValidation.isManagedFile(dest, in: directory) else {
+-                        throw message("The image destination is not a regular file managed by iDream; the existing file was kept.")
+-                    }
+-                    _ = try MachineStorageSafety.removeRegularFile(dest, approvedRoot: approvedRoot, validating: driveTarget)
++                // Exclusive rename protects an image that arrived during the download.
++                guard !FileManager.default.fileExists(atPath: dest.path) else {
++                    throw RestoreDownloadError.conflict
+                 }
+                 try MachineStorageSafety.promoteRegularFile(from: part, to: dest, approvedRoot: approvedRoot,
+                                                            validating: driveTarget)
+                 return dest
+             } catch {
+-                if error is RestoreDownloadError || (error as? RangedDownload.Failure)?.shouldRestartPartialDownload == true {
++                if error is RestoreDownloadError {
++                    // A full but mismatched image must not trigger twenty multi-GB downloads.
++                    // Retain it for explicit removal in Install, including on a transient read failure.
++                    throw error
++                }
++                if (error as? RangedDownload.Failure)?.shouldRestartPartialDownload == true {
+                     guard RestoreImageValidation.isManagedFile(part, in: directory) else { throw error }
+                     _ = try MachineStorageSafety.removeRegularFile(part, approvedRoot: approvedRoot, validating: driveTarget)
+                 }
+@@ -571,9 +611,15 @@ final class Installer: NSObject, ObservableObject {
+ }
+ 
+ private enum RestoreDownloadError: LocalizedError {
+-    case invalidImage
++    case invalidImage(String, String)
++    case conflict
+ 
+     var errorDescription: String? {
+-        "The downloaded IPSW is incomplete, corrupted, or mismatched and will be re-downloaded; any pre-copied image will not be deleted."
++        switch self {
++        case .conflict:
++            return "Another installer appeared during download. Both copies were kept. Reopen Install to check them."
++        case let .invalidImage(name, build):
++            return "Cannot verify \(name) (\(build)) for VirtualMac2,1. Check the drive connection. If the error persists, delete this download in Install and try again. Your Macs are unchanged."
++        }
+     }
+ }
+diff --git a/ios/Henge/RestoreImageValidation.swift b/ios/Henge/RestoreImageValidation.swift
+index 064b686..63665ae 100644
+--- a/ios/Henge/RestoreImageValidation.swift
++++ b/ios/Henge/RestoreImageValidation.swift
+@@ -18,6 +18,7 @@ final class RestoreImageValidation: @unchecked Sendable {
+     }
+ 
+     private let lock = NSLock()
++    private let worker = NSLock()
+     private let validateArchive: (URL, String?) -> Bool
+     private var cache: [Fingerprint: Bool] = [:]
+ 
+@@ -59,13 +60,35 @@ final class RestoreImageValidation: @unchecked Sendable {
+         (vmState == 0 || vmState == 2) && (canStart || step == 100 || step == 101)
+     }
+ 
+-    func validatedSize(of url: URL, expectedBuild: String? = nil) -> Int64? {
++    // UI reads never parse a ZIP or wait behind a large manifest.
++    private func cached(_ key: Fingerprint) -> Bool? {
+         lock.lock()
+         defer { lock.unlock() }
++        return cache[key]
++    }
++
++    func cachedSize(of url: URL, expectedBuild: String) -> Int64? {
++        guard let key = fingerprint(of: url, build: expectedBuild), cached(key) == true else { return nil }
++        return key.bytes
++    }
++
++    func inspect(_ url: URL, build: String) async -> Int64? {
++        if Task.isCancelled { return nil }
++        let bytes = await Task.detached(priority: .utility) { [self] in
++            validatedSize(of: url, expectedBuild: build)
++        }.value
++        return Task.isCancelled ? nil : bytes
++    }
++
++    func validatedSize(of url: URL, expectedBuild: String? = nil) -> Int64? {
++        worker.lock()
++        defer { worker.unlock() }
+         guard let key = fingerprint(of: url, build: expectedBuild) else { return nil }
+-        if let valid = cache[key] { return valid ? key.bytes : nil }
++        if let valid = cached(key) { return valid ? key.bytes : nil }
+         let valid = hasZIPHeader(url) && validateArchive(url, expectedBuild)
+         guard fingerprint(of: url, build: expectedBuild) == key else { return nil }
++        lock.lock()
++        defer { lock.unlock() }
+         if cache.count >= 128 { cache.removeAll(keepingCapacity: true) }
+         cache[key] = valid
+         return valid ? key.bytes : nil
+diff --git a/ios/Henge/SessionView.swift b/ios/Henge/SessionView.swift
+index 4b0fa2a..7a91abf 100644
+--- a/ios/Henge/SessionView.swift
++++ b/ios/Henge/SessionView.swift
+@@ -31,6 +31,7 @@ struct SessionView: View {
+     @State private var started = Date()
+     @State private var thermalState = ProcessInfo.processInfo.thermalState
+     @State private var bootRAM: UInt64 = 0 /* what the Mac was started with, which a save is for */
++    @State private var tuning: EngineTuning.Decision?
+     @State private var requestedRAMMB = 0
+     @State private var bootCPUs: Int = 4
+     @State private var ramMode: Int32 = 0
+@@ -805,6 +806,10 @@ struct SessionView: View {
+                     }
+                     .disabled(busy != nil)
+                 }
++                if let tuning {
++                    SessionPowerDetails(plan: tuning, mac: runningMac ?? mac, cpuCount: bootCPUs,
++                                        thermal: thermalState)
++                }
+                 Section(phase) {
+                     let ramText = bootRAM % 1024 == 0
+                         ? "\(bootRAM / 1024) GB"
+@@ -1035,7 +1040,7 @@ struct SessionView: View {
+         MdnsBridge.shared.start()
+         MicForwarder.shared.register()
+         CameraForwarder.shared.register()
+-        EngineTuning.apply()
++        tuning = EngineTuning.apply()
+         applyHostHeat(ProcessInfo.processInfo.thermalState)
+         var configuredMac = liveMac
+         if configuredMac.ensureHardwareIdentity() {
+@@ -1226,3 +1231,30 @@ struct SessionView: View {
+         InstantResume.forceStop(currentMac)
+     }
+ }
++
++private struct SessionPowerDetails: View {
++    let plan: EngineTuning.Decision
++    let mac: VirtualMac
++    let cpuCount: Int
++    let thermal: ProcessInfo.ThermalState
++
++    var body: some View {
++        Section {
++            LabeledContent("Power at startup", value: plan.source)
++            LabeledContent("Requested refresh", value: plan.refresh)
++            LabeledContent("JIT cache at launch", value: "\(JITBootstrap.jitBytes >> 20) MB")
++            LabeledContent("Memory selection", value: mac.adaptsToHost ? "Auto-adapt" : "Mac settings")
++            LabeledContent("CPUs requested / started", value: "\(mac.configuredCPUs) / \(cpuCount)")
++            if plan.waitMode == "2" && (thermal == .serious || thermal == .critical) {
++                Label("Heat protection is letting CPUs sleep during long waits.", systemImage: "thermometer.high")
++            }
++            if !plan.keys.isEmpty {
++                Label("File overrides active (\(plan.keys.count))", systemImage: "doc.text")
++            }
++        } header: {
++            Text("Session settings")
++        } footer: {
++            Text("Power Mode is selected when the Mac starts. Saved sessions can keep their previous display and memory. The requested refresh rate can differ from measured FPS.")
++        }
++    }
++}
+diff --git a/ios/Henge/SettingsView.swift b/ios/Henge/SettingsView.swift
+index 3732d33..94fb531 100644
+--- a/ios/Henge/SettingsView.swift
++++ b/ios/Henge/SettingsView.swift
+@@ -156,12 +156,11 @@ struct SettingsView: View {
+                         Text(L10n.text("Battery")).tag(EngineTuning.PowerPolicy.battery.rawValue)
+                     }
+                     .pickerStyle(.segmented)
+-                    Text(L10n.text("Automatic follows Low Power Mode when the Mac starts. Battery requests 30 Hz, turns off priority boost and faster idle wakeup, and lets CPUs sleep during long waits. Standard uses your settings below. The henge-env.txt file takes priority."))
+-                        .font(.footnote).foregroundStyle(.secondary)
++                    StartupPowerSummary(policy: powerPolicy, requestedHz: refreshRate)
+                     Picker(L10n.text("Display Refresh Rate"), selection: $refreshRate) {
+                         Text("30 Hz").tag(30)
+                         Text("60 Hz").tag(60)
+-                        Text("120 Hz").tag(120)
++                        Text("120 Hz").tag(120).disabled(Device.maxDisplayRefreshHz < 120)
+                     }
+                     .pickerStyle(.segmented)
+                     Toggle(L10n.text("Boost Virtual CPU Scheduling Priority"), isOn: $pCoreQos)
+@@ -176,7 +175,7 @@ struct SettingsView: View {
+                         Text("1.5 GB").tag(1536)
+                         Text("1.75 GB").tag(1792)
+                     }
+-                    Text(L10n.text("A larger code cache reduces recompilation and improves smoothness (requires restarting iDream); lower this if JIT fails to enable on lower-memory devices."))
++                    Text(L10n.text("A larger cache uses more memory. Restart iDream to change the cache. If JIT cannot start, try a smaller size."))
+                         .font(.footnote).foregroundStyle(.secondary)
+                     Toggle(isOn: $compactJitMetadata) {
+                         Label(L10n.text("Compact JIT Metadata (Experimental)"), systemImage: "memorychip")
+@@ -184,7 +183,7 @@ struct SettingsView: View {
+                     }
+                     .help(L10n.text("Preserves code cache capacity and active blocks; applies on next Mac boot."))
+                     .accessibilityIdentifier("jit-compact-metadata-toggle")
+-                    Text(L10n.text("30 Hz saves power, 60 Hz is smoothest (non-120 Hz devices cap at 60 Hz). Changes apply on next Mac boot."))
++                    Text(L10n.text("These are your Standard settings. Battery temporarily adjusts the refresh rate, CPU priority and idle wakeup. Your saved choices stay intact."))
+                         .font(.footnote).foregroundStyle(.secondary)
+                 }
+                 .listRowBackground(Desk.card)
+@@ -338,3 +337,53 @@ struct SettingsView: View {
+         }
+     }
+ }
++
++/// Preview only. Changing preferences must never change a running guest.
++private struct StartupPowerSummary: View {
++    let policy: String
++    let requestedHz: Int
++    @Environment(\.scenePhase) private var scenePhase
++    @AppStorage(EngineTuning.useFileKey) private var useFile = true
++    @State private var file = EngineTuning.Overrides()
++    @State private var lowPower = EngineTuning.hostLowPower
++
++    private func refresh() {
++        lowPower = EngineTuning.hostLowPower
++        file = EngineTuning.overrides()
++    }
++
++    var body: some View {
++        let plan = EngineTuning.decision(policy: EngineTuning.PowerPolicy(rawValue: policy) ?? .automatic,
++                                         lowPower: lowPower, requestedHz: requestedHz, file: file, useFile: useFile)
++        VStack(alignment: .leading, spacing: 8) {
++            LabeledContent("Next Mac start", value: plan.source)
++            LabeledContent("Requested refresh", value: plan.refresh)
++            if plan.policy == .automatic {
++                Text(lowPower ? "Low Power Mode is on. Automatic will use Battery." :
++                                "Automatic uses Standard while Low Power Mode is off.")
++            }
++            Text("Auto-adapt in Mac settings controls memory, CPU limits and display size separately.")
++            if file.present {
++                Toggle("Use henge-env.txt overrides", isOn: $useFile)
++                if !plan.keys.isEmpty {
++                    Text("File overrides take priority. Turn them off to use the app settings without deleting the file.")
++                    DisclosureGroup("Overridden settings (\(plan.keys.count))") {
++                        ForEach(plan.keys.sorted(), id: \.self) { key in
++                            Text(key).font(.caption.monospaced()).frame(maxWidth: .infinity, alignment: .leading)
++                        }
++                    }
++                }
++                if plan.ignored > 0 {
++                    Label("Some file settings were skipped. Check the file format and supported refresh rates. Legacy display interrupts are disabled.", systemImage: "exclamationmark.triangle")
++                        .foregroundStyle(.orange)
++                }
++            }
++        }
++        .font(.footnote)
++        .onAppear(perform: refresh)
++        .onChange(of: scenePhase) { _, phase in if phase == .active { refresh() } }
++        .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
++            lowPower = EngineTuning.hostLowPower
++        }
++    }
++}
+diff --git a/tests/jit_programs.S b/tests/jit_programs.S
+index b149c3a..205c0b6 100644
+--- a/tests/jit_programs.S
++++ b/tests/jit_programs.S
+@@ -265,5 +265,36 @@ PROGRAM pac
+ 2:  mov x10, x30
+ END pac
+ 
++
++PROGRAM kickflags
++    mov x2, #30
++    mov w4, #1
++1:  subs x2, x2, #1
++    str w4, [x0, #960]
++    b.ne 1b
++    mov x0, #0
++    mov x4, #0
++END kickflags
++
++PROGRAM kickreg
++    mov x2, #30
++    mov w4, #1
++1:  subs x2, x2, #1
++    str w4, [x0, #960]
++    cbnz x2, 1b
++    mov x0, #0
++    mov x4, #0
++END kickreg
++
++PROGRAM kickbit
++    mov x2, #30
++    mov w4, #1
++1:  subs x2, x2, #1
++    str w4, [x0, #960]
++    tbnz x2, #0, 1b
++    mov x0, #0
++    mov x4, #0
++END kickbit
++
+     .p2align 14
+ _jit_programs_finish:
+diff --git a/tests/test_dt_fixup.c b/tests/test_dt_fixup.c
+index 5c47656..c0a1d86 100644
+--- a/tests/test_dt_fixup.c
++++ b/tests/test_dt_fixup.c
+@@ -504,13 +504,13 @@ static void test_identity_fdt(void) {
+    able to start on a fresh buffer afterwards. */
+ static void test_stop_waits_for_the_scan_thread(void) {
+     uint64_t size = 8 << 20;
+-    for (int round = 0; round < 2; round++) {
++    for (int round = 0; round < 12; round++) {
+         uint8_t *ram = calloc(1, size);
+         CHECK(ram != NULL);
+         if (!ram) return;
+         CHECK(hv_dt_fixup_start(ram, size, 0, "iPhone 17 Pro", NULL) == 1);
+         hv_dt_fixup_run();
+-        usleep(5000); /* let it enter a pass over the buffer */
++        if (round % 2) usleep(5000); /* alternate immediate and in-flight stops */
+         hv_dt_fixup_stop();
+         free(ram); /* the thread must no longer read it */
+     }
+diff --git a/tests/test_engine_tuning.swift b/tests/test_engine_tuning.swift
+index 42c2387..15deda6 100644
+--- a/tests/test_engine_tuning.swift
++++ b/tests/test_engine_tuning.swift
+@@ -68,6 +68,27 @@ struct EngineTuningTests {
+         expect(environment("HV_STATS") == "0", "Removing the diagnostic override disables profiling on the next boot")
+         expect(environment("HV_SYNC_WAIT") == "2", "Removing the override restores the heat policy")
+ 
++        setenv("HV_HOIST_CHECK", "1", 1)
++        unsetenv("HV_EXTRA")
++        try "HV_HZ=120\nHV_HOIST_CHECK=0\nHV_EXTRA=2\nHV_EXTRA=3\nHV_PVG_VBLANK=1\nHV_SYNC_WAIT=-1\n".write(to: envFile, atomically: true, encoding: .utf8)
++        let file = EngineTuning.overrides(documents: documents)
++        let preview = EngineTuning.decision(policy: .automatic, lowPower: true, requestedHz: 60, file: file, useFile: true)
++        expect(environment("HV_EXTRA") == nil, "Preview cannot change the running engine")
++        let applied = EngineTuning.apply(defaults: preferences, documents: documents, lowPower: true)
++        expect(preview.hz == applied.hz && applied.hz == 60 && applied.capped, "Preview matches the panel cap")
++        expect(applied.ignored == 2 && applied.keys.count == 3, "Unsafe and malformed settings reported")
++        expect(environment("HV_PVG_VBLANK") == nil && applied.waitMode == "1", "Disconnect event and negative waits blocked")
++        expect(environment("HV_EXTRA") == "3" && environment("HV_HOIST_CHECK") == "0", "Last value wins")
++        preferences.set(false, forKey: EngineTuning.useFileKey)
++        let clean = EngineTuning.apply(defaults: preferences, documents: documents, lowPower: true)
++        expect(clean.hz == 30 && clean.keys.isEmpty && clean.battery, "Ignore file without deleting it")
++        expect(environment("HV_EXTRA") == nil && environment("HV_HOIST_CHECK") == "1", "Restore inherited value and remove custom keys")
++        preferences.set(true, forKey: EngineTuning.useFileKey)
++        EngineTuning.apply(defaults: preferences, documents: documents)
++        try "HV_HZ=0\n".write(to: envFile, atomically: true, encoding: .utf8)
++        let changed = EngineTuning.apply(defaults: preferences, documents: documents)
++        expect(changed.hz == 60 && changed.ignored == 1, "Invalid file rate falls back to preferences")
++        expect(environment("HV_EXTRA") == nil && environment("HV_HOIST_CHECK") == "1", "Edited file drops stale values")
+         print("Engine tuning: \(checks) checks passed")
+     }
+ }
+diff --git a/tests/test_ipsw_validation.c b/tests/test_ipsw_validation.c
+index 436ba97..4a92bd6 100644
+--- a/tests/test_ipsw_validation.c
++++ b/tests/test_ipsw_validation.c
+@@ -12,7 +12,7 @@
+ static int checks, failures;
+ static char root[] = "/tmp/henge-ipsw-validation-XXXXXX";
+ static const char *names[] = {"valid.ipsw", "binary.ipsw", "missing.ipsw", "invalid.ipsw",
+-                              "wrong-product.ipsw", "missing-payload.ipsw", "truncated.ipsw", "crc.ipsw"};
++                              "wrong-product.ipsw", "missing-payload.ipsw", "truncated.ipsw", "crc.ipsw", "large.ipsw"};
+ 
+ static void check(int condition, const char *name) {
+     checks++;
+@@ -151,6 +151,36 @@ int main(void) {
+     copy_and_damage("crc.ipsw", 0);
+     path(file, sizeof file, "crc.ipsw");
+     check(hv_ipsw_validate(file, "24G90") != 0, "damaged manifest CRC rejected");
++    // Newer builds can exceed the previous 16 MiB metadata limit.
++    if (plist_from_memory(manifest, (uint32_t)strlen(manifest), &parsed, NULL) != PLIST_ERR_SUCCESS) return 2;
++    binary = NULL;
++    plist_set_string_val(plist_dict_get_item(parsed, "ProductBuildVersion"), "26C62");
++    plist_set_string_val(plist_dict_get_item(parsed, "ProductVersion"), "27.3");
++    size_t payload_size = 17u << 20;
++    char *pad = calloc(payload_size, 1);
++    if (!pad) return 2;
++    plist_dict_set_item(parsed, "Fixture", plist_new_data(pad, payload_size));
++    free(pad);
++    plist_to_bin(parsed, &binary, &binary_size);
++    if (!binary || binary_size < payload_size) return 2;
++    make_archive("large.ipsw", binary, binary_size, "OS.dmg");
++    free(binary);
++    path(file, sizeof file, "large.ipsw");
++    check(hv_ipsw_validate(file, "26C62") == 0, "27.3 large manifest");
++    check(hv_ipsw_validate(file, "26B123") != 0, "27.3 must not stand in for 27.2");
++    plist_dict_remove_item(parsed, "Fixture");
++    plist_t identities = plist_dict_get_item(parsed, "BuildIdentities");
++    for (int i = 1; i <= 1024; ++i) {
++        plist_array_append_item(identities, plist_copy(plist_array_get_item(identities, 0)));
++        if (i < 1023) continue;
++        binary = NULL;
++        plist_to_bin(parsed, &binary, &binary_size);
++        if (!binary || !binary_size) return 2;
++        make_archive("large.ipsw", binary, binary_size, "OS.dmg");
++        free(binary);
++        check((hv_ipsw_validate(file, "26C62") == 0) == (i == 1023), "identity count bound");
++    }
++    plist_free(parsed);
+     printf("IPSW validation: %d checks, %d failures\n", checks, failures);
+     return failures ? 1 : 0;
+ }
+diff --git a/tests/test_jit.c b/tests/test_jit.c
+index 3208a93..b937a85 100644
+--- a/tests/test_jit.c
++++ b/tests/test_jit.c
+@@ -2,6 +2,16 @@
+ 
+ #include <stdlib.h>
+ 
++DECLARE_PROGRAM(kickflags);
++DECLARE_PROGRAM(kickreg);
++DECLARE_PROGRAM(kickbit);
++_Static_assert(offsetof(HvCpu, exit_req) == 960, "fixture offset");
++static void self_address(HvCpu *cpu) { cpu->x[0] = (uint64_t)(uintptr_t)cpu; }
++static const TestProgram kicks[] = {
++    TEST_PROGRAM(kickflags),
++    TEST_PROGRAM(kickreg),
++    TEST_PROGRAM(kickbit),
++};
+ DECLARE_PROGRAM(arith);
+ DECLARE_PROGRAM(loop);
+ DECLARE_PROGRAM(condbr);
+@@ -54,6 +64,22 @@ int main(void) {
+             failed += bad != 0;
+         }
+     }
++    printf("effective hoist = %d\n", hv_knob[HV_K_HOIST]);
++    static HvCpu initial, ref;
++    static _Alignas(16384) HvCpu translated;
++    hv_machine_add_ram(&m, (uint64_t)(uintptr_t)&translated, sizeof translated, &translated, 0);
++    for (size_t i = 0; i < sizeof kicks / sizeof kicks[0]; ++i) {
++        const TestProgram *p = &kicks[i];
++        seed_cpu(&initial, 77 + i, sp);
++        ref = initial;
++        self_address(&ref);
++        hv_native_run(&ref, p->native);
++        int bad = run_jit(&m, p, &initial, &translated, self_address);
++        if (!bad) bad = compare_cpus(p->name, &ref, &translated);
++        if (ref.exit_req != 1 || ref.x[2] != (i == 2 ? 28 : 0)) bad = 1;
++        printf("%s exit test %s\n", p->name, bad ? "FAIL" : "ok");
++        failed += bad != 0;
++    }
+     /* PAC: compare against the inputs, with canonical pointers in the registers. */
+     {
+         static HvCpu init, jit;
+diff --git a/tests/test_pvg_replay_cost.m b/tests/test_pvg_replay_cost.m
+new file mode 100644
+index 0000000..cde787a
+--- /dev/null
++++ b/tests/test_pvg_replay_cost.m
+@@ -0,0 +1,90 @@
++/* From Leviidev/Henge PR 246, 9f4314a. */
++/* What one submit costs the replay, with no guest and no image: stand a machine
++   up, hand-build execs and time them. An exec is 24 bytes -- {op|skip, size,
++   stamp, task, nres, nbuf} -- so the fixed cost of the path (dispatch to the
++   worker, a Metal command buffer, the commit, the wait for the GPU) is what a
++   task with no resources and no command list spends, and that is the floor a
++   real frame pays per submit on top of whatever it actually draws.
++
++   The device accumulates its own split of every exec into encoding and waiting
++   for the GPU and prints it every 2000 (devices/pvg_metal.m), so the run also
++   prints where the time goes rather than trusting the wall clock alone.
++
++   As a regression test it fails if a submit costs more than SUBMIT_BUDGET_US;
++   3.6 us is what an A18 Pro measures, and the budget is set well above that so
++   a slower machine does not fail it — it is there to catch the path becoming
++   synchronous with the GPU, or a commit per resource, not to police cycles.
++
++   Usage: test_pvg_replay_cost [submits]   (default 20000) */
++#import <Foundation/Foundation.h>
++#import <QuartzCore/CAMetalLayer.h>
++#include "pvg_lite.h"
++#include "vmapple.h"
++#include <stdlib.h>
++#include <time.h>
++#include <unistd.h>
++
++/* 3.6 us measured on an A18 Pro; the guard is loose on purpose (see above). */
++#define SUBMIT_BUDGET_US 20.0
++
++static HvMachine machine;
++static HvCpu cpus[2];
++static HvVmapple board;
++
++static double now_seconds(void) {
++    struct timespec t;
++    clock_gettime(CLOCK_MONOTONIC, &t);
++    return (double)t.tv_sec + (double)t.tv_nsec / 1e9;
++}
++
++int main(int argc, char **argv) {
++    uint32_t n = argc > 1 ? (uint32_t)atoi(argv[1]) : 20000;
++    if (n < 4000) n = 4000; /* the device prints its split every 2000 execs */
++    alarm(120);
++
++    HvCfgParams cfg = {.nr_cpus = 2};
++    if (hv_machine_init(&machine, 4 << 20) ||
++        hv_vmapple_create(&board, &machine, cpus, 64 << 20, NULL, NULL, &cfg, NULL)) {
++        fprintf(stderr, "machine or board failed\n");
++        return 1;
++    }
++    hv_vmapple_reset_cpu(&board);
++    HvPvgMetal *metal = hv_pvg_metal_create(board.pvg);
++    if (!metal) {
++        fprintf(stderr, "Metal replay unavailable\n");
++        return 1;
++    }
++    CAMetalLayer *layer = [CAMetalLayer layer];
++    hv_pvg_metal_set_layer(metal, (__bridge void *)layer);
++
++    printf("submits %u, task 0, no resources, no command list\n", n);
++    fflush(stdout);
++    double t0 = now_seconds();
++    for (uint32_t i = 0; i < n; i++) {
++        uint32_t *cmd = calloc(6, sizeof *cmd);
++        if (!cmd) return 1;
++        cmd[0] = 0x43; /* exec, no barrier words */
++        cmd[1] = 24;
++        cmd[2] = i + 1; /* stamp */
++        hv_pvg_metal_submit(metal, board.pvg, 0, cmd, 24);
++    }
++    double submitted = now_seconds();
++    /* The worker is asynchronous: quiesce waits for the queue to drain and for
++       every committed command buffer to complete on the GPU. */
++    hv_pvg_metal_quiesce(metal);
++    double drained = now_seconds();
++    hv_pvg_metal_set_layer(metal, NULL);
++    hv_pvg_metal_destroy(metal);
++    hv_vmapple_destroy(&board);
++    hv_machine_free(&machine);
++
++    double per = (drained - t0) / n * 1e6;
++    printf("submitting: %.2f us each (%.0f submits/s)\n", (submitted - t0) / n * 1e6, n / (submitted - t0));
++    printf("drained end to end: %.2f us each (%.0f submits/s)\n", per, 1e6 / per);
++    printf("worker and GPU: %.2f us each\n", (drained - submitted) / n * 1e6);
++    if (per > SUBMIT_BUDGET_US) {
++        fprintf(stderr, "FAIL: %.2f us per submit, over the %.1f us budget\n", per, SUBMIT_BUDGET_US);
++        return 1;
++    }
++    return 0;
++}
+diff --git a/tests/test_restore_image_validation.swift b/tests/test_restore_image_validation.swift
+index 4fec960..3fbbe71 100644
+--- a/tests/test_restore_image_validation.swift
++++ b/tests/test_restore_image_validation.swift
+@@ -27,6 +27,9 @@ struct RestoreImageValidationTests {
+         try data.write(to: userImage)
+         var calls = 0
+         let validation = RestoreImageValidation { _, _ in calls += 1; return true }
++        check(validation.cachedSize(of: image, expectedBuild: "24G90") == nil && calls == 0, "UI lookup does not parse archive")
++        let inspected = await validation.inspect(image, build: "24G90")
++        check(inspected == 64 && validation.cachedSize(of: image, expectedBuild: "24G90") == 64, "worker feeds UI cache")
+         check(validation.validatedSize(of: image, expectedBuild: "24G90") == 64, "validated size")
+         check(validation.validatedSize(of: image, expectedBuild: "24G90") == 64 && calls == 1, "unchanged image cached")
+         check(validation.validatedSize(of: image, expectedBuild: "23G93") == 64 && calls == 2, "build is part of cache key")
+diff --git a/tests/test_web_tile.m b/tests/test_web_tile.m
+index bc415d9..52c6004 100644
+--- a/tests/test_web_tile.m
++++ b/tests/test_web_tile.m
+@@ -302,7 +302,43 @@ static void webkit_pass(void) {
+     puts("WebKit 550: 352x352, five attachments, 123904 colour and alpha pixels, padding and remap passed");
+ }
+ 
++/* Insert before main in tests/test_web_tile.m, which redirects completion
++   to the fixture and includes the real Metal worker. Leviidev/Henge #133.
++   Use the unshifted DeleteTask wire convention in 41d980cb. */
++static int check_delete_task(void) {
++    HvReplay *r = [HvReplay new];
++    r->worker = dispatch_queue_create("test.task.delete", DISPATCH_QUEUE_SERIAL);
++    const uint32_t ids[] = {3, 6, 511, 512, 1025};
++    int bad = 0;
++    for (unsigned i = 0; i < sizeof ids / sizeof *ids; ++i) {
++        uint32_t task = ids[i], neighbour = task >> 1;
++        HvTaskObjectTable *victim = [r taskTable:task];
++        HvTaskObjectTable *live = [r taskTable:neighbour];
++        unsigned before = completed;
++        uint32_t *cmd = calloc(4, sizeof *cmd);
++        assert(cmd && victim && live && live != victim);
++        cmd[0] = 0x20;
++        cmd[1] = 16;
++        cmd[2] = 34;
++        cmd[3] = task;
++        hv_pvg_metal_submit((__bridge HvPvgMetal *)r, NULL, 12, cmd, 16);
++        dispatch_sync(r->worker, ^{});
++        assert(completed == before + 1);
++        BOOL removed = [r existingTaskTable:task] == nil;
++        BOOL retained = [r existingTaskTable:neighbour] == live;
++        printf("delete %u removed %d retained neighbour %d\n", task, (int)removed, (int)retained);
++        bad += !removed || !retained;
++        if (removed) assert([r taskTable:task] != victim);
++    }
++    return bad;
++}
++
+ int main(void) {
++    @autoreleasepool {
++        if (check_delete_task()) return 1;
++        puts("GPU task deletion: 5 neighbouring IDs and reuse passed");
++        completed = 0;
++    }
+     vm_address_t base = 0;
+     assert(vm_allocate(mach_task_self(), &base, ramBytes, VM_FLAGS_ANYWHERE) == KERN_SUCCESS);
+     ram = (uint8_t *)base;

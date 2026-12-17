@@ -29,7 +29,7 @@ jobs:
           latest=$(python3 ../integration/ci/latest_xcode.py)
           if [[ -n "$latest" ]]; then export DEVELOPER_DIR="$latest"; fi
           xcodebuild -version
-          bash ../integration/ci/idream-apply.sh
+          bash ../integration/ci/idream-apply.sh 230
           python3 ../integration/review/combined230/exit_tests.py
           git diff --check
           ulimit -s 65520

@@ -251,7 +251,7 @@ jobs:
           xcrun swiftc -frontend -parse "${sources[@]}" ios/HengeJITHelper/HengeJITMessages.swift
       - name: Install native checks
         if: success() || failure()
-        run: brew install pkg-config libslirp
+        run: brew install pkg-config libslirp cmake
       - name: Verify battery profile and delayed vCPU acknowledgements
         working-directory: Henge
         run: |
@@ -271,6 +271,29 @@ jobs:
         run: |
           set -euo pipefail
           make -k -j4 test-vm-lifecycle test-session-power test-storage-safety test-sill-controls test-memory-config test-input-delivery test-display-routing test-boot-frame test-core 2>&1 | tee ../reports/session.log
+      - name: Validate restore payloads, cache and partial downloads
+        if: success() || failure()
+        working-directory: Henge
+        run: |
+          set -euo pipefail
+          make -k -j4 test-install-safety test-ipsw-validation 2>&1 | tee ../reports/installer.log
+      - name: Verify JIT exits with loop hoisting off and on
+        if: success() || failure()
+        working-directory: Henge
+        run: |
+          set -euo pipefail
+          ulimit -s 65520
+          make -j4 build/test_jit
+          for mode in 0 1; do
+            HV_SUPERBLOCKS=1 HV_HOIST_CHECK="$mode" build/test_jit | tee -a ../reports/loop.log
+          done
+      - name: Measure GPU command replay through completion
+        if: success() || failure()
+        working-directory: Henge
+        run: |
+          set -euo pipefail
+          make -j4 build/test_pvg_replay_cost
+          build/test_pvg_replay_cost | tee ../reports/replay.log
       - name: WebKit surface memory and native Metal regression
         if: success() || failure()
         working-directory: Henge

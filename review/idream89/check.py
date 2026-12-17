@@ -7,7 +7,7 @@ jit=(root/"JIT/JITBootstrap.swift").read_text()
 policy=jit[jit.index("    static let defaultCodeCacheMB"):jit.index("    /// True once the region")]
 policy=policy.replace("static let","let").replace("ProcessInfo.processInfo.physicalMemory >> 20","physical").replace("Entitlements.memoryLimitAtLaunch","limit << 20").replace("UserDefaults.standard.object(forKey: codeCacheKey) as? Int","saved").replace("Bundle.main.bundleIdentifier","bundle")
 installer=(root/"Installer.swift").read_text()
-branch=installer[installer.index("                if attempt == 1 &&"):installer.index("                try Task.checkCancellation()",installer.index("                if attempt == 1 &&"))]
+branch=installer[installer.index("                if attempt == 1,"):installer.index("                try Task.checkCancellation()",installer.index("                if attempt == 1,"))]
 src="""
 import Foundation
 enum HengeLog { static func log(_ key:String, _ text:String) {} }
@@ -18,7 +18,7 @@ return jitBytes >> 20
 struct MachineStorageSafety { static func isRegularFile(_ file:Bool, within root:Int) -> Bool {file} }
 struct RestoreImageValidation {
     static let shared = RestoreImageValidation()
-    func validatedSize(of part:Bool, expectedBuild:Bool) -> Int? {expectedBuild ? 32 : nil}
+    func inspect(_ part:Bool, build:Bool) async -> Int? {build ? 32 : nil}
 }
 class Download {var ran = false
     func run() async throws {ran = true}

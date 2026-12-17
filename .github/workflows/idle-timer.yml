@@ -32,7 +32,7 @@ jobs:
             echo "DEVELOPER_DIR=$latest" >> "$GITHUB_ENV"
           fi
           xcodebuild -version
-          bash ../integration/ci/idream-apply.sh
+          bash ../integration/ci/idream-apply.sh 230
           git apply --index ../integration/review/combined230/idle.patch
           git diff --cached --check
           git write-tree

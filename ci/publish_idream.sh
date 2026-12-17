@@ -29,6 +29,12 @@ for receipt in "$rep/source.txt" "$work/checks/source.txt"; do
     grep -Fx idream_base=6c70d830263d7501013c809c4f2661c66c26ddab "$receipt"
 done
 grep -Fx husk_commit=a1c8039673101202e96566110d407ff9408cd3a1 "$rep/source.txt"
+grep -Fx 'GPU task deletion: 5 neighbouring IDs and reuse passed' "$work/checks/webkit.log"
+grep -Fx 'IPSW validation: 15 checks, 0 failures' "$work/checks/installer.log"
+grep -F 'drained end to end' "$work/checks/replay.log"
+test "$(grep -c 'exit test ok' "$work/checks/loop.log")" = 6
+grep -Fx 'effective hoist = 0' "$work/checks/loop.log"
+grep -Fx 'effective hoist = 1' "$work/checks/loop.log"
 grep -Fx 'Power mode: 17 startup states and 5 process counter checks passed' "$work/checks/battery-profile.log"
 grep -Fx 'Sill controls: 268 checks passed' "$work/checks/session.log"
 grep -F 'Test geometry 704x352' "$work/checks/tiles.log"

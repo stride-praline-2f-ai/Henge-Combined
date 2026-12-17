@@ -36,7 +36,7 @@ jobs:
           test "$(git rev-parse HEAD)" = '${{ matrix.pin }}'
           test "$(uname -m)" = arm64
           xcodebuild -version
-          if [[ '${{ matrix.name }}' = combined ]]; then bash ../integration/ci/idream-apply.sh; fi
+          if [[ '${{ matrix.name }}' = combined ]]; then bash ../integration/ci/idream-apply.sh 230; fi
           git rev-parse HEAD HEAD^{tree}
       - run: brew install pkg-config libslirp
       - name: Build and run each test listed in TESTS

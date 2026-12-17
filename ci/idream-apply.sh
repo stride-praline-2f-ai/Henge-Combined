@@ -4,7 +4,7 @@ base=6c70d830263d7501013c809c4f2661c66c26ddab
 here=$(cd "$(dirname "$0")" && pwd)
 test "$(git rev-parse HEAD)" = "$base"
 git -c user.name='Henge Combined CI' -c user.email='henge-combined@users.noreply.github.com' am --committer-date-is-author-date "$here/idream.mbox"
-test "$(git rev-parse 'HEAD^{tree}')" = "$(cat "$here/idream-tree")"
+test "$(git rev-parse 'HEAD^{tree}')" = "0334a72f46e43b2ada804a69b23314153b38ab13"
 git diff --check "$base" HEAD
 # Verify the entire 229 baseline, then exactly the five reviewed files on top.
 test "$(git rev-parse 'HEAD~1^{tree}')" = "3a0f2a1de2b4f79d1d16da3833b550aebf2ddcf7"
@@ -61,3 +61,11 @@ while read -r path; do
     *) echo "Unexpected change to $path" >&2; exit 1 ;;
   esac
 done < <(git diff --name-only "$base" HEAD)
+# Keep the historical comparison jobs reproducible.
+if [[ ${1:-} == 230 ]]; then exit 0; fi
+git -c user.name='Henge Combined CI' -c user.email='henge-combined@users.noreply.github.com' am --committer-date-is-author-date "$here/idream-231.mbox"
+test "$(git rev-parse 'HEAD^{tree}')" = "$(cat "$here/idream-tree")"
+git diff --check HEAD~1 HEAD
+git diff --exit-code HEAD~1 HEAD -- core host/snapshot.c ios/Henge/Native ios/Henge/Remote ios/Henge/BootDisplay.swift
+git diff --no-color HEAD~1 HEAD -- devices/pvg_metal.m | sed -n '/^--- /,$p' | sed 's/^\(@@ .* @@\).*/\1/' | cmp - "$here/../review/combined230/delete-task.patch"
+if grep -E 'vblank\(|HV_PVG_VBLANK' devices/pvg_lite.c; then exit 1; fi
