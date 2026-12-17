@@ -40,7 +40,7 @@ jobs:
         run: |
           set -euo pipefail
           ulimit -s 65520
-          git -C engine worktree add --detach ../baseline d2dfc868efd0fe2f95511ab596f3bd794014beac
+          git -C engine worktree add --detach ../baseline 2d7cfc1e09ec2668324a06738a472fd801454868
           for tree in baseline engine; do
             make -C "$tree" -j4 -f Makefile -f ../integration/tests/bench_ram_dispatch.mk build/test_bench build/bench_ram_dispatch
           done
