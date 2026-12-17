@@ -1,10 +1,10 @@
 # Henge Combined Ultimate
 
-**[Download Build 250 · Henge-Combined-Ultimate.ipa](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/download/idream-0.0.3-session-250/Henge-Combined-Ultimate.ipa)** · [Prerelease, source and checksums](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/tag/idream-0.0.3-session-250) · [Test results](DEVELOPMENT_STATUS.md)
+**[Download Build 263 · Henge-Combined-Ultimate.ipa](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/download/idream-0.0.3-session-263/Henge-Combined-Ultimate.ipa)** · [Prerelease, source and checksums](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/tag/idream-0.0.3-session-263) · [Test results](DEVELOPMENT_STATUS.md)
 
 [Upgrade guide and limits](release/IDREAM.md) · [Earlier changes in 231](release/BUILD-231.md) · [Original 28-item audit](review/combined230/remaining.md)
 
-This community build starts from **iDream v0.0.3 build 212**. Build 250 improves GPU copies and compute dispatch, adds thermal recovery and guest access controls, and checks storage and standalone JIT ownership. The timer experiment, balloon relief and Metal archives remain opt-in. Desktop Retina, manual pause, Save & Close, automatic reopen and optional **Henge Remote** are preserved.
+This community build starts from **iDream v0.0.3 build 212**. Build 263 adds optional native touch and Pencil input, guest-confirmed window sizing, pressure controls, a segmented translation cache, optional per-Mac plans, storage recovery and WebDAV locks. Desktop Retina, manual pause, Save & Close, automatic reopen and optional **Henge Remote** are preserved.
 
 [Upstream comparison and integration decisions](review/combined230/README.md) · 17 December 2026
 
@@ -18,9 +18,9 @@ The same Mac showed blank pages at 2 virtual CPUs and 15,416 MB on build 227. Th
 
 On Apple Silicon, a controlled test made all 123,904 pixels of a tile transparent on 227. The same case passed on 228. The original iDream renderer also failed that synthetic case, despite working on the reported Mac. **Guest Safari on build 228 is still unconfirmed on the M4 iPad.**
 
-**Check the installed build** in iDream Settings, under **External SSD & Hardware → Version** just above Diagnostic Logs. Build 250 shows `0.0.3 (Build 250)`. The IPA filename is the same across releases. This update retains the WebKit and GPU deletion fixes.
+**Check the installed build** in iDream Settings, under **External SSD & Hardware → Version** just above Diagnostic Logs. Build 263 shows `0.0.3 (Build 263)`. The IPA filename is the same across releases. This update retains the WebKit and GPU deletion fixes.
 
-Before upgrading, resume any saved session in its original build, shut down macOS normally and back up the virtual disk and auxiliary storage. Use the new download and the same signing identity and bundle ID. Keep the installed app and its data in place.
+**Start with a fresh Mac in its own folder.** No migration is required. If replacing an installed app, first resume any saved session in its original build, shut down macOS normally and back up the virtual disk and auxiliary storage. Use the new download and the same signing identity and bundle ID. Keep the installed app and its data in place.
 
 ## Apple Account and memory settings
 
@@ -35,6 +35,8 @@ In **Settings → Performance & Engine Tuning**, check **Next Mac start**. Autom
 **Session Details** shows the startup power choice, requested refresh, CPU settings, RAM allocation, heat state and JIT reservation. The preview changes with Low Power Mode. Running CPU settings stay in place until the next Mac start. Battery and temperature need physical measurement.
 
 Keep your working 4 vCPUs and 8 or 12 GB on the M4. The standalone default JIT cache remains 1536 MB on the reported iPad. Additional manual options are 768, 1280 and 1792 MB. The maximum address reservation grows by 256 MiB. Larger caches cost memory and require restarting iDream. This release also fixes staggered two-finger right clicks and reuses verified complete restore downloads after interruption.
+
+See the [build guide](release/IDREAM.md) for optional timer parking, pressure relief, translation plans and live Standard display sizing. Change memory relief only after shutting down the guest.
 
 ## Battery profile for existing installs
 
@@ -77,8 +79,8 @@ For privacy, network limits, thermal policy and troubleshooting, see the [Remote
 1. Resume saved Macs in the original build, shut down the guest and back up the full Mac folder. The bundle ID is `com.henge.app`. Re-signing with the same ID can replace an earlier installation. Saved sessions are build-specific. Keep the disk and auxiliary storage together.
 2. Check `Henge-Combined-Ultimate.ipa` with `shasum -a 256 Henge-Combined-Ultimate.ipa` against the release checksum. The IPA is ad-hoc signed. Use a sideloading method that supports the target OS, a valid personal provisioning identity and compatible signing of the app, its JIT helper extension and embedded framework. Enable Developer Mode if the installation requires it. Preserve the debugger attachment entitlement. Increased memory and extended address space are subject to provisioning. Unsupported private signing privileges cannot be assumed.
 3. Choose the JIT method supported by that installation. Built-in StikJIT requires pairing and its helper. External StikDebug needs Henge's script. Follow the in-app connection instructions. LiveContainer has different limits and cannot use the embedded helper in the same way. Keep pairing records private.
-4. Obtain the required guest software separately, subject to its license. No Apple boot firmware or macOS installer ships in the IPA. The small sample disk image contains loader test programs. Start with a new test Mac or a backup. The app can download a restore image to a selected folder in Files. Keep that drive connected throughout the install. Guest disks remain local.
-5. For file sharing, enable the folder in Settings → Guest access before starting the Mac, then use the guest setup action in session details. Native five-port touch remains experimental outside this build. Clipboard sync in each direction is optional. A guest is a trust boundary. Only share files and sensors with guests and programs you trust.
+4. Obtain the required guest software separately, subject to its license. No Apple boot firmware or macOS installer ships in the IPA. The small sample disk image contains loader test programs. Start with a new test Mac. The app can download a restore image to a selected folder in Files. Keep that drive connected throughout the install. Use local storage for the first test.
+5. For file sharing, enable the folder in Settings → Guest access before starting the Mac, then use the guest setup action in session details. To try **Native Touch (macOS 27.2+)**, install Henge Helper in the guest and enable the switch. The trackpad remains available until the helper connects. Clipboard sync in each direction is optional. A guest is a trust boundary. Only share files and sensors with guests and programs you trust.
 
 ## Rebuild and verify
 

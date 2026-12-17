@@ -67,7 +67,11 @@ fi
     [[ "$job" == "$native_job" ]]
     # Fetch the archive as binary. The CLI rejects terminal control sequences
     # in raw text responses, including colour from the standard Actions runner.
-    gh api "repos/$GH_REPO/actions/runs/$native/logs" > "$work/native.zip"
+    # A runner acquisition failure has no log. Pin the successful attempt
+    # and its exact job ID rather than combining attempts.
+    attempt=$(gh api "repos/$GH_REPO/actions/jobs/$job" --jq '.run_attempt')
+    [[ "$attempt" =~ ^[1-9][0-9]*$ ]]
+    gh api "repos/$GH_REPO/actions/runs/$native/attempts/$attempt/logs" > "$work/native.zip"
     python3 - "$work/native.zip" "$extra" <<'PYEXTRA'
 from pathlib import Path
 import re, sys, zipfile
@@ -108,6 +112,23 @@ if [[ "$tag" != idream-0.0.3-session-231 ]]; then
     grep -F 'test_dt_fixup: all pass' "$extra"
     grep -E 'tl glue: [[:digit:]]+ copied, output [[:digit:]]+ bytes, 0 failures' "$extra"
     grep -F 'tl glue exit: 0 failures' "$extra"
+fi
+if (( ${tag##*-} >= 263 )); then
+    grep -Fx 'Host budget: phone and tablet pressure, delayed release passed' "$work/checks/battery-profile.log"
+    grep -Fx 'Installer owner: exclusive receipt, size mismatch and retirement passed' "$work/checks/installer.log"
+    grep -Fx 'Auxiliary recovery: save, link, collision and exchange checks ran' "$work/checks/session.log"
+    grep -Fx '1849 checks, 0 failures' "$work/checks/session.log"
+    grep -Fx 'Henge Touch Agent.app/Contents/MacOS/henge-touch-agent' "$rep/package.txt"
+    grep -F 'Display modes: coalescing, stale ack, reconfigure and restore passed' "$extra"
+    grep -F 'Cursor pool: pending completion, remap, retirement, reuse and trim passed' "$extra"
+    grep -F 'WebDAV: linked root, lock enforcement, renewal, release and session reset passed' "$extra"
+    grep -F 'Clipboard consent: denied, allowed and reset passed' "$extra"
+    grep -F 'native touch session: persistence, delayed helper, suspend, fallback and automatic retry passed' "$extra"
+    grep -F 'USB touchscreen: descriptors, transfers, lifts, validation, overflow, reset, hot-plug and watchdog passed' "$extra"
+    grep -F 'native touch: idle polling, immediate wake, transitions, validation, generations, fallback, timeout and HTTP passed' "$extra"
+    grep -F 'trans_cache: 0 failures' "$extra"
+    test "$(grep -Fc 'Remap: 2048 same-ASID remaps, permissions and acknowledgements, 4096 AMX encodings passed' "$extra")" = 2
+    test "$(grep -Ec 'with a 64 KB ring of 2 segments: [1-9][0-9]* evictions .* [1-9][0-9]* exits unchained\), 0 full flushes' "$extra")" = 2
 fi
 grep -Fx 'GPU task deletion: 5 neighbouring IDs and reuse passed' "$work/checks/webkit.log"
 grep -Fx 'IPSW validation: 22 checks, 0 failures' "$work/checks/installer.log"
