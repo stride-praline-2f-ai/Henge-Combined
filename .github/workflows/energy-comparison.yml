@@ -1,0 +1,67 @@
+name: ARM64 paired CPU comparison
+on:
+  push:
+    branches: [codex/energy-comparison]
+    paths: ['.github/workflows/energy-comparison.yml', 'tests/bench_ram_dispatch.*','ci/idream-tree']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  arm64:
+    runs-on: xcode-27
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: integration
+      - uses: actions/checkout@v4
+        with:
+          repository: JacobSalih/iDream
+          ref: 6c70d830263d7501013c809c4f2661c66c26ddab
+          fetch-depth: 0
+          path: engine
+          persist-credentials: false
+      - name: Reconstruct the same app and select the SDK
+        working-directory: engine
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          latest=$(python3 ../integration/ci/latest_xcode.py)
+          if [[ -n "$latest" ]]; then
+            export DEVELOPER_DIR="$latest"
+            echo "DEVELOPER_DIR=$latest" >> "$GITHUB_ENV"
+          fi
+          xcodebuild -version
+          python3 -c 'import subprocess; assert tuple(map(int,subprocess.check_output(["xcrun","--sdk","iphoneos","--show-sdk-version"],text=True).strip().split("."))) >= (27,2)'
+          bash ../integration/ci/idream-apply.sh
+          git rev-parse HEAD HEAD^{tree}
+      - name: Measure the previous and current engine on one host
+        run: |
+          set -euo pipefail
+          ulimit -s 65520
+          git -C engine worktree add --detach ../baseline d2dfc868efd0fe2f95511ab596f3bd794014beac
+          for tree in baseline engine; do
+            make -C "$tree" -j4 -f Makefile -f ../integration/tests/bench_ram_dispatch.mk build/test_bench build/bench_ram_dispatch
+          done
+          for tree in baseline engine engine baseline baseline engine engine baseline; do
+            echo "Timing $tree"
+            "$tree/build/bench_ram_dispatch" | tee -a "$tree.jsonl"
+            "$tree/build/test_bench" --batch 3 128 | tee -a "$tree.jsonl"
+          done
+          python3 - <<'PYRESULT'
+          import json, statistics
+          from collections import defaultdict
+          for tree in ['baseline','engine']:
+              results=defaultdict(list)
+              with open(tree+'.jsonl') as logs:
+                  for line in logs:
+                      if not line.startswith('{'): continue
+                      row=json.loads(line)
+                      assert not row.get('retranslations')
+                      results[row['workload']].append(row.get('ns',row.get('jit_ms')))
+              assert len(results)==7
+              for k,v in results.items():
+                  assert len(v)==(4 if k in ('ram','load','fetch') else 12)
+                  print('Paired',tree,k,statistics.median(v),'ns/op' if len(v)==4 else 'ms/batch')
+          PYRESULT
