@@ -1,5 +1,9 @@
 # Henge Combined 266 · Integration and verification
 
+**[Published 17 December 2026](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/tag/idream-0.0.3-session-266)** · [IPA](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/download/idream-0.0.3-session-266/Henge-Combined-Ultimate.ipa) · [Matching source and tests](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/download/idream-0.0.3-session-266/Henge-Combined-Ultimate-source-and-tests.tar.gz) · [SHA-256 manifest](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/download/idream-0.0.3-session-266/SHA256SUMS.txt)
+
+The [publisher](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/50122415818) at df3bbe2 verified and published one IPA. The Git tag points to the packaged integration 9e63027. An independent public download verified all three SHA-256 entries and the ZIP CRCs. The 14,101,856-byte IPA passed the archive audit again and the verifier rejected altered JavaScript, architecture and revision stamps. All 1,285 engine archive entries matched a clean reconstruction in contents, type, permissions and link targets. The source archive includes the build and test records, licence, dependencies and thermal comparison tool. No M4 or Duo was connected for runtime or battery tests.
+
 This entry updates the item-by-item record for 263 below. The [installation and settings guide](release/IDREAM.md), [Remote guide](release/REMOTE.md) and [physical test protocol](release/DEVICE-VALIDATION.md) apply to this version. Use a new Mac. Save and shut down any existing guest with its original build and keep the full folder backed up. There is no cross-build snapshot guarantee.
 
 ## Pinned build
