@@ -1,0 +1,83 @@
+diff --git a/core/trans_cache.c b/core/trans_cache.c
+index d29e7ad..e786b95 100644
+--- a/core/trans_cache.c
++++ b/core/trans_cache.c
+@@ -56,7 +56,8 @@ struct HvTransSpill {
+     uint64_t slots;               /* a power of two */
+     uint64_t at;                  /* where the next record goes */
+     uint64_t sync_lo, sync_hi;    /* the record range written since the last msync */
+-    uint64_t dirty;               /* written since the pages were last given back: the app's memory limit counts them */
++    size_t page_size;             /* VM page size, independent of the file format */
++    uint64_t dirty_lo, dirty_hi;  /* contiguous record batches awaiting release */
+     uint32_t stamp;
+     int fd;
+ };
+@@ -467,13 +468,33 @@ static void spill_publish(struct HvTransSpill *s, uint64_t key, uint64_t at, uin
+    process that dies between the two leaves a record nothing points at: a hit has to match the
+    slot's stamp and the record's own key, which a torn record cannot do. The key is (VA, flags), not
+    (VA, PA, flags): a page that was mapped again keeps its plan, and the record's hash decides. */
++/* Never advise a page shared with the directory, or advise before a successful
++   synchronous write. A failed sync only loses a reclamation opportunity. */
++static void spill_release(struct HvTransSpill *s) {
++    if (s->dirty_hi <= s->dirty_lo) return;
++    size_t page = s->page_size;
++    size_t lo = s->dirty_lo / page * page;
++    if (lo < s->data_off) lo += page;
++    if (lo < s->dirty_hi) {
++        size_t len = s->dirty_hi - lo;
++        if (!msync(s->base + lo, len, MS_SYNC))
++            madvise(s->base + lo, len, MADV_DONTNEED);
++    }
++    s->dirty_lo = s->dirty_hi = 0;
++}
++
+ static int spill_add(HvTransCache *c, const HvTransCacheEntry *e, const unsigned char *blob, size_t len) {
+     struct HvTransSpill *s = c->spill;
+     if (!s || !e || !blob || !len || len > HV_TRANS_CACHE_MAX_PLAN) return -1;
+     size_t need = spill_record_len(len);
+     if (need > s->data_end - s->data_off) return -1;   /* a plan larger than the whole ring is not kept */
+     uint64_t at = (s->at + 7u) & ~7ull;
+-    if (at < s->data_off || at + need > s->data_end) at = s->data_off;   /* the ring wraps here */
++    if (at < s->data_off || at + need > s->data_end) {
++        /* Finish the tail first. Min/max across wrap could sync an entire 2 GiB file. */
++        spill_sync(c);
++        spill_release(s);
++        at = s->data_off;
++    }
+     unsigned char *r = s->base + at;
+     uint32_t stamp = ++s->stamp;
+     put_u32(r + 0, stamp);
+@@ -519,15 +540,11 @@ static void spill_sync(HvTransCache *c) {
+     if (!s) return;
+     msync(s->base, SPILL_HEADER, MS_ASYNC);
+     if (s->sync_hi > s->sync_lo) {
+-        uintptr_t from = (uintptr_t)(s->base + s->sync_lo) & ~(uintptr_t)(SPILL_HEADER - 1);
+-        size_t len = (size_t)(s->base + s->sync_hi - (unsigned char *)from);
+-        msync((void *)from, len, MS_ASYNC);
+-        s->dirty += len;
+-        if (s->dirty >= spill_release_bytes() && (uint64_t)from >= s->base + s->data_off) {
+-            msync((void *)from, len, MS_SYNC);
+-            madvise((void *)from, len, MADV_DONTNEED);
+-            s->dirty = 0;
+-        }
++        size_t start = s->sync_lo / s->page_size * s->page_size;
++        msync(s->base + start, s->sync_hi - start, MS_ASYNC);
++        if (!s->dirty_hi) s->dirty_lo = s->sync_lo;
++        s->dirty_hi = s->sync_hi;
++        if (s->dirty_hi - s->dirty_lo >= spill_release_bytes()) spill_release(s);
+         s->sync_lo = s->sync_hi = 0;
+     }
+ }
+@@ -680,8 +697,10 @@ int hv_trans_cache_spill(HvTransCache *c, const char *path, size_t mb) {
+     s->at = reuse ? get_u64((unsigned char *)base + 40) : data_off;
+     s->stamp = reuse ? (uint32_t)get_u64((unsigned char *)base + 48) : 0;
+     if (s->at < data_off || s->at > len) s->at = data_off;
+-    s->sync_lo = 0;
+-    s->sync_hi = SPILL_HEADER;   /* the header's page goes out with the first batch */
++    /* The header is always synced separately. The first record may be far into a reused file. */
++    long page = sysconf(_SC_PAGESIZE);
++    if (page <= 0) { munmap(base, len); close(fd); free(s); free(spill_path); return -1; }
++    s->page_size = (size_t)page;
+     hv_trans_cache_spill_close(c);
+     c->spill = s;
+     free(spill_path);
