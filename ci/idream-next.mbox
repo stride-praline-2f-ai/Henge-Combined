@@ -1,7 +1,7 @@
 From 03ffbc18a6ffdaa8edf0250881a48f783f4902f7 Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:21:13 +0000
-Subject: [PATCH 01/18] 7 Park the VM timer on opt-in Battery startup and
+Subject: [PATCH 01/19] 7 Park the VM timer on opt-in Battery startup and
  exercise vCPU wake races
 
 ---
@@ -410,7 +410,7 @@ index 7f353bcb644d0a2385dc784d3cb6e066192dfa00..86d0ce9603968abd69aaf80ed7378a24
 From f06d2035b69ad3272b3491d69d3f99f3be59bfa7 Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:22:58 +0000
-Subject: [PATCH 02/18] 8 Adapt sundf Henge #241 staged linear views to
+Subject: [PATCH 02/19] 8 Adapt sundf Henge #241 staged linear views to
  Combined XR transfers and command storage
 
 ---
@@ -1046,7 +1046,7 @@ index 0000000000000000000000000000000000000000..546e6a9e63f812d34626c84e035d7334
 From 3cd6c502e5cccd95ae433c464915218d1852aa3c Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:23:21 +0000
-Subject: [PATCH 03/18] 9 Adapt sundf Henge #242 compute pipeline variants and
+Subject: [PATCH 03/19] 9 Adapt sundf Henge #242 compute pipeline variants and
  validate dimensions before dispatch
 
 ---
@@ -1420,7 +1420,7 @@ index 0000000000000000000000000000000000000000..762482a585de7f3e5f85c505ae43105e
 From 911613593d86cdb9aad0d5a8755c67f9088bfbb1 Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:24:13 +0000
-Subject: [PATCH 04/18] 10 Reserve ring copies before guest effects and back
+Subject: [PATCH 04/19] 10 Reserve ring copies before guest effects and back
  off retries across dependencies
 
 ---
@@ -1658,7 +1658,7 @@ index 0000000000000000000000000000000000000000..ce8470d81c0ccead9d007adddb3714ec
 From 6671f77388e13f8a7ab6d59fb7a250f2b0302245 Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:25:51 +0000
-Subject: [PATCH 05/18] 11 Re-open and revalidate the exclusively promoted
+Subject: [PATCH 05/19] 11 Re-open and revalidate the exclusively promoted
  managed installer before use
 
 ---
@@ -1756,7 +1756,7 @@ index ea7cdb9389da74573066da73d1a88e78f50f4ac6..83c2e784a2eb568eadb5f49754f3a36a
 From 9437afa875db8d293877f0fb2aebca4b13c24085 Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:26:26 +0000
-Subject: [PATCH 06/18] 12 Snapshot device-tree bounds, cap string reads and
+Subject: [PATCH 06/19] 12 Snapshot device-tree bounds, cap string reads and
  release sticky keys on interruption
 
 ---
@@ -1882,7 +1882,7 @@ index c0a1d86eb44439dc07aa719a5c0be5f24b3ad394..bde70ce5164526dafef692c593e02564
 From fc933417c4ad57397d1c040fee99515e1f4c6fbd Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:27:32 +0000
-Subject: [PATCH 07/18] 13 Discover Shared apps on request, preserve import
+Subject: [PATCH 07/19] 13 Discover Shared apps on request, preserve import
  collisions and scope bundle lookups
 
 ---
@@ -2093,7 +2093,7 @@ index 0000000000000000000000000000000000000000..f3ebc8cc628643e6ec95c849be65f8f4
 From cb3d008ba9f2ae94dbf6c051c06952c60249f9de Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:28:29 +0000
-Subject: [PATCH 08/18] 14 Add hardware wheel switch and serialize microphone
+Subject: [PATCH 08/19] 14 Add hardware wheel switch and serialize microphone
  permission, route and stop callbacks
 
 ---
@@ -2253,7 +2253,7 @@ index e3582a80875d88d36fccf1cf997c7ded0f0c858e..163b520adcba1e990ccfb07588787494
 From 94160de178c11dbdadad2069f5f944cbfbd6b159 Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:28:29 +0000
-Subject: [PATCH 09/18] 15 Isolate opt-in Metal binary archive to fixed native
+Subject: [PATCH 09/19] 15 Isolate opt-in Metal binary archive to fixed native
  presentation pipelines
 
 ---
@@ -2366,7 +2366,7 @@ index c7b5f9f93868e1ae4be7173013cc00fa0cd10092..3fd57efa535a50f0fc04766ade518f51
 From 6c647159b463a020f9113faf301aeb8860c39260 Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:29:21 +0000
-Subject: [PATCH 10/18] 16 Batch up to 32 received frames per poll and start
+Subject: [PATCH 10/19] 16 Batch up to 32 received frames per poll and start
  guest helpers only on consent
 
 ---
@@ -2695,7 +2695,7 @@ index 163b520adcba1e990ccfb075887874943faf6b14..d96855cdac2aef9733a08e0c1f6fd7b1
 From 15ae47d78353ac51a5dccc7999a84d904c87bdcd Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:31:49 +0000
-Subject: [PATCH 11/18] 17 Hold thermal wait policy through recovery and report
+Subject: [PATCH 11/19] 17 Hold thermal wait policy through recovery and report
  measured runtime headroom
 
 ---
@@ -2837,7 +2837,7 @@ index d7fd9dae3e3b03e627fefd382ef45dff39d642f7..2e51e69990efaa38f09aa5397a0870d2
 From 46e55445f87cbd95542bfb74e98ab561475c74fe Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:31:49 +0000
-Subject: [PATCH 12/18] 18 Add opt-in acknowledged balloon relief with bounds,
+Subject: [PATCH 12/19] 18 Add opt-in acknowledged balloon relief with bounds,
  timeout and recovery delay
 
 ---
@@ -2947,7 +2947,7 @@ index 2e51e69990efaa38f09aa5397a0870d2a85adc17..4316fc39908ae518bd0d9c88a6d6073f
 From ec2ed7499250752bde8249fb67f75ae6dc9b7be7 Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:35:33 +0000
-Subject: [PATCH 13/18] 19 Keep pointer and display geometry paired across
+Subject: [PATCH 13/19] 19 Keep pointer and display geometry paired across
  scene changes and cancel interrupted contacts
 
 ---
@@ -3018,7 +3018,7 @@ index 19b63c60c46bd66c832a10170e8247cc4c4e6722..49e1fa84d9484f1b7c1c90e18f105b9a
 From be5ca640cc3ca3215df76d1e939ce01f66ccb97f Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:35:33 +0000
-Subject: [PATCH 14/18] 21 Respect manual brightness changes when Remote
+Subject: [PATCH 14/19] 21 Respect manual brightness changes when Remote
  blackout ends
 
 ---
@@ -3075,7 +3075,7 @@ index 8c98bf552ae58eeb6f89c9a4997e1a4413ca9ec1..5fcfd26fb0d78fde3c0f76ca839779fb
 From 90b5e9e410312411e0d5026bf0a0c570879064ee Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:35:33 +0000
-Subject: [PATCH 15/18] 22 Refuse growth with a live save or invalid GPT and
+Subject: [PATCH 15/19] 22 Refuse growth with a live save or invalid GPT and
  preserve original recovery bytes
 
 ---
@@ -3168,7 +3168,7 @@ index e6060c36ced6f9453194bcefacaca6366cd5b1e0..dcc0e4f044c1a81de73caa6542c7406e
 From 535ed527fdc85c9b0980a7196cf97229a47b61e4 Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:35:33 +0000
-Subject: [PATCH 16/18] 23 Serialize standalone JIT ownership with VM startup
+Subject: [PATCH 16/19] 23 Serialize standalone JIT ownership with VM startup
  before changing shared mappings
 
 ---
@@ -3291,7 +3291,7 @@ index 7bf0b0e39c88d69da4f3660090cae8367f844126..8594379bf0de1ef239db59616a409f1b
 From f3cb8a5807d6cf3f469cd59ed9c514c527ea1e72 Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:35:33 +0000
-Subject: [PATCH 17/18] 24 Preserve last valid software frame and cursor on
+Subject: [PATCH 17/19] 24 Preserve last valid software frame and cursor on
  allocation failure without changing GPU fences
 
 ---
@@ -3373,7 +3373,7 @@ index 3fd57efa535a50f0fc04766ade518f513003628b..0d3e00a42c8eea7f6e7ec2b8cc86875c
 From 965ce13578933065c950120402cbf08857768880 Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:36:46 +0000
-Subject: [PATCH 18/18] =?UTF-8?q?Read=20translated=20instruction=20waterma?=
+Subject: [PATCH 18/19] =?UTF-8?q?Read=20translated=20instruction=20waterma?=
  =?UTF-8?q?rk=20with=20the=20allocator=E2=80=99s=20atomic=20access?=
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
@@ -3410,3 +3410,38 @@ index ff5887a35e14dee8670231e976ce9145707bd54e..9b8b3c8081cf558e9e78592ac0d5534c
          pthread_mutex_unlock(&m->tr_mu);
      }
      pthread_rwlock_unlock(&api_lock);
+
+From c9d097f4c2d3e5fbb6e3013103eae31a1474d824 Mon Sep 17 00:00:00 2001
+From: Aaqil Ayman <retiree-heaters7r@icloud.com>
+Date: Thu, 17 Dec 2026 12:41:28 +0000
+Subject: [PATCH 19/19] Retire the allocated cursor copy on failed restore and
+ bound saved pitch
+
+---
+ devices/pvg_metal.m | 6 +++---
+ 1 file changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/devices/pvg_metal.m b/devices/pvg_metal.m
+index 0d3e00a42c8eea7f6e7ec2b8cc86875ccb3d397f..79921c880f2d1ebe0b3269cbf7813a8b3793ecf5 100644
+--- a/devices/pvg_metal.m
++++ b/devices/pvg_metal.m
+@@ -3802,7 +3802,7 @@ void hv_pvg_metal_set_display_state(HvPvgMetal *m, const void *in, size_t len) {
+     DisplayState d;
+     memcpy(&d, in, sizeof d);
+     size_t bits = (size_t)d.cursor_stride * d.cursor_h;
+-    if (len < sizeof d + bits || d.cursor_w > 512 || d.cursor_h > 512 || (bits && d.cursor_stride < d.cursor_w * 4)) bits = 0;
++    if (bits > len - sizeof d || !d.cursor_w || !d.cursor_h || d.cursor_stride > 8192 || d.cursor_w > 512 || d.cursor_h > 512 || (bits && d.cursor_stride < d.cursor_w * 4)) bits = 0;
+     uint8_t *copy = bits ? malloc(bits) : NULL;
+     if (copy) memcpy(copy, (const uint8_t *)in + sizeof d, bits);
+     dispatch_sync(r->worker, ^{
+@@ -3813,8 +3813,8 @@ void hv_pvg_metal_set_display_state(HvPvgMetal *m, const void *in, size_t len) {
+                                                                                               width:d.cursor_w height:d.cursor_h mipmapped:NO];
+                 ct.storageMode = MTLStorageModeShared;
+                 glyph = [r->device newTextureWithDescriptor:ct];
+-                if (!glyph) { free(bits); return; }
+-    [glyph replaceRegion:MTLRegionMake2D(0, 0, d.cursor_w, d.cursor_h) mipmapLevel:0 withBytes:copy bytesPerRow:d.cursor_stride];
++                if (!glyph) { free(copy); return; }
++                [glyph replaceRegion:MTLRegionMake2D(0, 0, d.cursor_w, d.cursor_h) mipmapLevel:0 withBytes:copy bytesPerRow:d.cursor_stride];
+             }
+             os_unfair_lock_lock(&r->screen_lock);
+             if (copy) {

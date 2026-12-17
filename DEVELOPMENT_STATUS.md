@@ -56,6 +56,8 @@ Reconstructed 7874658555c7c61756ae1eace3101498f1e73b6e, tree 84eaa91926987ae6c5e
 
 28. AMX, Rosetta and guest OpenGL #126 remain separate from standalone graphics. Keep the current feature set pending guest feature, page-size, fault and snapshot compatibility. The standalone loader and host Remote HEVC cannot establish guest support.
 
+**250 · Restore failure correction.** The compiler rejected a byte count passed to free in the cursor restore path in [249](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/50054520238). Release the allocated copy, check pitch and reject empty dimensions before allocating. The supplemental test runner also needs the package runner’s executable script permissions for restore. Repeat all tests, including the production shadow pipeline selector in place of a direct Metal dispatch outside the guest path. The original 1,024-thread dispatch exceeded the host’s 576-thread pipeline limit in [235](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/50052257020).
+
 # Henge Combined 231 · 17 December 2026
 
 [User guide and source attribution](release/BUILD-231.md) · [ARM64 build and tests](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/50042248676) · [Original six items](review/combined230/remaining.md)
