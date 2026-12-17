@@ -8,6 +8,14 @@ Based on main db34150. The public 231 IPA and SOURCE.txt matched the handoff dig
 
 7. Adapted review/combined230/idle.patch (#197, Hartl) after git apply --check. Engine 11532f0. Only an enabled HV_IDLE_TIMER=1 override with Battery or Automatic plus LPM enables parking. Standard remains the control. A 50 ms watchdog supplements WFI's separate 10 ms maximum, interrupt and timer paths. Disable by removing the key. python3 tests/test_timer_race.py passed 600 forced publication, wake and stop interleavings under ASan/UBSan. Native lifecycle and matched CPU reporting added. Physical audio, pending I/O, deadline changes, guest time and Remote during parking remain unproven.
 
+[ARM64 timer run](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/50051672129) passed on 36aae01. Off/on wall ms 924/915 and 883/838, process CPU ms 900/859 and 875/849. Both on runs parked 39 times, sustained work resumed. Too few samples for an efficiency claim.
+
+8. Stage 2 adapts sundf #241 and the final-row rule in #137 to the existing XR renderer. Guarded arithmetic, ordered upload and copy-back, remapped parent lookup and scratch reuse. ASan/UBSan layout tests passed locally. Guest icon and alias checks outstanding. Revert stage 2 with dependent renderer patches if needed.
+
+9. Stage 3 adapts sundf #242. Check dimensions and multiply overflow, bound per-object variants and restore the base state. Added decoder and shadow output checks to native CI. Desktop transparency, bandwidth and compiler cost unmeasured. Revert stage 3 to remove variants.
+
+10. Stage 4 adapts review/blkdev9/command-retry.patch. Reserve the worker copy before effects, cool down to one attempt per 63 polls, compact legacy commands in place. bash tests/test_command_retry.sh passed ASan/UBSan with wrap, 20,005 failed polls and dependent recovery. Permanent exhaustion leaves the command pending. Real device OOM still needs testing. Revert stage 4 for the old path.
+
 # Henge Combined 231 · 17 December 2026
 
 [User guide and source attribution](release/BUILD-231.md) · [ARM64 build and tests](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/50042248676) · [Original six items](review/combined230/remaining.md)

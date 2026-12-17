@@ -1,8 +1,8 @@
 From 03ffbc18a6ffdaa8edf0250881a48f783f4902f7 Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:21:13 +0000
-Subject: [PATCH] 7 Park the VM timer on opt-in Battery startup and exercise
- vCPU wake races
+Subject: [PATCH 1/4] 7 Park the VM timer on opt-in Battery startup and
+ exercise vCPU wake races
 
 ---
  core/dispatch.c              |  1 +
@@ -406,3 +406,1251 @@ index 7f353bcb644d0a2385dc784d3cb6e066192dfa00..86d0ce9603968abd69aaf80ed7378a24
      hv_vm_destroy();
      atomic_store(&reader_done, 1);
      pthread_join(reader, NULL);
+
+From f06d2035b69ad3272b3491d69d3f99f3be59bfa7 Mon Sep 17 00:00:00 2001
+From: Aaqil Ayman <retiree-heaters7r@icloud.com>
+Date: Thu, 17 Dec 2026 12:22:58 +0000
+Subject: [PATCH 2/4] 8 Adapt sundf Henge #241 staged linear views to Combined
+ XR transfers and command storage
+
+---
+ devices/pvg_linear_layout.h    |  27 ++++
+ devices/pvg_metal.m            | 235 +++++++++++++++++++++++++++++----
+ tests/pvg_linear_readback.m    | 149 +++++++++++++++++++++
+ tests/test_pvg_linear_layout.c |  30 +++++
+ 4 files changed, 414 insertions(+), 27 deletions(-)
+ create mode 100644 devices/pvg_linear_layout.h
+ create mode 100644 tests/pvg_linear_readback.m
+ create mode 100644 tests/test_pvg_linear_layout.c
+
+diff --git a/devices/pvg_linear_layout.h b/devices/pvg_linear_layout.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..d5a44a7eaaa48a88e8780bc1aa588ccffbd3e052
+--- /dev/null
++++ b/devices/pvg_linear_layout.h
+@@ -0,0 +1,27 @@
++#ifndef HENGE_PVG_LINEAR_LAYOUT_H
++#define HENGE_PVG_LINEAR_LAYOUT_H
++
++#include <stdint.h>
++
++typedef enum {
++    HV_PVG_LINEAR_INVALID,
++    HV_PVG_LINEAR_VIEW,
++    HV_PVG_LINEAR_COPY,
++} HvPvgLinearLayout;
++
++static inline HvPvgLinearLayout hv_pvg_linear_layout(uint64_t width, uint64_t height, uint64_t pixel,
++                                                   uint64_t offset, uint64_t row, uint64_t length,
++                                                   uint64_t alignment) {
++    if (!pixel || !width || !height || offset > length || width > row / pixel ||
++        row % pixel || offset % pixel)
++        return HV_PVG_LINEAR_INVALID;
++    uint64_t available = length - offset;
++    uint64_t last_row_bytes = width * pixel;
++    if (last_row_bytes > available || height - 1 > (available - last_row_bytes) / row)
++        return HV_PVG_LINEAR_INVALID;
++    if (height <= available / row && (!alignment || (row % alignment == 0 && offset % alignment == 0)))
++        return HV_PVG_LINEAR_VIEW;
++    return HV_PVG_LINEAR_COPY;
++}
++
++#endif
+diff --git a/devices/pvg_metal.m b/devices/pvg_metal.m
+index 2d1c1bfa841bdb08d1149ff864b9d28f87660b84..60db87292fea6e6f7320e5757f7866a74ea61864 100644
+--- a/devices/pvg_metal.m
++++ b/devices/pvg_metal.m
+@@ -73,6 +73,7 @@ static BOOL cursor_sharp(void) {
+ #include <string.h>
+ 
+ #include "pvg_lite.h"
++#include "pvg_linear_layout.h"
+ #include "pvg_page_runs.h"
+ #include "pvg_surface.h"
+ #include "pvg_command_copy.h"
+@@ -126,6 +127,8 @@ enum { OBJ_BUFFER = 1, OBJ_TEXTURE = 2, OBJ_FUNCTION = 6, OBJ_SERIALIZED = 7, OB
+     uint32_t generation; /* a new mapping since: what was made from it is out of date */
+     HvObject *follows; /* made from this one's buffer */
+     uint32_t follows_generation;
++    /* A linear texture Metal cannot view directly, staged around its GPU uses. */
++    uint64_t linear_offset, linear_row;
+     uint64_t length;
+     uint32_t vpage;
+     uint32_t *pages;
+@@ -197,6 +200,8 @@ enum { OBJ_BUFFER = 1, OBJ_TEXTURE = 2, OBJ_FUNCTION = 6, OBJ_SERIALIZED = 7, OB
+     id<MTLCommandBuffer> last_cb;
+     NSMutableData *command_cache; /* serial worker only */
+     double encode_time, gpu_wait_time;
++    NSMutableSet<HvObject *> *bound_linear_reads, *bound_linear_writes;
++    BOOL has_linear_copies;
+     BOOL pipeline_set; /* in the open encoder */
+     BOOL tess_factors; /* so is a tessellation factor buffer */
+     uint32_t pre_raster_samples, pre_imageblock, pre_threadgroup, pre_tile_w, pre_tile_h; /* for the next pass */
+@@ -292,7 +297,7 @@ static BOOL linear_texture_fits(id<MTLDevice> device, MTLTextureDescriptor *t, u
+     NSUInteger bpp = pixel_bytes(t.pixelFormat);
+     if (!bpp) return YES; /* not checked: as before */
+     NSUInteger align = [device minimumLinearTextureAlignmentForPixelFormat:t.pixelFormat];
+-    BOOL ok = row >= t.width * bpp && (!align || (row % align == 0 && offset % align == 0)) && offset + row * t.height <= length;
++    BOOL ok = hv_pvg_linear_layout(t.width, t.height, bpp, offset, row, length, align) == HV_PVG_LINEAR_VIEW;
+     if (!ok) {
+         static int told;
+         if (told++ < 8) fprintf(stderr, "hengevm: pvg-metal: a %lux%lu format %lu texture can't sit on rows of %llu bytes at %llu in %lu: left empty\n",
+@@ -811,7 +816,27 @@ static MTLTextureDescriptor *descriptor_v2(const uint8_t *d) {
+     t.usage |= MTLTextureUsageShaderRead;
+     o->parent = b;
+     o->follows = b, o->follows_generation = b->generation;
+-    if (linear_texture_fits(device, t, h.offset, h.row, buffer.length)) o->object = [buffer newTextureWithDescriptor:t offset:h.offset bytesPerRow:h.row];
++    NSUInteger bpp = pixel_bytes(t.pixelFormat);
++    HvPvgLinearLayout layout = bpp
++        ? hv_pvg_linear_layout(t.width, t.height, bpp, h.offset, h.row, buffer.length,
++                               [device minimumLinearTextureAlignmentForPixelFormat:t.pixelFormat])
++        : HV_PVG_LINEAR_INVALID;
++    if (layout == HV_PVG_LINEAR_VIEW)
++        o->object = [buffer newTextureWithDescriptor:t offset:h.offset bytesPerRow:h.row];
++    if (layout == HV_PVG_LINEAR_COPY &&
++        t.textureType == MTLTextureType2D && t.mipmapLevelCount == 1 &&
++        t.arrayLength == 1 && t.sampleCount == 1 && t.depth == 1) {
++        /* Metal's blit offsets and pitches need pixel alignment, not the
++           stricter alignment of newTextureWithDescriptor:offset:bytesPerRow:. */
++        t.storageMode = MTLStorageModePrivate;
++        t.hazardTrackingMode = MTLHazardTrackingModeTracked;
++        o->object = [device newTextureWithDescriptor:t];
++        if (o->object) {
++            has_linear_copies = YES;
++            o->linear_offset = h.offset;
++            o->linear_row = h.row;
++        }
++    }
+     if (!o->object) [self complain:[NSString stringWithFormat:@"linear texture format %lu row %llu failed", (unsigned long)t.pixelFormat, h.row]];
+ }
+ 
+@@ -1435,7 +1460,7 @@ static unsigned sync_iosurface(HvObject *s) {
+         }
+         if (!o->follows) return o;
+         if (o->follows->mapped) refresh_pages(self, task, o->follows);
+-        if (o->follows->generation == o->follows_generation) return o;
++        if (o->linear_row || o->follows->generation == o->follows_generation) return o;
+     }
+     o = [HvObject new];
+     memcpy(o->entry, e, 12);
+@@ -1470,6 +1495,23 @@ static unsigned sync_iosurface(HvObject *s) {
+     return o;
+ }
+ 
++typedef enum { LinearRead, LinearWrite, LinearShaderBinding } LinearAccess;
++static HvObject *linear_copy_owner(HvObject *o);
++
++- (id)boundResource:(uint32_t)ref task:(uint32_t)task access:(LinearAccess)access {
++    HvObject *o = [self object:ref task:task];
++    HvObject *owner = linear_copy_owner(o);
++    if (owner && o->object) {
++        if (!bound_linear_reads) bound_linear_reads = [NSMutableSet set];
++        [bound_linear_reads addObject:owner];
++        if (access == LinearWrite || (access == LinearShaderBinding && ([(id<MTLTexture>)o->object usage] & MTLTextureUsageShaderWrite))) {
++            if (!bound_linear_writes) bound_linear_writes = [NSMutableSet set];
++            [bound_linear_writes addObject:owner];
++        }
++    }
++    return o ? o->object : nil;
++}
++
+ - (id)get:(uint32_t)ref task:(uint32_t)task {
+     HvObject *o = [self object:ref task:task];
+     return o ? o->object : nil;
+@@ -1491,6 +1533,32 @@ static BOOL has_guest_pages(HvObject *o) {
+     return NO;
+ }
+ 
++/* Views of a copied linear texture use its private pixels too. */
++static HvObject *linear_copy_owner(HvObject *o) {
++    for (; o; o = o->parent)
++        if (o->linear_row) return o;
++    return nil;
++}
++
++static void copy_linear_pixels(id<MTLBlitCommandEncoder> blit, HvReplay *replay, uint32_t task, HvObject *o, BOOL toBuffer) {
++    if (!o) return;
++    /* A texture view can be the only binding that names a remapped backing buffer. */
++    if (!toBuffer && o->parent->plain_buffer) refresh_pages(replay, task, o->parent);
++    id<MTLBuffer> buffer = o->parent->object;
++    id<MTLTexture> texture = o->object;
++    if (!buffer) return;
++    MTLOrigin origin = MTLOriginMake(0, 0, 0);
++    MTLSize size = MTLSizeMake(texture.width, texture.height, 1);
++    if (toBuffer)
++        [blit copyFromTexture:texture sourceSlice:0 sourceLevel:0 sourceOrigin:origin sourceSize:size
++                      toBuffer:buffer destinationOffset:o->linear_offset destinationBytesPerRow:o->linear_row
++       destinationBytesPerImage:0];
++    else
++        [blit copyFromBuffer:buffer sourceOffset:o->linear_offset sourceBytesPerRow:o->linear_row
++         sourceBytesPerImage:0 sourceSize:size toTexture:texture
++             destinationSlice:0 destinationLevel:0 destinationOrigin:origin];
++}
++
+ /* Between guest memory and the GPU's own copy, in the layout the guest was told. */
+ - (void)page:(HvObject *)o toGuest:(BOOL)down task:(uint32_t)task blit:(id<MTLBlitCommandEncoder> *)blit commandBuffer:(id<MTLCommandBuffer>)cb {
+     id<MTLBuffer> copy = guest_copy(self, task, o);
+@@ -1589,8 +1657,8 @@ typedef struct {
+     MTLRenderPassDescriptor *d = [MTLRenderPassDescriptor renderPassDescriptor];
+ #define ATTACH(a, o)                                                 \
+     do {                                                             \
+-        a.texture = [self get:U32((o)) task:task];                   \
+-        a.resolveTexture = [self get:U32((o) + 4) task:task];        \
++        a.texture = [self boundResource:U32((o)) task:task access:LinearWrite];                   \
++        a.resolveTexture = [self boundResource:U32((o) + 4) task:task access:LinearWrite];        \
+         a.level = U16((o) + 8), a.slice = U16((o) + 10);             \
+         a.depthPlane = U16((o) + 12), a.resolveLevel = U16((o) + 14); \
+         a.resolveSlice = U16((o) + 16), a.resolveDepthPlane = U16((o) + 18); \
+@@ -1695,6 +1763,7 @@ typedef struct {
+         HvObject *co = [self object:U32(0x4c) task:task];
+         fprintf(stderr, "trace: pass c0 ref %u %lux%lu fmt %lu load %lu store %lu clear %.2f %.2f %.2f %.2f surface %s heap %d\n", U32(0x4c), (unsigned long)c0.width, (unsigned long)c0.height, (unsigned long)c0.pixelFormat, (unsigned long)d.colorAttachments[0].loadAction, (unsigned long)d.colorAttachments[0].storeAction, cc.red, cc.green, cc.blue, cc.alpha, co && co->surface ? "yes" : "no", c0.heap != nil);
+     }
++    [self uploadLinearReads:cb task:task];
+     id<MTLRenderCommandEncoder> e = [cb renderCommandEncoderWithDescriptor:d];
+     if (e) {
+         for (unsigned i = 0; i < 8; i++) {
+@@ -2318,8 +2387,11 @@ static BOOL xr_copy_pair(id<MTLDevice> dev, id<MTLBlitCommandEncoder> e,
+         MTLSize size;
+         MTLOrigin origin;
+         memcpy(&size, r.p + 0x20, sizeof size), memcpy(&origin, r.p + 0x38, sizeof origin);
++        HvObject *owner = linear_copy_owner(dst);
++        copy_linear_pixels(e, self, task, owner, NO);
+         [e copyFromBuffer:b sourceOffset:(NSUInteger)U64(8) sourceBytesPerRow:(NSUInteger)U64(0x10) sourceBytesPerImage:(NSUInteger)U64(0x18) sourceSize:size
+                 toTexture:t destinationSlice:U16(0x50) destinationLevel:U16(0x52) destinationOrigin:origin options:(MTLBlitOption)U32(0x54)];
++        copy_linear_pixels(e, self, task, owner, YES);
+         if (dst->surface && dst->surface->iosurface) {
+             if (dst->surface->fourcc == 'b3a8') surface_blits++;
+             queue_planes(dst, YES, pending);
+@@ -2332,25 +2404,32 @@ static BOOL xr_copy_pair(id<MTLDevice> dev, id<MTLBlitCommandEncoder> e,
+         break;
+     }
+     case 302: { /* texture to buffer */
+-        id<MTLTexture> t = [self get:U32(0) task:task];
++        if (r.size < 0x56) { [self complain:@"truncated texture to buffer copy"]; break; }
++        HvObject *src = [self object:U32(0) task:task];
++        id<MTLTexture> t = src ? src->object : nil;
+         id<MTLBuffer> b = [self get:U32(4) task:task];
+         if (!b || !t) break;
+         MTLOrigin origin;
+         MTLSize size;
+         memcpy(&origin, r.p + 8, sizeof origin), memcpy(&size, r.p + 0x20, sizeof size);
++        copy_linear_pixels(e, self, task, linear_copy_owner(src), NO);
+         [e copyFromTexture:t sourceSlice:U16(0x50) sourceLevel:U16(0x52) sourceOrigin:origin sourceSize:size toBuffer:b
+             destinationOffset:(NSUInteger)U64(0x38) destinationBytesPerRow:(NSUInteger)U64(0x40) destinationBytesPerImage:(NSUInteger)U64(0x48) options:(MTLBlitOption)U16(0x54)];
+         break;
+     }
+     case 303: { /* texture to texture */
+         if (r.size < 0x58) { [self complain:@"truncated texture copy"]; break; }
+-        id<MTLTexture> a = [self get:U32(0) task:task];
++        HvObject *src = [self object:U32(0) task:task];
++        id<MTLTexture> a = src ? src->object : nil;
+         HvObject *dst = [self object:U32(4) task:task];
+         id<MTLTexture> b = dst ? dst->object : nil;
+         if (!a || !b) break;
+         MTLOrigin from, to;
+         MTLSize size;
+         memcpy(&from, r.p + 8, sizeof from), memcpy(&size, r.p + 0x20, sizeof size), memcpy(&to, r.p + 0x38, sizeof to);
++        HvObject *fromOwner = linear_copy_owner(src), *toOwner = linear_copy_owner(dst);
++        copy_linear_pixels(e, self, task, fromOwner, NO);
++        if (toOwner != fromOwner) copy_linear_pixels(e, self, task, toOwner, NO);
+         BOOL pair = paired_xr(a.pixelFormat) && a.pixelFormat == b.pixelFormat && a.iosurface && b.iosurface;
+         if (pair && !U16(0x50) && !U16(0x52) && !U16(0x54) && !U16(0x56) &&
+             xr_copy_pair(device, e, a, b, from, to, size)) {
+@@ -2360,6 +2439,7 @@ static BOOL xr_copy_pair(id<MTLDevice> dev, id<MTLBlitCommandEncoder> e,
+             [e copyFromTexture:a sourceSlice:U16(0x50) sourceLevel:U16(0x52) sourceOrigin:from sourceSize:size
+                      toTexture:b destinationSlice:U16(0x54) destinationLevel:U16(0x56) destinationOrigin:to];
+         }
++        copy_linear_pixels(e, self, task, toOwner, YES);
+         if (dst->surface && dst->surface->iosurface) {
+             if (dst->surface->fourcc == 'b3a8') surface_blits++;
+             queue_planes(dst, YES, pending);
+@@ -2524,8 +2604,101 @@ static BOOL xr_copy_pair(id<MTLDevice> dev, id<MTLBlitCommandEncoder> e,
+     [self commit:[queue commandBuffer] channel:ch stamp:stamp complete:YES];
+ }
+ 
++/* Snapshot command bytes once, including continuations inspected before a shader pass. */
++- (NSData *)segment:(const uint8_t *)entry task:(uint32_t)task {
++    uint64_t off, len;
++    memcpy(&off, entry, 8);
++    memcpy(&len, entry + 8, 8);
++    if (len < 8 || len > (64u << 20)) return nil;
++    NSMutableData *data = [NSMutableData dataWithLength:(NSUInteger)len];
++    if (!data || hv_pvg_lite_task_read(lite, task, off, data.mutableBytes, (uint32_t)len)) {
++        [self complain:@"command buffer unreadable"];
++        return nil;
++    }
++    return data;
++}
++
++static Rec segment_records(NSData *data, NSUInteger length, uint32_t *info) {
++    const uint8_t *p = data.bytes;
++    *info = 0;
++    if (!p || length < 8 || length > data.length) return (Rec){0};
++    if (p[4] == 5) { /* protection options, then the real header */
++        if (length < 24) return (Rec){0};
++        p += 16;
++        length -= 16;
++    }
++    uint32_t size;
++    memcpy(&size, p, 4);
++    memcpy(info, p + 4, 4);
++    return (Rec){p + 8, (uint32_t)MIN(size, length - 8)};
++}
++
++/* macOS can declare only the backing buffer. Look up texture bindings before
++   opening the encoder so uploads follow earlier GPU work on this same queue. */
++- (void)linearBindings:(Rec)records info:(uint32_t)info task:(uint32_t)task
++                  next:(const uint8_t *)bufs index:(uint32_t)b count:(uint32_t)nbuf
++               pending:(NSMutableDictionary *)pending {
++    if (!has_linear_copies) return;
++    NSUInteger prefetched = 0;
++    uint32_t type = info & 0xff;
++    for (;;) {
++        while (records.size >= 8) {
++            uint32_t tag, size;
++            memcpy(&tag, records.p, 4);
++            memcpy(&size, records.p + 4, 4);
++            if (size < 8 || size > records.size) return;
++            if (type == 0 && tag == 26) return; /* another render pass */
++            Rec r = {records.p + 8, size - 8};
++            BOOL resources = type == 0 && (tag == 135 || tag == 137);
++            if (r.size >= 8 && (resources || (type == 0 && (tag == 114 || tag == 129 || tag == 161)) ||
++                                (type == 1 && tag == 206))) {
++                uint32_t count = resources ? U32(0) : U32(4);
++                LinearAccess access = resources ? ((U16(4) & MTLResourceUsageWrite) ? LinearWrite : LinearRead) : LinearShaderBinding;
++                if (count <= (resources ? 256u : 128u) && count <= (r.size - 8) / 4)
++                    for (uint32_t i = 0; i < count; i++)
++                        [self boundResource:U32(8 + i * 4) task:task access:access];
++            }
++            records.p += size;
++            records.size -= size;
++        }
++        if (!(info & 0xff0000) || ++b >= nbuf) return;
++        uint64_t bytes;
++        memcpy(&bytes, bufs + b * 16 + 8, 8);
++        if (bytes > (64u << 20) - prefetched) {
++            [self complain:@"linear binding lookahead exceeded"];
++            return;
++        }
++        prefetched += bytes;
++        NSData *next = pending[@(b)] ?: [self segment:bufs + b * 16 task:task];
++        if (!next) return;
++        pending[@(b)] = next;
++        records = segment_records(next, next.length, &info);
++        if (!records.p || !(info & 0xff00) || (info & 0xff) != type) return;
++    }
++}
++
++- (void)uploadLinearReads:(id<MTLCommandBuffer>)cb task:(uint32_t)task {
++    if (!bound_linear_reads.count) return;
++    id<MTLBlitCommandEncoder> blit = [cb blitCommandEncoder];
++    for (HvObject *o in bound_linear_reads) copy_linear_pixels(blit, self, task, o, NO);
++    [blit endEncoding];
++    bound_linear_reads = nil;
++}
++
++- (void)endEncoder:(id<MTLCommandEncoder>)encoder commandBuffer:(id<MTLCommandBuffer>)cb task:(uint32_t)task {
++    [encoder endEncoding];
++    if (bound_linear_writes.count && encoder) {
++        id<MTLBlitCommandEncoder> blit = [cb blitCommandEncoder];
++        for (HvObject *o in bound_linear_writes) copy_linear_pixels(blit, self, task, o, YES);
++        [blit endEncoding];
++    }
++    bound_linear_reads = nil;
++    bound_linear_writes = nil;
++}
++
+ /* Returns YES if the GPU's completion gives the stamp back. */
+ - (BOOL)exec:(const uint32_t *)a length:(uint32_t)len channel:(uint32_t)ch stamp:(uint32_t)stamp {
++    if (len < 12) return NO;
+     uint32_t task = a[0], nres = a[1], nbuf = a[2];
+     if (12 + nres * 8ull + nbuf * 16ull > len) { /* never quietly: a lost job is a frame that never gets drawn */
+         [self complain:[NSString stringWithFormat:@"exec of %u bytes dropped: task %u, %u resources, %u buffers", len, task, nres, nbuf]];
+@@ -2579,27 +2752,27 @@ static BOOL xr_copy_pair(id<MTLDevice> dev, id<MTLBlitCommandEncoder> e,
+         }
+     id e = nil; /* the open encoder */
+     uint32_t etype = 0;
++    NSMutableDictionary<NSNumber *, NSData *> *pending = nbuf > 1 && has_linear_copies ? [NSMutableDictionary dictionary] : nil;
+     for (uint32_t b = 0; b < nbuf; b++) {
+         uint64_t off, blen;
+         memcpy(&off, bufs + b * 16, 8);
+         memcpy(&blen, bufs + b * 16 + 8, 8);
+         if (blen > (64u << 20) || blen < 8) continue;
+-        __attribute__((objc_precise_lifetime)) NSMutableData *copy = hv_pvg_command_storage(&command_cache, (NSUInteger)blen);
+-        if (!copy) { [self complain:@"command buffer storage unavailable"]; continue; }
+-        if (hv_pvg_lite_task_read(lite, task, off, copy.mutableBytes, (uint32_t)blen)) { [self complain:@"command buffer unreadable"]; continue; }
+-        const uint8_t *p = copy.bytes, *end = p + blen;
+-        uint32_t seglen, info;
+-        memcpy(&seglen, p, 4), memcpy(&info, p + 4, 4);
+-        p += 8;
+-        if ((info & 0xff) == 5) { /* protection options, then the real header */
+-            p += 8;
+-            if (p + 8 > end) continue;
+-            memcpy(&seglen, p, 4), memcpy(&info, p + 4, 4);
+-            p += 8;
+-        }
++        __attribute__((objc_precise_lifetime)) NSData *segment = pending[@(b)];
++        if (segment) {
++            [pending removeObjectForKey:@(b)];
++        } else {
++            NSMutableData *copy = hv_pvg_command_storage(&command_cache, (NSUInteger)blen);
++            if (!copy) { [self complain:@"command buffer storage unavailable"]; continue; }
++            if (hv_pvg_lite_task_read(lite, task, off, copy.mutableBytes, (uint32_t)blen)) { [self complain:@"command buffer unreadable"]; continue; }
++            segment = copy;
++        }
++        uint32_t info;
++        Rec payload = segment_records(segment, blen, &info);
++        if (!payload.p) continue;
++        const uint8_t *p = payload.p, *end = p + payload.size;
+         uint32_t type = info & 0xff, cont = (info >> 8) & 0xff, more = (info >> 16) & 0xff;
+-        if (p + seglen < end) end = p + seglen;
+-        if (!cont && e) { [e endEncoding]; e = nil; }
++        if (!cont && e) { [self endEncoder:e commandBuffer:cb task:task]; e = nil; }
+         if (type > 2) {
+             const uint8_t *q = p;
+             while (q + 8 <= end) {
+@@ -2612,10 +2785,15 @@ static BOOL xr_copy_pair(id<MTLDevice> dev, id<MTLBlitCommandEncoder> e,
+             }
+             continue;
+         }
+-        if (!e && type == 1) e = [cb computeCommandEncoder], pipeline_set = NO;
+-        if (!e && type == 2) e = [cb blitCommandEncoder];
+         etype = type;
+         @try {
++            if (!e && type == 1) {
++                [self linearBindings:payload info:info task:task next:bufs index:b count:nbuf pending:pending];
++                [self uploadLinearReads:cb task:task];
++                e = [cb computeCommandEncoder];
++                pipeline_set = NO;
++            }
++            if (!e && type == 2) e = [cb blitCommandEncoder];
+             while (p + 8 <= end) {
+                 uint32_t tag, size;
+                 memcpy(&tag, p, 4), memcpy(&size, p + 4, 4);
+@@ -2628,7 +2806,10 @@ static BOOL xr_copy_pair(id<MTLDevice> dev, id<MTLBlitCommandEncoder> e,
+                     else if (tag == 36 && size >= 12) pre_tile_w = U32(0) & 0xffff, pre_tile_h = U32(0) >> 16;
+                     else if (tag == 33 || tag == 32) [self complain:[NSString stringWithFormat:@"pass description %u (%u bytes) not done", tag, size]];
+                 } else if (etype == 0 && tag == 26) {
+-                    if (e) [e endEncoding];
++                    [self endEncoder:e commandBuffer:cb task:task];
++                    e = nil;
++                    Rec following = {p + size, (uint32_t)(end - p - size)};
++                    [self linearBindings:following info:info task:task next:bufs index:b count:nbuf pending:pending];
+                     e = [self beginPass:r task:task commandBuffer:cb pending:&transfers];
+                     pipeline_set = NO, tess_factors = NO;
+                 } else if (e) {
+@@ -2642,9 +2823,9 @@ static BOOL xr_copy_pair(id<MTLDevice> dev, id<MTLBlitCommandEncoder> e,
+             [self complain:[NSString stringWithFormat:@"exception: %@", x.reason]];
+             failed++;
+         }
+-        if (!more && e) { [e endEncoding]; e = nil; }
++        if (!e || !more) { [self endEncoder:e commandBuffer:cb task:task]; e = nil; }
+     }
+-    if (e) [e endEncoding];
++    [self endEncoder:e commandBuffer:cb task:task];
+     if (sync_after) { /* the guest wants these back as soon as this is done */
+         id<MTLBlitCommandEncoder> back = nil;
+         for (uint32_t i = 0; i < nres; i++) {
+diff --git a/tests/pvg_linear_readback.m b/tests/pvg_linear_readback.m
+new file mode 100644
+index 0000000000000000000000000000000000000000..a0d16657c771014175f2af7e6546890fba081d49
+--- /dev/null
++++ b/tests/pvg_linear_readback.m
+@@ -0,0 +1,149 @@
++/* Run inside the macOS guest:
++   clang -fobjc-arc -framework Metal -framework Foundation tests/pvg_linear_readback.m -o /tmp/linear-readback
++   /tmp/linear-readback */
++#import <Foundation/Foundation.h>
++#import <Metal/Metal.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <string.h>
++
++static BOOL completed(id<MTLCommandBuffer> cb) {
++    [cb commit];
++    [cb waitUntilCompleted];
++    if (cb.status == MTLCommandBufferStatusCompleted)
++        return YES;
++    fprintf(stderr, "GPU error: %s\n", cb.error.localizedDescription.UTF8String ?: "incomplete");
++    return NO;
++}
++
++static int checkRow(id<MTLDevice> device, id<MTLCommandQueue> queue, id<MTLRenderPipelineState> pipeline, NSUInteger row,
++                    NSUInteger controlPitch) {
++    const NSUInteger n = 102;
++    MTLSize size = MTLSizeMake(n, n, 1);
++    MTLOrigin origin = MTLOriginMake(0, 0, 0);
++    id<MTLBuffer> mem = [device newBufferWithLength:n * row options:MTLResourceStorageModeShared];
++    id<MTLBuffer> other = [device newBufferWithLength:n * controlPitch options:MTLResourceStorageModeShared];
++    MTLTextureDescriptor *desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
++                                                                                    width:n
++                                                                                   height:n
++                                                                                mipmapped:NO];
++    desc.storageMode = MTLStorageModeShared;
++    desc.usage = MTLTextureUsageShaderRead;
++    id<MTLTexture> t = [mem newTextureWithDescriptor:desc offset:0 bytesPerRow:row];
++    if (!mem || !t || !other) {
++        printf("resource creation failed for pitch %lu\n", (unsigned long)row);
++        return 1;
++    }
++    uint32_t *center = (uint32_t *)((uint8_t *)mem.contents + 51 * row) + 51;
++    uint32_t *out = (uint32_t *)((uint8_t *)other.contents + 51 * controlPitch) + 51;
++    int failures = 0;
++    for (unsigned color = 1; color <= 2; color++) {
++        uint32_t expected = color == 1 ? 0xff227ad8 : 0xff26b85f;
++        *center = expected;
++        id<MTLCommandBuffer> cb = [queue commandBuffer];
++        id<MTLBlitCommandEncoder> b = [cb blitCommandEncoder];
++        [b copyFromTexture:t
++                         sourceSlice:0
++                         sourceLevel:0
++                        sourceOrigin:origin
++                          sourceSize:size
++                            toBuffer:other
++                   destinationOffset:0
++              destinationBytesPerRow:controlPitch
++            destinationBytesPerImage:0];
++        [b endEncoding];
++        if (!completed(cb) || *out != expected)
++            failures++;
++        printf("pitch=%lu readback expected=%08x actual=%08x\n", (unsigned long)row, expected, *out);
++    }
++    /* A blit to the texture must precede a later write to its backing buffer. */
++    memset(other.contents, 0x33, other.length);
++    id<MTLCommandBuffer> cb = [queue commandBuffer];
++    id<MTLBlitCommandEncoder> b = [cb blitCommandEncoder];
++    [b copyFromBuffer:other
++               sourceOffset:0
++          sourceBytesPerRow:controlPitch
++        sourceBytesPerImage:0
++                 sourceSize:size
++                  toTexture:t
++           destinationSlice:0
++           destinationLevel:0
++          destinationOrigin:origin];
++    [b fillBuffer:mem range:NSMakeRange(51 * row + 4 * 51, 4) value:0x55];
++    [b endEncoding];
++    if (!completed(cb) || *center != 0x55555555 || center[-1] != 0x33333333)
++        failures++;
++    printf("pitch=%lu ordered write expected=55555555/33333333 actual=%08x/%08x\n", (unsigned long)row, *center, center[-1]);
++    /* A fragment store must reach the backing buffer before the following blit. */
++    desc.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
++    id<MTLTexture> writable = [mem newTextureWithDescriptor:desc offset:0 bytesPerRow:row];
++    desc.storageMode = MTLStorageModePrivate;
++    desc.usage = MTLTextureUsageRenderTarget;
++    id<MTLTexture> attachment = [device newTextureWithDescriptor:desc];
++    if (!writable || !attachment || !pipeline)
++        return failures + 1;
++    memset(mem.contents, 0x11, mem.length);
++    MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
++    pass.colorAttachments[0].texture = attachment;
++    pass.colorAttachments[0].loadAction = MTLLoadActionClear;
++    pass.colorAttachments[0].storeAction = MTLStoreActionStore;
++    cb = [queue commandBuffer];
++    id<MTLRenderCommandEncoder> render = [cb renderCommandEncoderWithDescriptor:pass];
++    [render setRenderPipelineState:pipeline];
++    [render setFragmentTexture:writable atIndex:0];
++    [render drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
++    [render endEncoding];
++    id<MTLBlitCommandEncoder> readback = [cb blitCommandEncoder];
++    [readback copyFromBuffer:mem sourceOffset:51 * row + 51 * 4 toBuffer:other destinationOffset:0 size:4];
++    [readback endEncoding];
++    if (!completed(cb) || *center != 0xff00ff00 || center[-1] != 0xff00ff00 || *(uint32_t *)other.contents != 0xff00ff00)
++        failures++;
++    printf("fragment -> buffer copy expected=ff00ff00 actual=%08x\n", *(uint32_t *)other.contents);
++    printf("pitch=%lu fragment write expected=ff00ff00/ff00ff00 actual=%08x/%08x\n", (unsigned long)row, *center, center[-1]);
++    return failures;
++}
++
++int main(void) {
++    @autoreleasepool {
++        id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
++        id<MTLCommandQueue> q = [dev newCommandQueue];
++        if (!q)
++            return 2;
++        NSUInteger alignment = [dev minimumLinearTextureAlignmentForPixelFormat:MTLPixelFormatBGRA8Unorm];
++        if (!alignment)
++            return 2;
++        NSUInteger negotiated = ((408 + alignment - 1) / alignment) * alignment;
++        NSUInteger control = ((512 + alignment - 1) / alignment) * alignment;
++        printf("BGRA8 alignment=%lu buffer alignment=%lu row=%lu control=%lu\n", (unsigned long)alignment,
++               (unsigned long)[dev minimumTextureBufferAlignmentForPixelFormat:MTLPixelFormatBGRA8Unorm],
++               (unsigned long)negotiated, (unsigned long)control);
++        NSError *err = nil;
++        NSString *src = @"#include <metal_stdlib>\n"
++                         "using namespace metal;\n"
++                         "vertex float4 vs(uint i [[vertex_id]]) {"
++                         "    float2 p[3] = {float2(-1,-1), float2(3,-1), float2(-1,3)};"
++                         "    return float4(p[i], 0, 1);"
++                         "}"
++                         "fragment float4 fs(float4 p [[position]], texture2d<float,access::write> t [[texture(0)]]) {"
++                         "    t.write(float4(0,1,0,1), uint2(p.xy));"
++                         "    return float4(1);"
++                         "}";
++        id<MTLLibrary> lib = [dev newLibraryWithSource:src options:nil error:&err];
++        if (!lib) {
++            fprintf(stderr, "library %s\n", err.localizedDescription.UTF8String);
++            return 2;
++        }
++        MTLRenderPipelineDescriptor *pd = [MTLRenderPipelineDescriptor new];
++        pd.vertexFunction = [lib newFunctionWithName:@"vs"];
++        pd.fragmentFunction = [lib newFunctionWithName:@"fs"];
++        pd.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm;
++        id<MTLRenderPipelineState> pipeline = [dev newRenderPipelineStateWithDescriptor:pd error:&err];
++        if (!pipeline) {
++            fprintf(stderr, "pipeline %s\n", err.localizedDescription.UTF8String);
++            return 2;
++        }
++        int a = checkRow(dev, q, pipeline, negotiated, control);
++        int b = checkRow(dev, q, pipeline, control, control);
++        return a || b;
++    }
++}
+diff --git a/tests/test_pvg_linear_layout.c b/tests/test_pvg_linear_layout.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..546e6a9e63f812d34626c84e035d7334fe421a81
+--- /dev/null
++++ b/tests/test_pvg_linear_layout.c
+@@ -0,0 +1,30 @@
++#include "pvg_linear_layout.h"
++
++#include <assert.h>
++#include <stdint.h>
++#include <stdio.h>
++
++int main(void) {
++    /* The Finder icon's row stride and a directly addressable control. */
++    assert(hv_pvg_linear_layout(102, 102, 4, 0, 416, 416 * 102, 64) == HV_PVG_LINEAR_COPY);
++    assert(hv_pvg_linear_layout(102, 102, 4, 0, 512, 512 * 102, 64) == HV_PVG_LINEAR_VIEW);
++    /* BGRA layouts captured from the macOS 27 login screen and desktop. */
++    assert(hv_pvg_linear_layout(36, 32, 4, 0, 160, 16384, 64) == HV_PVG_LINEAR_COPY);
++    assert(hv_pvg_linear_layout(52, 52, 4, 0, 224, 16384, 64) == HV_PVG_LINEAR_COPY);
++    assert(hv_pvg_linear_layout(128, 128, 4, 32, 512, 81920, 64) == HV_PVG_LINEAR_COPY);
++    assert(hv_pvg_linear_layout(44, 44, 4, 2736, 1088, 65536, 64) == HV_PVG_LINEAR_COPY);
++    assert(hv_pvg_linear_layout(210, 210, 4, 0, 848, 180224, 64) == HV_PVG_LINEAR_COPY);
++
++    assert(hv_pvg_linear_layout(128, 128, 4, 64, 512, 81920, 64) == HV_PVG_LINEAR_VIEW);
++    assert(hv_pvg_linear_layout(4, 2, 4, 0, 64, 80, 64) == HV_PVG_LINEAR_COPY);
++    assert(hv_pvg_linear_layout(4, 2, 4, 0, 64, 79, 64) == HV_PVG_LINEAR_INVALID);
++    assert(hv_pvg_linear_layout(36, 32, 4, 1, 160, 16384, 64) == HV_PVG_LINEAR_INVALID);
++    assert(hv_pvg_linear_layout(36, 32, 4, 0, 161, 16384, 64) == HV_PVG_LINEAR_INVALID);
++    assert(hv_pvg_linear_layout(52, 52, 4, 0, 160, 16384, 64) == HV_PVG_LINEAR_INVALID);
++    assert(hv_pvg_linear_layout(2, 1, 4, UINT64_MAX - 3, 64, UINT64_MAX, 64) == HV_PVG_LINEAR_INVALID);
++    assert(hv_pvg_linear_layout(UINT64_MAX, 2, 4, 0, UINT64_MAX - 3, UINT64_MAX, 64) == HV_PVG_LINEAR_INVALID);
++    assert(hv_pvg_linear_layout(1, UINT64_MAX, 1, 0, 16, UINT64_MAX, 64) == HV_PVG_LINEAR_INVALID);
++    assert(hv_pvg_linear_layout(1, 0, 4, 0, 64, 16384, 64) == HV_PVG_LINEAR_INVALID);
++    puts("PVG linear texture layouts: passed");
++    return 0;
++}
+
+From 3cd6c502e5cccd95ae433c464915218d1852aa3c Mon Sep 17 00:00:00 2001
+From: Aaqil Ayman <retiree-heaters7r@icloud.com>
+Date: Thu, 17 Dec 2026 12:23:21 +0000
+Subject: [PATCH 3/4] 9 Adapt sundf Henge #242 compute pipeline variants and
+ validate dimensions before dispatch
+
+---
+ Makefile                           |  3 +
+ devices/pvg_metal.m                | 66 ++++++++++++++++++--
+ tests/test_pvg_compute_dispatch.m  | 99 ++++++++++++++++++++++++++++++
+ tests/test_pvg_guest_shadow_blur.m | 95 ++++++++++++++++++++++++++++
+ 4 files changed, 257 insertions(+), 6 deletions(-)
+ create mode 100644 tests/test_pvg_compute_dispatch.m
+ create mode 100644 tests/test_pvg_guest_shadow_blur.m
+
+diff --git a/Makefile b/Makefile
+index ffe9a66512f202c80138ecde96f368378ada11a3..def780d6e9cbfc3b22c0a647f5476b2d3caa1bfe 100644
+--- a/Makefile
++++ b/Makefile
+@@ -436,3 +436,6 @@ test-ios-jit-availability:
+ 
+ $(B)/test_pvg_replay_cost: tests/test_pvg_replay_cost.m $(ENGINE) $(DEV)
+ 	$(CC) $(CFLAGS) -fobjc-arc $^ $(METAL_LIBS) -o $@
++
++$(B)/test_pvg_compute_dispatch: tests/test_pvg_compute_dispatch.m devices/pvg_metal.m devices/*.h $(ENGINE) $(filter-out $(B)/pvg_metal.o,$(DEV))
++	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations $< $(filter %.o,$^) $(METAL_LIBS) -o $@
+diff --git a/devices/pvg_metal.m b/devices/pvg_metal.m
+index 60db87292fea6e6f7320e5757f7866a74ea61864..461bef12827668443ef332e94487ec63481e20d9 100644
+--- a/devices/pvg_metal.m
++++ b/devices/pvg_metal.m
+@@ -119,6 +119,8 @@ enum { OBJ_BUFFER = 1, OBJ_TEXTURE = 2, OBJ_FUNCTION = 6, OBJ_SERIALIZED = 7, OB
+ @interface HvObject : NSObject {
+ @public
+     id object;
++    MTLComputePipelineDescriptor *compute_descriptor;
++    NSMutableDictionary<NSNumber *, id<MTLComputePipelineState>> *compute_variants;
+     uint32_t entry[3];
+     /* A buffer's guest pages, mapped contiguously. */
+     uint8_t *mapped;
+@@ -191,7 +193,9 @@ enum { OBJ_BUFFER = 1, OBJ_TEXTURE = 2, OBJ_FUNCTION = 6, OBJ_SERIALIZED = 7, OB
+        process) has to be what another reads (WindowServer). */
+     NSMutableDictionary<NSData *, HvPlanes *> *planar;
+     NSMutableSet<NSString *> *complaints;
+-    uint64_t execs, draws, failed, heap_bytes, synced, remaps;
++    HvObject *bound_compute;
++    id<MTLComputePipelineState> active_compute;
++    uint64_t execs, draws, failed, skipped_compute, heap_bytes, synced, remaps;
+     /* Work the GPU has not finished. Stamps are given back in the order they came: the
+        GPU's completion handlers run in the order of commit. */
+     _Atomic int inflight;
+@@ -570,7 +574,7 @@ static MTLTextureDescriptor *descriptor_v2(const uint8_t *d) {
+     return [library newFunctionWithName:library.functionNames.firstObject];
+ }
+ 
+-- (id)makeSerialized:(uint64_t)at length:(uint32_t)size task:(uint32_t)task {
++- (id)makeSerialized:(uint64_t)at length:(uint32_t)size task:(uint32_t)task object:(HvObject *)o {
+     NSMutableData *all = [NSMutableData dataWithLength:size];
+     if (hv_pvg_lite_task_read(lite, task, at, all.mutableBytes, size)) return nil;
+     const uint32_t *w = all.bytes;
+@@ -622,7 +626,10 @@ static MTLTextureDescriptor *descriptor_v2(const uint8_t *d) {
+         NSError *err = nil;
+         id state = [device newComputePipelineStateWithDescriptor:descriptor options:MTLPipelineOptionNone reflection:nil error:&err];
+         if (!state) [self complain:[NSString stringWithFormat:@"compute pipeline: %@", err.localizedDescription]];
+-        else objc_setAssociatedObject(state, "hvname", [NSString stringWithFormat:@"compute %@", [[descriptor computeFunction] name]], OBJC_ASSOCIATION_RETAIN);
++        else {
++            o->compute_descriptor = descriptor;
++            objc_setAssociatedObject(state, "hvname", [NSString stringWithFormat:@"compute %@", [[descriptor computeFunction] name]], OBJC_ASSOCIATION_RETAIN);
++        }
+         return state;
+     }
+     if (tag == 3) { /* sampler: {tag, size, ref, bits, lod min, lod max, ...} */
+@@ -1472,7 +1479,7 @@ static unsigned sync_iosurface(HvObject *s) {
+     case OBJ_TEXTURE: case 3: /* 3: macOS 13's driver, the same {length, page, layout, mips, record} entry */
+         [self makeTexture:o at:at size:size task:task]; break;
+     case OBJ_FUNCTION: o->object = [self makeFunction:at task:task]; break;
+-    case OBJ_SERIALIZED: o->object = [self makeSerialized:at length:size task:task]; break;
++    case OBJ_SERIALIZED: o->object = [self makeSerialized:at length:size task:task object:o]; break;
+     case OBJ_LINEAR_TEXTURE: case 9: [self makeLinearTexture:o at:at size:size task:task]; break;
+     case 13: [self makeHeap:o at:at task:task]; break;
+     case 14: [self makeHeapBuffer:o at:at task:task]; break;
+@@ -2203,6 +2210,46 @@ typedef struct {
+     }
+ }
+ 
++/* The guest can dispatch a legal 32x32 group even when the host compiler's
++   default register allocation only allows a smaller group for this function.
++   The M1 then leaves the target untouched. Request the actual group size
++   from the compiler, preserving the guest kernel, constants and grid. */
++- (BOOL)prepareComputeGroup:(MTLSize)group encoder:(id<MTLComputeCommandEncoder>)encoder {
++    NSUInteger xy, threads;
++    if (!bound_compute || __builtin_mul_overflow(group.width, group.height, &xy) ||
++        __builtin_mul_overflow(xy, group.depth, &threads) || !threads) return NO;
++    MTLSize limit = device.maxThreadsPerThreadgroup;
++    if (group.width > limit.width || group.height > limit.height || group.depth > limit.depth || threads > limit.width) return NO;
++    id<MTLComputePipelineState> state = bound_compute->object;
++    if (threads > state.maxTotalThreadsPerThreadgroup) {
++        MTLComputePipelineDescriptor *original = bound_compute->compute_descriptor;
++        if (!original ||
++            (original.maxTotalThreadsPerThreadgroup && threads > original.maxTotalThreadsPerThreadgroup)) return NO;
++
++        NSNumber *key = @(threads);
++        state = bound_compute->compute_variants[key];
++        if (!state) {
++            MTLComputePipelineDescriptor *desc = [original copy];
++            desc.maxTotalThreadsPerThreadgroup = threads;
++            NSError *error = nil;
++            state = [device newComputePipelineStateWithDescriptor:desc options:MTLPipelineOptionNone reflection:nil error:&error];
++            if (!state || state.maxTotalThreadsPerThreadgroup < threads)
++                [self complain:[NSString stringWithFormat:@"compute %@ cannot run %lu threads per group: %@",
++                                desc.computeFunction.name, (unsigned long)threads, error.localizedDescription ?: @"host pipeline limit"]];
++            if (!state) return NO; /* A compiler error can be transient. Retry on the next dispatch. */
++            if (!bound_compute->compute_variants) bound_compute->compute_variants = [NSMutableDictionary dictionary];
++            if (bound_compute->compute_variants.count >= 16) [bound_compute->compute_variants removeAllObjects];
++            bound_compute->compute_variants[key] = state;
++        }
++        if (state.maxTotalThreadsPerThreadgroup < threads) return NO;
++    }
++    if (state != active_compute) {
++        [encoder setComputePipelineState:state];
++        active_compute = state;
++    }
++    return YES;
++}
++
+ /* Compute calls. Tags start at 200. */
+ - (void)compute:(id<MTLComputeCommandEncoder>)e tag:(uint32_t)tag rec:(Rec)r task:(uint32_t)task {
+     if (!pipeline_set && (tag == 200 || tag == 202)) return;
+@@ -2230,7 +2277,10 @@ typedef struct {
+         break;
+     }
+     case 208: {
+-        id state = [self get:U32(0) task:task];
++        if (r.size < 4) { pipeline_set = NO; break; }
++        bound_compute = [self object:U32(0) task:task];
++        id state = bound_compute ? bound_compute->object : nil;
++        active_compute = state;
+         if (state) [e setComputePipelineState:state];
+         pipeline_set = state != nil;
+         if (tracing) fprintf(stderr, "trace:  pipeline %u %s\n", U32(0), [objc_getAssociatedObject(state, "hvname") UTF8String]);
+@@ -2297,7 +2347,9 @@ typedef struct {
+     case 211: [e setThreadgroupMemoryLength:(NSUInteger)U64(0) atIndex:U32(8)]; break;
+     case 200: case 202: {
+         MTLSize a, b;
++        if (r.size < sizeof a + sizeof b) { skipped_compute++; break; }
+         memcpy(&a, r.p, sizeof a), memcpy(&b, r.p + sizeof a, sizeof b);
++        if (![self prepareComputeGroup:b encoder:e]) { skipped_compute++; break; }
+         if (tracing) fprintf(stderr, "trace:  dispatch %u %lux%lux%lu by %lux%lux%lu\n", tag, (unsigned long)a.width, (unsigned long)a.height,
+                              (unsigned long)a.depth, (unsigned long)b.width, (unsigned long)b.height, (unsigned long)b.depth);
+         if (tag == 200) [e dispatchThreadgroups:a threadsPerThreadgroup:b];
+@@ -2840,6 +2892,8 @@ static Rec segment_records(NSData *data, NSUInteger length, uint32_t *info) {
+         }
+         [back endEncoding];
+     }
++    bound_compute = nil;
++    active_compute = nil;
+     double t1 = now_seconds();
+     [self commit:cb channel:ch stamp:stamp complete:YES readback:transfers];
+     double t2 = now_seconds();
+@@ -2847,7 +2901,7 @@ static Rec segment_records(NSData *data, NSUInteger length, uint32_t *info) {
+     if (++execs % 2000 == 0) {
+         static double t0;
+         if (!t0) t0 = now_seconds();
+-        fprintf(stderr, "hengevm: pvg-metal: %llu execs, %llu draws, %llu failed, %llu synced, %llu remaps, %.0f s; encoding %.2f s, waiting for the GPU %.2f s\n", (unsigned long long)execs, (unsigned long long)draws, (unsigned long long)failed, (unsigned long long)synced, (unsigned long long)remaps, now_seconds() - t0, encode_time, gpu_wait_time);
++        fprintf(stderr, "hengevm: pvg-metal: %llu execs, %llu draws, %llu failed, %llu synced, %llu remaps, %llu compute dispatches skipped, %.0f s; encoding %.2f s, waiting for the GPU %.2f s\n", (unsigned long long)execs, (unsigned long long)draws, (unsigned long long)failed, (unsigned long long)synced, (unsigned long long)remaps, (unsigned long long)skipped_compute, now_seconds() - t0, encode_time, gpu_wait_time);
+         [self reportXR];
+         encode_time = gpu_wait_time = 0;
+     }
+diff --git a/tests/test_pvg_compute_dispatch.m b/tests/test_pvg_compute_dispatch.m
+new file mode 100644
+index 0000000000000000000000000000000000000000..0a71017ade3906332b394ca8f62ddb4efaa6ad47
+--- /dev/null
++++ b/tests/test_pvg_compute_dispatch.m
+@@ -0,0 +1,99 @@
++/* Exercise the guest command decoder without depending on a particular GPU's compiler limits. */
++#import "../devices/pvg_metal.m"
++#include <assert.h>
++
++@interface TestState : NSObject
++@property NSUInteger maxTotalThreadsPerThreadgroup;
++@end
++@implementation TestState
++@end
++
++@interface TestDevice : NSObject
++@property NSUInteger compiles, compiledLimit;
++@end
++@implementation TestDevice
++- (MTLSize)maxThreadsPerThreadgroup { return MTLSizeMake(1024, 1024, 64); }
++- (id)newComputePipelineStateWithDescriptor:(MTLComputePipelineDescriptor *)desc options:(MTLPipelineOption)options
++                                reflection:(MTLComputePipelineReflection **)reflection error:(NSError **)error {
++    self.compiles++;
++    assert(desc.maxTotalThreadsPerThreadgroup == 1024);
++    if (!self.compiledLimit) return nil;
++    TestState *state = [TestState new];
++    state.maxTotalThreadsPerThreadgroup = self.compiledLimit;
++    return state;
++}
++@end
++
++@interface TestEncoder : NSObject
++@property (strong) id state;
++@property NSUInteger binds, groups, grids;
++@end
++@implementation TestEncoder
++- (void)setComputePipelineState:(id)state { self.state = state; self.binds++; }
++- (void)dispatchThreadgroups:(MTLSize)grid threadsPerThreadgroup:(MTLSize)group {
++    assert(grid.width == 3 && group.width == 32);
++    self.groups++;
++}
++- (void)dispatchThreads:(MTLSize)grid threadsPerThreadgroup:(MTLSize)group {
++    assert(grid.width == 65 && group.width == 32);
++    self.grids++;
++}
++@end
++
++@interface TestReplay : HvReplay
++@property (strong) HvObject *fixture;
++@end
++@implementation TestReplay
++- (HvObject *)object:(uint32_t)ref task:(uint32_t)task { return self.fixture; }
++@end
++
++static void bindPipeline(TestReplay *replay, TestEncoder *enc, NSUInteger limit) {
++    TestState *base = [TestState new];
++    base.maxTotalThreadsPerThreadgroup = limit;
++    HvObject *pipeline = [HvObject new];
++    pipeline->object = base;
++    pipeline->compute_descriptor = [MTLComputePipelineDescriptor new];
++    replay.fixture = pipeline;
++    uint32_t ref = 1;
++    [replay compute:(id)enc tag:208 rec:(Rec){(const uint8_t *)&ref, sizeof ref} task:1];
++}
++
++static void dispatchGroup(TestReplay *replay, TestEncoder *enc, uint32_t tag, NSUInteger height) {
++    MTLSize args[] = {MTLSizeMake(tag == 200 ? 3 : 65, 1, 1), MTLSizeMake(32, height, 1)};
++    [replay compute:(id)enc tag:tag rec:(Rec){(const uint8_t *)args, sizeof args} task:1];
++}
++
++int main(void) { @autoreleasepool {
++    TestReplay *replay = [TestReplay new];
++    TestDevice *device = [TestDevice new];
++    TestEncoder *enc = [TestEncoder new];
++    replay->device = (id)device;
++    replay->complaints = [NSMutableSet set];
++    bindPipeline(replay, enc, 512);
++    id base = enc.state;
++    dispatchGroup(replay, enc, 200, 1);
++    assert(enc.state == base && enc.binds == 1 && enc.groups == 1 && !device.compiles);
++
++    dispatchGroup(replay, enc, 200, 32); /* compiler temporarily unavailable */
++    assert(enc.state == base && enc.groups == 1 && replay->skipped_compute == 1);
++    device.compiledLimit = 1024;
++    dispatchGroup(replay, enc, 200, 32);
++    id wide = enc.state;
++    assert(wide != base && enc.groups == 2 && device.compiles == 2);
++    dispatchGroup(replay, enc, 202, 1);
++    assert(enc.state == base && enc.grids == 1);
++    dispatchGroup(replay, enc, 202, 32);
++    assert(enc.state == wide && enc.grids == 2 && device.compiles == 2);
++
++    bindPipeline(replay, enc, 1024); /* independent guest pipeline */
++    id next = enc.state;
++    dispatchGroup(replay, enc, 200, 32);
++    assert(enc.state == next && next != wide && enc.groups == 3 && device.compiles == 2);
++    bindPipeline(replay, enc, 512);
++    device.compiledLimit = 768; /* host returned a state with a lower hard limit */
++    dispatchGroup(replay, enc, 200, 32);
++    dispatchGroup(replay, enc, 200, 32);
++    assert(enc.groups == 3 && replay->skipped_compute == 3 && device.compiles == 3);
++    puts("PVG compute dispatch: selection, recovery, cache and rebind passed");
++    return 0;
++}}
+diff --git a/tests/test_pvg_guest_shadow_blur.m b/tests/test_pvg_guest_shadow_blur.m
+new file mode 100644
+index 0000000000000000000000000000000000000000..762482a585de7f3e5f85c505ae43105e3ea028c4
+--- /dev/null
++++ b/tests/test_pvg_guest_shadow_blur.m
+@@ -0,0 +1,95 @@
++/* Run inside the macOS 27 guest:
++   xcrun clang -fobjc-arc -framework Metal -framework Foundation tests/test_pvg_guest_shadow_blur.m -o /tmp/test_shadow_blur
++   /tmp/test_shadow_blur
++   Exercises the installed compositor library through PVG. */
++#import <Foundation/Foundation.h>
++#import <Metal/Metal.h>
++#include <stdio.h>
++#include <string.h>
++
++enum { width = 80, height = 72, rowBytes = 768 };
++
++static float sourceValue(int x, int y, int channel) {
++    if (x < 0 || y < 0 || x >= width || y >= height) return 0;
++    return ((3 * x + 5 * y + channel) % 32) / 32.0f;
++}
++
++static int verify(id<MTLDevice> device, id<MTLCommandQueue> queue, id<MTLComputePipelineState> pipeline,
++                  int taps, BOOL horizontal) {
++    MTLTextureDescriptor *desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float
++                                                                                   width:width height:height mipmapped:NO];
++    desc.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
++    desc.storageMode = MTLStorageModePrivate;
++    id<MTLTexture> src = [device newTextureWithDescriptor:desc];
++    id<MTLTexture> dst = [device newTextureWithDescriptor:desc];
++    id<MTLBuffer> input = [device newBufferWithLength:rowBytes * height options:MTLResourceStorageModeShared];
++    id<MTLBuffer> output = [device newBufferWithLength:rowBytes * height options:MTLResourceStorageModeShared];
++    if (!src || !dst || !input || !output) return 1;
++    for (int y = 0; y < height; y++)
++        for (int x = 0; x < width; x++)
++            for (int c = 0; c < 4; c++) ((__fp16 *)input.contents)[y * rowBytes / 2 + 4 * x + c] = sourceValue(x, y, c);
++    memset(output.contents, 0x55, output.length);
++    id<MTLCommandBuffer> cb = [queue commandBuffer];
++    id<MTLBlitCommandEncoder> blit = [cb blitCommandEncoder];
++    MTLOrigin origin = MTLOriginMake(0, 0, 0);
++    MTLSize size = MTLSizeMake(width, height, 1);
++    [blit copyFromBuffer:input sourceOffset:0 sourceBytesPerRow:rowBytes sourceBytesPerImage:0 sourceSize:size
++               toTexture:src destinationSlice:0 destinationLevel:0 destinationOrigin:origin];
++    [blit copyFromBuffer:output sourceOffset:0 sourceBytesPerRow:rowBytes sourceBytesPerImage:0 sourceSize:size
++               toTexture:dst destinationSlice:0 destinationLevel:0 destinationOrigin:origin];
++    [blit endEncoding];
++
++    int radius = taps / 2;
++    uint16_t uniforms[10] = {(uint16_t)(horizontal ? -radius : 0), (uint16_t)(horizontal ? 0 : -radius), 0, 0,
++                            horizontal ? 32 : 0, horizontal ? 0 : 32, 32, 32, horizontal ? 1 : 0, 0x3800}; /* RGB scale 0.5 */
++    __fp16 weights[28] = {0};
++    weights[0] = 0.25f; weights[radius] = 0.5f; weights[taps - 1] = 0.25f;
++    id<MTLBuffer> params = [device newBufferWithBytes:uniforms length:sizeof uniforms options:MTLResourceStorageModeShared];
++    id<MTLBuffer> kernel = [device newBufferWithBytes:weights length:sizeof weights options:MTLResourceStorageModeShared];
++    id<MTLComputeCommandEncoder> enc = [cb computeCommandEncoder];
++    [enc setComputePipelineState:pipeline];
++    [enc setTexture:src atIndex:0]; [enc setTexture:dst atIndex:1];
++    [enc setBuffer:params offset:0 atIndex:0]; [enc setBuffer:kernel offset:0 atIndex:1];
++    [enc setImageblockWidth:32 height:32];
++    [enc dispatchThreadgroups:MTLSizeMake((width + 31) / 32, (height + 31) / 32, 1) threadsPerThreadgroup:MTLSizeMake(32, 32, 1)];
++    [enc endEncoding];
++    blit = [cb blitCommandEncoder];
++    [blit copyFromTexture:dst sourceSlice:0 sourceLevel:0 sourceOrigin:origin sourceSize:size toBuffer:output
++         destinationOffset:0 destinationBytesPerRow:rowBytes destinationBytesPerImage:0];
++    [blit endEncoding]; [cb commit]; [cb waitUntilCompleted];
++    if (cb.status != MTLCommandBufferStatusCompleted) { NSLog(@"%@", cb.error); return 1; }
++
++    int bad = 0;
++    for (int y = 0; y < height; y++) for (int x = 0; x < width; x++) for (int c = 0; c < 4; c++) {
++        int dx = horizontal ? radius : 0, dy = horizontal ? 0 : radius;
++        float expected = (sourceValue(x-dx,y-dy,c) + 2 * sourceValue(x,y,c) + sourceValue(x+dx,y+dy,c)) * 0.25f;
++        if (c < 3) expected *= 0.5f;
++        float actual = ((__fp16 *)output.contents)[y * rowBytes / 2 + 4 * x + c];
++        if (actual != expected) {
++            if (!bad) printf("first mismatch at %d,%d channel %d: %.6f vs %.6f\n", x,y,c,actual,expected);
++            bad++;
++        }
++    }
++    printf("taps=%d axis=%c mismatches=%d/%d\n", taps, horizontal ? 'X' : 'Y', bad, width * height * 4);
++    return bad != 0;
++}
++
++int main(void) { @autoreleasepool {
++    id<MTLDevice> d = MTLCreateSystemDefaultDevice();
++    id<MTLCommandQueue> q = [d newCommandQueue];
++    NSError *error = nil;
++    NSURL *url = [NSURL fileURLWithPath:@"/System/Library/Frameworks/QuartzCore.framework/Resources/default.metallib"];
++    id<MTLLibrary> lib = [d newLibraryWithURL:url error:&error];
++    if (!lib || !q) { NSLog(@"%@", error); return 2; }
++    int failures = 0;
++    for (NSNumber *n in @[@5, @7, @11, @15, @19, @23, @27]) { @autoreleasepool {
++        NSString *name = [NSString stringWithFormat:@"compute_simd_blur_%@", n];
++        id<MTLFunction> f = [lib newFunctionWithName:name];
++        if (!f) { NSLog(@"missing %@", name); return 2; }
++        id<MTLComputePipelineState> state = [d newComputePipelineStateWithFunction:f error:&error];
++        if (!state) { NSLog(@"%@", error); return 2; }
++        failures += verify(d, q, state, n.intValue, NO);
++        failures += verify(d, q, state, n.intValue, YES);
++    }}
++    return failures != 0;
++}}
+
+From 911613593d86cdb9aad0d5a8755c67f9088bfbb1 Mon Sep 17 00:00:00 2001
+From: Aaqil Ayman <retiree-heaters7r@icloud.com>
+Date: Thu, 17 Dec 2026 12:24:13 +0000
+Subject: [PATCH 4/4] 10 Reserve ring copies before guest effects and back off
+ retries across dependencies
+
+---
+ devices/pvg_lite.c          | 41 +++++++++++++++++--
+ devices/pvg_metal.m         | 16 ++++----
+ tests/test_command_retry.c  | 78 +++++++++++++++++++++++++++++++++++++
+ tests/test_command_retry.sh |  7 ++++
+ 4 files changed, 131 insertions(+), 11 deletions(-)
+ create mode 100644 tests/test_command_retry.c
+ create mode 100644 tests/test_command_retry.sh
+
+diff --git a/devices/pvg_lite.c b/devices/pvg_lite.c
+index 6259b461e954753f36bcb3421b0a671d8beaf562..52a6f8acec3f9af759e5d4d4a09b365830d9f200 100644
+--- a/devices/pvg_lite.c
++++ b/devices/pvg_lite.c
+@@ -73,6 +73,8 @@ struct HvPvgLite {
+     /* The last stamp handed to the worker per channel, and who is being drained. */
+     uint32_t submitted[MAX_CHANNELS];
+     uint32_t draining;
++    uint8_t alloc_delay[MAX_CHANNELS], alloc_step[MAX_CHANNELS];
++    uint32_t alloc_pending; /* transient, recomputed by the next channel drain */
+     uint32_t barrier_waits[MAX_CHANNELS];
+     uint64_t barriers, barrier_drains, barrier_retries, barrier_timeouts;
+     CFTypeRef layer; /* retained until replaced; layer_lock serializes lazy replay handoff */
+@@ -629,7 +631,14 @@ static void do_channel(HvPvgLite *p, uint32_t ch) {
+     while (pages < 0x1000 && table[pages]) pages++;
+     if (!pages) return;
+     if (ch >= MAX_CHANNELS || (p->draining & (1u << ch))) return; /* already being drained, further up */
++    /* Cool down the producer even when a dependent drain re-enters it.
++       No spinning, fake completion or loss of the blocked ring entry. */
++    if (p->alloc_delay[ch]) {
++        p->chan_pending |= 1u << ch;
++        return;
++    }
+     p->draining |= 1u << ch;
++    p->alloc_pending &= ~(1u << ch);
+     uint32_t size = pages << 14, wr = __atomic_load_n(&rec[0], __ATOMIC_ACQUIRE), rd = rec[1], last = 0;
+     int any = 0;
+     while (rd != wr) {
+@@ -668,6 +677,14 @@ static void do_channel(HvPvgLite *p, uint32_t ch) {
+                     do_channel(p, b[0]);
+                 }
+                 if ((int32_t)(p->submitted[b[0]] - b[1]) < 0) {
++                    /* A known allocation stall is not a missing guest stamp.
++                       Propagate it through the dependency chain without timing out. */
++                    if (p->alloc_pending & (1u << b[0])) {
++                        p->alloc_pending |= 1u << ch;
++                        p->chan_pending |= 1u << ch;
++                        blocked = 1;
++                        break;
++                    }
+                     if (++p->barrier_waits[ch] < 20000) { /* not written yet: this channel waits for a later poll */
+                         p->barrier_retries++;
+                         p->chan_pending |= 1u << ch;
+@@ -681,12 +698,25 @@ static void do_channel(HvPvgLite *p, uint32_t ch) {
+             }
+         }
+         if (blocked) break;
++        /* Reserve the worker's copy before applying guest-visible effects. If it
++           fails, leave this command and its stamp in the ring. The existing
++           channel poll retries it without repeating earlier commands. */
++        HvPvgMetal *metal = atomic_load_explicit(&p->metal, memory_order_acquire);
++        uint32_t *copy = metal ? malloc(hdr[1]) : NULL;
++        if (metal && !copy) {
++            if (p->alloc_step[ch] < 6) p->alloc_step[ch]++;
++            p->alloc_delay[ch] = (1u << p->alloc_step[ch]) - 1;
++            p->alloc_pending |= 1u << ch;
++            p->chan_pending |= 1u << ch;
++            break;
++        }
++        p->alloc_step[ch] = 0;
+         channel_command(p, table, size, rd, hdr);
+         p->submitted[ch] = hdr[2];
+-        if (p->metal) {
+-            uint32_t *copy = malloc(hdr[1]);
++        if (metal) {
+             ring_read(p, table, size, rd, copy, hdr[1]);
+-            hv_pvg_metal_submit(p->metal, p, ch, copy, hdr[1]);
++            memcpy(copy, hdr, sizeof hdr);
++            hv_pvg_metal_submit(metal, p, ch, copy, hdr[1]);
+         } else {
+             last = hdr[2], any = 1;
+         }
+@@ -765,6 +795,8 @@ void hv_pvg_lite_poll(HvPvgLite *p) {
+     uint32_t chans = p->chan_pending;
+     if (chans) {
+         p->chan_pending = 0;
++        for (uint32_t ch = 1; ch < MAX_CHANNELS; ch++)
++            if (p->alloc_delay[ch]) p->alloc_delay[ch]--;
+         for (uint32_t ch = 1; ch < MAX_CHANNELS; ch++)
+             if (chans & (1u << ch)) do_channel(p, ch);
+         if (__atomic_load_n(&p->status, __ATOMIC_ACQUIRE)) hv_gicv3_pend(p->gic, p->gfx_irq);
+@@ -883,6 +915,9 @@ int hv_pvg_lite_set_state(HvPvgLite *p, const void *in, size_t len) {
+     memcpy(p->regs, s->regs, sizeof s->regs);
+     memcpy(p->io_regs, s->io_regs, sizeof s->io_regs);
+     p->mapper_seen = p->io_regs[4]; /* restore follows quiesce */
++    p->alloc_pending = 0;
++    memset(p->alloc_delay, 0, sizeof p->alloc_delay);
++    memset(p->alloc_step, 0, sizeof p->alloc_step);
+     p->root_rp = s->root_rp, p->status = s->status, p->chan_pending = s->chan_pending;
+     p->draining = s->draining, p->stamps_pending = s->stamps_pending;
+     p->root_pending = s->root_pending, p->iosfc_pending = s->iosfc_pending, p->old_driver = s->old_driver;
+diff --git a/devices/pvg_metal.m b/devices/pvg_metal.m
+index 461bef12827668443ef332e94487ec63481e20d9..c7b5f9f93868e1ae4be7173013cc00fa0cd10092 100644
+--- a/devices/pvg_metal.m
++++ b/devices/pvg_metal.m
+@@ -747,6 +747,7 @@ static MTLTextureDescriptor *descriptor_v2(const uint8_t *d) {
+     uint32_t table = o->tex_mips * 36;
+     if (12 + 0x18 + table + 12 > size) { [self complain:@"texture entry too small"]; return; }
+     o->tex_layout = malloc(table);
++    if (!o->tex_layout) { [self complain:@"texture layout allocation failed"]; return; }
+     memcpy(o->tex_layout, layout + 0x18, table);
+     const uint8_t *rec = layout + 0x18 + table;
+     uint32_t tag = *(const uint32_t *)rec;
+@@ -3474,14 +3475,13 @@ void hv_pvg_metal_submit(HvPvgMetal *m, HvPvgLite *lite, uint32_t ch, uint32_t *
+                        before the 16-byte buffers. Put it in 0x43's shape: {task, resources, buffers, {ref, flags}..., buffers...}. */
+                     uint32_t nres = args[1], nbuf = args[2];
+                     if (12 + nres * 24ull + nbuf * 16ull <= n && nres < 65536 && nbuf < 65536) {
+-                        uint32_t len43 = 12 + nres * 8 + nbuf * 16, *a43 = malloc(len43);
+-                        if (a43) {
+-                            a43[0] = args[0], a43[1] = nres, a43[2] = nbuf;
+-                            for (uint32_t i = 0; i < nres; i++) a43[3 + i * 2] = args[3 + i * 6], a43[4 + i * 2] = args[4 + i * 6];
+-                            memcpy(a43 + 3 + nres * 2, args + 3 + nres * 6, nbuf * 16ull);
+-                            gpu_completes = [r exec:a43 length:len43 channel:ch stamp:cmd[2]];
+-                            free(a43);
+-                        }
++                        /* The worker owns cmd. Compact forward into already consumed bytes. */
++                        uint32_t len43 = 12 + nres * 8 + nbuf * 16;
++                        uint32_t *a43 = cmd + 3 + skip / 4;
++                        for (uint32_t i = 0; i < nres; i++)
++                            memmove(a43 + 3 + i * 2, args + 3 + i * 6, 8);
++                        memmove(a43 + 3 + nres * 2, args + 3 + nres * 6, nbuf * 16ull);
++                        gpu_completes = [r exec:a43 length:len43 channel:ch stamp:cmd[2]];
+                     } else [r complain:[NSString stringWithFormat:@"command 0x37 of %u bytes: %u resources, %u buffers do not fit", n, nres, nbuf]];
+                 } else if ((op == 0x25 || op == 0x28) && n >= 8) { /* {task, ref} or {task, tag, size, ref} */
+                     uint32_t ref = op == 0x25 ? args[1] : (n >= 16 ? args[3] : 0);
+diff --git a/tests/test_command_retry.c b/tests/test_command_retry.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..f7c5dcfa6772a2d915629ba274b2575c032d2cdd
+--- /dev/null
++++ b/tests/test_command_retry.c
+@@ -0,0 +1,78 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++// Use the original command ring reader, drain and poll with synthetic memory and renderer.
++#include <assert.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <stdatomic.h>
++#include <string.h>
++#define MAX_CHANNELS 16
++typedef int HvPvgMetal;
++typedef struct {
++    void *m, *gic;
++    int gfx_irq, log;
++    _Atomic(HvPvgMetal *) metal;
++    uint8_t alloc_delay[MAX_CHANNELS], alloc_step[MAX_CHANNELS];
++    unsigned submitted[MAX_CHANNELS], barrier_waits[MAX_CHANNELS], draining, alloc_pending, chan_pending, status;
++    unsigned barriers, barrier_drains, barrier_retries, barrier_timeouts;
++} HvPvgLite;
++static uint32_t ram[7*4096];
++static unsigned attempts, fail_at, effects, jobs;
++static void *hv_phys_ptr(void *m, uint64_t at, uint32_t size) {
++    (void)m;
++    assert(at + size <= sizeof ram);
++    return (uint8_t *)ram + at;
++}
++static uint32_t *guest32(HvPvgLite *p, uint64_t at) { return hv_phys_ptr(p->m, at, 4); }
++static uint32_t reg(HvPvgLite *p, int r) { (void)p; return r == 0x101c ? 1 : 2; }
++static void *allocate(size_t size) { return ++attempts >= fail_at && (size == 12 || fail_at == 3) ? NULL : malloc(size); }
++static int hv_pvg_trace_on(void) { return 0; }
++static void ensure_metal(HvPvgLite *p) { (void)p; }
++
++static void hv_gicv3_pend(void *gic, int irq) { (void)gic; (void)irq; }
++static void channel_command(HvPvgLite *p, const uint32_t *t, uint32_t size, uint32_t rd, uint32_t *hdr) {
++    (void)p; (void)t; (void)size; (void)rd;
++    assert(hdr[2] == ++effects);
++}
++static void hv_pvg_metal_submit(HvPvgMetal *gpu, HvPvgLite *p, uint32_t ch, uint32_t *copy, uint32_t length) {
++    assert(gpu && copy && copy[1] == length && copy[2] == ++jobs && p->submitted[ch] == jobs);
++    free(copy);
++}
++#define malloc allocate
++#include "channel.inc"
++#undef malloc
++
++int main(void) {
++    HvPvgMetal gpu = 1;
++    for (unsigned fail = 1; fail <= 3; ++fail) {
++        memset(ram, 0, sizeof ram);
++        HvPvgLite p = {.metal = &gpu};
++        effects = jobs = attempts = 0;
++        fail_at = fail;
++        uint32_t *first = guest32(&p, 0x4400), *next = first + 5;
++        first[4] = 3; next[4] = 4;
++        ram[3*4096] = 5; ram[4*4096] = 6;
++        // Header straddles the producer ring's end. Channel 2 needs both producer stamps.
++        first[1] = 16380; first[0] = 16380 + 24;
++        ram[6*4096-1] = 9;
++        memcpy(ram+5*4096, (uint32_t[]){12,1,9,12,2}, 20);
++        next[0] = 20;
++        memcpy(ram+6*4096, (uint32_t[]){0x10009,20,3,1,2}, 20);
++        do_channel(&p, 2);
++        for (int i=0; i<20005; i++) {
++            assert(!p.draining && effects == fail-1 && jobs == effects);
++            assert(p.submitted[1] == fail-1 && p.submitted[2] == 0);
++            assert(first[1] == 16380 + 12*(fail-1) && next[1] == 0 && !p.status);
++            assert(p.chan_pending & (1u<<2));
++            hv_pvg_lite_poll(&p);
++        }
++        assert(attempts < 400);
++        fail_at = UINT32_MAX;
++        for (int n=0; n<64 && p.chan_pending; n++) hv_pvg_lite_poll(&p);
++        hv_pvg_lite_poll(&p);
++        hv_pvg_lite_poll(&p);
++        assert(effects == 3 && jobs == 3 && !p.draining && !p.chan_pending && !p.alloc_pending && !p.barrier_timeouts);
++        assert(first[1] == first[0] && next[1] == next[0] && p.submitted[2] == 3);
++    }
++    puts("GPU command retry: ring wrap, first/second producer and dependent consumer, no loss or duplicate");
++}
+diff --git a/tests/test_command_retry.sh b/tests/test_command_retry.sh
+new file mode 100644
+index 0000000000000000000000000000000000000000..ce8470d81c0ccead9d007adddb3714ecff0428c0
+--- /dev/null
++++ b/tests/test_command_retry.sh
+@@ -0,0 +1,7 @@
++#!/bin/bash
++set -eu
++out=$(mktemp -d)
++trap 'rm -f "$out/channel.inc" "$out/test"; rmdir "$out"' EXIT
++sed -n '/^static void ring_read(/,/^}/p; /^static void do_channel(/,/^}/p; /^void hv_pvg_lite_poll(/,/^}/p' devices/pvg_lite.c > "$out/channel.inc"
++cc -std=c11 -O1 -Wall -Wextra -Werror -I "$out" -fsanitize=address,undefined -fno-sanitize-recover=all tests/test_command_retry.c -o "$out/test"
++"$out/test"

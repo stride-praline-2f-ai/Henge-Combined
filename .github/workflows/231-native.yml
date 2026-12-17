@@ -82,3 +82,15 @@ jobs:
           HV_IDLE_TIMER=1 make -j4 -f Makefile -f extra.mk test-core test-session-power
           swiftc -swift-version 5 ios/Henge/EngineTuning.swift ios/Henge/ProcessActivity.swift tests/test_power_mode.swift -o build/power
           build/power
+      - name: Validate linear texture bounds, compute variants and command retries
+        if: success() || failure()
+        working-directory: engine
+        run: |
+          set -euo pipefail
+          bash tests/test_command_retry.sh
+          clang -std=c11 -Wall -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -Idevices tests/test_pvg_linear_layout.c -o build/linear
+          build/linear
+          make -j4 build/test_pvg_compute_dispatch
+          MTL_DEBUG_LAYER=1 build/test_pvg_compute_dispatch
+          clang -fobjc-arc -framework Metal -framework Foundation tests/test_pvg_guest_shadow_blur.m -o build/shadow
+          MTL_DEBUG_LAYER=1 build/shadow
