@@ -2,6 +2,8 @@
 
 **[Download Build 230 · Henge-Combined-Ultimate.ipa](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/download/idream-0.0.3-session-230/Henge-Combined-Ultimate.ipa)** · [Prerelease, source and checksums](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/tag/idream-0.0.3-session-230) · [Test results](DEVELOPMENT_STATUS.md)
 
+[Remaining work ranked by effort and risk](review/combined230/remaining.md)
+
 This community build starts from **iDream v0.0.3 build 212**. Build 230 adds power controls, more cache choices and interrupted download recovery while keeping the iDream CPU engine, display shader, Desktop Retina, manual pause, save, automatic reopen, startup screen and optional **Henge Remote**.
 
 [Upstream comparison and integration decisions](review/combined230/README.md) · 17 December 2026

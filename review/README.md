@@ -1,5 +1,7 @@
 # Integration review · 13 December 2026 UTC
 
+[Current build 230 audit and priority order](combined230/remaining.md) · The older engine decisions below are historical.
+
 [Updated BlkDev9 comparison against iDream-based Combined, 15 December 2026](blkdev9/README.md)
 
 These notes describe decisions for Ultimate. [Earlier status](previous-status.md) and [older release pins](previous-assets.tsv) are historical. Their optional profiles and variant names no longer describe the active build.

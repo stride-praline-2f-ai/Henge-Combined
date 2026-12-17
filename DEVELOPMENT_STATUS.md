@@ -1,3 +1,11 @@
+# Build 230 gap audit · 17 December 2026
+
+[28 ranked changes, validation limits and commands](review/combined230/remaining.md) · [175 PR heads](review/combined230/pr-coverage.tsv) · [File inventory](review/combined230/engines.tsv)
+
+The release still uses the 230 tree. The JIT loop check already defaults on in that engine. BlkDev9's guest panic report cannot be attributed to Combined from the available evidence. Reproduced a shifted GPU delete-task ID, missing texture copy cases and a stale file override. Tested the ID expression and isolated Swift adaptation. The native timer and cache results below remain separate. The [Xcode 27](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/50038590634) and [standard macOS](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/50038885921) runs were queued without assigned runners at the last check. Verify both steps before promotion.
+
+Keep app changes separate from the review patches. Follow up with task deletion, override cleanup and a controlled Battery timer comparison. Protect saves and preserve existing per-Mac CPU and memory settings. No user files were deleted or migrated.
+
 # Upstream review · 17 December 2026
 
 [Decisions and test evidence](review/combined230/README.md) · [BlkDev9](review/combined230/blkdev9.md) · [iDream](review/combined230/idream.md) · [Release audit](review/combined230/releases.md)
