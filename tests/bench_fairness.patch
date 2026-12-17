@@ -1,0 +1,49 @@
+--- a/tests/bench_tlbi_fanout.c
++++ b/tests/bench_tlbi_fanout.c
+@@ -19,6 +19,19 @@
+     __atomic_store_n(&cpu->pc_state->tlb_live, 1, __ATOMIC_SEQ_CST);
+     atomic_fetch_add(&ready, 1);
+-    while (!atomic_load_explicit(&done, memory_order_relaxed))
+-        hv_cpu_process_requests(cpu);
++    // Synthetic workers have no guest to run. Bound their empty polling
++    // so workers that owe an ack get a timeslice on smaller CI machines.
++    // Keep tlb_live set throughout. Every sequence is still required.
++    unsigned idle = 0;
++    while (!atomic_load_explicit(&done, memory_order_relaxed)) {
++        HvPerCpu *p = cpu->pc_state;
++        if (__atomic_load_n(&p->req_seq, __ATOMIC_ACQUIRE) !=
++            __atomic_load_n(&p->ack_seq, __ATOMIC_RELAXED)) {
++            hv_cpu_process_requests(cpu);
++            idle = 0;
++        } else if (++idle == 512) {
++            usleep(1);
++            idle = 0;
++        }
++    }
+     return NULL;
+ }
+@@ -41,4 +54,5 @@
+ int main(int argc, char **argv) {
+     if (argc != 2 || (strcmp(argv[1], "4") && strcmp(argv[1], "6") && strcmp(argv[1], "8"))) return 2;
++    setvbuf(stdout, NULL, _IONBF, 0);
+     alarm(90);
+     int count = argv[1][0] - '0';
+@@ -53,10 +67,13 @@
+     const int rounds = 8000;
+     uint64_t timings[2] = {0};
+-    for (int run = 0; run < 4; ++run) {
+-        int batch = run == 1 || run == 2;
+-        if (broadcasts(count, 1000, batch) != 0) return 1;
++    printf("Posted TLBI: %d workers, %ld logical CPUs\n", count, sysconf(_SC_NPROCESSORS_ONLN));
++    for (int run = 0; run < 16; ++run) {
++        int batch = run % 4 == 1 || run % 4 == 2;
++        if (broadcasts(count, 250, batch) != 0) return 1;
+         uint64_t start = mach_absolute_time();
+-        if (broadcasts(count, rounds, batch) != 0) return 1;
+-        timings[batch] += mach_absolute_time() - start;
++        if (broadcasts(count, rounds/4, batch) != 0) return 1;
++        uint64_t ticks = mach_absolute_time() - start;
++        timings[batch] += ticks;
++        printf("Trial %d cpus=%d batch=%d ticks=%llu\n", run, count, batch, (unsigned long long)ticks);
+         assert(cpus[0].pc_state->tlb_live);
+     }

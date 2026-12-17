@@ -132,6 +132,8 @@ jobs:
         run: |
           set -euo pipefail
           ulimit -s 65520
+          git apply --check ../integration/tests/bench_fairness.patch
+          git apply ../integration/tests/bench_fairness.patch
           make -j4 build/test_segment_jit build/test_segment_mmu build/test_segment_exc build/test_segment_mem build/test_remap_ack build/bench_tlbi_fanout
           for cpus in 4 6 8; do
             build/bench_tlbi_fanout "$cpus"
