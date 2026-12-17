@@ -117,7 +117,7 @@ jobs:
           set -euo pipefail
           grep -F '** BUILD SUCCEEDED **' build/DerivedData.buildlog
           files=build/DerivedData/Build/Intermediates.noindex/Henge.build/Release-iphoneos/Henge.build/Objects-normal/arm64/Henge.SwiftFileList
-          for source in NativeTouchSurface NativeTouchSession DisplayRouter VirtualMac MacSettingsView Machines PortableMachineManifest Hardware Installer RemoteHost RemoteWire RemoteViewer RemoteSettings LaunchResume MacLaunchScreen BootDisplay ManualSessionAction SessionView SettingsView InstantResume HengeApp HomeView; do
+          for source in DeviceReport NativeTouchSurface NativeTouchSession DisplayRouter VirtualMac MacSettingsView Machines PortableMachineManifest Hardware Installer RemoteHost RemoteWire RemoteViewer RemoteSettings LaunchResume MacLaunchScreen BootDisplay ManualSessionAction SessionView SettingsView InstantResume HengeApp HomeView; do
             grep -F "/$source.swift" "$files"
           done
           packages=build/DerivedData/SourcePackages
@@ -261,6 +261,8 @@ jobs:
           mkdir -p build
           swiftc ios/Henge/EngineTuning.swift ../integration/tests/test_battery_profile.swift -o build/test_battery_profile
           build/test_battery_profile ../integration/release/battery/henge-env.txt | tee ../reports/battery-profile.log
+          swiftc -swift-version 5 ios/Henge/DeviceReport.swift tests/test_device_report.swift -o build/test_device_report
+          build/test_device_report | tee ../reports/device-report.log
           swiftc -swift-version 5 ios/Henge/EngineTuning.swift ios/Henge/ProcessActivity.swift tests/test_power_mode.swift -o build/test_power_mode
           build/test_power_mode | tee -a ../reports/battery-profile.log
           xcrun swiftc -typecheck -swift-version 5 -target arm64-apple-ios17.0 -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" ios/Henge/ProcessActivity.swift
