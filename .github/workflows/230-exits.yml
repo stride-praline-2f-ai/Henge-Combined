@@ -1,0 +1,45 @@
+name: Verify Combined 230 loop exit defaults
+on:
+  push:
+    branches: [codex/230-gap-check]
+    paths: ['.github/workflows/230-exits.yml', 'review/combined230/exit_tests.py']
+permissions:
+  contents: read
+jobs:
+  arm64:
+    runs-on: xcode-27
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: integration
+      - uses: actions/checkout@v4
+        with:
+          repository: JacobSalih/iDream
+          ref: 6c70d830263d7501013c809c4f2661c66c26ddab
+          fetch-depth: 0
+          path: engine
+          persist-credentials: false
+      - name: Compare default, forced off and forced on against native ARM64
+        working-directory: engine
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          latest=$(python3 ../integration/ci/latest_xcode.py)
+          if [[ -n "$latest" ]]; then export DEVELOPER_DIR="$latest"; fi
+          xcodebuild -version
+          bash ../integration/ci/idream-apply.sh
+          python3 ../integration/review/combined230/exit_tests.py
+          git diff --check
+          ulimit -s 65520
+          make -j4 build/test_jit
+          export HV_SUPERBLOCKS=1
+          for mode in default 0 1; do
+            if [[ "$mode" == default ]]; then unset HV_HOIST_CHECK; expected=1
+            else export HV_HOIST_CHECK="$mode"; expected="$mode"; fi
+            echo "Testing $mode"
+            build/test_jit | tee /tmp/test.log
+            grep -Fx "effective hoist = $expected" /tmp/test.log
+            test "$(grep -c 'exit test ok' /tmp/test.log)" = 3
+          done
