@@ -60,31 +60,41 @@ jobs:
           test "$(git -C engine rev-parse HEAD)" = 9c72be365e6f1b52b70e2694209d11e78c5f0dce
           sysctl -n machdep.cpu.brand_string
           mkdir reports
-          for tree in engine blk dream tag4; do
+          for tree in blk dream tag4 engine; do
             echo "$tree $(git -C "$tree" rev-parse HEAD HEAD^{tree} | paste -sd ' ' -)" | tee -a reports/revisions.txt
-            cmp engine/tests/bench_programs.S "$tree/tests/bench_programs.S"
+            cmp integration/review/forks272/bench_orig.S "$tree/tests/bench_programs.S"
+            python3 - "$tree" <<'PYS'
+          from pathlib import Path
+          import sys
+          f=Path(sys.argv[1])/'tests/bench_programs.S'
+          s=f.read_text()
+          pos=s.rindex('    .p2align 14')
+          f.write_text(s[:pos]+Path('integration/review/forks272/adjacent.S').read_text()+s[pos:])
+          PYS
             opts="-O2 -mcpu=apple-m1"
             if [[ "$tree" == blk ]]; then opts="-O3 -mcpu=apple-a14"; fi
             make -C "$tree" -j4 -f Makefile -f ../integration/review/forks272/compare.mk CFLAGS="-std=c11 -Wall -Wextra -g $opts -Icore -Ihost -Idevices" build/compare_cpu build/compare_ram
           done
           python3 - <<'PYRUN'
-          import itertools,subprocess,random,json,statistics
+          import itertools,subprocess,random,json,statistics,os
           from collections import defaultdict
-          order=list(itertools.permutations(['blk','dream','tag4','engine']))
+          order=list(itertools.permutations(['blk','dream','grouped','engine']))
           random.Random(272).shuffle(order)
           rows=defaultdict(list)
           with open('reports/samples.jsonl','w') as out:
               for trial,seq in enumerate(order):
                   for tree in seq:
-                      for part in ['cpu','ram']:
-                          lines=subprocess.check_output([tree+'/build/compare_'+part],text=True,timeout=45)
+                      for part in ['cpu']:
+                          real='engine' if tree=='grouped' else tree
+                          env=dict(os.environ,HV_SUPERBLOCKS='1',HV_GROUPS='1' if tree in ('blk','grouped') else '0')
+                          lines=subprocess.check_output([real+'/build/compare_'+part],env=env,text=True,timeout=45)
                           for line in lines.splitlines():
                               if not line.startswith('{'):continue
                               r=json.loads(line)
                               r.update(tree=tree,trial=trial,position=seq.index(tree))
                               print(json.dumps(r),file=out,flush=True)
                               rows[tree,r['workload']].append(r)
-          assert len(rows)==28
+          assert len(rows)==20
           for key,v in sorted(rows.items()):
               assert len(v)==24
               print('Result',*key,*[statistics.median(r[k] for r in v) for k in ('ns','thread_ns')])
@@ -94,3 +104,10 @@ jobs:
           name: comparison
           path: reports/
           if-no-files-found: error
+
+      - name: Check upstream VideoToolbox transport and host separately
+        run: |
+          set -euo pipefail
+          make -C blk -j4 build/test_proc_scan build/test_vtdec
+          blk/build/test_proc_scan
+          blk/build/test_vtdec
