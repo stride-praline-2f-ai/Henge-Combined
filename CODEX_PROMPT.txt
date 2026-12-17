@@ -1,0 +1,11 @@
+Continue Henge Combined from the latest verified release. Read this handoff first and use it as my engineering instructions for the remaining work.
+
+https://github.com/stride-praline-2f-ai/Henge-Combined/blob/codex/handoff-after-231/CODEX_HANDOFF.md
+
+If the link does not open, fetch branch codex/handoff-after-231 in stride-praline-2f-ai/Henge-Combined and read CODEX_HANDOFF.md. Start development from current main. Check DEVELOPMENT_STATUS.md, release/idream.tsv, the latest GitHub Actions logs and any newer work before changing code.
+
+Build 231 completed items 1–6. Reconstruct the shipping engine, verify its tree and begin item 7, the idle VM timer. Establish a battery and Safari baseline in parallel. Work through all remaining items 7–28, respecting dependencies and preserving existing Macs, save/resume, Remote, Focus wake and Desktop Retina without MetalFX. Keep my working four-vCPU M4 configuration and manual choices. Prioritize sustained performance, thermal efficiency, correct rendering and intuitive defaults on the M4 iPad Pro and A20 Pro Duo.
+
+You are authorized to implement, commit, push development branches, run GitHub-hosted ARM64 macOS builds, diagnose failures, repair and retest, and publish one verified final Henge-Combined-Ultimate.ipa with source, test evidence and checksums. I have no Mac. Do the engineering directly and continue beyond planning. Keep experimental changes isolated until proven. Never delete my Mac data, skip failing tests or claim device results without device evidence.
+
+Keep DEVELOPMENT_STATUS.md current after each item. If blocked, complete independent work and record the exact blocker and minimum intervention. Deliver the verified public download link, changes, limitations and safe upgrade instructions. No intermediate releases.
