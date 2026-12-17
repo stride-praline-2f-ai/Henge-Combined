@@ -35,7 +35,6 @@ jobs:
           xcodebuild -version
           python3 -c 'import subprocess; assert tuple(map(int,subprocess.check_output(["xcrun","--sdk","iphoneos","--show-sdk-version"],text=True).strip().split("."))) >= (27,2)'
           bash ../integration/ci/idream-apply.sh
-          find . -name '*.sh' -exec chmod +x {} +
           git rev-parse HEAD HEAD^{tree}
       - name: Build the Mac samples with the iOS parent environment
         working-directory: engine
@@ -74,6 +73,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 tests/test_timer_race.py
+          python3 ../integration/tests/check_claim.py
           brew install pkg-config libslirp
           echo 'CFLAGS += -DHV_TIMER_TEST' > extra.mk
           make -B -j4 -f Makefile -f extra.mk build/test_vm_lifecycle
@@ -104,8 +104,10 @@ jobs:
         run: |
           set -euo pipefail
           python3 ../integration/tests/test_rx_batch.py
+          python3 ../integration/tests/check_growth.py
           clang -Wall -Werror -Itl/dmg -fsanitize=address,undefined -fno-sanitize-recover=all tests/test_bundle_path.c -o build/bundle
           build/bundle
           clang -Ihost -Icore -Idevices -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all tests/test_dt_fixup.c host/dt_fixup.c devices/platform.c devices/serial.c -o build/dt
           build/dt
+          chmod +x tools/build_ios_restore.sh
           make -j4 test-install-safety test-ipsw-validation test-tl-glue
