@@ -98,6 +98,8 @@ jobs:
           make -j4 -f Makefile -f ../integration/tests/metal_host.mk build/shadow_host build/linear_host
           MTL_DEBUG_LAYER=1 build/linear_host
           MTL_DEBUG_LAYER=1 build/shadow_host
+          make -j4 -f Makefile -f ../integration/tests/metal_host.mk build/screen_host
+          MTL_DEBUG_LAYER=1 build/screen_host
       - name: Verify guest data, bundle roots and network backpressure
         if: success() || failure()
         working-directory: engine
@@ -109,14 +111,14 @@ jobs:
           build/bundle
           clang -Ihost -Icore -Idevices -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all tests/test_dt_fixup.c host/dt_fixup.c devices/platform.c devices/serial.c -o build/dt
           build/dt
-          chmod +x tools/build_ios_restore.sh
+          chmod +x tools/build_ios_restore.sh tl/shim/tools/hk_symbols.sh
           make -j4 test-install-safety test-ipsw-validation test-tl-glue
       - name: Verify cancellation at both installer limits and measure peak resident memory
         if: success() || failure()
         working-directory: engine
         run: |
           set -euo pipefail
-          chmod +x tools/build_ios_restore.sh
+          chmod +x tools/build_ios_restore.sh tl/shim/tools/hk_symbols.sh
           make -j4 build/mac-restore/libhengerestore.a
           clang -Ithird_party/libzip/lib -Ibuild/mac-restore/deps/libzip -Ithird_party/libplist/include -c host/ipsw_validate.c -o build/boundary.o
           swiftc -swift-version 5 -parse-as-library -import-objc-header host/ipsw_validate.h ios/Henge/MachineStorageSafety.swift ios/Henge/RestoreImageValidation.swift ../integration/tests/manifest_boundary.swift build/boundary.o build/mac-restore/libhengerestore.a -lz -o build/manifest-boundary
