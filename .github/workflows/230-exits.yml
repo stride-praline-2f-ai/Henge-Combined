@@ -2,7 +2,7 @@ name: Verify Combined 230 loop exit defaults
 on:
   push:
     branches: [codex/230-gap-check]
-    paths: ['.github/workflows/230-exits.yml', 'review/combined230/exit_tests.py']
+    paths: ['.github/workflows/230-exits.yml', 'review/combined230/exit_tests.py', 'review/combined230/delete*']
 permissions:
   contents: read
 jobs:
@@ -43,3 +43,31 @@ jobs:
             grep -Fx "effective hoist = $expected" /tmp/test.log
             test "$(grep -c 'exit test ok' /tmp/test.log)" = 3
           done
+      - name: Exercise task deletion and neighbouring IDs before and after the isolated fix
+        if: success() || failure()
+        working-directory: engine
+        run: |
+          set -euo pipefail
+          latest=$(python3 ../integration/ci/latest_xcode.py)
+          if [[ -n "$latest" ]]; then export DEVELOPER_DIR="$latest"; fi
+          repo=../integration/review/combined230
+          python3 - <<'PY'
+          from pathlib import Path
+          src = Path('tests/test_web_tile.m')
+          main = 'int main(void) {'
+          s = src.read_text()
+          assert s.count(main) == 1
+          test = Path('../integration/review/combined230/delete_task.m').read_text()
+          src.write_text(s.replace(main, test + main + '\n    if (getenv("TASK_ONLY")) { @autoreleasepool { return check_delete_task(); } }'))
+          PY
+          make -j4 -f Makefile -f tests/web_tile.mk build/test_web_tile
+          rc=0
+          TASK_ONLY=1 build/test_web_tile | tee /tmp/before.log || rc=$?
+          test "$rc" = 5
+          test "$(grep -c 'removed 0 retained neighbour 0' /tmp/before.log)" = 5
+          git apply "$repo/delete-task.patch"
+          rm build/test_web_tile
+          make -j4 -f Makefile -f tests/web_tile.mk build/test_web_tile
+          TASK_ONLY=1 build/test_web_tile | tee /tmp/after.log
+          test "$(grep -c 'removed 1 retained neighbour 1' /tmp/after.log)" = 5
+          build/test_web_tile
