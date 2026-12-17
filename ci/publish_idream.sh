@@ -138,6 +138,24 @@ if (( ${tag##*-} >= 271 )); then
     echo "${digest#sha256:}  $work/cpu.zip" | sha256sum -c -
     unzip -q "$work/cpu.zip" -d "$work/checks/cpu"
     python3 tools/performance/validate.py "$work/checks/cpu" "$engine" "$tree" | tee "$work/checks/medians.csv"
+    if [[ "$tag" == idream-0.0.3-session-272 ]]; then
+        python3 tools/performance/validate.py review/performance/272/repeat "$engine" "$tree" | tee "$work/checks/repeat.csv"
+        python3 tools/performance/long.py review/performance/272/long "$work/checks/cpu/revisions.txt" | tee "$work/checks/long.csv"
+        python3 - "$work/checks" <<'PYMEASURE'
+import csv, sys
+from pathlib import Path
+directory = Path(sys.argv[1])
+for filename in ("medians", "repeat", "long"):
+    with open(directory / (filename+".csv")) as f:
+        rows = list(csv.reader(f))[1:]
+    assert len(rows) == (6 if filename == "long" else 7)
+    for row in rows:
+        # The longer, warmed trial is the release check for the three memory paths.
+        # Keep every short trial, including the small RAM reversal on the second host.
+        if filename == "long" or row[0].startswith("bench_"):
+            assert all(float(x) < 0 for x in row[-2:]), (filename, row)
+PYMEASURE
+    fi
 fi
 if (( ${tag##*-} >= 266 )); then
     grep -Fx 'Intel CPU: feature gating, 16 branch tables and four TSO/APF barrier modes passed' "$work/checks/session.log"

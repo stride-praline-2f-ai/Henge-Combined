@@ -1,0 +1,82 @@
+name: ARM64 paired CPU comparison
+on:
+  push:
+    branches: [codex/energy-comparison, codex/performance-268]
+    paths: ['.github/workflows/energy-comparison.yml', 'tests/bench_ram_dispatch.*','ci/idream-tree']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  arm64:
+    runs-on: xcode-27
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: integration
+      - uses: actions/checkout@v4
+        with:
+          repository: JacobSalih/iDream
+          ref: 6c70d830263d7501013c809c4f2661c66c26ddab
+          fetch-depth: 0
+          path: engine
+          persist-credentials: false
+      - name: Reconstruct the same app and select the SDK
+        working-directory: engine
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          latest=$(python3 ../integration/ci/latest_xcode.py)
+          if [[ -n "$latest" ]]; then
+            export DEVELOPER_DIR="$latest"
+            echo "DEVELOPER_DIR=$latest" >> "$GITHUB_ENV"
+          fi
+          xcodebuild -version
+          python3 -c 'import subprocess; assert tuple(map(int,subprocess.check_output(["xcrun","--sdk","iphoneos","--show-sdk-version"],text=True).strip().split("."))) >= (27,2)'
+          bash ../integration/ci/idream-apply.sh
+          git rev-parse HEAD HEAD^{tree}
+      - name: Measure the previous and current engine on one host
+        run: |
+          set -euo pipefail
+          ulimit -s 65520
+          git -C engine worktree add --detach ../baseline 2d7cfc1e09ec2668324a06738a472fd801454868
+          git -C engine worktree add --detach ../original bc4f388b215c1c11f5bef8bf6d1308958d1164c0
+          for tree in baseline original engine; do
+            make -C "$tree" -j4 -f Makefile -f ../integration/tests/bench_ram_dispatch.mk build/bench_ram_dispatch
+          done
+          # Each of the six orders four times, 24 trials per build.
+          for tree in $(for i in 1 2 3 4; do echo baseline original engine engine original baseline original engine baseline baseline engine original engine baseline original original baseline engine; done); do
+            echo "Timing $tree"
+            "$tree/build/bench_ram_dispatch" | tee -a "$tree.jsonl"
+          done
+          python3 - <<'PYRESULT'
+          import json, statistics
+          from collections import defaultdict
+          for tree in ['baseline','original','engine']:
+              results=defaultdict(list)
+              for line in open(tree+'.jsonl'):
+                  if not line.startswith('{'): continue
+                  row=json.loads(line)
+                  for key in ('ns','thread_ns'):
+                      results[row['workload']+'_'+key].append(row[key])
+              assert len(results)==6
+              for k,v in results.items():
+                  assert len(v)==24 and min(v)>0
+                  print('Paired',tree,k,statistics.median(v),'ns/op')
+          PYRESULT
+      - name: Save individual measurements and both revisions
+        run: |
+          set -euo pipefail
+          for tree in baseline original engine; do
+            echo "$tree $(git -C "$tree" rev-parse HEAD) $(git -C "$tree" rev-parse HEAD^{tree})" | tee -a revisions.txt
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cpu-comparison
+          if-no-files-found: error
+          path: |
+            engine.jsonl
+            baseline.jsonl
+            original.jsonl
+            revisions.txt
