@@ -30,7 +30,8 @@ for receipt in "$rep/source.txt" "$work/checks/source.txt"; do
 done
 grep -Fx husk_commit=a1c8039673101202e96566110d407ff9408cd3a1 "$rep/source.txt"
 grep -Fx 'GPU task deletion: 5 neighbouring IDs and reuse passed' "$work/checks/webkit.log"
-grep -Fx 'IPSW validation: 15 checks, 0 failures' "$work/checks/installer.log"
+grep -Fx 'IPSW validation: 22 checks, 0 failures' "$work/checks/installer.log"
+grep -Fx 'Restore image cache/ownership: 36 checks, 0 failures' "$work/checks/installer.log"
 grep -F 'drained end to end' "$work/checks/replay.log"
 test "$(grep -c 'exit test ok' "$work/checks/loop.log")" = 6
 grep -Fx 'effective hoist = 0' "$work/checks/loop.log"
