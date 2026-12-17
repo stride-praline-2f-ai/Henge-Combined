@@ -111,3 +111,13 @@ jobs:
           build/dt
           chmod +x tools/build_ios_restore.sh
           make -j4 test-install-safety test-ipsw-validation test-tl-glue
+      - name: Verify cancellation at both installer limits and measure peak resident memory
+        if: success() || failure()
+        working-directory: engine
+        run: |
+          set -euo pipefail
+          chmod +x tools/build_ios_restore.sh
+          make -j4 build/mac-restore/libhengerestore.a
+          clang -Ithird_party/libzip/lib -Ibuild/mac-restore/deps/libzip -Ithird_party/libplist/include -c host/ipsw_validate.c -o build/boundary.o
+          swiftc -swift-version 5 -parse-as-library -import-objc-header host/ipsw_validate.h ios/Henge/MachineStorageSafety.swift ios/Henge/RestoreImageValidation.swift ../integration/tests/manifest_boundary.swift build/boundary.o build/mac-restore/libhengerestore.a -lz -o build/manifest-boundary
+          python3 ../integration/tests/manifest_boundary.py

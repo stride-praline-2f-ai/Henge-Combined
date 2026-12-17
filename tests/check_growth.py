@@ -2,6 +2,9 @@
 from pathlib import Path
 import struct, subprocess, tempfile, zlib
 
+storage = Path('ios/Henge/ExternalInstallStorage.swift').read_text()
+a = storage.index('    nonisolated static func volumeFreeBytes(')
+free = storage[a:storage.index('\n    }',a)+6]
 s = Path('ios/Henge/Machines.swift').read_text()
 start = s.index('    nonisolated private static func performDiskExpansion(')
 end = s.index('    @discardableResult',start)
@@ -9,6 +12,9 @@ Path('build/growth.swift').write_text('''import Foundation
 import Darwin
 import zlib
 
+enum ExternalInstallStorage {
+''' + free + '''
+}
 enum ByteText { static func string(_ n: UInt64) -> String { String(n) } }
 @main enum Check {
     static func main() async {
@@ -19,7 +25,7 @@ enum ByteText { static func string(_ n: UInt64) -> String { String(n) } }
         } catch { print(error.localizedDescription); exit(2) }
     }
 ''' + s[start:end] + '\n}\n')
-sources = ['AppLanguage','GuestRAMBudget','PortableMachineManifest','MachineStorageSafety','ExternalInstallStorage']
+sources = ['MachineStorageSafety']
 subprocess.run(['swiftc','-swift-version','5','-parse-as-library',*['ios/Henge/'+name+'.swift' for name in sources],
                 'build/growth.swift','-o','build/growth'],check=True,timeout=90)
 sector = 512
