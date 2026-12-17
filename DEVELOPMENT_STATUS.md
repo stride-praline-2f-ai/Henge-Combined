@@ -4,6 +4,10 @@ Build 250 at 7ee9e4b is the rollback release. The new target is a fresh guest. E
 
 **251 · 25–28.** Integrated the full BlkDev9 9b585f8 core with matching JIT regions, entry assembly, GIC and the spill range fix. Retained 250’s two slot representations, bounds, wait gate, snapshot file safety and all baseline tests. The denser block layout now occupies 72 bytes. Keep process-switch flushes mandatory. No speculative aliases. No periodic plan writer. AMX only permits the probed enable/disable pair. Start native differential, wrap and sanitized plan validation before qualifying. Revert the complete engine stage and dependents together to isolate.
 
+**252 · 20.** Ported iDream 22fc07e with five USB ports, separate signed helper and consent, epoch reset, trackpad fallback and Pencil hover and pressure. Test the helper and its presence in both package checks. Turn native input off to remove the touchscreen. Hardware, guest permissions and Pencil feel still need device evidence.
+
+**253 · 7, 17, 20, 25–27.** Run 50074642303 caught reuse of stale JIT reservations on the same worker and a missing thermal API. Restored the per-instance guard and thermal selection. Avoid periodic input callbacks when no fingers are down. Added a per-machine opt-in storage policy, bounded spill, checksums and VM-lifetime plan loading and saving. Disable storage to return to cold translation. Local sanitized cache suite passed. Retesting both metadata modes and restarts.
+
 # Henge Combined 250 · Published 17 December 2026
 
 **[Download the verified IPA](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/download/idream-0.0.3-session-250/Henge-Combined-Ultimate.ipa)** · [Release and source](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/tag/idream-0.0.3-session-250) · [Upgrade and limitations](release/IDREAM.md) · [Public verification](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/50058268441)

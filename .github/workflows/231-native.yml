@@ -72,6 +72,7 @@ jobs:
         working-directory: engine
         run: |
           set -euo pipefail
+          ulimit -s 65520
           python3 tests/test_timer_race.py
           python3 ../integration/tests/check_claim.py
           brew install pkg-config libslirp
@@ -139,3 +140,19 @@ jobs:
           build/cache
           clang -std=gnu11 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -Icore ../integration/review/combined230/spill_ranges.c -o build/ranges
           build/ranges
+      - name: Five-port input and companion lifecycle
+        if: success() || failure()
+        working-directory: engine
+        run: |
+          set -euo pipefail
+          ulimit -s 65520
+          make -j4 build/test_usb_touchscreen
+          build/test_usb_touchscreen
+          python3 tests/test_native_touch_packaging.py
+          make -j4 build/henge-touch-agent.tar.gz
+          tar -tzf build/henge-touch-agent.tar.gz | grep -Fx 'Henge Touch Agent.app/Contents/MacOS/henge-touch-agent'
+          clang -Ihost -DHV_TOUCH_ABSENT_SECONDS=0.3 -DHV_TOUCH_SETUP_SECONDS=1.2 tests/test_native_touch.c host/native_touch.c host/share.c -o build/touch
+          build/touch
+          clang -Ihost -DHV_TOUCH_READY_SECONDS=0.3 -c host/native_touch.c -o build/touch.o
+          swiftc -parse-as-library -import-objc-header host/native_touch.h tests/test_native_touch_session.swift tests/native_touch_session_stub.swift ios/Henge/NativeTouchSession.swift build/touch.o -o build/session
+          build/session

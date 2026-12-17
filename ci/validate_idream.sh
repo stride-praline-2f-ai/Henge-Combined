@@ -38,6 +38,8 @@ PY
 test -s "$app/henge-jit.js"
 test -s "$app/tl-samples.dmg"
 gzip -t "$app/henge-agent.gz"
+gzip -t "$app/henge-touch-agent.tar.gz"
+tar -tzf "$app/henge-touch-agent.tar.gz" | grep -Fx 'Henge Touch Agent.app/Contents/MacOS/henge-touch-agent'
 python3 - "$app" <<'PY'
 import pathlib, plistlib, sys
 app = pathlib.Path(sys.argv[1])

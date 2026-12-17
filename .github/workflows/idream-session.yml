@@ -272,6 +272,7 @@ jobs:
         working-directory: Henge
         run: |
           set -euo pipefail
+          ulimit -s 65520
           make -k -j4 test-vm-lifecycle test-session-power test-storage-safety test-sill-controls test-memory-config test-input-delivery test-display-routing test-boot-frame test-core 2>&1 | tee ../reports/session.log
       - name: Validate restore payloads, cache and partial downloads
         if: success() || failure()
@@ -284,6 +285,7 @@ jobs:
         working-directory: Henge
         run: |
           set -euo pipefail
+          ulimit -s 65520
           ulimit -s 65520
           make -j4 build/test_jit
           for mode in 0 1; do
