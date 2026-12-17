@@ -18,9 +18,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          RUN: '50055264852'
-          PIN: 88c34e475adfe8d6d4128def1a7203b9fce4ac7a
-          ENGINE: a7bfa4e06365d5f46b98c0e453675729025aec9f
+          RUN: '50081034874'
+          PIN: d39408716b32d0a7f3e82727672a7b859574e430
+          ENGINE: d2dfc868efd0fe2f95511ab596f3bd794014beac
         run: |
           set -euo pipefail
           endpoint="repos/$GH_REPO/actions/runs/$RUN"
@@ -56,6 +56,11 @@ jobs:
           grep -Fx 'PASS live WebKit: 35 draws and 35 compute reads, all RGBA samples matched' artifact-tests/refresh.log
           grep -Fx 'Remote loopback: authenticated frame and input round trip passed' artifact-tests/remote.log
           grep -Fx 'Verified app extension namespace, JIT and guest helper resources, SDK and privacy descriptions' "$rep/package.txt"
+          grep -Fx 'Host budget: phone and tablet pressure, delayed release passed' artifact-tests/battery-profile.log
+          grep -Fx 'Installer owner: exclusive receipt, size mismatch and retirement passed' artifact-tests/installer.log
+          grep -Fx '1849 checks, 0 failures' artifact-tests/session.log
+          grep -Fx 'Auxiliary recovery: save, link, collision and exchange checks ran' artifact-tests/session.log
+          grep -Fx 'Henge Touch Agent.app/Contents/MacOS/henge-touch-agent' "$rep/package.txt"
           sha256sum "$ipa"
           for file in "$rep"/*-source.tar.gz "$rep"/dependencies/*.tar.gz; do gzip -t "$file"; done
           python3 tests/test_verify_archive.py "$ipa" "$rep/source.txt" "$rep/henge-source.tar.gz"
@@ -66,12 +71,12 @@ jobs:
               for folder in ("", "PlugIns/HengeJITHelper.appex/"):
                   info = plistlib.loads(z.read(app + folder + 'Info.plist'))
                   print(info["CFBundleIdentifier"], info["CFBundleVersion"], info["DTSDKName"])
-                  assert info["CFBundleVersion"] == "250"
+                  assert info["CFBundleVersion"] == "263"
                   assert tuple(map(int, info["DTSDKName"].removeprefix("iphoneos").split("."))) >= (27,2)
               info = plistlib.loads(z.read(app + 'Info.plist'))
               assert all(info.get(k) for k in ('NSCameraUsageDescription','NSMicrophoneUsageDescription','NSLocationWhenInUseUsageDescription','NSLocalNetworkUsageDescription'))
               assert not any('metalfx' in name.lower() for name in z.namelist())
               exe = z.read(app + "Henge")
-              for token in (b"henge.perf.powerPolicy", b"interrupt wakeups", b"WebKit refresh:", b"HRDecoder", b"henge.perf.useOverrides", b"26C62_Restore.ipsw", b"Check Installers Again", b"HV_IDLE_TIMER", b"HV_PVG_ARCHIVE", b"HV_AUTO_RELIEF", b"henge.share.folder"):
+              for token in (b"henge.perf.powerPolicy", b"interrupt wakeups", b"WebKit refresh:", b"HRDecoder", b"henge.perf.useOverrides", b"26C62_Restore.ipsw", b"Check Installers Again", b"HV_IDLE_TIMER", b"HV_PVG_ARCHIVE", b"HV_AUTO_RELIEF", b"henge.share.folder", b"HV_CURSOR_POOL", b"HV_JIT_SEGMENTS", b"henge.liveDisplay", b"henge.memoryRelief", b"henge-trans-7", b"X-Henge-Clipboard", b"auxiliary.previous.bin"):
                   assert token in exe, token
           PY

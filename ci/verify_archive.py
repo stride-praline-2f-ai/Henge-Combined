@@ -1,3 +1,4 @@
+import io
 """Check distribution bytes on Linux after the signing job on macOS."""
 import hashlib
 import plistlib
@@ -37,6 +38,9 @@ def verify(ipa, source, report):
             require(path.suffix.lower() not in {".p8", ".p12", ".key", ".pem", ".ipsw", ".mobileprovision"}, name)
         require(package.testzip() is None, "CRC")
         root = "Payload/Henge.app/"
+        with tarfile.open(fileobj=io.BytesIO(package.read(root + "henge-touch-agent.tar.gz")), mode="r:gz") as touch:
+            member = touch.getmember("Henge Touch Agent.app/Contents/MacOS/henge-touch-agent")
+            require(member.isfile() and member.mode & 0o111 and member.size > 0, "guest input agent")
         info = plistlib.loads(package.read(root + "Info.plist"))
         require(info["HengeBuildCommit"] == pins["engine_commit"][:12], "build stamp")
         require(info["CFBundleIdentifier"] == "com.henge.app", "app identifier")
