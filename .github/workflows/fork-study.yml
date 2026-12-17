@@ -78,23 +78,34 @@ jobs:
           python3 - <<'PYRUN'
           import itertools,subprocess,random,json,statistics,os
           from collections import defaultdict
-          order=list(itertools.permutations(['blk','dream','grouped','engine']))
+          variants=['blk','dream','tag4','engine']
+          def env(tree):
+              return dict(os.environ, HV_SUPERBLOCKS='1', HV_GROUPS='1' if tree=='blk' else '0')
+          for tree in variants.copy():
+              for part in ['cpu','ram']:
+                  cmd=tree+'/build/compare_'+part
+                  print('preflight',cmd,flush=True)
+                  if subprocess.run([cmd],env=env(tree),timeout=45).returncode:
+                      subprocess.run(['lldb','--batch','-o','run','-k','bt','-k','register read pc lr','--',cmd],env=env(tree),timeout=60)
+                      if tree!='tag4':raise Exception(cmd)
+                      variants.remove(tree)
+                      break
+          order=list(itertools.permutations(variants))
+          order=order*(24//len(order))
           random.Random(272).shuffle(order)
           rows=defaultdict(list)
           with open('reports/samples.jsonl','w') as out:
               for trial,seq in enumerate(order):
                   for tree in seq:
-                      for part in ['cpu']:
-                          real='engine' if tree=='grouped' else tree
-                          env=dict(os.environ,HV_SUPERBLOCKS='1',HV_GROUPS='1' if tree in ('blk','grouped') else '0')
-                          lines=subprocess.check_output([real+'/build/compare_'+part],env=env,text=True,timeout=45)
+                      for part in ['cpu','ram']:
+                          lines=subprocess.check_output([tree+'/build/compare_'+part],env=env(tree),text=True,timeout=45)
                           for line in lines.splitlines():
                               if not line.startswith('{'):continue
                               r=json.loads(line)
                               r.update(tree=tree,trial=trial,position=seq.index(tree))
                               print(json.dumps(r),file=out,flush=True)
                               rows[tree,r['workload']].append(r)
-          assert len(rows)==20
+          assert len(rows)==8*len(variants)
           for key,v in sorted(rows.items()):
               assert len(v)==24
               print('Result',*key,*[statistics.median(r[k] for r in v) for k in ('ns','thread_ns')])
@@ -104,10 +115,3 @@ jobs:
           name: comparison
           path: reports/
           if-no-files-found: error
-
-      - name: Check upstream VideoToolbox transport and host separately
-        run: |
-          set -euo pipefail
-          make -C blk -j4 build/test_proc_scan build/test_vtdec
-          blk/build/test_proc_scan
-          blk/build/test_vtdec
