@@ -1,7 +1,7 @@
 From 03ffbc18a6ffdaa8edf0250881a48f783f4902f7 Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:21:13 +0000
-Subject: [PATCH 01/25] 7 Park the VM timer on opt-in Battery startup and
+Subject: [PATCH 01/28] 7 Park the VM timer on opt-in Battery startup and
  exercise vCPU wake races
 
 ---
@@ -410,7 +410,7 @@ index 7f353bcb644d0a2385dc784d3cb6e066192dfa00..86d0ce9603968abd69aaf80ed7378a24
 From f06d2035b69ad3272b3491d69d3f99f3be59bfa7 Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:22:58 +0000
-Subject: [PATCH 02/25] 8 Adapt sundf Henge #241 staged linear views to
+Subject: [PATCH 02/28] 8 Adapt sundf Henge #241 staged linear views to
  Combined XR transfers and command storage
 
 ---
@@ -1046,7 +1046,7 @@ index 0000000000000000000000000000000000000000..546e6a9e63f812d34626c84e035d7334
 From 3cd6c502e5cccd95ae433c464915218d1852aa3c Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:23:21 +0000
-Subject: [PATCH 03/25] 9 Adapt sundf Henge #242 compute pipeline variants and
+Subject: [PATCH 03/28] 9 Adapt sundf Henge #242 compute pipeline variants and
  validate dimensions before dispatch
 
 ---
@@ -1420,7 +1420,7 @@ index 0000000000000000000000000000000000000000..762482a585de7f3e5f85c505ae43105e
 From 911613593d86cdb9aad0d5a8755c67f9088bfbb1 Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:24:13 +0000
-Subject: [PATCH 04/25] 10 Reserve ring copies before guest effects and back
+Subject: [PATCH 04/28] 10 Reserve ring copies before guest effects and back
  off retries across dependencies
 
 ---
@@ -1658,7 +1658,7 @@ index 0000000000000000000000000000000000000000..ce8470d81c0ccead9d007adddb3714ec
 From 6671f77388e13f8a7ab6d59fb7a250f2b0302245 Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:25:51 +0000
-Subject: [PATCH 05/25] 11 Re-open and revalidate the exclusively promoted
+Subject: [PATCH 05/28] 11 Re-open and revalidate the exclusively promoted
  managed installer before use
 
 ---
@@ -1756,7 +1756,7 @@ index ea7cdb9389da74573066da73d1a88e78f50f4ac6..83c2e784a2eb568eadb5f49754f3a36a
 From 9437afa875db8d293877f0fb2aebca4b13c24085 Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:26:26 +0000
-Subject: [PATCH 06/25] 12 Snapshot device-tree bounds, cap string reads and
+Subject: [PATCH 06/28] 12 Snapshot device-tree bounds, cap string reads and
  release sticky keys on interruption
 
 ---
@@ -1882,7 +1882,7 @@ index c0a1d86eb44439dc07aa719a5c0be5f24b3ad394..bde70ce5164526dafef692c593e02564
 From fc933417c4ad57397d1c040fee99515e1f4c6fbd Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:27:32 +0000
-Subject: [PATCH 07/25] 13 Discover Shared apps on request, preserve import
+Subject: [PATCH 07/28] 13 Discover Shared apps on request, preserve import
  collisions and scope bundle lookups
 
 ---
@@ -2093,7 +2093,7 @@ index 0000000000000000000000000000000000000000..f3ebc8cc628643e6ec95c849be65f8f4
 From cb3d008ba9f2ae94dbf6c051c06952c60249f9de Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:28:29 +0000
-Subject: [PATCH 08/25] 14 Add hardware wheel switch and serialize microphone
+Subject: [PATCH 08/28] 14 Add hardware wheel switch and serialize microphone
  permission, route and stop callbacks
 
 ---
@@ -2253,7 +2253,7 @@ index e3582a80875d88d36fccf1cf997c7ded0f0c858e..163b520adcba1e990ccfb07588787494
 From 94160de178c11dbdadad2069f5f944cbfbd6b159 Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:28:29 +0000
-Subject: [PATCH 09/25] 15 Isolate opt-in Metal binary archive to fixed native
+Subject: [PATCH 09/28] 15 Isolate opt-in Metal binary archive to fixed native
  presentation pipelines
 
 ---
@@ -2366,7 +2366,7 @@ index c7b5f9f93868e1ae4be7173013cc00fa0cd10092..3fd57efa535a50f0fc04766ade518f51
 From 6c647159b463a020f9113faf301aeb8860c39260 Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:29:21 +0000
-Subject: [PATCH 10/25] 16 Batch up to 32 received frames per poll and start
+Subject: [PATCH 10/28] 16 Batch up to 32 received frames per poll and start
  guest helpers only on consent
 
 ---
@@ -2695,7 +2695,7 @@ index 163b520adcba1e990ccfb075887874943faf6b14..d96855cdac2aef9733a08e0c1f6fd7b1
 From 15ae47d78353ac51a5dccc7999a84d904c87bdcd Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:31:49 +0000
-Subject: [PATCH 11/25] 17 Hold thermal wait policy through recovery and report
+Subject: [PATCH 11/28] 17 Hold thermal wait policy through recovery and report
  measured runtime headroom
 
 ---
@@ -2837,7 +2837,7 @@ index d7fd9dae3e3b03e627fefd382ef45dff39d642f7..2e51e69990efaa38f09aa5397a0870d2
 From 46e55445f87cbd95542bfb74e98ab561475c74fe Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:31:49 +0000
-Subject: [PATCH 12/25] 18 Add opt-in acknowledged balloon relief with bounds,
+Subject: [PATCH 12/28] 18 Add opt-in acknowledged balloon relief with bounds,
  timeout and recovery delay
 
 ---
@@ -2947,7 +2947,7 @@ index 2e51e69990efaa38f09aa5397a0870d2a85adc17..4316fc39908ae518bd0d9c88a6d6073f
 From ec2ed7499250752bde8249fb67f75ae6dc9b7be7 Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:35:33 +0000
-Subject: [PATCH 13/25] 19 Keep pointer and display geometry paired across
+Subject: [PATCH 13/28] 19 Keep pointer and display geometry paired across
  scene changes and cancel interrupted contacts
 
 ---
@@ -3018,7 +3018,7 @@ index 19b63c60c46bd66c832a10170e8247cc4c4e6722..49e1fa84d9484f1b7c1c90e18f105b9a
 From be5ca640cc3ca3215df76d1e939ce01f66ccb97f Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:35:33 +0000
-Subject: [PATCH 14/25] 21 Respect manual brightness changes when Remote
+Subject: [PATCH 14/28] 21 Respect manual brightness changes when Remote
  blackout ends
 
 ---
@@ -3075,7 +3075,7 @@ index 8c98bf552ae58eeb6f89c9a4997e1a4413ca9ec1..5fcfd26fb0d78fde3c0f76ca839779fb
 From 90b5e9e410312411e0d5026bf0a0c570879064ee Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:35:33 +0000
-Subject: [PATCH 15/25] 22 Refuse growth with a live save or invalid GPT and
+Subject: [PATCH 15/28] 22 Refuse growth with a live save or invalid GPT and
  preserve original recovery bytes
 
 ---
@@ -3168,7 +3168,7 @@ index e6060c36ced6f9453194bcefacaca6366cd5b1e0..dcc0e4f044c1a81de73caa6542c7406e
 From 535ed527fdc85c9b0980a7196cf97229a47b61e4 Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:35:33 +0000
-Subject: [PATCH 16/25] 23 Serialize standalone JIT ownership with VM startup
+Subject: [PATCH 16/28] 23 Serialize standalone JIT ownership with VM startup
  before changing shared mappings
 
 ---
@@ -3291,7 +3291,7 @@ index 7bf0b0e39c88d69da4f3660090cae8367f844126..8594379bf0de1ef239db59616a409f1b
 From f3cb8a5807d6cf3f469cd59ed9c514c527ea1e72 Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:35:33 +0000
-Subject: [PATCH 17/25] 24 Preserve last valid software frame and cursor on
+Subject: [PATCH 17/28] 24 Preserve last valid software frame and cursor on
  allocation failure without changing GPU fences
 
 ---
@@ -3373,7 +3373,7 @@ index 3fd57efa535a50f0fc04766ade518f513003628b..0d3e00a42c8eea7f6e7ec2b8cc86875c
 From 965ce13578933065c950120402cbf08857768880 Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:36:46 +0000
-Subject: [PATCH 18/25] =?UTF-8?q?Read=20translated=20instruction=20waterma?=
+Subject: [PATCH 18/28] =?UTF-8?q?Read=20translated=20instruction=20waterma?=
  =?UTF-8?q?rk=20with=20the=20allocator=E2=80=99s=20atomic=20access?=
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
@@ -3414,7 +3414,7 @@ index ff5887a35e14dee8670231e976ce9145707bd54e..9b8b3c8081cf558e9e78592ac0d5534c
 From c9d097f4c2d3e5fbb6e3013103eae31a1474d824 Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 12:41:28 +0000
-Subject: [PATCH 19/25] Retire the allocated cursor copy on failed restore and
+Subject: [PATCH 19/28] Retire the allocated cursor copy on failed restore and
  bound saved pitch
 
 ---
@@ -3449,7 +3449,7 @@ index 0d3e00a42c8eea7f6e7ec2b8cc86875ccb3d397f..79921c880f2d1ebe0b3269cbf7813a8b
 From 8037246a0109891b622c39517c1613f3e1c1b377 Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 14:22:00 +0000
-Subject: [PATCH 20/25] =?UTF-8?q?25=E2=80=9328=20Integrate=20BlkDev9=209b5?=
+Subject: [PATCH 20/28] =?UTF-8?q?25=E2=80=9328=20Integrate=20BlkDev9=209b5?=
  =?UTF-8?q?85f8=20segmented=20engine,=20ARM64=20entry,=20GIC,=20plan=20cac?=
  =?UTF-8?q?he=20and=20AMX=20filter=20with=20Combined=20metadata=20and=20ma?=
  =?UTF-8?q?ndatory=20switch=20flushes?=
@@ -16607,7 +16607,7 @@ index 0000000000000000000000000000000000000000..11b8172cea27ea78c3bb00dc870ba7f7
 From 6500ae5c95b4ba7247da321cc468dcf72fd4288f Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 14:24:21 +0000
-Subject: [PATCH 21/25] 20 Port iDream 22fc07e five-port USB, consent-gated
+Subject: [PATCH 21/28] 20 Port iDream 22fc07e five-port USB, consent-gated
  companion, bounded retry, Pencil pressure and hover
 
 ---
@@ -19838,7 +19838,7 @@ index 0000000000000000000000000000000000000000..cccd1c061468fe63c074be60c8e279c5
 From 0fc61d633e7ffd1d56bffdb5896ae943f3e88f40 Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 14:29:35 +0000
-Subject: [PATCH 22/25] =?UTF-8?q?7,=2017,=2020,=2025=E2=80=9327=20Guard=20?=
+Subject: [PATCH 22/28] =?UTF-8?q?7,=2017,=2020,=2025=E2=80=9327=20Guard=20?=
  =?UTF-8?q?reservations=20across=20restarts,=20preserve=20thermal=20wait?=
  =?UTF-8?q?=20selection,=20stop=20idle=20touch=20wakeups=20and=20bound=20p?=
  =?UTF-8?q?er-Mac=20plan=20storage?=
@@ -20386,7 +20386,7 @@ index 31c024be2176e92ce4097ccffdc595f0ff2fe3f4..2ca563b998df17767019a2080a6b081c
 From da9bc3c1e3258c0999218de7aed7815a40c63275 Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 14:33:22 +0000
-Subject: [PATCH 23/25] 17, 18, 26 Stream sparse restore, measure per-CPU work
+Subject: [PATCH 23/28] 17, 18, 26 Stream sparse restore, measure per-CPU work
  and JIT extent, reject corrupt or oversized saved plans
 
 ---
@@ -20746,7 +20746,7 @@ index 11b8172cea27ea78c3bb00dc870ba7f773a82ca5..3e42c69df35e7fdb61f8fb293523c36f
 From 0ec15355aac9afd9e26079d67c7d3a32561424a1 Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 14:36:19 +0000
-Subject: [PATCH 24/25] 7, 15, 17, 18, 24 Apply hysteresis to pacing and CPU
+Subject: [PATCH 24/28] 7, 15, 17, 18, 24 Apply hysteresis to pacing and CPU
  scheduling, sample JIT residency, trim derivatives and expose opt-ins
 
 ---
@@ -21114,7 +21114,7 @@ index 4316fc39908ae518bd0d9c88a6d6073fe35ea621..a2d4bd826dfe2a658af8f70dcf04d1bc
 From 085df5895bd17538990d0e33b4033e7d3ebb319e Mon Sep 17 00:00:00 2001
 From: Aaqil Ayman <retiree-heaters7r@icloud.com>
 Date: Thu, 17 Dec 2026 14:36:19 +0000
-Subject: [PATCH 25/25] 27 Retain local range stashes and top-address
+Subject: [PATCH 25/28] 27 Retain local range stashes and top-address
  protection with walk cache invalidation and exercise both kernel scans
 
 ---
@@ -21208,3 +21208,740 @@ index 5a9c583774f84054f90d124f2a25661bdbbcb402..59f61bf7b5f9795c4746e5d44a7ab7a1
              const int32_t ks[6] = {0, 1, (int32_t)ranges[r].pages / 2, (int32_t)ranges[r].pages - 1, (int32_t)ranges[r].pages, (int32_t)ranges[r].pages + 300};
              for (int k = 0; k < 6; k++) {
                  uint64_t va = base + ((uint64_t)ks[k] << 14);
+
+From 0b48db56b669db0eae72ef9d8836bf904f05ea71 Mon Sep 17 00:00:00 2001
+From: Aaqil Ayman <retiree-heaters7r@icloud.com>
+Date: Thu, 17 Dec 2026 14:37:50 +0000
+Subject: [PATCH 26/28] 12 Add stopped local NVRAM exchange, fail closed on
+ snapshots and retain both files
+
+---
+ ios/Henge/MacSettingsView.swift | 24 ++++++++++++++++++
+ ios/Henge/Machines.swift        |  2 +-
+ ios/Henge/Native/henge-vm.c     | 44 +++++++++++++++++++++++++++++++++
+ ios/Henge/Native/henge-vm.h     |  1 +
+ tests/test_vm_lifecycle.c       | 27 +++++++++++++++++++-
+ 5 files changed, 96 insertions(+), 2 deletions(-)
+
+diff --git a/ios/Henge/MacSettingsView.swift b/ios/Henge/MacSettingsView.swift
+index 3566186604350ebbe7115f8c1adb8ff55605c908..76514b7c618757ca34e3a465969bf4318157ceb3 100644
+--- a/ios/Henge/MacSettingsView.swift
++++ b/ios/Henge/MacSettingsView.swift
+@@ -9,6 +9,7 @@ struct MacSettingsView: View {
+     @State private var customHeightText = ""
+     @Environment(\.locale) private var interfaceLocale
+     private enum ManageDialog {
++        case recover(Bool)
+         case confirmEject
+         case confirmDelete
+         case confirmExpandDisk
+@@ -23,6 +24,7 @@ struct MacSettingsView: View {
+     @State private var activeDialog: ManageDialog?
+     @State private var movingExport = false
+     @State private var pickingReconnect = false
++    @State private var recoveryNote = ""
+     @State private var removed = false
+     @State private var copiedResizeCommand = false
+ 
+@@ -51,6 +53,8 @@ struct MacSettingsView: View {
+ 
+     private var dialogTitle: String {
+         switch activeDialog {
++        case .recover(let restore):
++            return restore ? "Exchange NVRAM with the previous copy?" : "Back up and reset NVRAM?"
+         case .confirmEject:
+             return L10n.format("Safely eject \"%@\"?", String(describing: mac.name))
+         case .confirmDelete:
+@@ -537,6 +541,14 @@ struct MacSettingsView: View {
+                             .disabled(machines.isBusy || Machines.isVMRunning)
+                             .padding(.top, 4)
+                         }
++                        if !mac.isExternal {
++                            let restore = FileManager.default.fileExists(atPath: mac.directory.appendingPathComponent("auxiliary.previous.bin").path)
++                            Button(restore ? "Exchange NVRAM with Backup…" : "Back Up and Reset NVRAM…") {
++                                activeDialog = .recover(restore)
++                            }
++                            .disabled(hardwareLocked || machines.isBusy || (try? InstantResume.snapshotExists(for: mac)) != false)
++                            if !recoveryNote.isEmpty { Text(recoveryNote).font(.footnote) }
++                        }
+                     } else {
+                         Text(L10n.format("Connect \"%@\" to read the disk, or tap below to relink the folder.", String(describing: mac.externalDriveName ?? L10n.text("External Drive"))))
+                             .font(.system(size: 13))
+@@ -587,6 +599,16 @@ struct MacSettingsView: View {
+             presenting: activeDialog
+         ) { dialog in
+             switch dialog {
++            case .recover(let restore):
++                Button(restore ? "Exchange" : "Back Up and Reset", role: .destructive) {
++                    guard !mac.isExternal, !hardwareLocked, !machines.isBusy,
++                          (try? InstantResume.snapshotExists(for: mac)) == false,
++                          henge_aux_recover(mac.directory.path, restore ? 1 : 0) == 0 else {
++                        recoveryNote = "Could not exchange NVRAM. Check that the Mac is shut down and there is no saved or partial session."
++                        return
++                    }
++                    recoveryNote = "NVRAM changed. The previous copy is in auxiliary.previous.bin. Exchange again to undo."
++                }
+             case .confirmEject:
+                 Button(L10n.text("Safe Eject (Preserve SSD Data)")) {
+                     if machines.ejectExternalMac(mac.id) {
+@@ -615,6 +637,8 @@ struct MacSettingsView: View {
+             }
+         } message: { dialog in
+             switch dialog {
++            case .recover:
++                Text("Only use this for startup recovery. Firmware settings and the selected startup disk can change. The previous store stays beside this Mac. Keep a separate backup before proceeding.")
+             case .confirmEject:
+                 Text(L10n.format("Removes the mount record and releases access permissions on this %@ only. macOS and all data on the external SSD remain intact and can be reattached anytime.", String(describing: Device.name)))
+             case .confirmDelete:
+diff --git a/ios/Henge/Machines.swift b/ios/Henge/Machines.swift
+index dcc0e4f044c1a81de73caa6542c7406e5131c773..2eaa655f25d71de4b905bfcbc4ce78b7e696215a 100644
+--- a/ios/Henge/Machines.swift
++++ b/ios/Henge/Machines.swift
+@@ -1245,7 +1245,7 @@ final class Machines: ObservableObject {
+     ) async throws {
+         try await Task.detached(priority: .userInitiated) {
+             let fm = FileManager.default
+-            for name in ["AVPBooter.vmapple2.bin", "auxiliary.bin", "machine.json", installedMarker, "preview.jpg"] {
++            for name in ["AVPBooter.vmapple2.bin", "auxiliary.bin", "auxiliary.previous.bin", "machine.json", installedMarker, "preview.jpg"] {
+                 let src = sourceDir.appendingPathComponent(name)
+                 if fm.fileExists(atPath: src.path) {
+                     let input = try MachineStorageSafety.openRegularFile(src, approvedRoot: sourceRoot, validating: sourceAccess)
+diff --git a/ios/Henge/Native/henge-vm.c b/ios/Henge/Native/henge-vm.c
+index 7b532ccbdb6a485937cf0201f6dcde6074d1dfe2..a3956b5fb3b828738f2d2f39e95bd2c56fe5185e 100644
+--- a/ios/Henge/Native/henge-vm.c
++++ b/ios/Henge/Native/henge-vm.c
+@@ -346,6 +346,50 @@ int henge_make_aux(const char *path) {
+     return ok ? 0 : -1;
+ }
+ 
++static int aux_matches(int dir, const char *name, int fd) {
++    struct stat file, entry;
++    unsigned char magic[8], expected[] = {0xa5, 0xd5, 0xb3, 0xfe, 0x97, 0xad, 0x1d, 0x27};
++    return fd >= 0 && !fstat(fd, &file) && S_ISREG(file.st_mode) && file.st_size == 33570816 &&
++           file.st_nlink == 1 && !fstatat(dir, name, &entry, AT_SYMLINK_NOFOLLOW) &&
++           file.st_dev == entry.st_dev && file.st_ino == entry.st_ino &&
++           pread(fd, magic, sizeof magic, 0) == sizeof magic && !memcmp(magic, expected, sizeof magic);
++}
++
++static int aux_offline(int dir) {
++    struct stat st;
++    return fstatat(dir, "resume.hsnap", &st, AT_SYMLINK_NOFOLLOW) < 0 && errno == ENOENT &&
++           fstatat(dir, "resume.hsnap.part", &st, AT_SYMLINK_NOFOLLOW) < 0 && errno == ENOENT;
++}
++
++/* Only invoked after local confirmation. Build the other file exclusively
++   and exchange the names atomically. Both generations remain recoverable. */
++int henge_aux_recover(const char *directory, int restore) {
++    if (!directory || pthread_rwlock_trywrlock(&api_lock)) return -1;
++    const char *live = "auxiliary.bin", *other = "auxiliary.previous.bin";
++    int dir = -1, src = -1, dst = -1, result = -1;
++    unsigned char prefix[16384];
++    if ((state != 0 && state != 2) || installer_session || atomic_load(&henge_tl_ran)) goto done;
++    dir = open(directory, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
++    if (dir < 0 || !aux_offline(dir)) goto done;
++    src = openat(dir, live, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
++    if (!aux_matches(dir, live, src)) goto done;
++    dst = openat(dir, other, O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC |
++                 (restore ? O_RDONLY : O_RDWR | O_CREAT | O_EXCL), 0600);
++    if (dst < 0) goto done;
++    if (!restore && (pread(src, prefix, sizeof prefix, 0) != sizeof prefix ||
++                     write(dst, prefix, sizeof prefix) != sizeof prefix ||
++                     ftruncate(dst, 33570816) || fsync(dst))) goto done;
++    if (!aux_matches(dir, live, src) || !aux_matches(dir, other, dst) || !aux_offline(dir)) goto done;
++    result = renameatx_np(dir, live, dir, other, RENAME_SWAP);
++    if (!result) (void)fsync(dir);
++done:
++    if (dst >= 0) close(dst);
++    if (src >= 0) close(src);
++    if (dir >= 0) close(dir);
++    pthread_rwlock_unlock(&api_lock);
++    return result;
++}
++
+ int henge_vm_state(void) { return state; }
+ uint64_t henge_vm_generation(void) { return atomic_load(&generation); }
+ int henge_vm_can_start(void) {
+diff --git a/ios/Henge/Native/henge-vm.h b/ios/Henge/Native/henge-vm.h
+index e91dc82c36950dc9c42fa0c6a84c2503708d763b..fee85e0745c6b007a918a1f8d59d505f1a81e37a 100644
+--- a/ios/Henge/Native/henge-vm.h
++++ b/ios/Henge/Native/henge-vm.h
+@@ -20,6 +20,7 @@ int henge_vm_install(const char *rom, const char *disk, const char *aux, uint64_
+ int henge_install_step(void);
+ double henge_install_progress(void);
+ /* Writes a blank auxiliary storage file (what VZMacAuxiliaryStorage makes). 0 or -1. */
++int henge_aux_recover(const char *directory, int restore);
+ int henge_make_aux(const char *path);
+ 
+ /* Instant resume (../host/snapshot.h). henge_vm_suspend stops a running Mac where it is and writes it to path; it
+diff --git a/tests/test_vm_lifecycle.c b/tests/test_vm_lifecycle.c
+index 86d0ce9603968abd69aaf80ed7378a246e1c1244..56ad6b16071883a7843463f66218fdf29cc0cd09 100644
+--- a/tests/test_vm_lifecycle.c
++++ b/tests/test_vm_lifecycle.c
+@@ -93,6 +93,30 @@ int main(void) {
+     write_file(aux, NULL, 1 << 20);
+     mapping = (HengeDualMapping){.rx_addr = (uint8_t *)jit.base,
+         .rw_addr = (uint8_t *)jit.base + jit.rw_diff, .size = jit.capacity * 4};
++    char live[320], backup[320], saved[320];
++    snprintf(live, sizeof live, "%s/auxiliary.bin", dir);
++    snprintf(backup, sizeof backup, "%s/auxiliary.previous.bin", dir);
++    snprintf(saved, sizeof saved, "%s/resume.hsnap", dir);
++    check("new auxiliary", !henge_make_aux(live));
++    int original = open(live, O_RDWR);
++    check("fixture data", original >= 0 && pwrite(original, "x", 1, 16384) == 1);
++    struct stat identity, other;
++    check("original inode", !fstat(original, &identity));
++    close(original);
++    write_file(saved, NULL, 1024);
++    check("no reset across a save", henge_aux_recover(dir, 0) && access(backup, F_OK));
++    unlink(saved);
++    check("backup link", !symlink(live, backup));
++    check("reject linked backup", henge_aux_recover(dir, 0) && henge_aux_recover(dir, 1));
++    unlink(backup);
++    check("atomic backup", !henge_aux_recover(dir, 0) && !stat(backup, &other) && identity.st_ino == other.st_ino);
++    int fresh = open(live, O_RDONLY);
++    char tag = 'x';
++    check("clean variable store", pread(fresh, &tag, 1, 16384) == 1 && !tag);
++    close(fresh);
++    check("backup collision", henge_aux_recover(dir, 0) != 0);
++    check("restore original", !henge_aux_recover(dir, 1) && !stat(live, &other) && identity.st_ino == other.st_ino);
++    printf("Auxiliary recovery: save, link, collision and exchange checks ran\n");
+     pthread_t reader;
+     if (pthread_create(&reader, NULL, read_ui, NULL)) return 1;
+     /* Warm the process-wide pointer queue before counting worker threads. */
+@@ -121,6 +145,7 @@ int main(void) {
+         check("boot succeeds without restarting app", rc == 0);
+         if (rc) break;
+         if (outcome == HENGE_VM_OUTCOME_HOST_STOP) {
++            check("no exchange while running", henge_aux_recover(dir, 1) != 0);
+             henge_vm_mouse_button(0, 1);
+             henge_vm_mouse_button(1, 1);
+             henge_vm_mouse_move(5, 7);
+@@ -301,7 +326,7 @@ int main(void) {
+     atomic_store(&reader_done, 1);
+     pthread_join(reader, NULL);
+     hv_jit_region_close(&jit);
+-    unlink(rom); unlink(disk); unlink(aux); rmdir(dir);
++    unlink(live); unlink(backup); unlink(rom); unlink(disk); unlink(aux); rmdir(dir);
+     printf("VM lifecycle: 12 power cycles, 3 failed boots and a suspend/resume, %d failures\n", failures);
+     return failures != 0;
+ }
+
+From 256130d79d3bd9ff6e4b1f4f88222da7888e3d56 Mon Sep 17 00:00:00 2001
+From: Aaqil Ayman <retiree-heaters7r@icloud.com>
+Date: Thu, 17 Dec 2026 14:39:13 +0000
+Subject: [PATCH 27/28] 11 Limit superseded restore cleanup to reopened local
+ downloads with exclusive descriptor provenance
+
+---
+ ios/Henge/Installer.swift                 |  4 +++
+ ios/Henge/MachineStorageSafety.swift      | 42 ++++++++++++++++++++++-
+ tests/test_restore_image_validation.swift | 27 +++++++++++++++
+ 3 files changed, 72 insertions(+), 1 deletion(-)
+
+diff --git a/ios/Henge/Installer.swift b/ios/Henge/Installer.swift
+index 86ee92a45861c48d38967d2f174b7b4c173a72ce..6bf7cf2c2714837689ed3a6a75172a055335b3a6 100644
+--- a/ios/Henge/Installer.swift
++++ b/ios/Henge/Installer.swift
+@@ -384,6 +384,8 @@ final class Installer: NSObject, ObservableObject {
+         // Into a .part file next to where it ends up: an interrupted download (no network, Henge closed or killed)
+         // goes on from where it stopped next time, and Install's trash button deletes a partial one too (#58).
+         let part = RestoreImageValidation.partialImage(in: directory, build: r.id)
++        let owner = driveTarget == nil ? MachineStorageSafety.DownloadOwner(part, root: Machines.root) : nil
++        defer { if let owner { close(owner.fd) } }
+         received = RangedDownload.size(of: part)
+         expected = r.bytes
+         if received > 0 { HengeLog.log("install", "going on with \(r.name)'s download from \(ByteText.string(UInt64(received)))") }
+@@ -434,6 +436,8 @@ final class Installer: NSObject, ObservableObject {
+                     try Task.checkCancellation()
+                     throw RestoreDownloadError.invalidImage(r.name, r.id)
+                 }
++                try Task.checkCancellation()
++                owner?.finalized(r.id, root: Machines.root, bytes: verified)
+                 return dest
+             } catch {
+                 if error is RestoreDownloadError {
+diff --git a/ios/Henge/MachineStorageSafety.swift b/ios/Henge/MachineStorageSafety.swift
+index 6ecae63bec72d719c126efa2412fe54e6e640e01..a71681d2919a44f805cb6b34809361775679a06b 100644
+--- a/ios/Henge/MachineStorageSafety.swift
++++ b/ios/Henge/MachineStorageSafety.swift
+@@ -81,7 +81,7 @@ enum MachineStorageSafety {
+     static let requiredFiles = ["AVPBooter.vmapple2.bin", "auxiliary.bin", "machine.json"]
+     static let knownMachineEntries = [
+         "disk.img", "disk.img.hvsparse", "AVPBooter.vmapple2.bin", "auxiliary.bin",
+-        "machine.json", "installed", ".installing", "preview.jpg",
++        "auxiliary.previous.bin", "machine.json", "installed", ".installing", "preview.jpg",
+         "resume.hsnap", "resume.hsnap.part", "restore"
+     ]
+ 
+@@ -279,6 +279,46 @@ enum MachineStorageSafety {
+         return fd
+     }
+ 
++    /// Only a newly created, app-private download is eligible for retirement.
++    /// Never infer ownership from a path, build name or successful validation.
++    struct DownloadOwner {
++        let fd: Int32
++        init?(_ part: URL, root: URL) {
++            guard part.deletingLastPathComponent().standardizedFileURL == root.appendingPathComponent("Restore images", isDirectory: true).standardizedFileURL,
++                  let created = try? openRegularFile(part, approvedRoot: root, flags: O_RDWR | O_CREAT | O_EXCL) else { return nil }
++            fd = created
++        }
++
++        private static func receipt(_ file: stat) -> String {
++            "\(file.st_dev)/\(file.st_ino)/\(file.st_size)/\(file.st_mtimespec.tv_sec)/\(file.st_mtimespec.tv_nsec)/\(file.st_ctimespec.tv_sec)/\(file.st_ctimespec.tv_nsec)"
++        }
++
++        /// Caller has completed uncached validation on the promoted file.
++        func finalized(_ build: String, root: URL, bytes: Int64, defaults: UserDefaults = .standard) {
++            guard !Task.isCancelled, !build.isEmpty, build.utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0) }),
++                  let dir = try? openDirectory(root.appendingPathComponent("Restore images", isDirectory: true), within: root, validating: nil) else { return }
++            defer { close(dir) }
++            func entry(_ id: String) -> stat? {
++                var st = stat()
++                guard fstatat(dir, id + ".ipsw", &st, AT_SYMLINK_NOFOLLOW) == 0, st.st_mode & S_IFMT == S_IFREG, st.st_nlink == 1 else { return nil }
++                return st
++            }
++            var owned = stat()
++            guard fsync(fd) == 0, fstat(fd, &owned) == 0, bytes > 0, owned.st_size == bytes,
++                  let current = entry(build), Self.receipt(current) == Self.receipt(owned) else { return }
++            let prefix = "henge.managed.restore."
++            defaults.set(Self.receipt(current), forKey: prefix + build)
++            // The current catalog contains one explicit point-release replacement.
++            // A different major version is a separate installation choice.
++            let prior = "26B123"
++            guard build == "26C62", let recorded = defaults.string(forKey: prefix + prior),
++                  let old = entry(prior), old.st_ino != current.st_ino, Self.receipt(old) == recorded,
++                  let rechecked = entry(build), Self.receipt(rechecked) == Self.receipt(current),
++                  !Task.isCancelled, let stillOwned = entry(prior), Self.receipt(stillOwned) == recorded else { return }
++            if unlinkat(dir, prior + ".ipsw", 0) == 0 { defaults.removeObject(forKey: prefix + prior) }
++        }
++    }
++
+     static func promoteRegularFile(
+         from source: URL,
+         to destination: URL,
+diff --git a/tests/test_restore_image_validation.swift b/tests/test_restore_image_validation.swift
+index 83c2e784a2eb568eadb5f49754f3a36ab9e3b02f..a719dea668bdda7d863775ae1e7d2a1e15b74303 100644
+--- a/tests/test_restore_image_validation.swift
++++ b/tests/test_restore_image_validation.swift
+@@ -106,6 +106,33 @@ struct RestoreImageValidationTests {
+         let outside = await promoted.verifyPromotion(userImage, directory: managed, build: "24G90", bytes: size)
+         precondition(first && !again && !outside && passes == 2)
+         precondition(promoted.cachedSize(of: final, expectedBuild: "26C62") == nil)
++        let local = managed.deletingLastPathComponent()
++        let suite = UUID().uuidString
++        let defaults = UserDefaults(suiteName: suite)!
++        defer { defaults.removePersistentDomain(forName: suite) }
++        let retired = managed.appendingPathComponent("26B123.ipsw")
++        let staging = managed.appendingPathComponent("26B123.ipsw.part")
++        let owner = MachineStorageSafety.DownloadOwner(staging, root: local)!
++        defer { close(owner.fd) }
++        precondition(MachineStorageSafety.DownloadOwner(staging, root: local) == nil)
++        precondition(MachineStorageSafety.DownloadOwner(userImage, root: local) == nil)
++        let handle = FileHandle(fileDescriptor: owner.fd, closeOnDealloc: false)
++        try handle.write(contentsOf: data)
++        try MachineStorageSafety.promoteRegularFile(from: staging, to: retired, approvedRoot: local)
++        owner.finalized("26B123", root: local, bytes: size, defaults: defaults)
++        try fm.removeItem(at: final)
++        let replacement = MachineStorageSafety.DownloadOwner(staging, root: local)!
++        defer { close(replacement.fd) }
++        try FileHandle(fileDescriptor: replacement.fd, closeOnDealloc: false).write(contentsOf: data)
++        try MachineStorageSafety.promoteRegularFile(from: staging, to: final, approvedRoot: local)
++        replacement.finalized("26C62", root: local, bytes: size + 1, defaults: defaults)
++        precondition(fm.fileExists(atPath: retired.path))
++        replacement.finalized("26C62", root: local, bytes: size, defaults: defaults)
++        precondition(!fm.fileExists(atPath: retired.path))
++        try data.write(to: retired)
++        replacement.finalized("26C62", root: local, bytes: size, defaults: defaults)
++        precondition(fm.fileExists(atPath: retired.path) && fm.fileExists(atPath: userImage.path))
++        print("Installer owner: exclusive receipt, size mismatch and retirement passed")
+         print("Promotion reopen, transient failure and root isolation passed")
+         print("Restore image cache/ownership: \(checks) checks, 0 failures")
+     }
+
+From 3d1e166f089dc7784710808b08e4c9c44489ef5c Mon Sep 17 00:00:00 2001
+From: Aaqil Ayman <retiree-heaters7r@icloud.com>
+Date: Thu, 17 Dec 2026 14:42:39 +0000
+Subject: [PATCH 28/28] 19 Adapt #135 event 4, coalesce scene sizes and adopt
+ only acknowledged modes with saved state and touch cancellation
+
+---
+ devices/pvg_lite.c            | 76 ++++++++++++++++++++++++++++++++---
+ devices/pvg_lite.h            |  1 +
+ ios/Henge/DisplayRouter.swift |  5 +++
+ ios/Henge/Native/henge-vm.c   |  6 +++
+ ios/Henge/Native/henge-vm.h   |  1 +
+ ios/Henge/SessionView.swift   | 41 ++++++++++++++++++-
+ ios/Henge/SettingsView.swift  |  4 ++
+ tests/test_command_retry.c    |  1 +
+ tests/test_pvg_lifecycle.m    | 33 +++++++++++++++
+ 9 files changed, 161 insertions(+), 7 deletions(-)
+
+diff --git a/devices/pvg_lite.c b/devices/pvg_lite.c
+index 52a6f8acec3f9af759e5d4d4a09b365830d9f200..d5be70476f87219959c893538bb2a2bcc340f699 100644
+--- a/devices/pvg_lite.c
++++ b/devices/pvg_lite.c
+@@ -69,6 +69,10 @@ struct HvPvgLite {
+     uint32_t root_rp, status, chan_pending;
+     int root_pending, iosfc_pending;
+     uint64_t display_pa;
++    os_unfair_lock mode_lock;
++    uint64_t announced;
++    uint32_t sequence, display_bits;
++    _Atomic uint64_t requested, accepted;
+     uint64_t swaps;
+     /* The last stamp handed to the worker per channel, and who is being drained. */
+     uint32_t submitted[MAX_CHANNELS];
+@@ -178,7 +182,10 @@ void hv_pvg_lite_set_mode(uint32_t width, uint32_t height) {
+ static void display_set_page(HvPvgLite *p, uint64_t pa) {
+     uint8_t *d = hv_phys_ptr(p->m, pa, 0x4000);
+     if (!d) return;
++    os_unfair_lock_lock(&p->mode_lock);
+     p->display_pa = pa;
++    p->announced = ((uint64_t)display_w << 32) | display_h;
++    atomic_store(&p->accepted, 0);
+ #define PUT32(off, v) (*(uint32_t *)(d + (off)) = (uint32_t)(v))
+ #define PUTF(off, v) (*(float *)(d + (off)) = (v))
+     PUT32(0x00, 1);
+@@ -201,20 +208,66 @@ static void display_set_page(HvPvgLite *p, uint64_t pa) {
+     PUTF(0xa24, 1.0f);
+     PUTF(0xa38, 1.0f);
+     d[0xa73] = 1;
+-    PUT32(0x200, 1); /* the mode list's sequence number, which the guest acks */
++    PUT32(0x200, ++p->sequence); /* the mode list's sequence number, which the guest acks */
+     d[0xfa9] = 1;    /* ack pending */
+     PUT32(0xfc0, 1); /* state: told the guest, waiting for the ack */
+     __atomic_store_n((uint32_t *)(d + 0x100), 4, __ATOMIC_RELEASE); /* mode change: read when the guest sets its mask */
+ #undef PUT32
+ #undef PUTF
++    os_unfair_lock_unlock(&p->mode_lock);
+ }
+ 
++/* Adapted from Leviidev #135 (148b1f5). The Metal command worker
++   acknowledges changes while the board poller publishes the newest request. */
+ static void display_ack(HvPvgLite *p, uint32_t seq) {
++    os_unfair_lock_lock(&p->mode_lock);
+     uint8_t *d = p->display_pa ? hv_phys_ptr(p->m, p->display_pa, 0x4000) : NULL;
+-    if (!d) return;
+-    *(uint32_t *)(d + 0xfbc) = seq;
+-    d[0xfa9] = 0;
+-    *(uint32_t *)(d + 0xfc0) = 2;
++    if (d && p->sequence == seq && d[0xfa9] && seq == *(uint32_t *)(d + 0x200)) {
++        *(uint32_t *)(d + 0xfbc) = seq;
++        d[0xfa9] = 0;
++        __atomic_store_n((uint32_t *)(d + 0xfc0), 2, __ATOMIC_RELEASE);
++        atomic_store(&p->accepted, p->announced);
++    }
++    os_unfair_lock_unlock(&p->mode_lock);
++}
++
++static int valid_mode(uint64_t mode) {
++    uint32_t w = mode >> 32, h = mode;
++    return w >= 640 && w <= 5120 && h >= 480 && h <= 3200;
++}
++
++uint64_t hv_pvg_lite_resize(HvPvgLite *p, uint32_t w, uint32_t h) {
++    if (!p) return 0;
++    uint64_t mode = (uint64_t)w << 32 | h;
++    if (valid_mode(mode)) atomic_store(&p->requested, mode);
++    return atomic_load(&p->accepted);
++}
++
++static void display_follow(HvPvgLite *p) {
++    if (!atomic_load_explicit(&p->requested, memory_order_relaxed)) return;
++    os_unfair_lock_lock(&p->mode_lock);
++    uint8_t *d = p->display_pa ? hv_phys_ptr(p->m, p->display_pa, 0x4000) : NULL;
++    int notify = 0;
++    if (d && !d[0xfa9] && __atomic_load_n((uint32_t *)(d + 0xfc0), __ATOMIC_ACQUIRE) == 2) {
++        uint64_t size = atomic_exchange(&p->requested, 0);
++        if (size != p->announced && valid_mode(size)) {
++            uint32_t w = size >> 32, h = size;
++            p->announced = size;
++            *(uint32_t *)(d + 0x14) = (400 * h / w) << 16 | 400;
++            *(float *)(d + 0x24) = 400;
++            *(float *)(d + 0x28) = 400 * h / w;
++            *(uint32_t *)(d + 0x208) = 1;
++            *(uint32_t *)(d + 0x210) = h << 16 | w;
++            *(uint32_t *)(d + 0x200) = ++p->sequence;
++            d[0xfa9] = 1;
++            __atomic_store_n((uint32_t *)(d + 0xfc0), 1, __ATOMIC_RELEASE);
++            __atomic_fetch_or((uint32_t *)(d + 0x100), 4, __ATOMIC_RELEASE);
++            notify = __atomic_load_n((uint32_t *)(d + 0x104), __ATOMIC_ACQUIRE) & 4;
++            if (notify) __atomic_fetch_or(&p->display_bits, 1, __ATOMIC_RELEASE);
++        }
++    }
++    os_unfair_lock_unlock(&p->mode_lock);
++    if (notify) hv_gicv3_pend(p->gic, p->gfx_irq);
+ }
+ 
+ static int task_read(HvPvgLite *p, uint32_t task, uint64_t off, void *to, uint32_t n);
+@@ -792,6 +845,7 @@ void hv_pvg_lite_mapper_done(HvPvgLite *p, uint64_t index) {
+    Let the guest pace refresh. Never synthesize this event on a timer. */
+ void hv_pvg_lite_poll(HvPvgLite *p) {
+     if (!p) return;
++    display_follow(p);
+     uint32_t chans = p->chan_pending;
+     if (chans) {
+         p->chan_pending = 0;
+@@ -811,6 +865,7 @@ static uint64_t gfx_read(void *opaque, uint64_t off, unsigned size) {
+         do_root(p); /* the driver spins on this waiting for ring space */
+         v = p->root_rp;
+         break;
++    case 0x1014: v = __atomic_exchange_n(&p->display_bits, 0, __ATOMIC_ACQ_REL); break;
+     case 0x1018:
+         v = __atomic_exchange_n(&p->status, 0, __ATOMIC_ACQ_REL);
+         break;
+@@ -886,6 +941,8 @@ typedef struct PvgState {
+     uint32_t root_rp, status, chan_pending, draining, stamps_pending;
+     int root_pending, iosfc_pending, old_driver;
+     uint64_t display_pa, swaps;
++    uint64_t announced, accepted;
++    uint32_t sequence, display_bits;
+     uint32_t submitted[MAX_CHANNELS], barrier_waits[MAX_CHANNELS];
+     uint32_t task_root[512];
+     uint64_t task_objects[512], task_placement[512];
+@@ -900,6 +957,10 @@ size_t hv_pvg_lite_state(HvPvgLite *p, void *out, size_t cap) {
+     s->root_rp = p->root_rp, s->status = __atomic_load_n(&p->status, __ATOMIC_ACQUIRE), s->chan_pending = p->chan_pending;
+     s->draining = p->draining, s->stamps_pending = p->stamps_pending;
+     s->root_pending = p->root_pending, s->iosfc_pending = p->iosfc_pending, s->old_driver = p->old_driver;
++    s->announced = p->announced;
++    s->accepted = atomic_load(&p->accepted);
++    s->sequence = p->sequence;
++    s->display_bits = p->display_bits;
+     s->display_pa = p->display_pa, s->swaps = p->swaps;
+     memcpy(s->submitted, p->submitted, sizeof s->submitted);
+     memcpy(s->barrier_waits, p->barrier_waits, sizeof s->barrier_waits);
+@@ -921,6 +982,11 @@ int hv_pvg_lite_set_state(HvPvgLite *p, const void *in, size_t len) {
+     p->root_rp = s->root_rp, p->status = s->status, p->chan_pending = s->chan_pending;
+     p->draining = s->draining, p->stamps_pending = s->stamps_pending;
+     p->root_pending = s->root_pending, p->iosfc_pending = s->iosfc_pending, p->old_driver = s->old_driver;
++    if ((s->announced && !valid_mode(s->announced)) || (s->accepted && !valid_mode(s->accepted))) return -1;
++    p->announced = s->announced;
++    atomic_store(&p->accepted, s->accepted);
++    p->sequence = s->sequence;
++    p->display_bits = s->display_bits & 1;
+     p->display_pa = s->display_pa, p->swaps = s->swaps;
+     memcpy(p->submitted, s->submitted, sizeof s->submitted);
+     memcpy(p->barrier_waits, s->barrier_waits, sizeof s->barrier_waits);
+diff --git a/devices/pvg_lite.h b/devices/pvg_lite.h
+index 039352abf10d3eabd3ebf1af69f2279a257f58bb..e0aefbcbef46637165ba4d64fc95e79b8ca25180 100644
+--- a/devices/pvg_lite.h
++++ b/devices/pvg_lite.h
+@@ -61,6 +61,7 @@ void hv_pvg_lite_complete(HvPvgLite *p, uint32_t channel, uint32_t stamp);
+ int hv_pvg_trace_on(void);
+ 
+ /* The size macOS is told its screen is. Set before the machine starts; default 1920 x 1080. */
++uint64_t hv_pvg_lite_resize(HvPvgLite *p, uint32_t w, uint32_t h);
+ void hv_pvg_lite_set_mode(uint32_t width, uint32_t height);
+ void hv_pvg_lite_set_size_mm(uint32_t width_mm, uint32_t height_mm);
+ 
+diff --git a/ios/Henge/DisplayRouter.swift b/ios/Henge/DisplayRouter.swift
+index 47b0ced461d280bd89eb36ba5725c54ebfd8f73d..522a3fb0c6d749b80190904522107f89dd5a6085 100644
+--- a/ios/Henge/DisplayRouter.swift
++++ b/ios/Henge/DisplayRouter.swift
+@@ -7,6 +7,11 @@ import QuartzCore
+ final class DisplayRouter: ObservableObject {
+     @Published private(set) var isExternal = false
+ 
++    var outputSize: CGSize? {
++        guard isExternal, let selected, let view = layers[selected]?.delegate as? UIView else { return nil }
++        return view.window?.windowScene?.coordinateSpace.bounds.size
++    }
++
+     private var targets = DisplayTargetSelection()
+     private var layers: [UUID: CAMetalLayer] = [:]
+     private var selected: UUID?
+diff --git a/ios/Henge/Native/henge-vm.c b/ios/Henge/Native/henge-vm.c
+index a3956b5fb3b828738f2d2f39e95bd2c56fe5185e..08aef00ffd3cd66f548da888af0bc77602227a51 100644
+--- a/ios/Henge/Native/henge-vm.c
++++ b/ios/Henge/Native/henge-vm.c
+@@ -540,6 +540,12 @@ void henge_vm_inject_mdns_ipv4(const uint8_t *payload, uint32_t len, uint32_t sr
+ }
+ 
+ 
++uint64_t henge_vm_live_display(uint32_t width, uint32_t height) {
++    if (!lock_running()) return 0;
++    uint64_t ack = hv_pvg_lite_resize(hv_vm_board()->pvg, width, height);
++    pthread_rwlock_unlock(&api_lock);
++    return ack;
++}
+ void henge_vm_set_display(uint32_t width, uint32_t height) { hv_pvg_lite_set_mode(width, height); }
+ void henge_vm_set_display_mm(uint32_t width_mm, uint32_t height_mm) { hv_pvg_lite_set_size_mm(width_mm, height_mm); }
+ 
+diff --git a/ios/Henge/Native/henge-vm.h b/ios/Henge/Native/henge-vm.h
+index fee85e0745c6b007a918a1f8d59d505f1a81e37a..d4b9d1b7b7d3b811b51bdab9a26918f90ea13444 100644
+--- a/ios/Henge/Native/henge-vm.h
++++ b/ios/Henge/Native/henge-vm.h
+@@ -96,6 +96,7 @@ int henge_vm_camera_push(const uint8_t *jpeg, uint32_t len);
+ 
+ 
+ /* The size macOS is told its screen is. Before henge_vm_boot. */
++uint64_t henge_vm_live_display(uint32_t width, uint32_t height);
+ void henge_vm_set_display(uint32_t width, uint32_t height);
+ /* What the guest's About This Mac says, for the next boot (NULL leaves the vmapple
+    identity): the chip's name, the product name, and — experimental — the model
+diff --git a/ios/Henge/SessionView.swift b/ios/Henge/SessionView.swift
+index 2275a20d686b720df025221ab11cac023ab25bac..e176d186022f18eb0070553b8f74ae74dad5a0c8 100644
+--- a/ios/Henge/SessionView.swift
++++ b/ios/Henge/SessionView.swift
+@@ -73,7 +73,23 @@ struct SessionView: View {
+     @Environment(\.scenePhase) private var scenePhase
+ 
+ 
+-    private var guestDisplay: MacDisplayGeometry { (runningMac ?? mac).sessionDisplay }
++    @State private var liveGeometry: MacDisplayGeometry?
++    @State private var localScene: CGSize = .zero
++    private var guestDisplay: MacDisplayGeometry { liveGeometry ?? (runningMac ?? mac).sessionDisplay }
++
++    private func sceneMode() -> MacDisplayGeometry? {
++        let size = display.outputSize ?? localScene
++        guard size.width.isFinite, size.height.isFinite, min(size.width, size.height) >= 320,
++              !display.isExternal || display.outputSize != nil else { return nil }
++        // Reserve the lower portion of a portrait handset for its trackpad.
++        let padBelow = !display.isExternal && UIDevice.current.userInterfaceIdiom == .phone && size.height > size.width
++        let ratio = min(2.4, max(0.65, size.width / (padBelow ? size.height * 0.5 : size.height)))
++        let base = (runningMac ?? mac).sessionDisplay
++        let w = min(2560, max(800, min(base.width, Int(1600 * ratio)))) / 8 * 8
++        let h = max(600, Int(CGFloat(w) / ratio) / 8 * 8)
++        let mode = MacDisplayGeometry(width: w, height: h, retina: false, desktop: false)
++        return mode.valid ? mode : nil
++    }
+ 
+     private var touchMode: TrackpadTouchMode {
+         TrackpadTouchMode(rawValue: touchModeRaw) ?? .trackpad
+@@ -264,7 +280,8 @@ struct SessionView: View {
+             .onReceive(NotificationCenter.default.publisher(for: Trackpad.revealTap)) { _ in
+                 toggleControlsFromGesture()
+             }
+-            .onAppear { shown = layout.shown }
++            .onAppear { shown = layout.shown; localScene = full }
++            .onChange(of: full) { localScene = $0 }
+             .task(id: bootAttempt) { await run(viewport: full) }
+             .onChange(of: layout.shown) { shown = $0 }
+         }
+@@ -1010,6 +1027,7 @@ struct SessionView: View {
+ 
+     private func run(viewport: CGSize) async {
+         error = nil
++        liveGeometry = nil
+         launchStage = .preparing
+         displayRevealed = false
+         retainedSnapshot = false
+@@ -1173,6 +1191,9 @@ struct SessionView: View {
+         let useRelief = getenv("HV_BALLOON").map { String(cString: $0) } == "0"
+             && getenv("HV_AUTO_RELIEF").map { String(cString: $0) } == "1"
+         var budget = HostBudget()
++        let followScene = UserDefaults.standard.bool(forKey: "henge.liveDisplay") && configuredMac.screenMode == .standard
++        var stable: MacDisplayGeometry?
++        var sent: MacDisplayGeometry?
+         let adaptive = tuning?.policy != .standard
+         let canPace = adaptive && tuning?.keys.contains("HV_HZ") == false
+         let canSchedule = adaptive && tuning?.qos == "init" && tuning?.keys.contains("HV_QOS") == false
+@@ -1222,6 +1243,22 @@ struct SessionView: View {
+                 }
+                 break
+             }
++            if state == 1 && !manuallyPaused && configuredMac.screenMode == .standard && scenePhase == .active {
++                let next = followScene && displayRevealed && keyboard == .none ? sceneMode() : nil
++                let request = next == stable && sent != next ? next : nil
++                stable = next
++                let ack = henge_vm_live_display(UInt32(request?.width ?? 0), UInt32(request?.height ?? 0))
++                if request != nil { sent = request }
++                if ack != 0 {
++                    let mode = MacDisplayGeometry(width: Int(ack >> 32), height: Int(ack & 0xffffffff), retina: false, desktop: false)
++                    if mode.valid && mode != guestDisplay {
++                        henge_vm_absolute_cancel()
++                        hv_native_touch_reset()
++                        liveGeometry = mode
++                        HengeLog.log("session", "guest acknowledged " + mode.pixels)
++                    }
++                }
++            }
+             tick += 1
+             let report = tick % 10 == 0
+             if showDetails || report {
+diff --git a/ios/Henge/SettingsView.swift b/ios/Henge/SettingsView.swift
+index f99357fc5113597cbbaf5590c6b6862e483a6fc9..69f75f27b6b765601d2e16e27ca8199655148c5c 100644
+--- a/ios/Henge/SettingsView.swift
++++ b/ios/Henge/SettingsView.swift
+@@ -58,6 +58,7 @@ struct SettingsView: View {
+     @AppStorage("henge.parkIdle") private var parkIdle = false
+     @AppStorage("henge.pipelineArchive") private var pipelineArchive = false
+     @AppStorage("henge.memoryRelief") private var memoryRelief = false
++    @AppStorage("henge.liveDisplay") private var liveDisplay = false
+     @AppStorage("henge.planMode") private var planMode = 0
+     @AppStorage(JITBootstrap.codeCacheKey) private var codeCacheMB = JITBootstrap.defaultCodeCacheMB
+     @AppStorage(DeskAppearance.key) private var appearance = DeskAppearance.system
+@@ -203,6 +204,9 @@ struct SettingsView: View {
+                     Toggle(L10n.text("Faster Idle Wakeup (Slightly Higher Power Use)"), isOn: $wfiSpin)
+                     Toggle(L10n.text("Superblocks Translation Optimization (Experimental)"), isOn: $superblocks)
+                     Toggle("Park idle timer in Battery mode", isOn: $parkIdle)
++                    Toggle("Fit Standard display to window", isOn: $liveDisplay)
++                    Text("Experimental. Waits for macOS to acknowledge size changes. Desktop Retina and Native keep their fixed sizes.")
++                        .font(.footnote).foregroundStyle(.secondary)
+                     Toggle("Cache display pipelines", isOn: $pipelineArchive)
+                     Toggle("Allow guest memory relief", isOn: $memoryRelief)
+                     Text("Experimental. Change memory relief only after shutting down the Mac. Keep the same setting for a saved session. Automatic and Battery can temporarily limit local presentation to 30 fps under heat or memory pressure.")
+diff --git a/tests/test_command_retry.c b/tests/test_command_retry.c
+index f7c5dcfa6772a2d915629ba274b2575c032d2cdd..2ec876df22d5b8dabcdd67a97022488a5573be8d 100644
+--- a/tests/test_command_retry.c
++++ b/tests/test_command_retry.c
+@@ -39,6 +39,7 @@ static void hv_pvg_metal_submit(HvPvgMetal *gpu, HvPvgLite *p, uint32_t ch, uint
+     free(copy);
+ }
+ #define malloc allocate
++static void display_follow(HvPvgLite *p) { (void)p; }
+ #include "channel.inc"
+ #undef malloc
+ 
+diff --git a/tests/test_pvg_lifecycle.m b/tests/test_pvg_lifecycle.m
+index 03b1e2e252caf19b1a40d68e9114ebef0443c088..639313b68d275f9263d4f33bcff91e6fc3205f77 100644
+--- a/tests/test_pvg_lifecycle.m
++++ b/tests/test_pvg_lifecycle.m
+@@ -259,6 +259,38 @@ static void check_buffer_aliases(void) {
+     puts("Metal page mapping: GPU readback and writes to guest pages passed");
+ }
+ 
++static void check_modes(void) {
++    HvPvgLite *p = board.pvg;
++    uint32_t cmd[] = {1, 20, 0, 0, (VMAPPLE_MEM + (48 << 20)) >> 14};
++    hv_pvg_lite_command(p, cmd, sizeof cmd);
++    uint8_t *d = hv_pvg_lite_display_page(p);
++    assert(d && d[0xfa9]);
++    uint32_t *seq = (uint32_t *)(d + 0x200);
++    assert(*seq == 1 && !hv_pvg_lite_resize(p, 1400, 960));
++    hv_pvg_lite_poll(p);
++    assert(*seq == 1);
++    cmd[0] = 2; cmd[4] = 1;
++    hv_pvg_lite_command(p, cmd, sizeof cmd);
++    uint64_t initial = hv_pvg_lite_resize(p, 1600, 900);
++    assert(initial);
++    hv_pvg_lite_poll(p);
++    assert(*seq == 2 && d[0xfa9] && *(uint32_t *)(d+0x210) == (900u << 16 | 1600));
++    assert((*(uint32_t *)(d+0x100) & 12) == 4);
++    hv_pvg_lite_command(p, cmd, sizeof cmd);
++    assert(d[0xfa9] && hv_pvg_lite_resize(p, 640, 0) == initial);
++    cmd[4] = 2;
++    hv_pvg_lite_command(p, cmd, sizeof cmd);
++    uint64_t next = (1600ull << 32) | 900;
++    assert(!d[0xfa9] && hv_pvg_lite_resize(p, 0, 0) == next);
++    size_t length = hv_pvg_lite_state(p, NULL, 0);
++    void *state = calloc(1, length);
++    assert(state && hv_pvg_lite_state(p, state, length) == length);
++    assert(!hv_pvg_lite_set_state(p, state, length));
++    assert(hv_pvg_lite_resize(p, 0, 0) == next);
++    free(state);
++    puts("Display modes: coalescing, stale ack, reconfigure and restore passed");
++}
++
+ int main(void) {
+     alarm(30);
+     @autoreleasepool { check_buffer_aliases(); check_object_table_and_cursor_style(); }
+@@ -269,6 +301,7 @@ int main(void) {
+         hv_vmapple_reset_cpu(&board);
+         HvPvgMetal *metal = hv_pvg_metal_create(board.pvg);
+         if (!metal) { fprintf(stderr, "Metal replay unavailable; lifecycle test cannot run\n"); return 1; }
++        if (cycle == 1) check_modes();
+         if (cycle == 0) { check_task_pages(); submit_surface(metal); check_command_copies(metal); }
+         CAMetalLayer *layer = [CAMetalLayer layer];
+         hv_pvg_metal_set_layer(metal, (__bridge void *)layer);

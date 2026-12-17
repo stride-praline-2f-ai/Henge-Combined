@@ -41,11 +41,14 @@ host/share.h
 host/snapshot.c
 host/vm.c
 host/vm.h
+ios/Henge/DisplayRouter.swift
 ios/Henge/EngineTuning.swift
 ios/Henge/Hardware.swift
 ios/Henge/HengeBridge.h
 ios/Henge/Installer.swift
 ios/Henge/MacApps.swift
+ios/Henge/MacSettingsView.swift
+ios/Henge/MachineStorageSafety.swift
 ios/Henge/Machines.swift
 ios/Henge/Native/henge-tl-app.m
 ios/Henge/Native/henge-tl.c
@@ -82,6 +85,7 @@ tests/test_native_touch_session.swift
 tests/test_power_mode.swift
 tests/test_pvg_compute_dispatch.m
 tests/test_pvg_guest_shadow_blur.m
+tests/test_pvg_lifecycle.m
 tests/test_pvg_linear_layout.c
 tests/test_remote_wire.swift
 tests/test_restore_image_validation.swift

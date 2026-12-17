@@ -14,6 +14,14 @@ Build 250 at 7ee9e4b is the rollback release. The new target is a fresh guest. E
 
 **256 · 27.** ARM64 50076286014 passed 454 metadata checks, both 79-check restarts, all four segmented suites in both modes, isolated spill and native touch helper and USB checks. Original MMU test found 46 failures. Reinstated one stash-generation change per range and non-wrapping page count with the new walk-cache drops. Exercise the fallback full scan for manually seeded entries alongside the separate indexed kernel-fill test. Retesting on ARM64. Revert 251–256 together to return to 250.
 
+[ARM64 256](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/50077641335) passed the supplementary suite including 1,849 original MMU cases, both metadata and segmented modes, stream restore and phone/tablet pressure simulations. Session 50076280875 also reproduced the previous MMU failures on 253. Rerun both workflows through 259.
+
+**257 · 12.** Add explicit NVRAM recovery on stopped local Macs with the launch lock, original header, exclusive alternate, atomic exchange and undo. Refuse saved or partial sessions and linked stores. Include the previous copy in moves. Original Mac data has not been touched. Exercise collisions, links, live machine refusal, save refusal and both generations in test_vm_lifecycle.
+
+**258 · 11, 12.** Track local ownership only from an exclusively opened new file through uncached final validation. Allow just the catalog successor 26C62 to retire a managed 26B123 from the same local directory if size, inode, timestamps, device and single-link status still match. No adoption of imports, old files, interrupted downloads or external copies. Add the NVRAM backup to the recognized file list. Test with private disposable fixtures. Roll back 257 and 258 together.
+
+**259 · 19.** Reviewed #87, #103, #108, #135, #190, #216 and #240. Adapted #135 (148b1f5) for an opt-in Standard live mode, debounced scene and external screen, no boot or identity changes. Serialized event 4 and stale-ack rejection. Only acknowledged geometry drives layout, zoom and input. Preserve pending and acknowledged state in this engine's snapshots. Desktop Retina and Native keep fixed sizing. Added board test for coalescing, stale ack, event type and restore. Local retry regression passed. Leave switch off on untested displays.
+
 # Henge Combined 250 · Published 17 December 2026
 
 **[Download the verified IPA](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/download/idream-0.0.3-session-250/Henge-Combined-Ultimate.ipa)** · [Release and source](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/tag/idream-0.0.3-session-250) · [Upgrade and limitations](release/IDREAM.md) · [Public verification](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/50058268441)
