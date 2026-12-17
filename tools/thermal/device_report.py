@@ -50,6 +50,69 @@ def sessions(stream):
         yield rows
 
 
+def performance(rows):
+    """Use per-sample intervals. Never bridge pauses, charger transitions or missing samples."""
+    windows = []
+    unplugged = []
+    previous = start = policy = None
+    def finish():
+        if start is None or previous is None or start is previous:
+            return
+        duration = previous["ms"] - start["ms"]
+        if duration <= 0:
+            return
+        drop = start["fields"]["batteryPercent"] - previous["fields"]["batteryPercent"]
+        unplugged.append(dict(startMs=start["ms"], elapsedMs=duration, dropPoints=drop,
+                              pointsPerHour=round(drop*3600000/duration,2)
+                              if duration >= 900000 and drop >= 2 else None))
+
+    for r in rows:
+        if r["event"] in {"background", "inactive", "pause", "save", "stopped", "policy",
+                          "remoteConnected", "remoteDisconnected", "display"}:
+            finish()
+            previous = start = None
+            if r["event"] == "policy":
+                policy = r["fields"]
+        if r["event"] != "sample":
+            continue
+        f = r["fields"]
+        dt = f.get("elapsedMs",0)
+        if f.get("state") != 1 or f.get("manualPause") or not 0 < dt <= 15000 or f.get("cpuMs",-1) < 0:
+            finish()
+            previous = start = None
+            continue
+        if previous:
+            old = previous["fields"]
+            if abs(r["ms"]-previous["ms"]-dt) > 1000 or any(old.get(k) != f.get(k) for k in
+                    ("chargingState","remote","lpm","externalDisplay","width","height","thermal","pressureLevel")):
+                finish()
+                previous = start = None
+        unplugged_now = f.get("chargingState") == 1 and 0 <= f.get("batteryPercent",-1) <= 100
+        if start and (not unplugged_now or f["batteryPercent"] > previous["fields"]["batteryPercent"]):
+            finish()
+            start = None
+        if unplugged_now and start is None:
+            start = r
+        if previous:
+            w = dict(ms=r["ms"], elapsedMs=dt, hostCpuCores=round(f["cpuMs"]/dt,3))
+            for k in ("thermal","pressureLevel","remote","lpm","brightnessPercent","batteryPercent","availableMiB","metalMiB"):
+                if k in f:
+                    w[k] = f[k]
+            for k in ("cap","spinUs","parkAllowed","reserve","limited"):
+                if policy and k in policy:
+                    w[k] = policy[k]
+            for k in ("frames","irqWake","idleWake"):
+                if k in f:
+                    w[k+"PerSec"] = round(f[k]*1000/dt,2)
+            for k in COUNTERS:
+                if k in f and k in old and f[k] >= old[k]:
+                    w[k+"PerSec"] = round((f[k]-old[k])*1000/dt,2)
+            windows.append(w)
+        previous = r
+    finish()
+    return dict(intervals=windows, unplugged=unplugged)
+
+
 def analyze(rows):
     events = Counter(r["event"] for r in rows)
     def select(*names):
@@ -142,7 +205,13 @@ def analyze(rows):
         "Intel": evidence(peak("tsoTranslations") or peak("apfTranslations"), "mode-specific translation published"),
         "graphics": evidence(peak("presentCompleted"), "present command completed", problems),
     }
-    return dict(build=rows[0]["build"], partial=not bool(events["preparing"]), features=features,
+    # Keep evidence even when a feature subsequently recovered.
+    for r in select("backgroundSave","backgroundResume","backgroundPause","jitResult","backgroundExpiry"):
+        if r["event"]=="backgroundExpiry" or r["fields"].get("result",0)!=0:
+            events["failed_"+r["event"]] += 1
+    return dict(alerts={k[7:]:v for k,v in events.items() if k in {
+                  "failed_backgroundSave","failed_backgroundPause","failed_backgroundResume",
+                  "failed_jitResult","failed_backgroundExpiry"}}, performance=performance(rows), build=rows[0]["build"], partial=not bool(events["preparing"]), features=features,
                 peakCounters={k:peak(k) for k in COUNTERS if any(k in r["fields"] for r in samples)},
                 graphicsWindows=sum(r["fields"].get("windows",0) for r in select("graphics")),
                 graphics=dict(totals), incidents=incidents,

@@ -65,3 +65,22 @@ if len(sys.argv) == 2:
     assert names == order and keys == RENDER and len(names) == len(keys) == 39
     assert 'complain:' not in metal and metal.count('complainAt:__LINE__') >= 50
     print('All 39 graphics fields match in Metal, Swift and offline analysis')
+
+lines.clear()
+add(10,"policy",parkAllowed=1,cap=30)
+for i in range(91):
+    add(100+i*10000,"sample",elapsedMs=10000,cpuMs=5000,frames=300,parks=5*i,
+        state=1,blocks=100000*i,chargingState=1,batteryPercent=95-i//45)
+add(901000,"background")
+add(902000,"backgroundSave",result=-1)
+add(950100,"sample",elapsedMs=50000,cpuMs=1000,chargingState=1,batteryPercent=75,state=1)
+add(960100,"sample",elapsedMs=10000,cpuMs=5000,chargingState=2,batteryPercent=80,state=1)
+add(970100,"sample",elapsedMs=10000,cpuMs=6000,chargingState=2,batteryPercent=81,state=1)
+add(980100,"sample",elapsedMs=10000,cpuMs=2500,chargingState=1,batteryPercent=80,state=1)
+report = analyze(next(sessions(io.StringIO("\n".join(lines)))))
+w = report["performance"]
+assert len(w["intervals"]) == 91 and len(w["unplugged"]) == 1
+assert w["unplugged"][0]["pointsPerHour"] == 8 and w["intervals"][0]["hostCpuCores"] == 0.5
+assert w["intervals"][0]["blocksPerSec"] == 10000 and w["intervals"][0]["framesPerSec"] == 30
+assert report["alerts"] == {"backgroundSave":1}
+print("Unplugged, charging, resume, missing interval and cumulative rates passed")

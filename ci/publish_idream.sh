@@ -268,6 +268,9 @@ if (( ${tag##*-} >= 266 )); then
 fi
 if (( ${tag##*-} >= 271 )); then
     tar -C "$work/recheck" -xzf "$rep/henge-source.tar.gz" Henge/ios/Henge/DeviceReport.swift
+    ref=review/compatibility/corsix-amx
+    cc -std=c11 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined -fno-sanitize-recover=all -no-pie -I"$ref" tests/test_amx_transfer.c "$ref/ldst.c" -o "$work/test-amx"
+    "$work/test-amx" | tee "$work/checks/amx-transfer.log"
     PYTHONDONTWRITEBYTECODE=1 python3 tests/test_device_report.py "$work/recheck/Henge" | tee "$work/checks/report-analysis.log"
 fi
 cp -r ci tests tools release review .github README.md DEVELOPMENT_STATUS.md LICENSE "$work/"
