@@ -1,7 +1,7 @@
 name: ARM64 paired CPU comparison
 on:
   push:
-    branches: [codex/energy-comparison]
+    branches: [codex/energy-comparison, codex/performance-268]
     paths: ['.github/workflows/energy-comparison.yml', 'tests/bench_ram_dispatch.*','ci/idream-tree']
   workflow_dispatch:
 permissions:
@@ -41,10 +41,12 @@ jobs:
           set -euo pipefail
           ulimit -s 65520
           git -C engine worktree add --detach ../baseline 2d7cfc1e09ec2668324a06738a472fd801454868
-          for tree in baseline engine; do
+          git -C engine worktree add --detach ../original bc4f388b215c1c11f5bef8bf6d1308958d1164c0
+          for tree in baseline original engine; do
             make -C "$tree" -j4 -f Makefile -f ../integration/tests/bench_ram_dispatch.mk build/test_bench build/bench_ram_dispatch
           done
-          for tree in baseline engine engine baseline baseline engine engine baseline; do
+          # Each of the six orders twice, 12 trials per build.
+          for tree in $(for i in 1 2; do echo baseline original engine engine original baseline original engine baseline baseline engine original engine baseline original original baseline engine; done); do
             echo "Timing $tree"
             "$tree/build/bench_ram_dispatch" | tee -a "$tree.jsonl"
             "$tree/build/test_bench" --batch 3 128 | tee -a "$tree.jsonl"
@@ -52,7 +54,7 @@ jobs:
           python3 - <<'PYRESULT'
           import json, statistics
           from collections import defaultdict
-          for tree in ['baseline','engine']:
+          for tree in ['baseline','original','engine']:
               results=defaultdict(list)
               with open(tree+'.jsonl') as logs:
                   for line in logs:
@@ -62,13 +64,13 @@ jobs:
                       results[row['workload']].append(row.get('ns',row.get('jit_ms')))
               assert len(results)==7
               for k,v in results.items():
-                  assert len(v)==(4 if k in ('ram','load','fetch') else 12)
-                  print('Paired',tree,k,statistics.median(v),'ns/op' if len(v)==4 else 'ms/batch')
+                  assert len(v)==(12 if k in ('ram','load','fetch') else 36)
+                  print('Paired',tree,k,statistics.median(v),'ns/op' if len(v)==12 else 'ms/batch')
           PYRESULT
       - name: Save individual measurements and both revisions
         run: |
           set -euo pipefail
-          for tree in baseline engine; do
+          for tree in baseline original engine; do
             echo "$tree $(git -C "$tree" rev-parse HEAD) $(git -C "$tree" rev-parse HEAD^{tree})" | tee -a revisions.txt
           done
       - uses: actions/upload-artifact@v4
@@ -78,4 +80,5 @@ jobs:
           path: |
             engine.jsonl
             baseline.jsonl
+            original.jsonl
             revisions.txt
