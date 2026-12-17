@@ -1,0 +1,63 @@
+name: Additional ARM64 installer, JIT and Metal checks
+on:
+  push:
+    branches: [codex/231-native]
+    paths: ['.github/workflows/231-native.yml', 'ci/idream-231.mbox']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  arm64:
+    runs-on: xcode-27
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: integration
+      - uses: actions/checkout@v4
+        with:
+          repository: JacobSalih/iDream
+          ref: 6c70d830263d7501013c809c4f2661c66c26ddab
+          fetch-depth: 0
+          path: engine
+          persist-credentials: false
+      - name: Reconstruct the same app and select the SDK
+        working-directory: engine
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          latest=$(python3 ../integration/ci/latest_xcode.py)
+          if [[ -n "$latest" ]]; then
+            export DEVELOPER_DIR="$latest"
+            echo "DEVELOPER_DIR=$latest" >> "$GITHUB_ENV"
+          fi
+          xcodebuild -version
+          bash ../integration/ci/idream-apply.sh
+          git rev-parse HEAD HEAD^{tree}
+      - name: Build the Mac samples with the iOS parent environment
+        working-directory: engine
+        run: |
+          set -euo pipefail
+          SDKROOT="$(xcrun --sdk iphoneos --show-sdk-path)" IPHONEOS_DEPLOYMENT_TARGET=17.0 make build/tl-samples.dmg
+          hdiutil verify build/tl-samples.dmg
+          for file in tl/build/{hello,fnd,cxx,swifty,FW.app/Contents/MacOS/fwapp}; do
+            xcrun vtool -show-build "$file" | grep 'platform MACOS'
+          done
+      - name: Exercise JIT storage, metadata, lifecycle and reservation failure
+        if: success() || failure()
+        working-directory: engine
+        run: |
+          set -euo pipefail
+          ulimit -s 65520
+          make -k -j4 test-jit-advice test-jit-metadata test-ios-jit-availability
+          for mode in 0 1; do
+            HV_COMPACT_JIT_METADATA="$mode" build/test_jit_metadata --reinitialize
+          done
+      - name: Check for pending GPU completions after repeated shutdown
+        if: success() || failure()
+        working-directory: engine
+        run: |
+          set -euo pipefail
+          make -j4 build/test_pvg_lifecycle
+          MTL_DEBUG_LAYER=1 build/test_pvg_lifecycle
