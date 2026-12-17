@@ -1,0 +1,96 @@
+name: Henge fork CPU study
+on:
+  push:
+    branches: [codex/fork-study]
+    paths: ['.github/workflows/fork-study.yml', 'review/forks272/**']
+permissions:
+  contents: read
+jobs:
+  arm64:
+    runs-on: xcode-27
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: integration
+      - uses: actions/checkout@v4
+        with:
+          repository: JacobSalih/iDream
+          ref: 6c70d830263d7501013c809c4f2661c66c26ddab
+          fetch-depth: 0
+          path: engine
+          persist-credentials: false
+      - name: Reconstruct the same app and select the SDK
+        working-directory: engine
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          latest=$(python3 ../integration/ci/latest_xcode.py)
+          if [[ -n "$latest" ]]; then
+            export DEVELOPER_DIR="$latest"
+            echo "DEVELOPER_DIR=$latest" >> "$GITHUB_ENV"
+          fi
+          xcodebuild -version
+          python3 -c 'import subprocess; assert tuple(map(int,subprocess.check_output(["xcrun","--sdk","iphoneos","--show-sdk-version"],text=True).strip().split("."))) >= (27,2)'
+          bash ../integration/ci/idream-apply.sh
+          git rev-parse HEAD HEAD^{tree}
+      - uses: actions/checkout@v4
+        with:
+          repository: BlkDev9/Henge
+          ref: 0c2d1735bce2791a0d9f494c1d1d840d12a1200b
+          path: blk
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: JacobSalih/iDream
+          ref: dbb1eee06935cfb309376323d8ce2f2dd1969981
+          path: dream
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: JacobSalih/iDream
+          ref: bb78655095d657d90e84eb22ff37cde5d052b182
+          path: tag4
+          persist-credentials: false
+      - name: Compare identical ARM64 programs with warmed guest state
+        run: |
+          set -euo pipefail
+          ulimit -s 65520
+          test "$(git -C engine rev-parse HEAD)" = 9c72be365e6f1b52b70e2694209d11e78c5f0dce
+          sysctl -n machdep.cpu.brand_string
+          mkdir reports
+          for tree in engine blk dream tag4; do
+            echo "$tree $(git -C "$tree" rev-parse HEAD HEAD^{tree} | paste -sd ' ' -)" | tee -a reports/revisions.txt
+            cmp engine/tests/bench_programs.S "$tree/tests/bench_programs.S"
+            opts="-O2 -mcpu=apple-m1"
+            if [[ "$tree" == blk ]]; then opts="-O3 -mcpu=apple-a14"; fi
+            make -C "$tree" -j4 -f Makefile -f ../integration/review/forks272/compare.mk CFLAGS="-std=c11 -Wall -Wextra -g $opts -Icore -Ihost -Idevices" build/compare_cpu build/compare_ram
+          done
+          python3 - <<'PYRUN'
+          import itertools,subprocess,random,json,statistics
+          from collections import defaultdict
+          order=list(itertools.permutations(['blk','dream','tag4','engine']))
+          random.Random(272).shuffle(order)
+          rows=defaultdict(list)
+          with open('reports/samples.jsonl','w') as out:
+              for trial,seq in enumerate(order):
+                  for tree in seq:
+                      for part in ['cpu','ram']:
+                          lines=subprocess.check_output([tree+'/build/compare_'+part],text=True,timeout=45)
+                          for line in lines.splitlines():
+                              if not line.startswith('{'):continue
+                              r=json.loads(line)
+                              r.update(tree=tree,trial=trial,position=seq.index(tree))
+                              print(json.dumps(r),file=out,flush=True)
+                              rows[tree,r['workload']].append(r)
+          assert len(rows)==28
+          for key,v in sorted(rows.items()):
+              assert len(v)==24
+              print('Result',*key,*[statistics.median(r[k] for r in v) for k in ('ns','thread_ns')])
+          PYRUN
+      - uses: actions/upload-artifact@v4
+        with:
+          name: comparison
+          path: reports/
+          if-no-files-found: error
