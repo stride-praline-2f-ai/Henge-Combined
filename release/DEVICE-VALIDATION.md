@@ -1,4 +1,4 @@
-# Build 263 hardware validation
+# Build 266 hardware validation
 
 Create a fresh, disposable Mac in its own folder. No data migration is necessary. Keep the original disk, auxiliary files, identity and saves together. Do not run the original and duplicate simultaneously. Keep credentials, pairing material and personal content out of logs. Stop for unexpected disk errors, a thermal warning or low battery. Never disconnect a drive during a write on a real Mac.
 
@@ -26,3 +26,21 @@ Compare on the same device, OS, guest, display, CPU count and RAM, with the same
 * Compare a cold start with plans off, 64 MiB plans, then plans with spill. Record writes, peak memory, save time, restore time and first frame separately. Use identical shutdowns between trials. Repeat after clearing only the test cache. Keep the balloon setting fixed across each save and resume. Under pressure check guest replies, a stalled guest and delayed recovery without driving the device to shutdown.
 * On a stopped local test Mac with an independent backup, exercise NVRAM reset and exchange back. Verify refusal with a save. Check a separately imported installer remains unchanged through replacement. Never exercise failure injection on a personal Mac.
 * Before drawing conclusions about translation, rerun the supplementary ARM64 tests for segment rollover, same-ASID remaps, write permissions, peer acknowledgements and GPU completion. Host stress tests cannot establish device energy, guest application or display compatibility.
+
+## Additional checks for the current build
+
+* Toggle Low Power Mode during an unplugged Automatic session. Check Details for the local pacing and priority requests, then repeat in Standard and with independent HV_HZ and HV_QOS overrides. Confirm charging, a pause and a gap over 15 seconds reset the device battery interval. Compare four and six vCPUs only across full shutdowns with RAM, JIT, guest and display fixed. Use repeated, sustained samples and record any dropped frames.
+* In Laptop, test trackpad travel and corner targets on the inner window. Resize to the compact outer window. Check Full Screen, hardware keyboard, Pencil cancellation, a narrow Stage Manager window and a 4K monitor. Test disconnect and reconnect during a pending guest size change. Desktop Retina must retain its boot shape.
+* With a disposable paired Mac, check Remote with the 10% option off, on while charging and on while unplugged. Check automatic save failure with insufficient free storage. A failed save must leave local control available. Observe battery levels during locked standby independently from streaming.
+* In a licensed, compatible test guest, verify Intel CPU support is off before enabling it on a stopped Mac. If Apple offers the runtime for the guest, use its supported installation path. Use tools/x86_rosetta_check.c from the engine archive to compare flags, memory ordering and JIT output to a supported Mac. Exercise exceptions, 4 KiB and 16 KiB page boundaries and save/restore. Verify a mismatched CPU mode cannot consume a save. A host-side APF test does not establish application compatibility.
+* Use a sample standalone app with lower-case references to mixed-case resources. Test external removal, concurrent reads, failed opens, a resized GL window and renderer background transitions. Test guest OpenGL separately. No kernel metadata is changed for these checks.
+
+## Compare local recordings
+
+Copy `tools/thermal/trial.template.json` once per trial. Put the path to one measurement interval from henge.log in each copy. Fill in the matching conditions, including observed RAM, vCPUs and brightness. Use separate files for the same workload under each policy. Keep the original logs private. They can contain hardware identifiers.
+
+```sh
+python3 tools/thermal/compare_runs.py standard.json automatic.json --output comparison.json
+```
+
+The tool exits with code 2 if metadata differs or is missing. In each `log_summary.session_activity`, CPU percentage is relative to one core and can exceed 100. Frame updates measure guest output changes. The wakeup rates use only samples with available counters. Gaps above 15 seconds and process resets are excluded. Each unplugged interval reports the latest cumulative drop in whole battery points. Charging, pausing and a long gap start new intervals. Keep trials separate and compare only similarly long, uninterrupted measurements. These readings cannot isolate app power or establish FPS in the guest.

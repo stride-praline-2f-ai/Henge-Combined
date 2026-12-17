@@ -113,6 +113,16 @@ if [[ "$tag" != idream-0.0.3-session-231 ]]; then
     grep -E 'tl glue: [[:digit:]]+ copied, output [[:digit:]]+ bytes, 0 failures' "$extra"
     grep -F 'tl glue exit: 0 failures' "$extra"
 fi
+if (( ${tag##*-} >= 266 )); then
+    grep -Fx 'Intel CPU: feature gating, 16 branch tables and four TSO/APF barrier modes passed' "$work/checks/session.log"
+    grep -Fx 'Standalone GL: 192 packed readbacks, split bindings and failure restores passed' "$work/checks/session.log"
+    grep -Fx 'Balanced configuration: tablet and phone RAM matrix passed' "$work/checks/session.log"
+    grep -Fx 'Virtual Mac and guest memory: 311 checks passed' "$work/checks/session.log"
+    grep -Fx 'Live policy, idle overrides, unplugged intervals and laptop layout passed' "$work/checks/battery-profile.log"
+    grep -Fx 'Remote battery reserve: threshold, opt-in and charging checks passed' "$work/checks/remote.log"
+    grep -E '^apf: 40 seeds x 3 programs x .* 0 failures, [1-9][0-9]* blocks translated$' "$work/checks/session.log"
+    grep -F 'App resource lookup: relative paths, case, link rejection and rename passed' "$extra"
+fi
 if (( ${tag##*-} >= 263 )); then
     grep -Fx 'Host budget: phone and tablet pressure, delayed release passed' "$work/checks/battery-profile.log"
     grep -Fx 'Installer owner: exclusive receipt, size mismatch and retirement passed' "$work/checks/installer.log"
@@ -222,8 +232,16 @@ with zipfile.ZipFile(sys.argv[1]) as z:
         raise ValueError('WebKit diagnostics missing in executable')
 PYIPA
 cp "$rep/source.txt" "$work/assets/SOURCE.txt"
-cp -r ci tests release review .github README.md DEVELOPMENT_STATUS.md LICENSE "$work/"
-tar -C "$work" -czf "$work/assets/$src" build checks full-build.log ci tests release review .github README.md DEVELOPMENT_STATUS.md LICENSE
+PYTHONDONTWRITEBYTECODE=1 python3 tests/test_thermal_compare.py | tee "$work/checks/thermal-parser.log"
+if (( ${tag##*-} >= 266 )); then
+    mkdir "$work/recheck"
+    tar -C "$work/recheck" -xzf "$rep/henge-source.tar.gz" Henge/devices
+    for check in desktop_display_page mapper_lifetime web_layout; do
+        CC=clang python3 "tests/test_$check.py" "$work/recheck/Henge" | tee "$work/checks/$check.log"
+    done
+fi
+cp -r ci tests tools release review .github README.md DEVELOPMENT_STATUS.md LICENSE "$work/"
+tar -C "$work" -czf "$work/assets/$src" build checks full-build.log ci tests tools release review .github README.md DEVELOPMENT_STATUS.md LICENSE
 cp release/IDREAM.md "$work/notes.md"
 printf '\nIPA SHA-256 is `%s`.\n' "$expected" >> "$work/notes.md"
 cd "$work/assets"

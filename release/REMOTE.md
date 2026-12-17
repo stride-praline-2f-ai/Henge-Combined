@@ -30,3 +30,11 @@ Guest audio is off by default. Enabling it adds an uncompressed stereo or mono P
 2. Enable blackout and double-tap the iPad. Confirm its original brightness returns. Disconnect, then reconnect within a minute and confirm the same session is still running.
 3. Disconnect for the full minute. Check the iPad returns to My Macs with a valid Resume action. Wait for Auto-Lock, then trigger the phone Shortcut with Focus initially off.
 4. Check the saved Mac returns and reconnects. Repeat with the phone viewer closed to check the 150-second unattended timeout. If wake fails, check Focus propagation, lock state, foreground activation, JIT and the save in that order.
+
+## Low battery while streaming
+
+On the **Host**, turn on **Save & Close at 10% While Streaming** to request a save when the foreground iPad is unplugged and reaches 10% or less during a connection. This is off by default. The host checks the battery on the existing session timer. A missing reading or a plugged-in host does not trigger it. It disconnects the client before requesting one save for that VM run. Charging the phone has no effect on this decision.
+
+Keep enough free space on the host for the save. If it fails, the Mac stays open for local attention and hosting stays stopped. Connect power and save locally before leaving it unattended. The setting cannot wake a powered-off device or guarantee completion before iPadOS suspends the app.
+
+To measure standby separately from streaming, record the iPad charge over matched unplugged intervals with the same radios, room temperature, screen brightness and accessories. Compare the running host with blackout, the locked iPad after Save & Close and an ordinary locked idle iPad. A reported battery drop for the whole device cannot isolate the app's draw. Shutdown includes the cost of rebooting to read the battery and cannot receive a Focus automation.

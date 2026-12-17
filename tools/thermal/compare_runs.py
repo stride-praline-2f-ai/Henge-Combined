@@ -20,6 +20,60 @@ SAMPLE = re.compile(
 )
 
 
+# Current iDream logs report deltas for the whole process. A process
+# using several cores can legitimately average over 100% of one core.
+ACTIVITY = re.compile(
+    r'\[perf\] blocks/s (\d+), GPU frame updates (\d+) in (\d+(?:\.\d+)?)s, '
+    r'[^\n]*?thermal (\w+), process CPU ms (\d+)'
+    r'(?:, interrupt wakeups (\d+), idle wakeups (\d+))?'
+)
+DROP = re.compile(
+    r'\[\s*(\d+(?:\.\d+)?)ms\]\[power\] unplugged device drop '
+    r'(\d{1,3}) points in (\d{1,8}):([0-5]\d)$', re.M
+)
+
+
+def current_activity(text):
+    duration = wake_duration = 0.0
+    cpu_ms = frames = interrupts = idle = count = 0
+    for _, updates, elapsed, _, cpu, irq, wakes in ACTIVITY.findall(text):
+        dt = float(elapsed)
+        if not 0 < dt <= 15:
+            continue
+        duration += dt
+        count += 1
+        cpu_ms += int(cpu)
+        frames += int(updates)
+        if irq and wakes:
+            wake_duration += dt
+            interrupts += int(irq)
+            idle += int(wakes)
+
+    # Each report includes the entire interval. Replace earlier samples
+    # from that interval, and keep distinct intervals after a reset.
+    intervals = []
+    previous = None
+    for stamp, points, minutes, seconds in DROP.findall(text):
+        end = float(stamp) / 1000
+        elapsed = 60 * int(minutes) + int(seconds)
+        drop = int(points)
+        if elapsed < 60 or drop > 100:
+            continue
+        start = end - elapsed
+        if (previous is not None and abs(start - previous) < 2
+                and elapsed > intervals[-1]['seconds'] and drop >= intervals[-1]['points']):
+            intervals.pop()
+        intervals.append(dict(seconds=elapsed, points=drop))
+        previous = start
+    return dict(samples=count, seconds=duration,
+                cpu_percent=cpu_ms / (10 * duration) if duration else None,
+                frame_updates_per_second=frames / duration if duration else None,
+                wakeup_seconds=wake_duration,
+                interrupt_wakeups_per_second=interrupts / wake_duration if wake_duration else None,
+                idle_wakeups_per_second=idle / wake_duration if wake_duration else None,
+                unplugged_device_intervals=intervals)
+
+
 def parse_log(text):
     text = '\n'.join(line for line in text.splitlines() if '[prev]' not in line)
 
@@ -41,6 +95,7 @@ def parse_log(text):
     averages = {k: sum(s[k]*s['seconds'] for s in samples)/duration if duration else None
                 for k in ('cpu_percent', 'gpu_frames_per_second', 'display_swaps_per_second', 'refreshes_per_second')}
     return {
+        'session_activity': current_activity(text),
         'custom_source': last(r'\[boot\] custom source: ([0-9a-f]+)'),
         'engine': last(r'\[boot\] build\s*:\s*.*?\) ([0-9a-f]+) built'),
         'screen': last(r'\[session\] screen (\d+x\d+) retina (true|false)'),

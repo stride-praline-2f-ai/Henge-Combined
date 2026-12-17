@@ -21,3 +21,25 @@ assert len(report['samples']) == 2
 assert m.parse_log('')['time_weighted']['cpu_percent'] is None
 assert not m.compare(a, {'conditions': dict(a['conditions'], device=None)})['controlled_comparison']
 print('Combined perf samples, time weighting, previous sessions and missing data passed')
+
+perf = ('[  1234ms][perf] blocks/s 500, GPU frame updates 40 in {}s, '
+        'network tx 0, rx 2, dns 0 answered 0 unanswered, thermal Nominal, {}')
+sample = 'process CPU ms 10000, interrupt wakeups 200, idle wakeups 10'
+power = '[ {}ms][power] unplugged device drop {} points in {}'
+trial = '\n'.join((
+    '[prev] ' + perf.format(2, sample), perf.format(0, sample), perf.format(16, sample),
+    perf.format(5, sample), perf.format(10, 'process CPU ms 8000, wakeups unavailable'),
+    perf.format(5, 'process sample reset'), '[prev] ' + power.format(61000, 90, '1:00'),
+    power.format(60000, 0, '1:00'), power.format(70001, 1, '1:10'),
+    power.format(170000, 0, '1:00'), power.format(180020, 2, '1:10'),
+    power.format(200000, 101, '1:30'),
+))
+activity = m.parse_log(trial)['session_activity']
+assert activity['cpu_percent'] == 120 and activity['seconds'] == 15 and activity['samples'] == 2
+assert activity['frame_updates_per_second'] == 80/15 and activity['wakeup_seconds'] == 5
+assert activity['interrupt_wakeups_per_second'] == 40 and activity['idle_wakeups_per_second'] == 2
+assert activity['unplugged_device_intervals'] == [dict(seconds=70, points=1), dict(seconds=70, points=2)]
+assert m.parse_log(perf.format(5, 'process CPU ms 0, wakeups unavailable'))['session_activity']['idle_wakeups_per_second'] is None
+assert m.parse_log('')['session_activity']['cpu_percent'] is None
+assert m.parse_log(trial)['cpu_gpu_power_watts'] is None
+print('Session log intervals, repeated battery reports, wakeup coverage and sampling resets passed')
