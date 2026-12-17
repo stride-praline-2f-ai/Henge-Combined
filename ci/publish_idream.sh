@@ -95,6 +95,7 @@ if [[ "$tag" != idream-0.0.3-session-231 ]]; then
     grep -F 'PVG linear texture layouts: passed' "$extra"
     grep -F 'PVG compute dispatch: selection, recovery, cache and rebind passed' "$extra"
     grep -F 'Linear replay: two mappings, BGRA, alpha, pitch and partial final row passed' "$extra"
+    grep -F "Metal archive: disabled, cold, warm, disabled passed." "$extra"
     for taps in 5 7 11 15 19 23 27; do
         for axis in X Y; do
             grep -F "taps=$taps axis=$axis mismatches=0/23040" "$extra"
