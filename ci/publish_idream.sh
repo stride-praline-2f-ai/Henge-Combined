@@ -33,14 +33,38 @@ grep -Fx husk_commit=a1c8039673101202e96566110d407ff9408cd3a1 "$rep/source.txt"
 # engine before including their complete log with the release source.
 if [[ "$tag" == idream-0.0.3-session-231 ]]; then
     native=50043138169
-    gh api "repos/$GH_REPO/actions/runs/$native" | jq -e '
-      .head_sha=="364c9f29fdfd2ee35be27d99155d518cda9fa69d" and
-      .path==".github/workflows/231-native.yml" and .conclusion=="success"'
+    native_sha=364c9f29fdfd2ee35be27d99155d518cda9fa69d
+    native_job=154270207116
+else
+    IFS=$'\t' read -r verified_tag engine native native_sha native_job audit audit_sha < release/verification.tsv
+    [[ "$tag" == "$verified_tag" && "$engine" =~ ^[0-9a-f]{40}$ && "$native" =~ ^[0-9]+$ && "$audit" =~ ^[0-9]+$ ]]
+    for receipt in "$rep/source.txt" "$work/checks/source.txt"; do
+        grep -Fx "engine_commit=$engine" "$receipt"
+    done
+    gh api "repos/$GH_REPO/actions/runs/$audit" | jq -e --arg sha "$audit_sha" '
+      .head_sha==$sha and .head_branch=="codex/blk-package-checks" and
+      .path==".github/workflows/idream-audit.yml" and .conclusion=="success"'
+    gh api "repos/$GH_REPO/actions/runs/$audit/jobs" | jq -e '
+      .jobs | length==1 and all(.[]; .name=="audit" and .conclusion=="success" and all(.steps[]; .conclusion=="success"))'
+    gh api "repos/$GH_REPO/actions/runs/$audit/logs" > "$work/audit.zip"
+    unzip -tq "$work/audit.zip"
+    unzip -p "$work/audit.zip" '*.txt' > "$work/checks/audit.log"
+    for pin in "$expected  artifact-ipa/$ipa" "engine_commit=$engine" "integration_commit=$commit" "engine_tree=$tree"; do
+        grep -F "$pin" "$work/checks/audit.log"
+    done
+    grep -Fx 'Pressure acknowledgement, cap, stall and recovery passed' "$work/checks/battery-profile.log"
+    grep -Fx 'Promotion reopen, transient failure and root isolation passed' "$work/checks/installer.log"
+    grep -Fx 'VM lifecycle: 12 power cycles, 3 failed boots and a suspend/resume, 0 failures' "$work/checks/session.log"
+    grep -Fx 'Verified app extension namespace, JIT and guest helper resources, SDK and privacy descriptions' "$rep/package.txt"
+fi
+{
+    gh api "repos/$GH_REPO/actions/runs/$native" | jq -e --arg sha "$native_sha" '
+      .head_sha==$sha and .path==".github/workflows/231-native.yml" and .conclusion=="success"'
     job=$(gh api "repos/$GH_REPO/actions/runs/$native/jobs" | jq -er '
       .jobs | select(length==1) | .[0] | select(.name=="arm64" and .conclusion=="success"
         and all(.steps[]; .conclusion=="success")) | .id')
     extra="$work/checks/additional-native.log"
-    [[ "$job" == 154270207116 ]]
+    [[ "$job" == "$native_job" ]]
     # Fetch the archive as binary. The CLI rejects terminal control sequences
     # in raw text responses, including colour from the standard Actions runner.
     gh api "repos/$GH_REPO/actions/runs/$native/logs" > "$work/native.zip"
@@ -58,6 +82,31 @@ PYEXTRA
     grep -F 'JIT metadata: 454 checks, 0 failures' "$extra"
     test "$(grep -c 'JIT reinitialize: 79 checks, 0 failures' "$extra")" = 2
     grep -F 'Metal lifecycle: 6 cycles, 384 GPU completions drained' "$extra"
+}
+if [[ "$tag" != idream-0.0.3-session-231 ]]; then
+    grep -F "$engine" "$extra"
+    grep -F '600 forced timer interleavings passed' "$extra"
+    for mode in 0 1; do
+        test "$(grep -c "WFI timer mode $mode, waits " "$extra")" = 2
+        test "$(grep -c "WFI to work mode $mode, waits " "$extra")" = 2
+    done
+    test "$(grep -c 'JIT ownership: live VM, 16 claimants and blocked reuse passed' "$extra")" = 2
+    grep -F 'GPU command retry: ring wrap, first/second producer and dependent consumer, no loss or duplicate' "$extra"
+    grep -F 'PVG linear texture layouts: passed' "$extra"
+    grep -F 'PVG compute dispatch: selection, recovery, cache and rebind passed' "$extra"
+    grep -F 'Linear replay: two mappings, BGRA, alpha, pitch and partial final row passed' "$extra"
+    for taps in 5 7 11 15 19 23 27; do
+        for axis in X Y; do
+            grep -F "taps=$taps axis=$axis mismatches=0/23040" "$extra"
+        done
+    done
+    grep -F 'RX ordering, counter rollover, backpressure and empty poll passed' "$extra"
+    grep -F 'GPT growth: five unchanged rejections, dual CRCs and recovery copy passed' "$extra"
+    grep -F "128 MiB manifest with 1024 identities: cancel, reopen and one-byte overflow passed" "$extra"
+    grep -F 'Bundle discovery and case rename passed' "$extra"
+    grep -F 'test_dt_fixup: all pass' "$extra"
+    grep -E 'tl glue: [[:digit:]]+ copied, output [[:digit:]]+ bytes, 0 failures' "$extra"
+    grep -F 'tl glue exit: 0 failures' "$extra"
 fi
 grep -Fx 'GPU task deletion: 5 neighbouring IDs and reuse passed' "$work/checks/webkit.log"
 grep -Fx 'IPSW validation: 22 checks, 0 failures' "$work/checks/installer.log"

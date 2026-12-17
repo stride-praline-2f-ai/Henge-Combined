@@ -58,6 +58,22 @@ Reconstructed 7874658555c7c61756ae1eace3101498f1e73b6e, tree 84eaa91926987ae6c5e
 
 **250 · Restore failure correction.** The compiler rejected a byte count passed to free in the cursor restore path in [249](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/50054520238). Release the allocated copy, check pitch and reject empty dimensions before allocating. The supplemental test runner also needs the package runner’s executable script permissions for restore. Repeat all tests, including the production shadow pipeline selector in place of a direct Metal dispatch outside the guest path. The original 1,024-thread dispatch exceeded the host’s 576-thread pipeline limit in [235](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/50052257020).
 
+## Integration evidence for 250
+
+The [session job](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/50055264852/job/154311744489) passed against 88c34e4 on ARM64. Two independent clean reconstructions at 6c70d83 produced engine a7bfa4e06365d5f46b98c0e453675729025aec9f, tree edfb8c80822d0369e86f6da3e6dc9a8c3fe6250f and count 250. Historical runs reconstructed 75f050a (230) and c815acc (231). The following IDs are engine commits after applying the series. Use the same base and wrapper for rollback tests, never reverse a patch against a running or suspended Mac.
+
+| Items | Engine revisions in item order | Evidence |
+|---|---|---|
+| 7–10 | 11532f0, 93308bb, a2066a4, 3f56694 | 12 power cycles, three failed boots and a save round trip. The hosted WebKit suite passed 35 draws and 35 compute reads, 16 two-writer handoffs and 12 synchronized cases. Replay drained at 7.96 µs per submit on this runner. |
+| 11–13 | e2d1111, 4db1dce, 10cc719 | 22 IPSW, 36 cache and ownership and 26 ranged download checks. Reopen, failure and isolation assertions passed separately. No cleanup authorized by ambiguous ownership. |
+| 14–16 | 7fbb420, 6c01eff, bb372e0 | Input routing, 268 Sill checks and Remote PCM isolation passed. RX ring tests passed under sanitizers. Device permission, route and archive timings still open. |
+| 17–19 | ccd1307 plus 7874658, ee7a66b, 5d64c94 | 17 power states, five counter checks, pressure acknowledgement, cap, stall, recovery, Desktop Retina, display routing and external screen plan passed. |
+| 21–24 | 517ad27, a29531a, b94311d, 353883e plus a7bfa4e | Remote identity, tamper, replay, click and loopback, HEVC red pixel, 123 storage, 32 external target and 301 Mac and memory checks passed. |
+
+[Native diagnostic run](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/50055812367) passed all 14 blur comparisons with 23,040 channels each and zero mismatches. A 27-tap pipeline went from 384 to 1,024 threads in 54.8 ms on first selection. This includes driver compilation. The 16-way JIT ownership test passed twice. Off/on WFI wall time in ms was 1025/833 and 987/937. CPU ms was 578/598 and 884/905. The two CPU comparisons went in the opposite direction to 232, hence parking stays opt-in. A separate Swift disk fixture imported unrelated UI dependencies and failed to compile. Repeat with the exact production growth code, actual drive safety and volume capacity method and disposable images. This run does not qualify for release.
+
+[Original helper comparison](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/50054520085) passed five-port contacts, reset and watchdog on the iDream lab branch. The fork timed out when a 250 ms idle poll consumed most of a 300 ms absent interval. Experiment 148d6c5 serves an outstanding command before parking, keeps the original deadline, and runs pinned CPU test suites independently. To roll back experiments omit the separate labs workflow. They make no changes to the shipped engine.
+
 # Henge Combined 231 · 17 December 2026
 
 [User guide and source attribution](release/BUILD-231.md) · [ARM64 build and tests](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/50042248676) · [Original six items](review/combined230/remaining.md)
