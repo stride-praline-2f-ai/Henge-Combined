@@ -53,7 +53,7 @@ jobs:
                   if (mode == 1) hv_trans_cache_reset(&m.trans_cache);
                   for (int pass = 0; pass < 2; ++pass) {
                   unsigned long long hits_before = m.stats.cache_replays;""")
-          pos=s.index(b)
+          pos=s.rindex('    }', 0, s.index(b))
           s=s[:pos]+"""
                   unsigned long long hits = m.stats.cache_replays - hits_before;
                   printf("mode %d pass %d replays %llu\\n", mode, pass, hits);
