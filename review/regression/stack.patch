@@ -1,0 +1,14 @@
+diff --git a/core/translate.c b/core/translate.c
+index 9037ead..0265289 100644
+--- a/core/translate.c
++++ b/core/translate.c
+@@ -1129,3 +1129,8 @@ static void translate_mem(Emit *e, uint32_t insn, uint64_t pc) {
+     } else {
+-        if (base_stolen) {
++        /* A nonzero immediate ADD/SUB reads SP directly. No scratch copy
++           is needed before computing the address. Writeback stays after
++           the checked access, including when a fault takes the helper. */
++        int sp_imm = sp_base && op.imm != 0 &&
++                     (op.mode == HV_ADDR_OFFSET || op.mode == HV_ADDR_PRE);
++        if (base_stolen && !sp_imm) {
+             if (!live_base || role) put(e, sp_base ? ADD_SP_TO(A) : LDR_X(A, 28, slot_of(op.rn)));

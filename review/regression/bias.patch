@@ -1,0 +1,31 @@
+diff --git a/core/translate.c b/core/translate.c
+index 9037ead..1151b2b 100644
+--- a/core/translate.c
++++ b/core/translate.c
+@@ -1129,3 +1129,8 @@ static void translate_mem(Emit *e, uint32_t insn, uint64_t pc) {
+     } else {
+-        if (base_stolen) {
++        /* A nonzero immediate ADD/SUB reads SP directly. No scratch copy
++           is needed before computing the address. Writeback stays after
++           the checked access, including when a fault takes the helper. */
++        int sp_imm = sp_base && op.imm != 0 &&
++                     (op.mode == HV_ADDR_OFFSET || op.mode == HV_ADDR_PRE);
++        if (base_stolen && !sp_imm) {
+             if (!live_base || role) put(e, sp_base ? ADD_SP_TO(A) : LDR_X(A, 28, slot_of(op.rn)));
+@@ -1160,3 +1165,10 @@ static void translate_mem(Emit *e, uint32_t insn, uint64_t pc) {
+     put(e, LDR_X(U, T, tlb + (op.store ? 8 : 0)));
+-    put(e, SUB_X(U, addr, U));
++    /* With a direct base A is free. Form the exact last-byte bias in
++       parallel with the tag load. The index, retry, original address
++       and NZCV stay unchanged. Never move a writeback or guest load. */
++    int64_t correction = (int64_t)op.bytes - 1 - HV_TLB_ADJ;
++    int early = direct && correction && !(op.align && op.bytes > 1);
++    if (early) put_add_imm(e, A, addr, correction);
++    int checked = early ? A : addr;
++    put(e, SUB_X(U, checked, U));
+     if (op.align && op.bytes > 1) {
+@@ -1172,3 +1184,3 @@ static void translate_mem(Emit *e, uint32_t insn, uint64_t pc) {
+            873K a second on the device (henge.log 2026-12-14). */
+-        put_add_imm(e, U, U, (int64_t)op.bytes - 1 - HV_TLB_ADJ);
++        if (!early) put_add_imm(e, U, U, correction);
+         put(e, UBFM_X(U, U, HV_TLB_PAGE_BITS, 63));
