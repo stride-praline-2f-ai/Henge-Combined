@@ -1,3 +1,15 @@
+# Idle timer follow-up · item 7 · development branch
+
+[Change ea8c849](https://github.com/stride-praline-2f-ai/Henge-Combined/commit/ea8c849b67cf33cc930a145a811c55b34eb3eba6) · [ARM64 control and corrected runs](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/50318141691/job/155213564666). Source only. Published IPA 276 remains unchanged.
+
+The live policy introduced in 267 could differ from the startup value. In 276, continuing an in-memory pause recreated the timer thread and reset both parking and its counter to startup values. SessionView only resends a changed policy. On an unplugged M4 in Automatic with Low Power Mode off, parking could therefore silently stop after resume. The old test reapplied a different policy immediately after every continue.
+
+Engine `d47675ebad422d7c4729129a8ea790db1fdc884b` (tree `8b808ca25dc8673656b132086e27f4d6dc78718a`) initializes parking and its counter once in hv_vm_create. This preserves live changes during a same-VM pause. New VMs, including restores from disk, still take fresh host settings. No WFI deadline, guest IRQ, display or snapshot format change.
+
+The new lifecycle test runs a synthetic WFI guest with four configured vCPUs through the native bridge. It reverses the startup policy once and continues three times without reapplying it, in each direction. The same test on 276 failed all six resume checks and no others. The fixed normal run and two instrumented runs passed all 18 checks, including guest progress. In the normal run the park count advanced 26 → 40 → 57 → 75 with parking enabled and stayed at 19 when disabled. The 600 timer interleavings, 200 disable races, wait-budget checks and Swift policy tests also passed.
+
+Timer parking lets the periodic host thread sleep while all virtual CPUs are inactive. Individual guest deadlines and device wakes remain independent. The park count counts waits, not sleep duration. Short hosted CPU measurements varied. Physical energy impact, audio during long idle, external I/O and Remote still require device evidence. A release would require the iOS build and package qualification. No new IPA was published for this review.
+
 # Henge Combined 276 · ARM64 translation regression
 
 **Published and downloaded again on 18 December 2026.** [IPA](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/download/idream-0.0.3-session-276/Henge-Combined-Ultimate.ipa) · [Source, checksums and installation](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/tag/idream-0.0.3-session-276) · [Publication run](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/50295482785). ARM64, Xcode 27.3 (27C47), iPhoneOS SDK 27.3. Personal provisioning required. The public IPA, source archive and source receipt matched the published hashes. Verified 53 ZIP entries and 34 resource seals, rejected three tampered fixtures and matched all 1,290 engine archive entries to a local reconstruction. The tag points at the tested wrapper. The release documentation and evidence pins are in 272ddaf.
