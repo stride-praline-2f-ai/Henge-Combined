@@ -3,6 +3,7 @@ on:
   push:
     branches: [codex/regressions]
     paths: ['.github/workflows/fork-study.yml', 'review/regression/**']
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
@@ -44,6 +45,7 @@ jobs:
           mkdir reports
           for tree in eight tight pairs; do
             git -C engine worktree add --detach "../$tree" HEAD
+            git -C "$tree" apply --check "../integration/review/regression/$tree.patch"
             git -C "$tree" apply "../integration/review/regression/$tree.patch"
           done
           for tree in engine eight tight pairs; do
