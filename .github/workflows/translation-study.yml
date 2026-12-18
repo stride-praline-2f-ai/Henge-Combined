@@ -42,11 +42,11 @@ jobs:
           test "$(git -C engine rev-parse HEAD)" = 9c72be365e6f1b52b70e2694209d11e78c5f0dce
           sysctl -n machdep.cpu.brand_string
           mkdir reports
-          for tree in bias cold stack; do
+          for tree in eight tight pairs; do
             git -C engine worktree add --detach "../$tree" HEAD
             git -C "$tree" apply "../integration/review/regression/$tree.patch"
           done
-          for tree in engine bias cold stack; do
+          for tree in engine eight tight pairs; do
             echo "$tree $(git -C "$tree" rev-parse HEAD HEAD^{tree} | paste -sd ' ' -)" | tee -a reports/revisions.txt
             cmp integration/review/forks272/bench_orig.S "$tree/tests/bench_programs.S"
             python3 - "$tree" <<'PYS'
@@ -69,15 +69,15 @@ jobs:
           python3 - <<'PYRUN'
           import itertools,subprocess,random,json,statistics,os
           from collections import defaultdict
-          order=list(itertools.permutations(['engine','bias','cold','stack']))
+          order=list(itertools.permutations(['engine','eight','tight','pairs']))
           random.Random(272).shuffle(order)
           rows=defaultdict(list)
           with open('reports/samples.jsonl','w') as out:
               for trial,seq in enumerate(order):
                   for tree in seq:
                       for part in ['cpu']:
-                          real='engine' if tree=='grouped' else tree
-                          env=dict(os.environ,HV_SUPERBLOCKS='1',HV_GROUPS='1' if tree in ('blk','grouped') else '0')
+                          real=tree
+                          env=dict(os.environ,HV_SUPERBLOCKS='1',HV_GROUPS='0')
                           lines=subprocess.check_output([real+'/build/compare_'+part],env=env,text=True,timeout=45)
                           for line in lines.splitlines():
                               if not line.startswith('{'):continue
