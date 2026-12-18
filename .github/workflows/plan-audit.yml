@@ -74,6 +74,12 @@ jobs:
                           (unsigned long long)m.stats.cache_replays, m.trans_cache.count);
                       return 1;
                   }''')
+          s = s.replace('if (fixture_run(&f, 1) != 0) return 1;', '''if (fixture_run(&f, 1) != 0) {
+                      fprintf(stderr, "Preflight mismatch batch=%u expected=8 got=%llu pc=%llx replays=%llu plans=%zu\\n",
+                          b, (unsigned long long)f.cpu->x[0], (unsigned long long)f.cpu->pc,
+                          (unsigned long long)m.stats.cache_replays, m.trans_cache.count);
+                      return 1;
+                  }''')
           pos = s.index('    fixture_destroy(&f);',s.index('static int churn_benchmark'))
           f.write_text(s[:pos] + """
               printf("Replayed %llu recorded %zu\\n", (unsigned long long)m.stats.cache_replays,
@@ -92,15 +98,23 @@ jobs:
           grep -F 'Cache initial entries=65536 bytes=4194304 plans=0 spill=0' old-off.log
           grep -F 'Cache initial entries=0 bytes=0 plans=0 spill=0' new-off.log
           export TEST_PATH="$RUNNER_TEMP/private-plan.bin"
+          # Build 272 is a negative control. It must exhibit the observed
+          # wrong result, not an arbitrary failure or an infrastructure error.
+          if HV_REVIVE=0 HV_SUPERBLOCKS=1 TEST_PATH="$TEST_PATH.negative" run_probe previous old-rewrite; then
+            echo "Expected the recorded stale replay on 272"
+            exit 1
+          fi
+          grep -F 'Mismatch batch=0 n=2 increment=1 expected=8 got=16' old-rewrite.log
           result=0
-          for rev in previous engine; do
+          for rev in engine; do
             for reviving in 0 1; do
               for blocks in 0 1; do
                 TEST_PATH="$TEST_PATH.$rev-$reviving-$blocks" HV_REVIVE=$reviving HV_SUPERBLOCKS=$blocks run_probe "$rev" "$rev-$reviving-$blocks" || result=1
               done
             done
           done
-          run_probe previous old-on
+          # Create an old-format file without modifying the guest instruction.
+          previous/build/test_bench --churn 1 1 1 2>&1 | tee old-on.log
           test -s "$TEST_PATH"
           run_probe engine upgraded
           grep -F "is not one of this build's" upgraded.log
