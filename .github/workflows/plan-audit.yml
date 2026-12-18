@@ -1,0 +1,111 @@
+name: Private plan replay and input callbacks
+on:
+  push:
+    branches: [codex/plan-audit]
+    paths: ['ci/idream-tree', '.github/workflows/plan-audit.yml', 'tests/test_input_callbacks.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  arm64:
+    runs-on: xcode-27
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: integration
+      - uses: actions/checkout@v4
+        with:
+          repository: JacobSalih/iDream
+          ref: 6c70d830263d7501013c809c4f2661c66c26ddab
+          fetch-depth: 0
+          path: engine
+          persist-credentials: false
+      - name: Reconstruct the same app and select the SDK
+        working-directory: engine
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          latest=$(python3 ../integration/ci/latest_xcode.py)
+          if [[ -n "$latest" ]]; then
+            export DEVELOPER_DIR="$latest"
+            echo "DEVELOPER_DIR=$latest" >> "$GITHUB_ENV"
+          fi
+          xcodebuild -version
+          python3 -c 'import subprocess; assert tuple(map(int,subprocess.check_output(["xcrun","--sdk","iphoneos","--show-sdk-version"],text=True).strip().split("."))) >= (27,2)'
+          bash ../integration/ci/idream-apply.sh
+          git rev-parse HEAD HEAD^{tree}
+      - name: Run the wheel and permission callback probes
+        run: python3 integration/tests/test_input_callbacks.py engine
+      - name: Exercise the app cache entry point on two revisions
+        run: |
+          set -euo pipefail
+          ulimit -s 65520
+          git -C engine worktree add --detach ../previous 9c72be365e6f1b52b70e2694209d11e78c5f0dce
+          for rev in previous engine; do
+            python3 - "$rev" <<'PY'
+          from pathlib import Path
+          import sys
+          tests = Path(sys.argv[1]) / 'tests'
+          f = tests / 'jit_loop_fixture.h'
+          s = f.read_text()
+          start = s.index('    int opened =')
+          end = s.index('    if (opened', start)
+          f.write_text(s[:start] + """
+              (void)prewarm;
+              static HvJitRegion region;
+              if (hv_jit_region_open(&region, jit_bytes)) return -1;
+              int opened = hv_machine_init_private(m, region.base,
+                  (void *)((uintptr_t)region.base + region.rw_diff), jit_bytes,
+                  getenv("TEST_PATH"), getenv("TEST_SPILL") ? 128 : 0);
+              if (!opened) {
+                  HvTransCache *c = &m->trans_cache;
+                  printf("Cache initial entries=%zu bytes=%zu plans=%zu spill=%d\\n",
+                      c->capacity, c->arena_capacity, c->count, c->spill != NULL);
+              }
+          """ + s[end:])
+          f = tests / 'test_bench.c'
+          s = f.read_text()
+          pos = s.index('    fixture_destroy(&f);',s.index('static int churn_benchmark'))
+          f.write_text(s[:pos] + """
+              printf("Replayed %llu recorded %zu\\n", (unsigned long long)m.stats.cache_replays,
+                  m.trans_cache.count);
+          """ + s[pos:])
+          PY
+            git -C "$rev" diff --exit-code -- core host devices ios
+            make -C "$rev" -j4 build/test_bench
+          done
+          export HV_JIT_SPLIT=1 HV_SUPERBLOCKS=1 HV_STATS=60
+          run_probe() {
+            "$1/build/test_bench" --churn 1 256 3 2>&1 | tee "$2.log"
+          }
+          run_probe previous old-off
+          run_probe engine new-off
+          grep -F 'Cache initial entries=65536 bytes=4194304 plans=0 spill=0' old-off.log
+          grep -F 'Cache initial entries=0 bytes=0 plans=0 spill=0' new-off.log
+          export TEST_PATH="$RUNNER_TEMP/private-plan.bin"
+          run_probe previous old-on
+          test -s "$TEST_PATH"
+          run_probe engine upgraded
+          grep -F "is not one of this build's" upgraded.log
+          grep -F 'plans=0 spill=0' upgraded.log
+          run_probe engine warm
+          grep -E 'plans=[1-9][0-9]* spill=0' warm.log
+          grep -E '^Replayed [1-9]' warm.log
+          export TEST_SPILL=1
+          run_probe engine spill
+          grep -E 'plans=[1-9][0-9]* spill=1' spill.log
+          grep -E '^Replayed [1-9]' spill.log
+          printf incomplete > "$TEST_PATH"
+          run_probe engine corrupt
+          grep -F 'plans=0 spill=1' corrupt.log
+          run_probe engine recovered
+          grep -E 'plans=[1-9][0-9]* spill=1' recovered.log
+          grep -E '^Replayed [1-9]' recovered.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: private-plans
+          path: '*.log'
+          if-no-files-found: error
