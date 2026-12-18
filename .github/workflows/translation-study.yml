@@ -1,7 +1,7 @@
-name: Isolate warmed translation costs
+name: ARM64 split page stress test
 on:
   push:
-    branches: [codex/regressions]
+    branches: [codex/check-split]
     paths: ['.github/workflows/fork-study.yml', 'review/regression/**']
 permissions:
   contents: read
@@ -35,63 +35,23 @@ jobs:
           python3 -c 'import subprocess; assert tuple(map(int,subprocess.check_output(["xcrun","--sdk","iphoneos","--show-sdk-version"],text=True).strip().split("."))) >= (27,2)'
           bash ../integration/ci/idream-apply.sh
           git rev-parse HEAD HEAD^{tree}
-      - name: Compare identical ARM64 programs with warmed guest state
+      - name: Native and JIT boundary test
         run: |
           set -euo pipefail
           ulimit -s 65520
           test "$(git -C engine rev-parse HEAD)" = 9c72be365e6f1b52b70e2694209d11e78c5f0dce
           sysctl -n machdep.cpu.brand_string
-          mkdir reports
-          for tree in eight tight pairs; do
-            git -C engine worktree add --detach "../$tree" HEAD
-            git -C "$tree" apply "../integration/review/regression/$tree.patch"
+          for tree in engine bias cold eight; do
+            if [[ "$tree" != engine ]]; then
+              git -C engine worktree add --detach "../$tree" HEAD
+              git -C "$tree" apply "../integration/review/regression/$tree.patch"
+            fi
+            git -C "$tree" apply ../integration/review/regression/edge.patch
+            make -C "$tree" -j4 build/test_segment_mem
+            for groups in 0 1; do
+              for layout in 0 1; do
+                echo "Checking $tree groups=$groups layout=$layout"
+                HV_GROUPS=$groups HV_TLBT=$layout HV_SUPERBLOCKS=1 "$tree/build/test_segment_mem"
+              done
+            done
           done
-          for tree in engine eight tight pairs; do
-            echo "$tree $(git -C "$tree" rev-parse HEAD HEAD^{tree} | paste -sd ' ' -)" | tee -a reports/revisions.txt
-            cmp integration/review/forks272/bench_orig.S "$tree/tests/bench_programs.S"
-            python3 - "$tree" <<'PYS'
-          from pathlib import Path
-          import sys
-          f=Path(sys.argv[1])/'tests/bench_programs.S'
-          s=f.read_text()
-          pos=s.rindex('    .p2align 14')
-          f.write_text(s[:pos]+Path('integration/review/forks272/adjacent.S').read_text()+s[pos:])
-          # Count emitted hot + cold instructions during translation, excluding chunk padding.
-          f=Path(sys.argv[1])/'core/translate.c'
-          s=f.read_text()
-          line='if (chunk_take(m, e->nhot + pad, e->ncold, &dst, &cold) != 0) return -1;'
-          assert s.count(line)==1
-          f.write_text('unsigned long long study_words;\n'+s.replace(line,line+'\n    study_words += e->nhot + e->ncold;'))
-          PYS
-            opts="-O2 -mcpu=apple-m1"
-            make -C "$tree" -j4 -f Makefile -f ../integration/review/forks272/compare.mk CFLAGS="-std=c11 -Wall -Wextra -g $opts -Icore -Ihost -Idevices" build/compare_cpu
-          done
-          python3 - <<'PYRUN'
-          import itertools,subprocess,random,json,statistics,os
-          from collections import defaultdict
-          order=list(itertools.permutations(['engine','eight','tight','pairs']))
-          random.Random(272).shuffle(order)
-          rows=defaultdict(list)
-          with open('reports/samples.jsonl','w') as out:
-              for trial,seq in enumerate(order):
-                  for tree in seq:
-                      for part in ['cpu']:
-                          real=tree
-                          env=dict(os.environ,HV_SUPERBLOCKS='1',HV_GROUPS='0')
-                          lines=subprocess.check_output([real+'/build/compare_'+part],env=env,text=True,timeout=45)
-                          for line in lines.splitlines():
-                              if not line.startswith('{'):continue
-                              r=json.loads(line)
-                              r.update(tree=tree,trial=trial,position=seq.index(tree))
-                              print(json.dumps(r),file=out,flush=True)
-                              rows[tree,r['workload']].append(r)
-          assert len(rows)==20
-          for key,v in sorted(rows.items()):
-              assert len(v)==24
-              print('Result',*key,*[statistics.median(r[k] for r in v) for k in ('ns','thread_ns','words')])
-          PYRUN
-      - uses: actions/upload-artifact@v4
-        with:
-          name: comparison
-          path: reports/
-          if-no-files-found: error

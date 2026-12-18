@@ -1,0 +1,148 @@
+diff --git a/tests/segment_mem.S b/tests/segment_mem.S
+index b4486e3..bb2aeec 100644
+--- a/tests/segment_mem.S
++++ b/tests/segment_mem.S
+@@ -398,6 +398,41 @@ PROGRAM groups
+     stp x3, x4, [x12, #48]
+ END groups
+ 
++// Walk the last 32 offsets of a page and the first offset of the next.
++// Run with split backing too. Every load feeds a checksum or a store.
++PROGRAM edgewalk
++    add x1, x0, #4, lsl #12
++    sub x1, x1, #32
++    mov x2, #33
++    mov x3, #0
++1:  ldrb w4, [x1]
++    ldrh w5, [x1]
++    ldr w6, [x1]
++    ldr x7, [x1]
++    ldp x8, x9, [x1]
++    eor x3, x3, x4
++    add x3, x3, x5
++    eor x3, x3, x6
++    add x3, x3, x7
++    eor x3, x3, x8
++    add x3, x3, x9
++    stp x3, x8, [x1]
++    str x3, [x1]
++    str w5, [x1]
++    strh w6, [x1]
++    strb w7, [x1], #1
++    subs x2, x2, #1
++    b.ne 1b
++    stp x3, x4, [sp, #-64]!
++    str x5, [sp, #24]
++    stur x7, [sp, #-8]
++    ldr x15, [sp, #24]
++    ldur x18, [sp, #-8]
++    ldp x6, x7, [sp], #64
++    stp x15, x18, [x0, #64]
++    stp x6, x7, [x0, #80]
++END edgewalk
++
+ PROGRAM mmio
+     str w1, [x0]
+     ldr w2, [x0, #4]
+diff --git a/tests/test_segment_mem.c b/tests/test_segment_mem.c
+index 6b166db..2579dcf 100644
+--- a/tests/test_segment_mem.c
++++ b/tests/test_segment_mem.c
+@@ -17,13 +17,14 @@ DECLARE_PROGRAM(epilogue);
+ DECLARE_PROGRAM(dczva);
+ DECLARE_PROGRAM(pageend);
+ DECLARE_PROGRAM(groups);
++DECLARE_PROGRAM(edgewalk);
+ DECLARE_PROGRAM(mmio);
+ extern const char mem_programs_begin[], mem_programs_finish[];
+ 
+ static const TestProgram programs[] = {
+     TEST_PROGRAM(single), TEST_PROGRAM(stolen_mem), TEST_PROGRAM(pairs),   TEST_PROGRAM(simd_mem),
+     TEST_PROGRAM(exclusive), TEST_PROGRAM(atomics),  TEST_PROGRAM(literal), TEST_PROGRAM(loops), TEST_PROGRAM(epilogue),
+-    TEST_PROGRAM(dczva), TEST_PROGRAM(pageend), TEST_PROGRAM(groups),
++    TEST_PROGRAM(dczva), TEST_PROGRAM(pageend), TEST_PROGRAM(groups), TEST_PROGRAM(edgewalk),
+ };
+ 
+ #define DATA_SIZE 65536
+@@ -72,13 +73,27 @@ static void map_range(uint64_t va, uint64_t pa, uint64_t size) {
+     for (uint64_t off = 0; off < size; off += 16384) map_page(va + off, pa + off);
+ }
+ 
+-static void build_page_tables(void) {
++// Exchange the second and fourth physical pages, leaving adjacent virtual
++// pages non-contiguous. A wide access that skips the second lookup now
++// corrupts a different part of the compared data, even on a TLB hit.
++static void exchange_pages(void) {
++    uint8_t tmp[16384];
++    memcpy(tmp, data + 16384, sizeof tmp);
++    memcpy(data + 16384, data + 3 * 16384, sizeof tmp);
++    memcpy(data + 3 * 16384, tmp, sizeof tmp);
++}
++
++static void build_page_tables(int split) {
+     pt_next = 0;
+     ttbr0 = pt_alloc();
+     uint64_t code = (uint64_t)(uintptr_t)mem_programs_begin;
+     map_range(code, code, mem_programs_finish - mem_programs_begin);
+     map_range((uint64_t)(uintptr_t)stack, (uint64_t)(uintptr_t)stack, STACK_SIZE);
+     map_range((uint64_t)(uintptr_t)data, DATA_PA, DATA_SIZE);
++    if (split) {
++        map_page((uintptr_t)data + 16384, DATA_PA + 3 * 16384);
++        map_page((uintptr_t)data + 3 * 16384, DATA_PA + 16384);
++    }
+     /* The same for EL0: code read-only at both ELs (EL0-writable memory never runs at EL1), data and stack read-write. */
+     ttbr0_el0 = pt_alloc();
+     uint64_t root = ttbr0;
+@@ -88,6 +103,10 @@ static void build_page_tables(void) {
+     map_ap = 1u << 6;
+     map_range((uint64_t)(uintptr_t)stack, (uint64_t)(uintptr_t)stack, STACK_SIZE);
+     map_range((uint64_t)(uintptr_t)data, DATA_PA, DATA_SIZE);
++    if (split) {
++        map_page((uintptr_t)data + 16384, DATA_PA + 3 * 16384);
++        map_page((uintptr_t)data + 3 * 16384, DATA_PA + 16384);
++    }
+     map_ap = 0;
+     ttbr0 = root;
+ }
+@@ -174,14 +193,15 @@ int main(void) {
+     hv_machine_add_ram(&m, (uint64_t)(uintptr_t)data, DATA_SIZE, data, 0);
+     hv_machine_add_ram(&m, DATA_PA, DATA_SIZE, data, 0); /* the same memory, at another PA */
+     hv_machine_add_ram(&m, PT_PA, PT_SIZE, pt, 0);
+-    build_page_tables();
++    build_page_tables(0);
+     m.trace = getenv("HV_TRACE") != NULL;
+ 
+-    static const char *mode_names[] = {"C slow path", "fast path", "fast path, MMU on", "fast path, EL0"};
++    static const char *mode_names[] = {"C slow path", "fast path", "fast path, MMU on", "fast path, EL0", "split pages, EL1", "split pages, EL0"};
+     size_t count = sizeof programs / sizeof programs[0];
+     int failed = 0;
+     static uint8_t native_data[DATA_SIZE];
+-    for (int mode = 0; mode < 4; mode++) {
++    for (int mode = 0; mode < 6; mode++) {
++        if (mode == 4) build_page_tables(1);
+         m.slow_mem = mode == 0;
+         hv_flush_blocks(&m);
+         for (size_t i = 0; i < count; i++) {
+@@ -194,10 +214,12 @@ int main(void) {
+             run_native(p, &init, &native, reset_data);
+             memcpy(native_data, data, DATA_SIZE);
+             reset_data();
++            if (mode >= 4) exchange_pages();
+             m.stats_interval = 1000000; /* counts helper calls; never long enough to print */
+             HvStats before, after;
+             hv_stats_total(&m, &before);
+-            int bad = run_jit(&m, p, &init, &jit, mode == 2 ? mmu_on : mode == 3 ? mmu_on_el0 : NULL);
++            int bad = run_jit(&m, p, &init, &jit, mode < 2 ? NULL : (mode & 1) ? mmu_on_el0 : mmu_on);
++            if (mode >= 4) exchange_pages();
+             hv_stats_total(&m, &after);
+             m.stats_interval = 0;
+             if (!bad) bad = compare_cpus(p->name, &native, &jit);
+@@ -218,7 +240,7 @@ int main(void) {
+     hv_machine_add_mmio(&m, 0x20000000, 0x1000, NULL, dev_read, dev_write, "test device");
+     m.slow_mem = 0;
+     failed += test_mmio(&m);
+-    printf("%zu programs x 4 modes + mmio, %d failures, %llu chained exits\n", count, failed,
++    printf("%zu programs x 6 modes + mmio, %d failures, %llu chained exits\n", count, failed,
+            (unsigned long long)m.stats.chained);
+     return failed != 0;
+ }
