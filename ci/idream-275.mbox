@@ -1,0 +1,174 @@
+From 98a8efa9c4d5310472eebed5d4710efa4a7aad4d Mon Sep 17 00:00:00 2001
+From: Henge Combined CI <henge-combined@users.noreply.github.com>
+Date: Fri, 18 Dec 2026 12:07:25 +0000
+Subject: [PATCH] Rehash rewritten instructions on every replay and bind plans
+ to a stable instruction copy
+
+---
+ core/trans_cache.c       | 16 +++++++++---
+ core/translate.c         | 53 +++++++++++++++++++---------------------
+ tests/test_trans_cache.c | 14 +++++++++++
+ 3 files changed, 51 insertions(+), 32 deletions(-)
+
+diff --git a/core/trans_cache.c b/core/trans_cache.c
+index da43f4a..08679f0 100644
+--- a/core/trans_cache.c
++++ b/core/trans_cache.c
+@@ -872,7 +872,13 @@ void hv_trans_cache_hash_memo_reset(void) {
+ 
+ /* Inside one lookup the bytes are the block's own and nothing writes them: only the replay path
+    asks, and it holds the cache's lock and the block's code across it. */
+-void hv_trans_cache_hash_memo_arm(void) { memo_armed = 1; }
++void hv_trans_cache_hash_memo_arm(void) {
++    /* Recording can hash this address, then the guest can rewrite it
++       before replay. Reuse is valid only within a single lookup. */
++    memo_ptr = NULL;
++    memo_len = 0;
++    memo_armed = 1;
++}
+ 
+ uint64_t hv_trans_cache_hash(const void *bytes, size_t len) {
+     if (memo_armed && bytes && memo_ptr == bytes && memo_len == len) return memo_val;
+@@ -889,9 +895,11 @@ uint64_t hv_trans_cache_hash(const void *bytes, size_t len) {
+         h ^= *p++;
+         h *= UINT64_C(0x100000001b3);
+     }
+-    memo_ptr = bytes;
+-    memo_len = len;
+-    memo_val = h;
++    if (memo_armed) {
++        memo_ptr = bytes;
++        memo_len = len;
++        memo_val = h;
++    }
+     return h;
+ }
+ 
+diff --git a/core/translate.c b/core/translate.c
+index a2c41d8..39e65f7 100644
+--- a/core/translate.c
++++ b/core/translate.c
+@@ -117,6 +117,7 @@ typedef struct {
+     int replaying;                      /* filling this from a cached plan: placement must not record it again */
+     int u_live, u_prev;                 /* slot + 1 when x15 holds that group's addend after the last instruction */
+     int overflow;
++    uint32_t plan_code[HV_MAX_BLOCK_INSNS];
+ } Emit;
+ 
+ static __thread Emit E; /* each CPU translates on its own thread, outside the translation lock */
+@@ -2423,6 +2424,14 @@ const char *hv_translate_emitter_stamp(void) { return __TIMESTAMP__; }
+ int hv_translate_emit(HvMachine *m, HvBlock *b, const uint32_t *code, uint32_t avail) {
+     /* Decoding again: whatever the buffer held, it is no longer a plan from the cache. */
+     E.replaying = 0;
++    /* A vCPU can invalidate or overwrite this page before placement.
++       Decode and record from the same bounded copy when recording is on.
++       The generation check still decides whether the block can be used. */
++    if (m->trans_cache.recording && avail) {
++        if (avail > HV_MAX_BLOCK_INSNS) avail = HV_MAX_BLOCK_INSNS;
++        memcpy(E.plan_code, code, (size_t)avail * sizeof *code);
++        code = E.plan_code;
++    }
+     /* HV_GROUPS=2 selects short consecutive integer runs. Mode 1 also
+        allows intervening instructions. Zero emits ordinary accesses. */
+     if (hv_knob[HV_K_GROUPS]) {
+@@ -2583,7 +2592,8 @@ static void record_plan(HvMachine *m, HvBlock *b) {
+        the half-full rule is what keeps the file to what came back. */
+     if (!hv_trans_cache_should_record(c, b->va, b->pa, b->flags)) return;
+     const uint32_t *guest = hv_phys_ptr(m, b->pa, (size_t)b->ninsns * 4);
+-    if (!guest || e->npool > HV_TRANS_CACHE_MAX_POOL) return;
++    if (!guest || e->npool > HV_TRANS_CACHE_MAX_POOL ||
++        memcmp(guest, e->plan_code, (size_t)b->ninsns * 4)) return;
+     uint8_t kinds[HV_TRANS_CACHE_MAX_POOL];
+     uint64_t values[HV_TRANS_CACHE_MAX_POOL];
+     for (uint32_t k = 0; k < e->npool; k++) {
+@@ -2612,7 +2622,7 @@ static void record_plan(HvMachine *m, HvBlock *b) {
+                            .hot = e->hot, .cold = e->cold, .pool = values, .kinds = kinds,
+                            .rel = e->rel, .site = e->site };
+     HvTransCacheEntry entry = { .va = b->va, .pa = b->pa, .flags = b->flags, .ninsns = b->ninsns,
+-                                .hash = hv_trans_cache_hash(guest, (size_t)b->ninsns * 4) };
++                                .hash = hv_trans_cache_hash(e->plan_code, (size_t)b->ninsns * 4) };
+     hv_trans_cache_add_plan(c, &entry, &p);
+ }
+ 
+@@ -2779,16 +2789,11 @@ _Static_assert(HV_TRANS_CACHE_MAX_WORDS == MAX_WORDS && HV_TRANS_CACHE_MAX_POOL
+    jump to. Returns 0 when the buffer now holds the plan, 1 when nothing is cached for it. */
+ /* One plan into the emitter's buffers, wherever it came from: the arena this boot holds, or the spill
+    file that keeps what making room dropped. Both are placed by exactly the same code.
+-   `from_pa` is the physical page the plan was made in: the block's own page for the exact lookups,
+-   an entry's page for the content lookup, whose page holds the same bytes. A pool value that was a
+-   host pointer is the region offset of a byte of a page, so a content hit moves it by the page
+-   delta: the same byte of the same code at the new page. A value that names another page than the
+-   plan's cannot be moved that way -- it is not this plan at the new page -- and refuses the hit. */
++   A content hit can come from a different physical page. Only rebind
++   pointers that remain valid for the new placement. */
+ static int use_plan(HvMachine *m, HvBlock *b, const HvTransCachePlan *p, uint32_t ninsns, uint64_t from_pa) {
+     Emit *e = &E;
+-    const uint64_t page_mask = (1ull << HV_TLB_PAGE_BITS) - 1;
+     const int moved = b->pa != from_pa;
+-    const uint64_t delta = b->pa - from_pa; /* both pages are aligned: in-page offsets stay as they were */
+     /* The pool as the file keeps it. Two kinds of value were host pointers, and become pointers
+        into this process's mappings again; a region this machine does not have means the plan is
+        not for it. */
+@@ -2800,26 +2805,18 @@ static int use_plan(HvMachine *m, HvBlock *b, const HvTransCachePlan *p, uint32_
+         const HvRam *r = &m->ram[region];
+         if (!r->host) return 1;
+         uint64_t off = p->pool[k];
+-        if (moved) {
+-            /* A code map is one byte a page, so its offset is a page index: 0 is the region's array
+-               itself, which every page of it shares. Any other value names one page, and this plan
+-               can only move when that page is the one it was made from and the new page is in the
+-               same region (the delta is the region's). */
+-            if (!(kind & 0x80u)) {
+-                if (((r->pa + off) & ~page_mask) != (from_pa & ~page_mask)) return 1;
+-                if (b->pa < r->pa || b->pa - r->pa >= r->size) return 1;
+-                off += delta;
+-            } else if (off == 0) {
+-                e->pool[k] = (uint64_t)(uintptr_t)r->code_pages;
+-                continue;
+-            } else {
+-                if (r->pa + (off << HV_TLB_PAGE_BITS) != from_pa) return 1;
+-                if (b->pa < r->pa || b->pa - r->pa >= r->size) return 1;
+-                off += delta >> HV_TLB_PAGE_BITS;
+-            }
++        /* Only base pointers emitted by the cache maintenance path have
++           an unambiguous meaning across page moves. A nonzero offset could
++           refer to the old page. Translate fresh instead of guessing.
++           Never construct a pointer outside the current RAM bank. */
++        if (moved && off) return 1;
++        if (kind & 0x80u) {
++            if (!r->code_pages || off >= r->npages || kind != HV_TC_POOL_CODEPAGES(region)) return 1;
++            e->pool[k] = (uint64_t)(uintptr_t)(r->code_pages + off);
++        } else {
++            if (off >= r->size) return 1;
++            e->pool[k] = (uint64_t)(uintptr_t)(r->host + off);
+         }
+-        e->pool[k] = (kind & 0x80u) ? (uint64_t)(uintptr_t)(r->code_pages + off)
+-                                    : (uint64_t)(uintptr_t)(r->host + off);
+     }
+     memcpy(e->hot, p->hot, (size_t)p->nhot * 4);
+     memcpy(e->cold, p->cold, (size_t)p->pool_at * 4);
+diff --git a/tests/test_trans_cache.c b/tests/test_trans_cache.c
+index 976b6c1..17049f2 100644
+--- a/tests/test_trans_cache.c
++++ b/tests/test_trans_cache.c
+@@ -397,6 +397,20 @@ int main(void) {
+         CHECK(hv_trans_cache_hash(bytes_b, sizeof bytes_b) != hb);
+     }
+ 
++    /* Recording hashes guest RAM outside a lookup. The next lookup may
++       see the same address and length after an instruction was replaced. */
++    {
++        uint32_t code[] = {0x91000400, 0xf1000421, 0x54fdffff, 0xd65f03c0};
++        hv_trans_cache_hash_memo_reset();
++        uint64_t saved = hv_trans_cache_hash(code, sizeof code);
++        code[0] = 0x91000800;
++        hv_trans_cache_hash_memo_arm();
++        uint64_t changed = hv_trans_cache_hash(code, sizeof code);
++        CHECK(changed != saved);
++        hv_trans_cache_hash_memo_reset();
++        CHECK(changed == hv_trans_cache_hash(code, sizeof code));
++    }
++
+     /* env hook */
+     setenv("HV_TRANS_CACHE", "/tmp/henge-cache.bin", 1);
+     CHECK(hv_trans_cache_env_path() != NULL);
