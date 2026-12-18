@@ -140,10 +140,10 @@ if (( ${tag##*-} >= 271 )); then
     python3 tools/performance/validate.py "$work/checks/cpu" "$engine" "$tree" | tee "$work/checks/medians.csv"
     if (( ${tag##*-} >= 273 )); then
         grep -F "TLB data tags: every offset, 64 widths, 4096 spans, aliases and wrap passed" "$extra"
-        test "$(grep -Fc '13 programs x 6 modes + mmio, 0 failures' "$extra")" = 10
+        test "$(grep -Fc '13 programs x 6 modes + mmio, 0 failures' "$extra")" = 14
         for layout in 0 1; do
             for mode in 0 1; do
-                for groups in 0 1; do
+                for groups in 0 1 2; do
                     grep -F "Checking translation layout=$layout metadata=$mode groups=$groups" "$extra"
                 done
             done

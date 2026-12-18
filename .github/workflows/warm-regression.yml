@@ -86,7 +86,9 @@ jobs:
                   for tree in seq:
                       for part in ['cpu','ram']:
                           real=tree
-                          env=dict(os.environ,HV_SUPERBLOCKS='1',HV_GROUPS='1' if tree=='blk' else '0')
+                          env=dict(os.environ,HV_SUPERBLOCKS='1')
+                          env.pop('HV_GROUPS',None)
+                          if tree=='blk': env['HV_GROUPS']='1'
                           lines=subprocess.check_output([real+'/build/compare_'+part],env=env,text=True,timeout=45)
                           for line in lines.splitlines():
                               if not line.startswith('{'):continue
