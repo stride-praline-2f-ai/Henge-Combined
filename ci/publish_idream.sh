@@ -138,6 +138,10 @@ if (( ${tag##*-} >= 271 )); then
     echo "${digest#sha256:}  $work/cpu.zip" | sha256sum -c -
     unzip -q "$work/cpu.zip" -d "$work/checks/cpu"
     python3 tools/performance/validate.py "$work/checks/cpu" "$engine" "$tree" | tee "$work/checks/medians.csv"
+    if (( ${tag##*-} >= 274 )); then
+        test "$(grep -Fc 'Translation plan admission under concurrent eviction passed' "$extra")" = 2
+        test "$(grep -Fc 'Private disabled plans: no arena, table or spill' "$extra")" = 2
+    fi
     if (( ${tag##*-} >= 273 )); then
         grep -F "TLB data tags: every offset, 64 widths, 4096 spans, aliases and wrap passed" "$extra"
         test "$(grep -Fc '13 programs x 6 modes + mmio, 0 failures' "$extra")" = 14
@@ -150,21 +154,63 @@ if (( ${tag##*-} >= 271 )); then
         done
         # Keep all three reference runs from 272 reproducible and require a new,
         # paired no-reset comparison with that release on the production tree.
+        fetch_evidence() {
+            local run_id=$1 head=$2 branch=$3 workflow=$4 name=$5 dest=$6 endpoint id digest
+            [[ "$run_id" =~ ^[0-9]+$ && "$head" =~ ^[a-f0-9]{40}$ ]]
+            endpoint="repos/$GH_REPO/actions/runs/$run_id"
+            gh api "$endpoint" | jq -e --arg sha "$head" --arg branch "codex/$branch" --arg path ".github/workflows/$workflow.yml" '
+              .head_sha==$sha and .path==$path and .head_branch==$branch and .conclusion=="success"'
+            gh api "$endpoint/jobs" | jq -e '
+              .jobs | length==1 and all(.[]; .name=="arm64" and .conclusion=="success" and all(.steps[]; .conclusion=="success"))'
+            read -r id digest < <(gh api "$endpoint/artifacts" | jq -er --arg name "$name" '
+              [.artifacts[]|select(.name==$name and (.expired|not))]|max_by(.id)|[.id,.digest]|@tsv')
+            [[ "$id" =~ ^[0-9]+$ && "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+            gh api "repos/$GH_REPO/actions/artifacts/$id/zip" > "$work/$dest.zip"
+            echo "${digest#sha256:}  $work/$dest.zip" | sha256sum -c -
+            unzip -q "$work/$dest.zip" -d "$work/checks/$dest"
+        }
         read -r warm < release/warm.txt
-        [[ "$warm" =~ ^[0-9]+$ ]]
-        endpoint="repos/$GH_REPO/actions/runs/$warm"
-        gh api "$endpoint" | jq -e --arg sha "$commit" '
-          .head_sha==$sha and .path==".github/workflows/warm-regression.yml" and
-          .head_branch=="codex/performance-268" and .conclusion=="success"'
-        gh api "$endpoint/jobs" | jq -e '
-          .jobs | length==1 and all(.[]; .name=="arm64" and .conclusion=="success" and all(.steps[]; .conclusion=="success"))'
-        read -r id digest < <(gh api "$endpoint/artifacts" | jq -er '
-          [.artifacts[]|select(.name=="warm-comparison" and (.expired|not))]|max_by(.id)|[.id,.digest]|@tsv')
-        [[ "$id" =~ ^[0-9]+$ && "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
-        gh api "repos/$GH_REPO/actions/artifacts/$id/zip" > "$work/warm.zip"
-        echo "${digest#sha256:}  $work/warm.zip" | sha256sum -c -
-        unzip -q "$work/warm.zip" -d "$work/checks/warm"
-        python3 tools/performance/warm.py "$work/checks/warm" "$engine" "$tree" | tee "$work/checks/warm.txt"
+        read -r repeat stress stress_sha isolated isolated_sha < release/extra-checks.tsv
+        [[ "$warm" != "$repeat" ]]
+        for sample in warm repeat; do
+            fetch_evidence "${!sample}" "$commit" performance-268 warm-regression warm-comparison "$sample"
+            python3 tools/performance/warm.py "$work/checks/$sample" "$engine" "$tree" | tee "$work/checks/$sample.txt"
+        done
+        fetch_evidence "$stress" "$stress_sha" memory-stress memory-stress native-memory-stress stress
+        for layout in 0 1; do
+            for grouping in 0 1 2; do
+                grep -F '61 programs x 6 modes + mmio, 0 failures' "$work/checks/stress/stress-$layout-$grouping.log"
+            done
+        done
+        fetch_evidence "$isolated" "$isolated_sha" isolated isolated isolated-comparison isolated
+        grep -Fx "engine $engine $tree" "$work/checks/isolated/revisions.txt"
+        grep -Fx "previous 9c72be365e6f1b52b70e2694209d11e78c5f0dce 3ad9564c3c5edd502acd98f48824dda1c63b370b" "$work/checks/isolated/revisions.txt"
+        python3 tools/performance/isolated.py "$work/checks/isolated/samples.jsonl" | tee "$work/checks/isolated.txt"
+        if (( ${tag##*-} >= 276 )); then
+            read -r reuse_run reuse_sha < release/plan-memory.tsv
+            fetch_evidence "$reuse_run" "$reuse_sha" plan-memory plan-memory plan-memory reuse
+            gh api "repos/$GH_REPO/compare/$commit...$reuse_sha" | jq -e '
+              .status=="ahead" and [.files[].filename]==[".github/workflows/plan-memory.yml"]'
+            for layout in 0 1; do
+                for grouping in 0 1 2; do
+                    report="$work/checks/reuse/stress-$layout-$grouping.log"
+                    grep -F '61 programs x 6 modes + mmio, 0 failures' "$report"
+                    for mode in 0 1 2 3 4 5; do
+                        awk -v mode="$mode" '$1=="mode" && $2==mode && $3=="pass" && $4==1 && $5=="replays" && $6>=61 { ok=1 } END { exit !ok }' "$report"
+                    done
+                done
+            done
+            read -r plans < release/plan.txt
+            fetch_evidence "$plans" "$commit" plan-audit plan-audit private-plans plans
+            grep -F 'Mismatch batch=0 n=2 increment=1 expected=8 got=16' "$work/checks/plans/old-rewrite.log"
+            grep -F 'Cache initial entries=0 bytes=0 plans=0 spill=0' "$work/checks/plans/new-off.log"
+            for case_name in engine-{0,1}-{0,1} upgraded warm spill corrupt recovered; do
+                grep -F '"cycles":256,"batches":3' "$work/checks/plans/$case_name.log"
+            done
+            for case_name in warm spill recovered; do
+                grep -E '^Replayed [1-9]' "$work/checks/plans/$case_name.log"
+            done
+        fi
     fi
     if [[ "$tag" == idream-0.0.3-session-272 ]]; then
         python3 tools/performance/validate.py review/performance/272/repeat "$engine" "$tree" | tee "$work/checks/repeat.csv"

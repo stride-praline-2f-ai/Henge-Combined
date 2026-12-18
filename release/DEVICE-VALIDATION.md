@@ -1,4 +1,4 @@
-# Build 272 hardware validation
+# Build 276 hardware validation
 
 Create a fresh, disposable Mac in its own folder. No data migration is necessary. Keep the original disk, auxiliary files, identity and saves together. Do not run the original and duplicate simultaneously. Keep credentials, pairing material and personal content out of logs. Stop for unexpected disk errors, a thermal warning or low battery. Never disconnect a drive during a write on a real Mac.
 
@@ -50,3 +50,8 @@ python3 tools/thermal/compare_runs.py standard.json automatic.json --output comp
 ```
 
 The tool exits with code 2 if metadata differs or is missing. In each `log_summary.session_activity`, CPU percentage is relative to one core and can exceed 100. Frame updates measure guest output changes. The wakeup rates use only samples with available counters. Gaps above 15 seconds and process resets are excluded. Each unplugged interval reports the latest cumulative drop in whole battery points. Charging, pausing and a long gap start new intervals. Keep trials separate and compare only similarly long, uninterrupted measurements. These readings cannot isolate app power or establish FPS in the guest.
+
+
+## Translation regression checks
+
+Compare the same local browsing workload, app launch and tab switching after a fresh boot on separate backed-up Mac copies. Keep device, guest version, power mode, battery state, brightness, CPU count and RAM constant. Record first launch and warmed trials separately. Check rendering, scroll response, guest faults and sustained memory use. Compare plan cache off and warm as separate conditions. An old cache may be rejected on first use. Retain the original logs for each build. Never move a running snapshot between builds.

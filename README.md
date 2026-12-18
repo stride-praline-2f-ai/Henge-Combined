@@ -1,20 +1,22 @@
 # Henge Combined Ultimate
 
-**[Download Build 272 · Henge-Combined-Ultimate.ipa](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/download/idream-0.0.3-session-272/Henge-Combined-Ultimate.ipa)** · [Prerelease, source and checksums](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/tag/idream-0.0.3-session-272) · [Test results](DEVELOPMENT_STATUS.md)
+**[Download Build 276 · Henge-Combined-Ultimate.ipa](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/download/idream-0.0.3-session-276/Henge-Combined-Ultimate.ipa)** · [Prerelease, source and checksums](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/tag/idream-0.0.3-session-276) · [Test results](DEVELOPMENT_STATUS.md)
 
 [Automatic diagnostics](release/DIAGNOSTICS.md) · [Upgrade guide and limits](release/IDREAM.md) · [Earlier changes in 231](release/BUILD-231.md) · [Original 28-item audit](review/combined230/remaining.md)
 
-This community build starts from **iDream v0.0.3 build 212**. Build 272 speeds up guest memory lookups and processor resets. It includes Balanced setup, live Low Power Mode response, a laptop layout, monitor pixel sizing and opt-in Intel CPU features. It retains optional native touch and Pencil input, guest-confirmed window sizing, pressure controls, a segmented translation cache, optional per-Mac plans, storage recovery and WebDAV locks. Desktop Retina, manual pause, Save & Close, automatic reopen and optional **Henge Remote** are preserved.
+This community build starts from **iDream v0.0.3 build 212**. Build 276 reduces work in translated 64-bit memory operations and can share a page check across consecutive reads or consecutive writes. It includes Balanced setup, live Low Power Mode response, a laptop layout, monitor pixel sizing and opt-in Intel CPU features. It retains optional native touch and Pencil input, guest-confirmed window sizing, pressure controls, a segmented translation cache, optional per-Mac plans, storage recovery and WebDAV locks. Desktop Retina, manual pause, Save & Close, automatic reopen and optional **Henge Remote** are preserved.
 
 [Upstream comparison and integration decisions](review/combined230/README.md) · 17 December 2026
 
 [Preview the startup screen](review/launch-1280x832.png) · SwiftUI render at 1280 × 832 from the ARM64 test job.
 
+Build 276 fixes stale instruction replay and reused branch targets in the optional plan cache. The earlier builds could produce an incorrect guest result with plans enabled. Plans stay off by default. The memory translation changes apply automatically. See the audit for workload-specific gains and costs.
+
 ## New controls
 
 Use **Balanced** at install time or from a stopped Mac’s Memory settings. Keep a working manual configuration in place. **Automatic** under Performance follows Low Power Mode. **Auto-adapt RAM & display** is a separate full-RAM policy. In Session Details, choose **Laptop** to keep a trackpad beneath the Mac. See the [upgrade guide](release/IDREAM.md) for external monitor pixels, battery reserve saving and experimental CPU compatibility.
 
-[ARM64 measurements against 266 and 267](review/performance/272/README.md)
+[Audit of all 28 changes](review/performance/276/ALL-28.md) · [Translation correctness](review/performance/276/FINDINGS.md) · [Warmed ARM64 comparison and limitations](review/performance/276/README.md) · [Earlier ARM64 measurements against 266 and 267](review/performance/272/README.md)
 
 ## Testing on a device
 
@@ -28,7 +30,7 @@ The same Mac showed blank pages at 2 virtual CPUs and 15,416 MB on build 227. Th
 
 On Apple Silicon, a controlled test made all 123,904 pixels of a tile transparent on 227. The same case passed on 228. The original iDream renderer also failed that synthetic case, despite working on the reported Mac. **Guest Safari on build 228 is still unconfirmed on the M4 iPad.**
 
-**Check the installed build** in iDream Settings, under **External SSD & Hardware → Version** just above Diagnostic Logs. Build 272 shows `0.0.3 (Build 272)`. The IPA filename is the same across releases. This update retains the WebKit and GPU deletion fixes.
+**Check the installed build** in iDream Settings, under **External SSD & Hardware → Version** just above Diagnostic Logs. Build 276 shows `0.0.3 (Build 276)`. The IPA filename is the same across releases. This update retains the WebKit and GPU deletion fixes.
 
 **Start with a fresh Mac in its own folder.** No migration is required. If replacing an installed app, first resume any saved session in its original build, shut down macOS normally and back up the virtual disk and auxiliary storage. Use the new download and the same signing identity and bundle ID. Keep the installed app and its data in place.
 

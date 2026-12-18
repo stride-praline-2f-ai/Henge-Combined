@@ -1,20 +1,35 @@
-# Henge Combined · Build 272
+# Henge Combined · Build 276
 
 This community prerelease is for a **fresh Mac**. No data migration is required. Use a new Mac folder and your own licensed guest software. Apple firmware, installers and signing credentials are excluded.
 
 ## Start safely
 
 1. Check the IPA against SHA256SUMS.txt before signing. The download is ad-hoc signed. Use compatible personal provisioning to sign the StikJIT framework, JIT helper extension and app together. Preserve the extension relationship and debugger attachment. Follow the in-app JIT instructions on the host.
-2. The bundle ID is `com.henge.app`. Signing with the same identity and ID may replace an installed app. Keep the original installation and files safe. If replacing it, first resume any saves in their original version, shut down macOS normally and back up the whole Mac folder. Do not load an older save in 272. Never uninstall an app that holds the only copy of your data.
+2. The bundle ID is `com.henge.app`. Signing with the same identity and ID may replace an installed app. Keep the original installation and files safe. If replacing it, first resume any saves in their original version, shut down macOS normally and back up the whole Mac folder. Do not load an older save in 276. Never uninstall an app that holds the only copy of your data.
 3. Create a new Mac. For the 16 GB M4 iPad, the previous working choices were four vCPUs and 8,248 or 12,288 MiB with Auto-adapt off. The phone needs its own memory budget. Leave a working Mac's settings alone.
 4. Start with the optional features off. In **Settings → Performance & Engine Tuning**, review **Next Mac start**. Standard uses saved preferences. Battery requests 30 Hz, removes priority boost and idle spin and allows long waits to sleep. Automatic checks Low Power Mode at startup and follows changes during use for local pacing and priority. Enabled file overrides can take priority.
+
+## Changes since 272
+
+**Translation correctness.** With Translation plans enabled, the old engine could execute the previous instruction after the guest changed it. A second failure occurred after flushing the code cache. Both produced 16 when the guest program should have returned 8. Build 276 limits hash reuse to a single lookup, records a stable copy of the translated instructions, clears reused branch slots and rebuilds cross-page guards. It also synchronizes cache admission and avoids allocating the unused plan arena and entry table when plans are off.
+
+Plans remain optional and disabled by default. The first launch with plans enabled rejects incompatible data and translates fresh. Your CPU, memory and display choices have not been changed. Use a fresh Mac, keeping the original safely backed up. Do not load an older running snapshot into this version.
+
+[Audit of all 28 items](https://github.com/stride-praline-2f-ai/Henge-Combined/blob/main/review/performance/276/ALL-28.md) · [Failures and reproduction](https://github.com/stride-praline-2f-ai/Henge-Combined/blob/main/review/performance/276/FINDINGS.md)
+
+
+These changes are active without changing power mode, RAM, vCPU count or display settings. The translator removes an extra arithmetic instruction for ordinary eight-byte reads and writes. It uses the stack pointer directly with nonzero immediate offsets. It can share a check across up to eight consecutive integer accesses using the same base and permission. A failed check falls back to the individual accesses in program order. The extended grouping option also separates reads from writes. The disk cache rejects translation plans built for incompatible data tags.
+
+[Warmed CPU results, code size and limitations](https://github.com/stride-praline-2f-ai/Henge-Combined/blob/main/review/performance/276/README.md) · [Same-host comparison](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/50292329021) · [Reset-inclusive checks](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/50292328990)
+
+Two paired, warmed ARM64 tests against 272 reduced elapsed time for the memory loop by 5.9% and 13.0% and for adjacent accesses by 9.0% and 6.3%. The isolated dispatch test took 3.1% longer, while the two warm comparisons went the other way. The adjacent and call tests produced more machine code. No sustained device speed or power improvement is claimed.
 
 ## Performance and automatic diagnostics
 
 * The CPU can reuse checked guest RAM translations and avoid writing 6 MiB twice per reset. The dispatcher still checks instruction permission, alignment, valid tags and backing limits. Overlapping memory banks keep ordered lookup.
 * **Sleep timer when CPUs are idle** defaults on for the recognized 13-inch M4 and Duo models. Existing choices are retained. Automatic can allow parking while unplugged on these devices. At sustained Fair temperature the Duo reacts after 15 seconds and the tablet after 30. On battery the phone can cap local presentation at 30 fps. Automatic also conserves power at 20% charge or less when unplugged. Remote has separate limits. Standard keeps the startup wait policy.
 * Use your Mac normally. If sharing a report, open **Settings → Diagnostic Logs → Share performance and graphics report**. Local history records guest responses, timing and graphics incidents without screenshots or raw guest messages. The [diagnostic guide](https://github.com/stride-praline-2f-ai/Henge-Combined/blob/main/release/DIAGNOSTICS.md) explains the evidence and its limits.
-* The [performance report](https://github.com/stride-praline-2f-ai/Henge-Combined/blob/main/review/performance/272/README.md) includes all seven controlled workloads against 266 and 267. The four translated workloads include CPU reset cost. These results cannot establish sustained device speed or battery savings.
+* The [earlier 272 performance report](https://github.com/stride-praline-2f-ai/Henge-Combined/blob/main/review/performance/272/README.md) includes all seven controlled workloads against 266 and 267. The four translated workloads include CPU reset cost. These results cannot establish sustained device speed or battery savings.
 
 ## Earlier integrated work since 263
 
@@ -39,7 +54,7 @@ This community prerelease is for a **fresh Mac**. No data migration is required.
 
 GitHub’s ARM64 runner used Xcode 27.3 and the iPhoneOS 27.3 SDK. The independent audit checked all 53 ZIP entries, 34 resource seals, ARM64 architecture, entitlements, build stamp and matching SHA-256. This is an ad-hoc signed package for personal re-signing.
 
-[Build and session checks](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/50134292056) · [Additional native checks](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/50134291258) · [Independent audit](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/50137380910) · [Device test protocol](https://github.com/stride-praline-2f-ai/Henge-Combined/blob/main/release/DEVICE-VALIDATION.md) · [Item-by-item status and rollback](https://github.com/stride-praline-2f-ai/Henge-Combined/blob/main/DEVELOPMENT_STATUS.md)
+[Build and session checks](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/50292327641) · [Additional native checks](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/50292326318) · [Independent audit](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/50295264829) · [Device test protocol](https://github.com/stride-praline-2f-ai/Henge-Combined/blob/main/release/DEVICE-VALIDATION.md) · [Item-by-item status and rollback](https://github.com/stride-praline-2f-ai/Henge-Combined/blob/main/DEVELOPMENT_STATUS.md)
 
 The ARM64 tests use controlled guests, Metal and hosted WebKit. Physical JIT attachment, 27.2.1 device behaviour, guest Safari and Anki, Focus wake, pairing, display changes, Pencil, external storage, sustained thermals and battery life still need device trials. No Apple Account fix is claimed. Process-switch flushes remain enabled. There are no speculative aliases, general AMX emulation, bundled Rosetta runtime or guest OpenGL kernel modifications. If an Apple Account signs out after a successful login, see [the upstream session warning](https://github.com/JacobSalih/iDream/issues/5) before retrying.
 
@@ -60,7 +75,7 @@ A Mac running on a phone uses the current viewport at startup. If the phone is a
 
 Remote is experimental. The ARM64 checks cover authentication, encrypted loopback, input bounds, audio, HEVC packet handling and decoding, launch decisions and VM state transitions. Physical-device wake, JIT, end-to-end streaming, colour, Safari, battery and thermals on this build remain unverified. The optional private VPN mode needs a pre-existing network.
 
-[Setup](https://github.com/stride-praline-2f-ai/Henge-Combined/blob/main/README.md) · [Controls and privacy](https://github.com/stride-praline-2f-ai/Henge-Combined/blob/main/release/REMOTE.md) · [Development record](https://github.com/stride-praline-2f-ai/Henge-Combined/blob/main/DEVELOPMENT_STATUS.md) · [Build](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/50134292056)
+[Setup](https://github.com/stride-praline-2f-ai/Henge-Combined/blob/main/README.md) · [Controls and privacy](https://github.com/stride-praline-2f-ai/Henge-Combined/blob/main/release/REMOTE.md) · [Development record](https://github.com/stride-praline-2f-ai/Henge-Combined/blob/main/DEVELOPMENT_STATUS.md) · [Build](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/50292327641)
 
 The source archive contains app source, dependencies, checks, logs and licenses. Desktop sizing adapted from [henge-](https://github.com/stride-praline-2f-ai/henge-/blob/380d80766f4f86841656609ce09a28c0f0b7a024/henge-build/audit-repairs.patch#L19246-L19265). Graphics work adapted from Oliver Ames ([#187](https://github.com/Leviidev/Henge/pull/187)) and Luo Hanjun ([#207](https://github.com/Leviidev/Henge/pull/207)). Credit to JacobSalih, Leviidev and the Henge, iDream, Husk, StikJIT and StosSign contributors. Distributed under GPLv3 with individual third-party terms retained. No warranty.
 
@@ -71,6 +86,6 @@ Build 263 adapts [BlkDev9's engine](https://github.com/BlkDev9/Henge/commit/9b58
 
 ## Source and attribution for this build
 
-The tested integration is `c395ce1719619e1303d391a1e98efeec87196e8f`. Reconstructed engine `9c72be365e6f1b52b70e2694209d11e78c5f0dce` has tree `3ad9564c3c5edd502acd98f48824dda1c63b370b`. The app uses iDream `6c70d830263d7501013c809c4f2661c66c26ddab` and Husk `a1c8039673101202e96566110d407ff9408cd3a1`. Exact dependencies and logs accompany the IPA.
+The tested integration is `58e646025fba21c08371cb3e9e4511d4d6519c36`. Reconstructed engine `eb296c7168bafcca69efa4a1ca8da222d837339d` has tree `0c4a3d21b7002098e50dfe8fb32d2b2b6d0d3d0f`. The app uses iDream `6c70d830263d7501013c809c4f2661c66c26ddab` and Husk `a1c8039673101202e96566110d407ff9408cd3a1`. Exact dependencies and logs accompany the IPA.
 
 Thanks to Luo Hanjun (Elvis-Luo) for [#206](https://github.com/Leviidev/Henge/pull/206), Aswin Kumaran Karthikeyan for [#240](https://github.com/Leviidev/Henge/pull/240), the [#226 reporter](https://github.com/Leviidev/Henge/issues/226) and the [iDream bundle work](https://github.com/JacobSalih/iDream/commit/fb405a9). The CPU and file lookup changes have been adapted to this engine.
