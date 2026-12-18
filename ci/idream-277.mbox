@@ -1,0 +1,88 @@
+From d47675ebad422d7c4729129a8ea790db1fdc884b Mon Sep 17 00:00:00 2001
+From: Henge Combined CI <henge-combined@users.noreply.github.com>
+Date: Fri, 18 Dec 2026 14:41:50 +0000
+Subject: [PATCH] Keep live timer parking and its counter across an in-memory
+ pause
+
+---
+ host/vm.c                 |  9 ++++++---
+ tests/test_vm_lifecycle.c | 38 ++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 44 insertions(+), 3 deletions(-)
+
+diff --git a/host/vm.c b/host/vm.c
+index 28dd102..37b1ced 100644
+--- a/host/vm.c
++++ b/host/vm.c
+@@ -289,6 +289,12 @@ int hv_vm_create(const HvVmConfig *c, char *err, size_t errlen) {
+     }
+     if (!c->rom || !c->disk || !c->aux) return fail(err, errlen, "The ROM, disk and auxiliary storage are all needed.");
+     machine_created = 1;
++    /* The live idle policy and park counter belong to this VM, not its worker
++       threads. Continue recreates the workers without a new policy callback.
++       A cold boot or a new VM from a disk save takes fresh host settings. */
++    const char *idle = getenv("HV_IDLE_TIMER");
++    atomic_store(&kicker_parks, 0);
++    atomic_store(&kicker_enabled, idle && !strcmp(idle, "1"));
+     hv_wc_gate_set(0);
+     wc_gate_on = 0;
+     struct sigaction ill = {.sa_flags = SA_SIGINFO | SA_ONSTACK};
+@@ -762,10 +768,7 @@ int hv_vm_start(int cpu0, void (*on_exit)(int reason, int sync_failed)) {
+     pthread_attr_t attr;
+     pthread_attr_init(&attr);
+     pthread_attr_setstacksize(&attr, 8u << 20);
+-    const char *idle = getenv("HV_IDLE_TIMER");
+     m.cpu_became_active = wake_kicker;
+-    atomic_store(&kicker_parks, 0);
+-    atomic_store(&kicker_enabled, idle && !strcmp(idle, "1"));
+     atomic_store(&kicker_stopped, 0);
+     /* Publish all join handles before CPU 0 can reach its exit callback. */
+     for (int i = 1; i < ncpus; i++) {
+diff --git a/tests/test_vm_lifecycle.c b/tests/test_vm_lifecycle.c
+index 79efcdf..6587c3b 100644
+--- a/tests/test_vm_lifecycle.c
++++ b/tests/test_vm_lifecycle.c
+@@ -265,6 +265,44 @@ int main(void) {
+         check("disk mismatch preserves snapshot for recovery", henge_vm_saved_ok(snap, "test", NULL, NULL) == 0);
+         unlink(snap);
+     }
++    /* Automatic can change parking after startup. A foreground return with
++       unchanged conditions does not send another live policy update. Exercise
++       both directions through the real bridge, even without HV_TIMER_TEST. */
++    for (int startup = 0; startup <= 1; startup++) {
++        setenv("HV_IDLE_TIMER", startup ? "1" : "0", 1);
++        uint32_t idle[] = {0xd2ae0001, 0xd503207f, 0xf9400022, 0x91000442, 0xf9000022, 0x17fffffc};
++        write_file(rom, idle, sizeof idle);
++        if (henge_vm_boot(rom, disk, aux, 1, 0, 64, 4, error, sizeof error)) return 1;
++        usleep(120000);
++        check("fresh VM follows startup parking", (henge_vm_timer_parks() > 0) == startup);
++        henge_vm_live_waits(!startup, 0, 1);
++        usleep(20000);
++        unsigned before = henge_vm_timer_parks();
++        usleep(120000);
++        if (henge_vm_pause(error, sizeof error)) return 1;
++        unsigned paused = henge_vm_timer_parks();
++        check("live policy applied before pause", startup ? paused == before : paused > before);
++        uint64_t progress = *(uint64_t *)hv_vm_board()->ram;
++        for (int cycle = 0; cycle < 3; cycle++) {
++            if (henge_vm_continue()) return 1;
++            unsigned resumed = henge_vm_timer_parks();
++            usleep(120000);
++            if (henge_vm_pause(error, sizeof error)) return 1;
++            unsigned after = henge_vm_timer_parks();
++            uint64_t value = *(uint64_t *)hv_vm_board()->ram;
++            printf("timer resume startup=%d live=%d cycle=%d parks=%u->%u\n",
++                   startup, !startup, cycle, paused, after);
++            check("guest progresses across unchanged policy resume", value > progress);
++            check(startup ? "disabled timer parking survives resume" : "enabled timer parking survives resume",
++                  startup ? (resumed == paused && after == resumed) : (resumed >= paused && after > resumed));
++            progress = value;
++            paused = after;
++        }
++        henge_vm_stop();
++        for (int n = 0; n < 3000 && henge_vm_state() != 2; n++) usleep(1000);
++        if (henge_vm_state() != 2) return 1;
++    }
++    henge_vm_live_waits(0, -1, -1);
+ #ifdef HV_TIMER_TEST
+     // The production live control must work with existing VM threads.
+     {

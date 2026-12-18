@@ -1,0 +1,76 @@
+name: Verify idle timer across pause
+on:
+  push:
+    branches: [codex/timer-resume]
+    paths: ['.github/workflows/timer-resume.yml', 'ci/idream-277.mbox', 'ci/idream-apply.sh']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  timer:
+    runs-on: xcode-27
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: integration
+      - uses: actions/checkout@v4
+        with:
+          repository: JacobSalih/iDream
+          ref: 6c70d830263d7501013c809c4f2661c66c26ddab
+          fetch-depth: 0
+          path: engine
+          persist-credentials: false
+      - name: Prepare matched ARM64 tests
+        working-directory: engine
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          latest=$(python3 ../integration/ci/latest_xcode.py)
+          if [[ -n "$latest" ]]; then
+            export DEVELOPER_DIR="$latest"
+            echo "DEVELOPER_DIR=$latest" >> "$GITHUB_ENV"
+          fi
+          xcodebuild -version
+          bash ../integration/ci/idream-apply.sh 277
+          git rev-parse HEAD HEAD^{tree}
+          git worktree add --detach ../baseline eb296c7168bafcca69efa4a1ca8da222d837339d
+          cp tests/test_vm_lifecycle.c ../baseline/tests/
+          brew install pkg-config libslirp
+      - name: Require both policy reversions on 276 and no unrelated failure
+        working-directory: baseline
+        run: |
+          set -euo pipefail
+          ulimit -s 65520
+          make -j4 build/test_vm_lifecycle
+          result=0
+          HV_WFI_SPIN=0 HV_SYNC_WAIT=1 build/test_vm_lifecycle > control.log 2>&1 || result=$?
+          cat control.log
+          test "$result" = 1
+          for mode in enabled disabled; do
+            test "$(grep -c "^FAIL: $mode timer parking survives resume$" control.log)" = 3
+          done
+          test "$(grep -c '^FAIL:' control.log)" = 6
+          grep -F 'a suspend/resume, 6 failures' control.log
+      - name: Run the same lifecycle test on the fix and exercise both wake policies
+        working-directory: engine
+        run: |
+          set -euo pipefail
+          ulimit -s 65520
+          make -j4 build/test_vm_lifecycle
+          HV_WFI_SPIN=0 HV_SYNC_WAIT=1 build/test_vm_lifecycle
+          echo 'CFLAGS += -DHV_TIMER_TEST' > extra.mk
+          make -B -j4 -f Makefile -f extra.mk build/test_vm_lifecycle
+          for mode in 0 1; do
+            HV_IDLE_TIMER="$mode" HV_WFI_SPIN=0 HV_SYNC_WAIT=1 build/test_vm_lifecycle
+          done
+      - name: Check timer interleavings, deadline arithmetic and Swift power settings
+        working-directory: engine
+        run: |
+          set -euo pipefail
+          python3 tests/test_timer_race.py
+          clang -std=c11 -Wall -Werror -fno-sanitize-recover=all -fsanitize=address,undefined -Icore tests/test_wait_policy.c -o build/test_wait_policy
+          build/test_wait_policy
+          swiftc -swift-version 5 ios/Henge/EngineTuning.swift ios/Henge/ProcessActivity.swift tests/test_power_mode.swift -o build/power
+          build/power
