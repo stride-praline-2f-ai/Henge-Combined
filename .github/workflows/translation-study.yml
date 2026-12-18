@@ -2,7 +2,7 @@ name: Isolate warmed translation costs
 on:
   push:
     branches: [codex/regressions]
-    paths: ['.github/workflows/fork-study.yml', 'review/regression/**']
+    paths: ['.github/workflows/translation-study.yml', 'review/regression/**']
   workflow_dispatch:
 permissions:
   contents: read
