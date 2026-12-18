@@ -18,9 +18,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          RUN: '50134292056'
-          PIN: c395ce1719619e1303d391a1e98efeec87196e8f
-          ENGINE: 9c72be365e6f1b52b70e2694209d11e78c5f0dce
+          RUN: '50292327641'
+          PIN: 58e646025fba21c08371cb3e9e4511d4d6519c36
+          ENGINE: eb296c7168bafcca69efa4a1ca8da222d837339d
         run: |
           set -euo pipefail
           endpoint="repos/$GH_REPO/actions/runs/$RUN"
@@ -81,7 +81,7 @@ jobs:
               for folder in ("", "PlugIns/HengeJITHelper.appex/"):
                   info = plistlib.loads(z.read(app + folder + 'Info.plist'))
                   print(info["CFBundleIdentifier"], info["CFBundleVersion"], info["DTSDKName"])
-                  assert info["CFBundleVersion"] == "272"
+                  assert info["CFBundleVersion"] == "276"
                   assert tuple(map(int, info["DTSDKName"].removeprefix("iphoneos").split("."))) >= (27,2)
               info = plistlib.loads(z.read(app + 'Info.plist'))
               assert all(info.get(k) for k in ('NSCameraUsageDescription','NSMicrophoneUsageDescription','NSLocationWhenInUseUsageDescription','NSLocalNetworkUsageDescription'))
