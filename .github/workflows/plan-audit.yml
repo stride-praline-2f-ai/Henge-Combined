@@ -67,6 +67,13 @@ jobs:
           """ + s[end:])
           f = tests / 'test_bench.c'
           s = f.read_text()
+          s = s.replace('if (fixture_run(&f, increment) != 0) return 1;', '''if (fixture_run(&f, increment) != 0) {
+                      fprintf(stderr, "Mismatch batch=%u n=%u increment=%u expected=%llu got=%llu pc=%llx replays=%llu plans=%zu\\n",
+                          b, n, increment, (unsigned long long)f.iterations * increment,
+                          (unsigned long long)f.cpu->x[0], (unsigned long long)f.cpu->pc,
+                          (unsigned long long)m.stats.cache_replays, m.trans_cache.count);
+                      return 1;
+                  }''')
           pos = s.index('    fixture_destroy(&f);',s.index('static int churn_benchmark'))
           f.write_text(s[:pos] + """
               printf("Replayed %llu recorded %zu\\n", (unsigned long long)m.stats.cache_replays,
@@ -85,6 +92,14 @@ jobs:
           grep -F 'Cache initial entries=65536 bytes=4194304 plans=0 spill=0' old-off.log
           grep -F 'Cache initial entries=0 bytes=0 plans=0 spill=0' new-off.log
           export TEST_PATH="$RUNNER_TEMP/private-plan.bin"
+          result=0
+          for rev in previous engine; do
+            for reviving in 0 1; do
+              for blocks in 0 1; do
+                TEST_PATH="$TEST_PATH.$rev-$reviving-$blocks" HV_REVIVE=$reviving HV_SUPERBLOCKS=$blocks run_probe "$rev" "$rev-$reviving-$blocks" || result=1
+              done
+            done
+          done
           run_probe previous old-on
           test -s "$TEST_PATH"
           run_probe engine upgraded
@@ -103,6 +118,7 @@ jobs:
           run_probe engine recovered
           grep -E 'plans=[1-9][0-9]* spill=1' recovered.log
           grep -E '^Replayed [1-9]' recovered.log
+          exit "$result"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
