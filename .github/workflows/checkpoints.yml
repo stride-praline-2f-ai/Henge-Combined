@@ -1,0 +1,105 @@
+name: CPU checkpoints across the 28 changes
+on:
+  push:
+    branches: [codex/checkpoints]
+    paths: ['ci/idream-tree', '.github/workflows/checkpoints.yml', 'review/forks272/**', 'tools/performance/warm.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  arm64:
+    runs-on: xcode-27
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: integration
+      - uses: actions/checkout@v4
+        with:
+          repository: JacobSalih/iDream
+          ref: 6c70d830263d7501013c809c4f2661c66c26ddab
+          fetch-depth: 0
+          path: engine
+          persist-credentials: false
+      - name: Reconstruct the same app and select the SDK
+        working-directory: engine
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          latest=$(python3 ../integration/ci/latest_xcode.py)
+          if [[ -n "$latest" ]]; then
+            export DEVELOPER_DIR="$latest"
+            echo "DEVELOPER_DIR=$latest" >> "$GITHUB_ENV"
+          fi
+          xcodebuild -version
+          python3 -c 'import subprocess; assert tuple(map(int,subprocess.check_output(["xcrun","--sdk","iphoneos","--show-sdk-version"],text=True).strip().split("."))) >= (27,2)'
+          bash ../integration/ci/idream-apply.sh
+          git rev-parse HEAD HEAD^{tree}
+      - name: Compare identical ARM64 programs with warmed guest state
+        run: |
+          set -euo pipefail
+          ulimit -s 65520
+          sysctl -n machdep.cpu.brand_string
+          mkdir reports
+          test "$(git -C engine rev-parse HEAD)" = fe6a275749b2d922ec8f4549574a5f594d6541ce
+          for tree in 230 250 251 263 266 267 272 273; do
+            git -C engine worktree add --detach "../$tree" "HEAD~$((273-tree))"
+            test "$(git -C "$tree" rev-list --count HEAD)" = "$tree"
+            echo "$tree $(git -C "$tree" rev-parse HEAD HEAD^{tree} | paste -sd ' ' -)" | tee -a reports/revisions.txt
+            cmp integration/review/forks272/bench_orig.S "$tree/tests/bench_programs.S"
+            python3 - "$tree" <<'PYS'
+          from pathlib import Path
+          import sys
+          f=Path(sys.argv[1])/'tests/bench_programs.S'
+          s=f.read_text()
+          pos=s.rindex('    .p2align 14')
+          f.write_text(s[:pos]+Path('integration/review/forks272/adjacent.S').read_text()+s[pos:])
+          # Count emitted hot + cold instructions during translation, excluding chunk padding.
+          f=Path(sys.argv[1])/'core/translate.c'
+          s=f.read_text()
+          line='if (chunk_take(m, e->nhot + pad, e->ncold, &dst, &cold) != 0) return -1;'
+          assert s.count(line)==1
+          f.write_text('unsigned long long study_words;\n'+s.replace(line,line+'\n    study_words += e->nhot + e->ncold;'))
+          PYS
+            opts="-O2 -mcpu=apple-m1"
+            make -C "$tree" -j4 -f Makefile -f ../integration/review/forks272/compare.mk CFLAGS="-std=c11 -Wall -Wextra -g $opts -Icore -Ihost -Idevices" build/compare_cpu build/compare_ram build/test_bench
+          done
+          python3 - <<'PYRUN'
+          import itertools,subprocess,random,json,statistics,os
+          from collections import defaultdict
+          cases='230 250 251 263 266 267 272 273'.split()
+          order=[]
+          for k in range(2):
+              block=cases.copy()
+              random.Random(273+k).shuffle(block)
+              for i in range(len(block)):
+                  order.append(block[i:]+block[:i])
+          random.Random(28).shuffle(order)
+          rows=defaultdict(list)
+          with open('reports/samples.jsonl','w') as out:
+              for trial,seq in enumerate(order):
+                  for tree in seq:
+                      env=dict(os.environ,HV_SUPERBLOCKS='1')
+                      env.pop('HV_GROUPS',None)
+                      for command in [['compare_cpu'],['compare_ram'],['test_bench','--churn','1','64','3']]:
+                          lines=subprocess.check_output([tree+'/build/'+command[0]]+command[1:],env=env,text=True,timeout=45)
+                          for line in lines.splitlines():
+                              if not line.startswith('{'):continue
+                              r=json.loads(line)
+                              r.update(tree=tree,trial=trial,position=seq.index(tree))
+                              print(json.dumps(r),file=out,flush=True)
+                              rows[tree,r['workload']].append(r)
+          assert len(rows)==72
+          for key,v in sorted(rows.items()):
+              assert len(v)==16
+              if key[1]=='translate_chain_invalidate':
+                  print('Stage',*key,statistics.median(r['jit_ms'] for r in v),0,statistics.median(r['translations'] for r in v))
+              else:
+                  print('Stage',*key,*[statistics.median(r.get(k,0) for r in v) for k in ('ns','thread_ns','words')])
+          PYRUN
+      - uses: actions/upload-artifact@v4
+        with:
+          name: checkpoints
+          path: reports/
+          if-no-files-found: error
