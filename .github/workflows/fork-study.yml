@@ -33,7 +33,7 @@ jobs:
           fi
           xcodebuild -version
           python3 -c 'import subprocess; assert tuple(map(int,subprocess.check_output(["xcrun","--sdk","iphoneos","--show-sdk-version"],text=True).strip().split("."))) >= (27,2)'
-          bash ../integration/ci/idream-apply.sh
+          bash ../integration/ci/idream-apply.sh 272
           git rev-parse HEAD HEAD^{tree}
       - uses: actions/checkout@v4
         with:

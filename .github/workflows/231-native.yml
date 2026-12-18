@@ -154,6 +154,8 @@ jobs:
           done
           clang -std=gnu11 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -Icore tests/test_trans_cache.c core/trans_cache.c -o build/cache
           build/cache
+          clang -std=gnu11 -Wall -Wextra -Werror -O1 -g -fsanitize=thread -Icore tests/test_trans_cache.c core/trans_cache.c -o build/cache-races
+          TSAN_OPTIONS=halt_on_error=1 build/cache-races
           clang -std=gnu11 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -Icore ../integration/review/combined230/spill_ranges.c -o build/ranges
           build/ranges
       - name: Five-port input and companion lifecycle
