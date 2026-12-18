@@ -138,6 +138,34 @@ if (( ${tag##*-} >= 271 )); then
     echo "${digest#sha256:}  $work/cpu.zip" | sha256sum -c -
     unzip -q "$work/cpu.zip" -d "$work/checks/cpu"
     python3 tools/performance/validate.py "$work/checks/cpu" "$engine" "$tree" | tee "$work/checks/medians.csv"
+    if (( ${tag##*-} >= 273 )); then
+        grep -F "TLB data tags: every offset, 64 widths, 4096 spans, aliases and wrap passed" "$extra"
+        test "$(grep -Fc '13 programs x 6 modes + mmio, 0 failures' "$extra")" = 10
+        for layout in 0 1; do
+            for mode in 0 1; do
+                for groups in 0 1; do
+                    grep -F "Checking translation layout=$layout metadata=$mode groups=$groups" "$extra"
+                done
+            done
+        done
+        # Keep all three reference runs from 272 reproducible and require a new,
+        # paired no-reset comparison with that release on the production tree.
+        read -r warm < release/warm.txt
+        [[ "$warm" =~ ^[0-9]+$ ]]
+        endpoint="repos/$GH_REPO/actions/runs/$warm"
+        gh api "$endpoint" | jq -e --arg sha "$commit" '
+          .head_sha==$sha and .path==".github/workflows/warm-regression.yml" and
+          .head_branch=="codex/performance-268" and .conclusion=="success"'
+        gh api "$endpoint/jobs" | jq -e '
+          .jobs | length==1 and all(.[]; .name=="arm64" and .conclusion=="success" and all(.steps[]; .conclusion=="success"))'
+        read -r id digest < <(gh api "$endpoint/artifacts" | jq -er '
+          [.artifacts[]|select(.name=="warm-comparison" and (.expired|not))]|max_by(.id)|[.id,.digest]|@tsv')
+        [[ "$id" =~ ^[0-9]+$ && "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+        gh api "repos/$GH_REPO/actions/artifacts/$id/zip" > "$work/warm.zip"
+        echo "${digest#sha256:}  $work/warm.zip" | sha256sum -c -
+        unzip -q "$work/warm.zip" -d "$work/checks/warm"
+        python3 tools/performance/warm.py "$work/checks/warm" "$engine" "$tree" | tee "$work/checks/warm.txt"
+    fi
     if [[ "$tag" == idream-0.0.3-session-272 ]]; then
         python3 tools/performance/validate.py review/performance/272/repeat "$engine" "$tree" | tee "$work/checks/repeat.csv"
         python3 tools/performance/long.py review/performance/272/long "$work/checks/cpu/revisions.txt" | tee "$work/checks/long.csv"

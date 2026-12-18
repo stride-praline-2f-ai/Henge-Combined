@@ -75,6 +75,8 @@ jobs:
           ulimit -s 65520
           clang -std=c11 -Wall -Werror -fno-sanitize-recover=all -fsanitize=address,undefined -Icore tests/test_wait_policy.c -o build/test_wait_policy
           build/test_wait_policy
+          clang -std=c11 -O1 -Icore -Wall -Werror -fsanitize=address,undefined -fno-sanitize-recover=all tests/test_tag_range.c -o build/test_tag_range
+          build/test_tag_range
           python3 tests/test_timer_race.py
           python3 ../integration/tests/check_claim.py
           brew install pkg-config libslirp
