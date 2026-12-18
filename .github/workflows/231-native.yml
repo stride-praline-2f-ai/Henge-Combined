@@ -143,6 +143,12 @@ jobs:
             for test in jit mmu exc mem; do
               HV_COMPACT_JIT_METADATA=$mode build/test_segment_$test
             done
+            for layout in 0 1; do
+              for groups in 0 1; do
+                echo "Checking translation layout=$layout metadata=$mode groups=$groups"
+                HV_TLBT=$layout HV_GROUPS=$groups HV_SUPERBLOCKS=1 HV_COMPACT_JIT_METADATA=$mode build/test_segment_mem
+              done
+            done
           done
           clang -std=gnu11 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -Icore tests/test_trans_cache.c core/trans_cache.c -o build/cache
           build/cache
