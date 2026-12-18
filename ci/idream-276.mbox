@@ -1,0 +1,200 @@
+From eb296c7168bafcca69efa4a1ca8da222d837339d Mon Sep 17 00:00:00 2001
+From: Henge Combined CI <henge-combined@users.noreply.github.com>
+Date: Fri, 18 Dec 2026 12:09:20 +0000
+Subject: [PATCH] Reset replayed exits and rebind cross-page guards to current
+ mappings before chaining
+
+---
+ core/trans_cache.h |  5 +++-
+ core/translate.c   | 75 ++++++++++++++++++++++++++++++++++++----------
+ 2 files changed, 63 insertions(+), 17 deletions(-)
+
+diff --git a/core/trans_cache.h b/core/trans_cache.h
+index b9257df..f7f8d9a 100644
+--- a/core/trans_cache.h
++++ b/core/trans_cache.h
+@@ -42,7 +42,7 @@
+    replaying one would refuse every plan (a cache that is silently empty is worse than one that is
+    made again). hv_translate_emitter_stamp (core/translate.c) is part of the fingerprint as well, so
+    a change to the emitter refuses the file even when nobody remembered this line. */
+-#define HV_TRANS_CACHE_FORMAT  "henge-trans-7"
++#define HV_TRANS_CACHE_FORMAT  "henge-trans-7-bound-exits"
+ 
+ /* The spill file's own magic and version: it holds the same plan blobs, in a different container. */
+ #define HV_TRANS_SPILL_MAGIC   0x50535648u   /* "HVSP" */
+@@ -61,6 +61,9 @@
+    a pointer on this run. Everything else is guest data and stays as written. 1..8 index m->ram[];
+    0x80 | index is that region's per-page code map. HV_MAX_RAM is 8 and core/machine.h cannot be
+    included here, so translate.c checks the index against m->nram when it reads one back. */
++/* Cross-page fetch keys depend on the current host mapping. A stored
++   literal names the exit site, never the host-derived key itself. */
++#define HV_TC_POOL_EXIT_TAG     0x40u
+ #define HV_TC_POOL_PLAIN        0u
+ #define HV_TC_POOL_RAM_MASK     0x07u
+ #define HV_TC_POOL_RAM_HOST(i)  ((uint8_t)(1u + (i)))
+diff --git a/core/translate.c b/core/translate.c
+index 39e65f7..de34439 100644
+--- a/core/translate.c
++++ b/core/translate.c
+@@ -118,6 +118,7 @@ typedef struct {
+     int u_live, u_prev;                 /* slot + 1 when x15 holds that group's addend after the last instruction */
+     int overflow;
+     uint32_t plan_code[HV_MAX_BLOCK_INSNS];
++    uint32_t exit_lit[MAX_OOL]; /* literal pool index + 1 per cross-page site */
+ } Emit;
+ 
+ static __thread Emit E; /* each CPU translates on its own thread, outside the translation lock */
+@@ -233,13 +234,17 @@ static int put_mov_imm(Emit *e, int reg, uint64_t value, int max) {
+    (nearly all addresses, user and kernel) can be built in the register instead, in as many words: HV_MOVIMM=1
+    (off: no measured gain on the Mac mix, 2026-11-08; on the lab desktop's benchmark, 2026-11-30, 20-70% slower, one
+    JavaScriptCore run 11x). */
+-static void put_lit(Emit *e, int reg, uint64_t value) {
+-    if (hv_knob[HV_K_MOVIMM] && put_mov_imm(e, reg, value, 3)) return;
++static void put_pool_lit(Emit *e, int reg, uint64_t value) {
+     e->pool[e->npool] = value;
+     e->fix[e->nfix++] = (LitFix){e->n, FIX_LDR, e->npool++, (uint8_t)(e->in_cold && !e->flat)};
+     put(e, 0x58000000u | reg);
+ }
+ 
++static void put_lit(Emit *e, int reg, uint64_t value) {
++    if (hv_knob[HV_K_MOVIMM] && put_mov_imm(e, reg, value, 3)) return;
++    put_pool_lit(e, reg, value);
++}
++
+ /* adr xR, <16-byte HvHelperInfo in the pool> */
+ 
+ static void put_ool(Emit *e, Ool o) {
+@@ -430,6 +435,21 @@ static uint32_t slot_take(HvMachine *m) {
+     return ~0u;
+ }
+ 
++/* A flush rewinds the slot allocator. Replay must initialize every
++   field just as fresh emission does, including the old chain pointer. */
++static void init_exit_slot(HvMachine *m, uint32_t slot_index, uint64_t xa) {
++    uint64_t *slot = &m->slots[slot_index];
++    *slot = 0;
++    hv_store_slot(m, &m->slot_site, slot_index, NULL); /* until placed: what it held is a dropped block's */
++    hv_store_slot(m, &m->slot_stub, slot_index, NULL);
++    hv_store_slot(m, &m->slot_cond, slot_index, NULL);
++    m->slot_xa[slot_index] = xa;
++    m->slot_xpa[slot_index] = 0;
++    m->slot_xnext[slot_index] = 0;
++    m->slot_xprev[slot_index] = 0;
++    m->slot_tseg[slot_index] = 0;
++}
++
+ static void put_branch_exit(Emit *e, uint64_t target, int plain) {
+     int check = !(plain && (target > e->cur_pc || plain == 2) && !check_exits_always());
+     int p0 = e->in_cold;
+@@ -449,16 +469,8 @@ static void put_branch_exit(Emit *e, uint64_t target, int plain) {
+         }
+         return;
+     }
+-    uint64_t *slot = &e->m->slots[slot_index];
+-    *slot = 0;
+-    hv_store_slot(e->m, &e->m->slot_site, slot_index, NULL); /* until placed: what it held is a dropped block's */
+-    hv_store_slot(e->m, &e->m->slot_stub, slot_index, NULL);
+-    hv_store_slot(e->m, &e->m->slot_cond, slot_index, NULL);
+-    e->m->slot_xa[slot_index] = xa;
+-    e->m->slot_xpa[slot_index] = 0;
+-    e->m->slot_xnext[slot_index] = 0;
+-    e->m->slot_xprev[slot_index] = 0;
+-    e->m->slot_tseg[slot_index] = 0;
++    init_exit_slot(e->m, slot_index, xa);
++    if (e->m->trans_cache.recording) e->exit_lit[e->nsite] = 0;
+     uint32_t to_exit = ~0u;
+     if (check) {
+         put(e, 0xb9400000u | (HV_CPU_EXIT_REQ / 4) << 10 | 28 << 5 | 15); /* ldr w15, [x28, #exit_req] */
+@@ -472,7 +484,11 @@ static void put_branch_exit(Emit *e, uint64_t target, int plain) {
+         uint32_t off = HV_CPU_TLB + hv_tlb_code((uint32_t)(target >> HV_TLB_PAGE_BITS) & (HV_TLB_SIZE - 1), table) * (uint32_t)sizeof(HvTlbEntry) + 16;
+         put(e, 0x91400000u | (off >> 12) << 10 | 28 << 5 | 7);  /* add x7, x28, #off & ~0xfff */
+         put(e, LDR_X(7, 7, off & 0xfff));
+-        put_lit(e, 15, hv_exec_key(target & ~((1ull << HV_TLB_PAGE_BITS) - 1), (int64_t)xa));
++        uint64_t key = hv_exec_key(target & ~((1ull << HV_TLB_PAGE_BITS) - 1), (int64_t)xa);
++        if (e->m->trans_cache.recording) {
++            e->exit_lit[e->nsite] = e->npool + 1;
++            put_pool_lit(e, 15, key);
++        } else put_lit(e, 15, key);
+         put(e, 0xca000000u | 15 << 16 | 7 << 5 | 7);            /* eor x7, x7, x15 */
+         to_miss = e->n;
+         put(e, CBNZ_X(7));                                      /* not mapped so now: the branch cache */
+@@ -1341,14 +1357,14 @@ static void translate_ic_ivau(Emit *e, uint32_t insn, uint64_t pc) {
+     uint32_t o1 = e->nool - 1;
+     put(e, LDR_X(U, T, tlb + 24));
+     put(e, ADD_LSL(A, A, U, 0));                                   /* host address */
+-    put_lit(e, U, (uint64_t)(uintptr_t)ram->host);
++    put_pool_lit(e, U, (uint64_t)(uintptr_t)ram->host);
+     put(e, SUB_X(A, A, U));
+     put(e, UBFM_X(A, A, HV_TLB_PAGE_BITS, 63));                    /* page index in the main RAM */
+     put(e, UBFM_X(U, A, ram->pages_log2, 63));
+     put(e, CBNZ_X(U));                                             /* not in it */
+     put_ool(e, (Ool){.kind = OOL_SYS, .pc = pc, .insn = insn, .nrestore = 3, .restore = {A, T, U}});
+     uint32_t o2 = e->nool - 1;
+-    put_lit(e, U, (uint64_t)(uintptr_t)ram->code_pages);
++    put_pool_lit(e, U, (uint64_t)(uintptr_t)ram->code_pages);
+     put(e, 0x38606800u | (uint32_t)A << 16 | (uint32_t)U << 5 | (uint32_t)U); /* ldrb wU, [xU, xA] */
+     put(e, CBNZ_X(U) & ~(1u << 31));                               /* cbnz wU: code there */
+     put_ool(e, (Ool){.kind = OOL_SYS, .pc = pc, .insn = insn, .nrestore = 3, .restore = {A, T, U}});
+@@ -2617,6 +2633,13 @@ static void record_plan(HvMachine *m, HvBlock *b) {
+             at < (uintptr_t)m->jit.base + (size_t)m->jit.capacity * 4) return;
+         kinds[k] = kind;
+     }
++    for (uint32_t j = 0; j < e->nsite; ++j) {
++        if (!e->exit_lit[j]) continue;
++        uint32_t k = e->exit_lit[j] - 1;
++        if (k >= e->npool) return;
++        kinds[k] = HV_TC_POOL_EXIT_TAG;
++        values[k] = j;
++    }
+     HvTransCachePlan p = { .nhot = e->nhot, .ncold = e->ncold, .pool_at = e->pool_at, .npool = e->npool,
+                            .nrel = e->nrel, .nsite = e->nsite, .flat = (uint8_t)e->flat,
+                            .hot = e->hot, .cold = e->cold, .pool = values, .kinds = kinds,
+@@ -2794,11 +2817,18 @@ _Static_assert(HV_TRANS_CACHE_MAX_WORDS == MAX_WORDS && HV_TRANS_CACHE_MAX_POOL
+ static int use_plan(HvMachine *m, HvBlock *b, const HvTransCachePlan *p, uint32_t ninsns, uint64_t from_pa) {
+     Emit *e = &E;
+     const int moved = b->pa != from_pa;
++    memset(e->exit_lit, 0, p->nsite * sizeof *e->exit_lit);
+     /* The pool as the file keeps it. Two kinds of value were host pointers, and become pointers
+        into this process's mappings again; a region this machine does not have means the plan is
+        not for it. */
+     for (uint32_t k = 0; k < p->npool; k++) {
+         uint8_t kind = p->kinds[k];
++        if (kind == HV_TC_POOL_EXIT_TAG) {
++            uint64_t j = p->pool[k];
++            if (j >= p->nsite || e->exit_lit[j]) return 1;
++            e->exit_lit[j] = k + 1;
++            continue;
++        }
+         if (kind == HV_TC_POOL_PLAIN) { e->pool[k] = p->pool[k]; continue; }
+         uint32_t region = (kind & 0x80u) ? (uint32_t)(kind & HV_TC_POOL_RAM_MASK) : (uint32_t)(kind - 1u);
+         if (region >= (uint32_t)m->nram) return 1;
+@@ -2914,8 +2944,19 @@ int hv_translate_replay(HvMachine *m, HvBlock *b, const uint32_t *code, uint32_t
+     hv_trans_cache_hash_memo_reset();
+     if (rc != 0) return 1;
+     Emit *e = &E;
++    e->m = m;
++    e->flags = b->flags;
++    e->no_ijc = !m->chain;
++    const uint64_t mask = ~((1ull << HV_TLB_PAGE_BITS) - 1);
+     for (uint32_t k = 0; k < e->nsite; k++) {
+-        uint32_t slot = slot_take(m);
++        /* Re-evaluate the mapping after releasing the cache mutex. The
++           fetch comparison and invalidation list must name the same page.
++           Refuse any plan missing the relocation information. */
++        uint64_t target = e->site[k].target;
++        int cross = (target & mask) != (b->va & mask);
++        uint64_t xa = cross ? cross_addend(e, target) : 0;
++        int valid = cross ? xa != 0 && e->exit_lit[k] != 0 : !e->exit_lit[k];
++        uint32_t slot = valid ? slot_take(m) : ~0u;
+         if (slot == ~0u) {
+             /* A stub names a slot in its data, and placement can only name one it was given: with
+                no slot left this plan still has a stub for nothing, so translate the block fresh
+@@ -2925,6 +2966,8 @@ int hv_translate_replay(HvMachine *m, HvBlock *b, const uint32_t *code, uint32_t
+             e->replaying = 0;
+             return 1;
+         }
++        init_exit_slot(m, slot, xa);
++        if (cross) e->pool[e->exit_lit[k] - 1] = hv_exec_key(target & mask, (int64_t)xa);
+         e->site[k].slot = slot;
+         e->site[k].patched = 0; /* placement chains it again if it can now */
+     }

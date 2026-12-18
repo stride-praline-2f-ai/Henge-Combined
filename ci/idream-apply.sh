@@ -154,5 +154,11 @@ test "$(git rev-parse HEAD)" = 92eae20b1973b12ab884d8d3c48e7211deace261
 if [[ ${1:-} == 274 ]]; then exit 0; fi
 git -c user.name='Henge Combined CI' -c user.email='henge-combined@users.noreply.github.com' am --committer-date-is-author-date "$here/idream-275.mbox"
 git diff --check HEAD~1 HEAD
-test "$(git rev-parse HEAD^{tree})" = "$(cat "$here/idream-tree")"
+test "$(git rev-parse HEAD^{tree})" = f7ffbf4b60abe75d56c9a9ce13239f456574b2bf
 test "$(git rev-list --count HEAD)" = 275
+test "$(git rev-parse HEAD)" = 98a8efa9c4d5310472eebed5d4710efa4a7aad4d
+if [[ ${1:-} == 275 ]]; then exit 0; fi
+git -c user.name='Henge Combined CI' -c user.email='henge-combined@users.noreply.github.com' am --committer-date-is-author-date "$here/idream-276.mbox"
+git diff --check HEAD~1 HEAD
+test "$(git rev-parse HEAD^{tree})" = "$(cat "$here/idream-tree")"
+test "$(git rev-list --count HEAD)" = 276
