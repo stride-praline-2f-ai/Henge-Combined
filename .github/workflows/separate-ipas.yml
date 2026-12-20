@@ -1,0 +1,94 @@
+name: Standalone fork IPAs
+on:
+  push:
+    branches: [codex/separate-ipas-20261220]
+    paths: ['.github/workflows/separate-ipas.yml']
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: xcode-27
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: iDream
+            repo: JacobSalih/iDream
+            ref: ce54699322b49cb532c6ab3801e3179d02cc35b4
+          - name: Henge
+            repo: BlkDev9/Henge
+            ref: ebf15297c017990152160299fe514fc5706aa099
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ matrix.repo }}
+          ref: ${{ matrix.ref }}
+          fetch-depth: 0
+          path: Henge
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        if: matrix.name == 'iDream'
+        with:
+          repository: Leviidev/Husk
+          ref: a1c8039673101202e96566110d407ff9408cd3a1
+          path: Husk
+          persist-credentials: false
+      - name: Toolchain
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          brew install xcodegen meson ninja pkg-config libslirp cmake
+          rustup target add aarch64-apple-ios
+      - name: iDream dependencies
+        if: matrix.name == 'iDream'
+        working-directory: Husk
+        run: |
+          echo "HUSK=$PWD" >> "$GITHUB_ENV"
+          echo "IOS_DEPS=$PWD/build/ios-arm64/sysroot" >> "$GITHUB_ENV"
+          echo "HENGE_RELEASE_ROOT=$GITHUB_WORKSPACE/iDream-Releases" >> "$GITHUB_ENV"
+          bash scripts/fetch_sources.sh
+          bash scripts/build_ios.sh libffi glib libslirp
+          bash scripts/build_rppairing_ios.sh
+      - name: Build ${{ matrix.name }}
+        working-directory: Henge
+        run: |
+          set -eo pipefail
+          test "$(git rev-parse HEAD)" = "${{ matrix.ref }}"
+          if [[ "${{ matrix.name }}" = iDream ]]; then
+            find . -name '*.sh' -exec chmod +x {} +
+            zsh ios/scripts/fetch_deps.sh
+            zsh tools/build_ios_restore.sh
+            make ios-lib
+            for p in ios/Henge/Info.plist ios/HengeJITHelper/Info.plist; do
+              /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString 0.0.4" "$p"
+              /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $(git rev-list --count HEAD)" "$p"
+            done
+          else
+            bash ios/scripts/fetch_deps.sh
+          fi
+          zsh ios/scripts/package_ipa.sh
+      - name: Verify archive
+        run: |
+          set -eo pipefail
+          mkdir output
+          if [[ "${{ matrix.name }}" = iDream ]]; then
+            src=$(find iDream-Releases -iname '*.ipa' | head -1)
+          else
+            src="$HOME/Desktop/Henge.ipa"
+          fi
+          out=output/${{ matrix.name }}-$(git -C Henge rev-parse --short=8 HEAD).ipa
+          cp "$src" "$out"
+          unzip -tq "$out"
+          unzip -q "$out" -d check
+          app=$(echo check/Payload/*.app)
+          plutil -lint "$app/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist"
+          exe=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")
+          lipo -verify_arch arm64 "$app/$exe"
+          shasum -a 256 "$out"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}-ipa
+          path: output/*.ipa
+          if-no-files-found: error
