@@ -8,17 +8,17 @@ permissions:
 jobs:
   arm64:
     runs-on: xcode-27
-    timeout-minutes: 20
+    timeout-minutes: 90
     defaults:
       run:
         working-directory: engine
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           path: overlay
           persist-credentials: false
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           repository: JacobSalih/iDream
           ref: ce54699322b49cb532c6ab3801e3179d02cc35b4
@@ -65,3 +65,63 @@ jobs:
           done
           build/test_jit
           build/test_exc
+      - name: Test discontiguous aliases, privileges and remote invalidations
+        run: |
+          set -euo pipefail
+          ulimit -s 65520
+          make -j3 build/test_direct
+          for layout in 0 1; do HV_TLBT=$layout build/test_direct; done
+      - name: Check out pinned upstream build dependencies
+        uses: actions/checkout@v4
+        with:
+          repository: Leviidev/Husk
+          ref: a1c8039673101202e96566110d407ff9408cd3a1
+          path: Husk
+          persist-credentials: false
+      - name: Install build tools and build libraries for iOS
+        working-directory: Husk
+        run: |
+          set -euo pipefail
+          brew install xcodegen meson ninja pkg-config
+          rustup target add aarch64-apple-ios
+          bash scripts/fetch_sources.sh
+          bash scripts/build_ios.sh libffi glib libslirp
+          bash scripts/build_rppairing_ios.sh
+      - name: Build clean iDream with the verified patch
+        run: |
+          set -euo pipefail
+          export HUSK="$GITHUB_WORKSPACE/Husk"
+          export IOS_DEPS="$HUSK/build/ios-arm64/sysroot"
+          export HENGE_RELEASE_ROOT="$GITHUB_WORKSPACE/output"
+          export HENGE_IPA_OUT="$HENGE_RELEASE_ROOT/iDream-Direct.ipa"
+          mkdir -p "$HENGE_RELEASE_ROOT"
+          find . -name '*.sh' -exec chmod +x {} +
+          zsh ios/scripts/fetch_deps.sh
+          zsh tools/build_ios_restore.sh
+          make -j3 ios-lib
+          zsh ios/scripts/package_ipa.sh
+          test -s "$HENGE_IPA_OUT"
+      - name: Verify package, engine marker, architecture and signature
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE/output"
+          unzip -tq iDream-Direct.ipa
+          unzip -q iDream-Direct.ipa -d "$RUNNER_TEMP/verify"
+          app="$RUNNER_TEMP/verify/Payload/Henge.app"
+          exe=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")
+          xcrun lipo -verify_arch arm64 "$app/$exe"
+          codesign --verify --deep --strict "$app"
+          strings "$app/$exe" > "$RUNNER_TEMP/strings"
+          grep -F 'iDream direct RAM requested' "$RUNNER_TEMP/strings"
+          grep -F 'Direct FastMem (Experimental)' "$RUNNER_TEMP/strings"
+          shasum -a 256 iDream-Direct.ipa | tee SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: iDream-Direct
+          path: |
+            output/iDream-Direct.ipa
+            output/SHA256SUMS
+            overlay/direct.patch
+            overlay/README.md
+          if-no-files-found: error
+          retention-days: 14
