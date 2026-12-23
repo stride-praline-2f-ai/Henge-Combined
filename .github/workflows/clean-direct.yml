@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   arm64:
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 20
     defaults:
       run:
@@ -40,3 +40,28 @@ jobs:
           ulimit -s 65520
           make -j3 build/test_mem build/test_mmu build/test_jit build/test_exc
           for t in test_mmu test_mem test_jit test_exc; do build/$t > "$RUNNER_TEMP/$t.log" || { tail -80 "$RUNNER_TEMP/$t.log"; exit 1; }; tail -2 "$RUNNER_TEMP/$t.log"; done
+      - name: Apply only the direct mapping change
+        run: |
+          set -euo pipefail
+          git apply --check ../overlay/direct.patch
+          git apply ../overlay/direct.patch
+          git diff --check
+          make clean
+      - name: Cross compile iPhoneOS engine
+        run: |
+          set -euo pipefail
+          make -j3 build/ios/core/{machine,translate,mmu,direct,dispatch,sysreg,memop}.o build/ios/host/enter.o
+      - name: Compare ARM64 JIT to native execution
+        run: |
+          set -euo pipefail
+          ulimit -s 65520
+          make -j3 build/test_mem build/test_mmu build/test_jit build/test_exc
+          for t in test_mmu test_mem test_jit test_exc; do build/$t > "$RUNNER_TEMP/patched-$t.log" || { tail -80 "$RUNNER_TEMP/patched-$t.log"; exit 1; }; tail -2 "$RUNNER_TEMP/patched-$t.log"; done
+          export HV_DIRECT=1 HV_DIRECT_STATS=1
+          for layout in 0 1; do
+            for group in 0 1; do
+              HV_TLBT=$layout HV_GROUPS=$group build/test_mem
+            done
+          done
+          build/test_jit
+          build/test_exc
