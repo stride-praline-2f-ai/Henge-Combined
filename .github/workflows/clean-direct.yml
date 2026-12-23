@@ -1,0 +1,42 @@
+name: Clean iDream direct FastMem
+on:
+  push:
+    branches: [experiment/idream-direct-fastmem]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  arm64:
+    runs-on: macos-26
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: engine
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: overlay
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: JacobSalih/iDream
+          ref: ce54699322b49cb532c6ab3801e3179d02cc35b4
+          path: engine
+          persist-credentials: false
+      - name: Verify pristine iDream and ARM64 runner
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "ce54699322b49cb532c6ab3801e3179d02cc35b4"
+          test -z "$(git status --porcelain)"
+          uname -m
+          test "$(uname -m)" = arm64
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          sysctl hw.pagesize
+      - name: Stock engine baseline
+        run: |
+          set -euo pipefail
+          ulimit -s 65520
+          make -j3 build/test_mem build/test_mmu build/test_jit build/test_exc
+          for t in test_mmu test_mem test_jit test_exc; do build/$t > "$RUNNER_TEMP/$t.log" || { tail -80 "$RUNNER_TEMP/$t.log"; exit 1; }; tail -2 "$RUNNER_TEMP/$t.log"; done

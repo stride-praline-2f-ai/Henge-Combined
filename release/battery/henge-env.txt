@@ -1,5 +1,0 @@
-# Optional battery profile for iDream-based Henge Combined builds 227 and 228.
-# Applies to every Mac in this app. Remove these entries to restore normal tuning.
-HV_HZ=30
-HV_WFI_SPIN=0
-HV_SYNC_WAIT=1
