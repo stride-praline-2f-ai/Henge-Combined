@@ -7,17 +7,17 @@ on:
       runner:
         description: Mac with a configured iOS device SDK
         type: choice
-        options: [macos-26, self-hosted, xcode-27]
+        options: [macos-26, macos-15, self-hosted, xcode-27]
         default: macos-26
 concurrency:
-  group: clean-idream-b4-${{ github.ref }}
+  group: clean-idream-b4-${{ inputs.runner || 'macos-15' }}-${{ github.ref }}
   cancel-in-progress: true
 permissions:
   contents: read
 jobs:
   arm64:
     if: github.ref == 'refs/heads/codex/idream-m4-touch-reliability'
-    runs-on: ${{ inputs.runner || 'macos-26' }}
+    runs-on: ${{ inputs.runner || 'macos-15' }}
     env:
       HOMEBREW_NO_AUTO_UPDATE: '1'
       HOMEBREW_NO_INSTALL_CLEANUP: '1'
@@ -37,6 +37,9 @@ jobs:
           ref: ce54699322b49cb532c6ab3801e3179d02cc35b4
           path: build-${{ github.run_id }}-${{ github.run_attempt }}/engine
           persist-credentials: false
+      - name: Select the iOS 26 SDK on macOS 15
+        if: runner.environment == 'github-hosted' && (inputs.runner || 'macos-15') == 'macos-15'
+        run: echo "DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer" >> "$GITHUB_ENV"
       - name: Locate the iOS toolchain on this Mac
         run: |
           set -euo pipefail
@@ -343,7 +346,7 @@ jobs:
           shasum -a 256 build.txt iDream-M4-Touch-Display-V2-B4.ipa baseline.txt efficiency.txt benchmarks.csv switches.csv remap.csv stress.txt sync.txt | tee SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
-          name: iDream-M4-Touch-Display-V2-B4-${{ inputs.runner || 'macos-26' }}
+          name: iDream-M4-Touch-Display-V2-B4-${{ inputs.runner || 'macos-15' }}
           path: |
             build-${{ github.run_id }}-${{ github.run_attempt }}/output/iDream-M4-Touch-Display-V2-B4.ipa
             build-${{ github.run_id }}-${{ github.run_attempt }}/output/SHA256SUMS
