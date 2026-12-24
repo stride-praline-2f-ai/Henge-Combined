@@ -13,6 +13,16 @@ V2 is based on the working [V1 revision](https://github.com/stride-praline-2f-ai
 5. For a 120 Hz guest, select 120 Hz in the existing display refresh preference on a compatible device and cold boot. Input pacing and guest display refresh are separate. Low Power Mode, thermal limits, frame scheduling and guest load can reduce throughput.
 6. Disable Enhanced Touch V2 for the original five-contact pipeline. Two device setup errors trigger a five-contact retry. Switch off Touch Display to test the original relay, or disable Native Touch for pointer input. For a complete rollback, shut down fully, sign and reinstall V1 and update its helper from that build.
 
+## Helper recovery
+
+**Install both updated guest components once**, even if the previous app showed Active. Open Terminal in macOS, then choose the setup or update command in Clipboard & Folder Sharing and press Return in Terminal. The parent supervisor and touch companion travel together. An older helper can still connect using the previous protocol, with a fresh attachment on return.
+
+An idle, drained direct panel stays mapped when iDream leaves the foreground. The app waits for the save and resume queue, then requires a new challenge response before accepting contacts. An old reply cannot enable input. A gesture in progress takes the full release and reconnect path. A lost mapping or a missing reply after eight seconds gets a new session. The pointer remains available during setup.
+
+The updated helper limits TCP connection waits, tolerates two transient direct-mode heartbeat errors, and restarts the companion on a broken pipe or 30 consecutive silent one-second pipe polls. Touch availability also uses its own polling traffic, independent of clipboard activity. Recoverable faults retry with increasing delays capped at 30 seconds. Permission and OS version failures still require user action. Choose **Reconnect touch helper** in Details to clear the backoff and restart the handshake immediately.
+
+To check it, switch away while idle and return after the save completes. Look for “Touch helper confirmed the existing USB mapping” in the log. Repeat while dragging and verify the contact is released. Quit the touch companion inside a test guest and check that it returns. Also test a long background stay, a clipboard paste and rapid app switches. If iPadOS terminates the whole host, restarting from a compatible snapshot or cold boot is still required.
+
 ## Changes and evidence
 
 - The high-speed USB touchscreen on port 5 can now use an 84-byte input report. Ten 8-byte records follow the report ID, then the contact count and a 16-bit scan time in 100 microsecond units. Width and height estimate contact diameter in each guest axis from UIKit's major radius and the mapped display rectangle. This is a radius estimate. Finger pressure is never fabricated. Pencil force keeps its original six-bit path.

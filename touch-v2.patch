@@ -380,7 +380,7 @@ index af5f5e6350c5054e7d03977dd66efea681e83122..77664a3a29eb7649ccd1d6936761a600
  int hv_xhci_touchscreen_connect(HvXhci *x, int connected);
  int hv_xhci_touchscreen_connected(HvXhci *x);
 diff --git a/host/native_touch.c b/host/native_touch.c
-index aaa0826cb301852de3bf610d0c181b298dbfaca9..19db48231f5daebaa649a31794815e5c59cf4e52 100644
+index aaa0826cb301852de3bf610d0c181b298dbfaca9..1c317839a33c8d2e0d417e707bca58ee03ffc32d 100644
 --- a/host/native_touch.c
 +++ b/host/native_touch.c
 @@ -7,8 +7,12 @@
@@ -398,17 +398,25 @@ index aaa0826cb301852de3bf610d0c181b298dbfaca9..19db48231f5daebaa649a31794815e5c
  static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
  static pthread_cond_t changed = PTHREAD_COND_INITIALIZER;
  static Frame queue[QUEUE_SIZE], current;
-@@ -42,17 +46,79 @@ static double env_seconds(const char *name, double fallback) {
+@@ -42,17 +46,87 @@ static double env_seconds(const char *name, double fallback) {
  /* In direct mode the companion still associates port 5 with the guest
     display and renews its lease. Only the host writes contact reports.
     All state below is protected by mutex and belongs to one epoch. */
 -enum { DIRECT_USB = 1, TRY_INTEGRATED = 2, TEST_APPKIT = 4 };
 +enum { DIRECT_USB = 1, TRY_INTEGRATED = 2, TEST_APPKIT = 4, ENHANCED = 8, PROMOTION = 16 };
  static int direct;
++static uint32_t challenge_counter;
++static double last_agent;
++static uint32_t next_challenge(void) {
++    if (!++challenge_counter) ++challenge_counter;
++    return challenge_counter;
++}
  static struct {
      Frame down;
      int mapped, retiring, in_flight;
-     uint32_t evidence;
+-    uint32_t evidence;
++    uint32_t evidence, challenge;
++    int can_resume, parked, verifying;
      double sent_at, resume_at, last_input;
 +    double reuse_after[128], sample;
 +    unsigned hz;
@@ -476,10 +484,20 @@ index aaa0826cb301852de3bf610d0c181b298dbfaca9..19db48231f5daebaa649a31794815e5c
      memset(&panel, 0, sizeof panel);
 +    panel.hz = direct & PROMOTION ? 120 : 60;
 +    marker.sample = 0;
++    if (direct) panel.challenge = next_challenge();
      if (usb.connect) usb.connect(usb.context, 0);
      if (++epoch == 0) epoch = 1;
      queued = 0; memset(&current, 0, sizeof current);
-@@ -98,7 +164,8 @@ static void pump_locked(void) {
+@@ -90,7 +164,7 @@ static void fail_direct_locked(const char *why) {
+    frame of each gesture and replace only subsequent motion. Give AppKit a
+    separate lift and retirement before allowing a contact ID to be reused. */
+ static void pump_locked(void) {
+-    if (!direct || status != HV_TOUCH_READY) return;
++    if (!direct || panel.parked || status != HV_TOUCH_READY) return;
+     if (!queued && !panel.down.count && !panel.retiring && !panel.in_flight) return;
+     double t = now();
+     if ((panel.down.count || queued) && t - panel.last_input > 1.0) {
+@@ -98,23 +172,36 @@ static void pump_locked(void) {
          return;
      }
      if (!panel.in_flight && !queued && !panel.retiring) return;
@@ -487,9 +505,11 @@ index aaa0826cb301852de3bf610d0c181b298dbfaca9..19db48231f5daebaa649a31794815e5c
 +    int v2 = direct & ENHANCED;
 +    if (!v2 && t < panel.resume_at) return;
      int drained = usb.drained(usb.context);
-     if (drained < 0 || (!drained && t - panel.sent_at > 1.0)) {
+-    if (drained < 0 || (!drained && t - panel.sent_at > 1.0)) {
++    if (drained < 0 || (!drained && t - panel.sent_at > (panel.down.count ? 1.0 : 2.0))) {
          fail_direct_locked("USB touchscreen disconnected or stalled");
-@@ -107,14 +174,26 @@ static void pump_locked(void) {
+         return;
+     }
      if (!drained) return;
      if (panel.in_flight) {
          panel.in_flight = 0;
@@ -518,7 +538,7 @@ index aaa0826cb301852de3bf610d0c181b298dbfaca9..19db48231f5daebaa649a31794815e5c
      Frame next = {0};
      int lifting = 0;
      if (panel.retiring) {
-@@ -124,22 +203,34 @@ static void pump_locked(void) {
+@@ -124,22 +211,34 @@ static void pump_locked(void) {
          for (size_t i = 0; i < panel.down.count; ++i) {
              if (index_of(want, panel.down.ids[i]) < 0) lifting = 1;
          }
@@ -555,7 +575,7 @@ index aaa0826cb301852de3bf610d0c181b298dbfaca9..19db48231f5daebaa649a31794815e5c
          } else {
              next = *want;
          }
-@@ -152,12 +243,24 @@ static void pump_locked(void) {
+@@ -152,12 +251,24 @@ static void pump_locked(void) {
          if (!panel.retiring && same_ids(&panel.down, &next) &&
              !memcmp(panel.down.x, next.x, next.count * sizeof(double)) &&
              !memcmp(panel.down.y, next.y, next.count * sizeof(double)) &&
@@ -584,7 +604,118 @@ index aaa0826cb301852de3bf610d0c181b298dbfaca9..19db48231f5daebaa649a31794815e5c
          fail_direct_locked("USB touchscreen rejected the report");
          return;
      }
-@@ -233,6 +336,10 @@ uint32_t hv_native_touch_enable(int on) { return enable_mode(on, 0); }
+@@ -170,55 +281,66 @@ static void pump_locked(void) {
+
+ static void expire_locked(void) {
+     double t = now();
+-    /* The guest's own setup runs four phases one after another -- the previous touchscreen
+-       detaching, the new one attaching, the display associating it, and the desktop adopting
+-       it -- and the companion reports once, at the end. A single short window therefore ended
+-       healthy negotiations halfway: the epoch moved on under a helper that was still
+-       configuring, its READY report was stale, and the app re-enabled on the timeout for ever,
+-       unplugging and replugging the touchscreen with every attempt (helper.log 2026-12-10:
+-       command epoch 2..10, each setup dead at the four-second window). The window for a
+-       companion that has taken the command is long enough for its whole run; one that never
+-       takes it is absent rather than slow, and still says so promptly. Only the helper's own
+-       reports keep a ready session alive. Which window applies is a flag, not a picked>started
+-       comparison: the companion parked in the long poll is woken by the enable itself, and its
+-       taking can land in the same clock tick as the enable -- the comparison then read false,
+-       the session kept the five-second absent window, timed out under a helper that was still
+-       configuring, and the epoch moved on for ever. */
+-    /* A ready session lives on the companion's reports alone, and its window is
+-       three seconds: a live companion reports every poll cycle, a dead one is
+-       still caught promptly, and a momentary stall no longer tears the
+-       touchscreen out. The sender's old 0.7-second heartbeat here ended healthy
+-       sessions: it sat behind the app's UI thread, whose gaps are ordinary
+-       jitter for this transport, so a busy moment ended the session, and the
+-       reconnect -- a full USB re-setup -- was the "disconnect at a random time".
+-       A held finger whose sender stopped is the USB device's watchdog's case
+-       (xhci.c): it lifts the contact; silence with nothing held needs nothing. */
+-    if (enabled && status == HV_TOUCH_READY &&
+-        t - last_helper > env_seconds("HV_TOUCH_READY_SECONDS", HV_TOUCH_READY_SECONDS)) {
+-        fprintf(stderr, "hengevm: native touch: the ready session ended; the Mac's companion went silent %.1f s (epoch %u)\n",
+-                t - last_helper, epoch);
++    /* Only an idle, fully drained direct device may be parked. Contact
++       and USB watchdogs remain in force for any active gesture. */
++    if (!enabled || panel.parked) return;
++    const int idle = direct && !panel.down.count && !queued && !panel.retiring && !panel.in_flight;
++    if (status == HV_TOUCH_READY &&
++        t - last_helper > env_seconds("HV_TOUCH_READY_SECONDS", idle ? 8.0 : HV_TOUCH_READY_SECONDS)) {
++        fprintf(stderr, "hengevm: native touch: companion silent %.1f s (epoch %u)\n", t-last_helper, epoch);
++        snprintf(reason, sizeof reason, "touch companion stopped replying");
+         enabled = 0; reset_locked(); status = HV_TOUCH_TIMEOUT;
+         return;
+     }
+-    /* The guest's own setup runs four phases one after another -- the previous touchscreen
+-        detaching, the new one attaching, the display associating it, and the desktop adopting
+-        it -- and the companion reports once, at the end. A single short window therefore ended
+-        healthy negotiations halfway: the epoch moved on under a helper that was still
+-        configuring, its READY report was stale, and the app re-enabled on the timeout for ever,
+-        unplugging and replugging the touchscreen with every attempt (helper.log 2026-12-10:
+-        command epoch 2..10, each setup dead at the four-second window). The window for a
+-        companion that has taken the command is long enough for its whole run; one that never
+-        takes it is absent rather than slow, and still says so promptly. Only the helper's own
+-        reports keep a ready session alive. Which window applies is a flag, not a picked>started
+-        comparison: the companion parked in the long poll is woken by the enable itself, and its
+-        taking can land in the same clock tick as the enable -- the comparison then read false,
+-        the session kept the five-second absent window, timed out under a helper that was still
+-        configuring, and the epoch moved on for ever. */
+-    if (enabled && status == HV_TOUCH_WAITING && t - (taken ? picked : started) >
+-                        (taken ? env_seconds("HV_TOUCH_SETUP_SECONDS", HV_TOUCH_SETUP_SECONDS)
+-                               : env_seconds("HV_TOUCH_ABSENT_SECONDS", HV_TOUCH_ABSENT_SECONDS))) {
++    /* A fresh association can take four long phases. A retained mapping
++       only needs one poll and a reply to a new challenge. */
++    if (status == HV_TOUCH_WAITING) {
++        double limit = panel.verifying ? env_seconds("HV_TOUCH_REJOIN_SECONDS", 8.0) :
++            (taken ? env_seconds("HV_TOUCH_SETUP_SECONDS", HV_TOUCH_SETUP_SECONDS)
++                   : env_seconds("HV_TOUCH_ABSENT_SECONDS", HV_TOUCH_ABSENT_SECONDS));
++        if (t - ((!panel.verifying && taken) ? picked : started) > limit) {
++            snprintf(reason, sizeof reason, "%s", panel.verifying ? "resume heartbeat expired" :
++                     (taken ? "touchscreen setup timed out" : "touch companion did not pick up the request"));
++            enabled = 0; reset_locked(); status = HV_TOUCH_TIMEOUT;
++        }
++    }
++}
++int hv_native_touch_agent_recent(void) {
++    pthread_mutex_lock(&mutex);
++    int recent = last_agent > 0 && now() - last_agent < 8.0;
++    pthread_mutex_unlock(&mutex);
++    return recent;
++}
++int hv_native_touch_park(void) {
++    pthread_mutex_lock(&mutex);
++    expire_locked();
++    pump_locked();
++    int ok = enabled && direct && status == HV_TOUCH_READY && panel.can_resume && panel.mapped &&
++             !queued && !panel.down.count && !panel.in_flight && !panel.retiring &&
++             usb.drained && usb.drained(usb.context) == 1;
++    if (ok) {
++        panel.parked = 1;
++        panel.sample = marker.sample = 0;
++    }
++    pthread_mutex_unlock(&mutex);
++    return ok;
++}
++int hv_native_touch_resume(void) {
++    pthread_mutex_lock(&mutex);
++    int ok = panel.parked && enabled && status == HV_TOUCH_READY && panel.mapped &&
++             usb.drained && usb.drained(usb.context) == 1;
++    if (ok) {
++        panel.parked = 0;
++        panel.verifying = 1;
++        panel.challenge = next_challenge();
++        started = now(); taken = 0; picked = 0;
++        status = HV_TOUCH_WAITING;
++        pthread_cond_broadcast(&changed);
++    } else if (panel.parked) {
+         enabled = 0; reset_locked(); status = HV_TOUCH_TIMEOUT;
+     }
++    pthread_mutex_unlock(&mutex);
++    return ok;
+ }
+ static uint32_t enable_mode(int on, int use_direct) {
+     pthread_mutex_lock(&mutex);
+@@ -233,6 +355,10 @@ uint32_t hv_native_touch_enable(int on) { return enable_mode(on, 0); }
  uint32_t hv_native_touch_enable_display(int integrated, int probe) {
      return enable_mode(1, DIRECT_USB | (integrated ? TRY_INTEGRATED : 0) | (probe ? TEST_APPKIT : 0));
  }
@@ -595,7 +726,7 @@ index aaa0826cb301852de3bf610d0c181b298dbfaca9..19db48231f5daebaa649a31794815e5c
  uint32_t hv_native_touch_enable_direct(void) { return hv_native_touch_enable_display(0, 0); }
  uint32_t hv_native_touch_evidence(void) {
      pthread_mutex_lock(&mutex);
-@@ -265,26 +372,43 @@ int hv_native_touch_submit(uint32_t generation, const uint8_t *ids, const double
+@@ -265,26 +391,43 @@ int hv_native_touch_submit(uint32_t generation, const uint8_t *ids, const double
      return hv_native_touch_pressure(generation, ids, x, y, NULL, count);
  }
  int hv_native_touch_pressure(uint32_t generation, const uint8_t *ids, const double *x, const double *y, const uint8_t *pressure, size_t count) {
@@ -626,7 +757,7 @@ index aaa0826cb301852de3bf610d0c181b298dbfaca9..19db48231f5daebaa649a31794815e5c
      }
      pthread_mutex_lock(&mutex); expire_locked();
 -    if (!enabled || status != HV_TOUCH_READY || generation != epoch) { pthread_mutex_unlock(&mutex); return 0; }
-+    if (!enabled || status != HV_TOUCH_READY || generation != epoch || (!(direct & ENHANCED) && count > 5)) { pthread_mutex_unlock(&mutex); return 0; }
++    if (!enabled || panel.parked || status != HV_TOUCH_READY || generation != epoch || (!(direct & ENHANCED) && count > 5)) { pthread_mutex_unlock(&mutex); return 0; }
      if (direct) {
          pump_locked();
          if (status != HV_TOUCH_READY) { pthread_mutex_unlock(&mutex); return 0; }
@@ -641,16 +772,69 @@ index aaa0826cb301852de3bf610d0c181b298dbfaca9..19db48231f5daebaa649a31794815e5c
              queue[queued-1] = frame;
          } else if (queued < QUEUE_SIZE) {
              queue[queued++] = frame;
-@@ -313,7 +437,7 @@ void hv_native_touch_report(uint32_t generation, int value) {
+@@ -311,9 +454,25 @@ void hv_native_touch_report(uint32_t generation, int value) {
+     hv_native_touch_report_info(generation, value, 0);
+ }
  void hv_native_touch_report_info(uint32_t generation, int value, uint32_t evidence) {
++    hv_native_touch_ack(generation, value, evidence, 0);
++}
++void hv_native_touch_ack(uint32_t generation, int value, uint32_t evidence, uint32_t challenge) {
      pthread_mutex_lock(&mutex); expire_locked();
      if (enabled && generation == epoch && value >= HV_TOUCH_READY && value <= HV_TOUCH_DEVICE) {
 -        if (direct && value == HV_TOUCH_READY && (!panel.mapped || !usb.report || !usb.drained)) {
++        if (direct && value == HV_TOUCH_READY) {
++            if ((panel.verifying || panel.can_resume || challenge) && challenge != panel.challenge) {
++                pthread_mutex_unlock(&mutex);
++                return;
++            }
++            if (panel.verifying && (!usb.drained || usb.drained(usb.context) != 1)) {
++                fail_direct_locked("USB mapping was lost during pause");
++                pthread_mutex_unlock(&mutex);
++                return;
++            }
++            panel.can_resume = challenge != 0;
++            panel.verifying = 0;
++        }
 +        if (direct && value == HV_TOUCH_READY && (!panel.mapped || !usb.report || !usb.drained || ((direct & ENHANCED) && !usb.v2))) {
              fail_direct_locked("touchscreen did not confirm display mapping");
              pthread_mutex_unlock(&mutex);
              return;
-@@ -424,7 +548,12 @@ size_t hv_native_touch_usb_state(char *json, size_t capacity) {
+@@ -342,6 +501,7 @@ void hv_native_touch_report_info(uint32_t generation, int value, uint32_t eviden
+ size_t hv_native_touch_next(char *json, size_t capacity) {
+     if (capacity < 1024) return 0;
+     pthread_mutex_lock(&mutex); expire_locked();
++    last_agent = now();
+     if ((direct || !queued) && !(enabled && status == HV_TOUCH_WAITING && !taken)) {
+         struct timespec until; clock_gettime(CLOCK_REALTIME, &until);
+         until.tv_nsec += 250000000;
+@@ -363,8 +523,9 @@ size_t hv_native_touch_next(char *json, size_t capacity) {
+     }
+     size_t n = (size_t)snprintf(json, capacity,
+         "{\"version\":1,\"epoch\":%u,\"enabled\":%s,\"usb\":%s,"
+-        "\"integrated\":%s,\"probe\":%s,\"contacts\":[",
++        "\"challenge\":%u,\"integrated\":%s,\"probe\":%s,\"contacts\":[",
+         epoch, enabled ? "true" : "false", usb.connect ? "true" : "false",
++        enabled && direct ? panel.challenge : 0,
+         enabled && (direct & TRY_INTEGRATED) ? "true" : "false",
+         enabled && (direct & TEST_APPKIT) ? "true" : "false");
+     for (size_t i = 0; i < current.count; i++) n += (size_t)snprintf(json+n, capacity-n,
+@@ -407,13 +568,14 @@ const char *hv_native_touch_last_reason(void) {
+
+ void hv_native_touch_set_usb(const HvNativeTouchUSB *transport) {
+     pthread_mutex_lock(&mutex);
+-    enabled = direct = 0; reset_locked();
++    enabled = direct = 0; last_agent = 0; reset_locked();
+     usb = transport ? *transport : (HvNativeTouchUSB){0};
+     pthread_mutex_unlock(&mutex);
+ }
+
+ size_t hv_native_touch_usb_state(char *json, size_t capacity) {
+     pthread_mutex_lock(&mutex); expire_locked();
++    last_agent = now();
+     int connected = usb.connected && usb.connected(usb.context);
+     int n = snprintf(json, capacity, "{\"version\":1,\"epoch\":%u,\"available\":%s,\"connected\":%s}",
+                      epoch, usb.connect ? "true" : "false", connected ? "true" : "false");
+@@ -424,7 +586,12 @@ size_t hv_native_touch_usb_state(char *json, size_t capacity) {
  int hv_native_touch_usb_connect(uint32_t generation, int connected) {
      if (connected != 0 && connected != 1) return 0;
      pthread_mutex_lock(&mutex); expire_locked();
@@ -664,7 +848,7 @@ index aaa0826cb301852de3bf610d0c181b298dbfaca9..19db48231f5daebaa649a31794815e5c
      if (accepted && !connected) {
          panel.mapped = 0;
          if (direct && status == HV_TOUCH_READY) fail_direct_locked("guest disconnected the touchscreen");
-@@ -438,7 +567,10 @@ int hv_native_touch_usb_report(uint32_t generation, const uint8_t report[32]) {
+@@ -438,7 +605,10 @@ int hv_native_touch_usb_report(uint32_t generation, const uint8_t report[32]) {
      /* The startup dispatch is neutral. Contacts cannot precede readiness. */
      int accepted = enabled && generation == epoch && usb.report &&
                     ((status == HV_TOUCH_READY && !direct) || (status == HV_TOUCH_WAITING && report[31] == 0)) &&
@@ -677,7 +861,7 @@ index aaa0826cb301852de3bf610d0c181b298dbfaca9..19db48231f5daebaa649a31794815e5c
  }
 
 diff --git a/host/native_touch.h b/host/native_touch.h
-index 78cb3d935a3699b24cb79da69b964420045270e0..9a7d335f3c20abb02f97e16a09c3fde23b738893 100644
+index 78cb3d935a3699b24cb79da69b964420045270e0..41e98c638ecb87a3011ff038b7539e05733c8e30 100644
 --- a/host/native_touch.h
 +++ b/host/native_touch.h
 @@ -2,6 +2,22 @@
@@ -703,7 +887,18 @@ index 78cb3d935a3699b24cb79da69b964420045270e0..9a7d335f3c20abb02f97e16a09c3fde2
  /* Prototype protocol v1. Contacts are normalized to the guest display, not the host view. */
  enum { HV_TOUCH_OFF, HV_TOUCH_WAITING, HV_TOUCH_READY, HV_TOUCH_VERSION,
         HV_TOUCH_PERMISSION, HV_TOUCH_DEVICE, HV_TOUCH_TIMEOUT };
-@@ -38,6 +54,8 @@ typedef struct HvNativeTouchUSB {
+@@ -11,6 +27,10 @@ uint32_t hv_native_touch_enable_direct(void);
+ uint32_t hv_native_touch_enable_display(int integrated, int probe);
+ uint32_t hv_native_touch_evidence(void);
+ void hv_native_touch_report_info(uint32_t epoch, int status, uint32_t evidence);
++int hv_native_touch_park(void);
++int hv_native_touch_resume(void);
++int hv_native_touch_agent_recent(void);
++void hv_native_touch_ack(uint32_t generation, int status, uint32_t evidence, uint32_t challenge);
+ int hv_native_touch_poll(void);
+ uint32_t hv_native_touch_epoch(void);
+ uint32_t hv_native_touch_reset(void);
+@@ -38,6 +58,8 @@ typedef struct HvNativeTouchUSB {
      int (*mapped)(void *context);
      /* 1 when the IN ring is clear, 0 for backpressure, -1 on detach. */
      int (*drained)(void *context);
@@ -712,6 +907,45 @@ index 78cb3d935a3699b24cb79da69b964420045270e0..9a7d335f3c20abb02f97e16a09c3fde2
  } HvNativeTouchUSB;
  void hv_native_touch_set_usb(const HvNativeTouchUSB *transport);
  size_t hv_native_touch_usb_state(char *json, size_t capacity);
+diff --git a/host/share.c b/host/share.c
+index c266fb267ed6d42cd8f92beb41141269891993d3..e71dfaf21ff269100f8d9cd8c887186f9f99e957 100644
+--- a/host/share.c
++++ b/host/share.c
+@@ -814,16 +814,17 @@ static int serve_henge(Conn *c, Request *r, size_t prefix_len) {
+         size_t length;
+         char *body = body_small(c, r, &length);
+         if (!body) return -1;
+-        unsigned generation, evidence = 0;
++        unsigned generation, evidence = 0, challenge = 0;
+         int status, used = 0;
+         int ok = sscanf(body, "%u %d %n", &generation, &status, &used) == 2 &&
+                  status >= HV_TOUCH_READY && status <= HV_TOUCH_DEVICE;
+         if (ok && status == HV_TOUCH_READY && body[used]) {
+             char extra;
+-            ok = sscanf(body + used, "hid=%u%c", &evidence, &extra) == 1 && evidence <= 255;
++            ok = (sscanf(body + used, "hid=%u ack=%u%c", &evidence, &challenge, &extra) == 2 ||
++                  sscanf(body + used, "hid=%u%c", &evidence, &extra) == 1) && evidence <= 255;
+         }
+         if (ok) {
+-            hv_native_touch_report_info(generation, status, evidence);
++            hv_native_touch_ack(generation, status, evidence, challenge);
+             if (status != HV_TOUCH_READY && body[used] && generation == hv_native_touch_epoch())
+                 hv_native_touch_reason(body + used);
+         }
+@@ -977,7 +978,13 @@ static void *listener(void *arg) {
+         }
+         int on = 1;
+         setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on);
++        /* Reclaim abandoned connections after a guest resume. This is
++           an inactivity limit per read/write, not a file transfer limit. */
++        struct timeval timeout = {.tv_sec = 90};
++        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout);
++        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof timeout);
+         Conn *c = calloc(1, sizeof *c);
++        if (!c) { close(fd); continue; }
+         c->fd = fd;
+         pthread_t t;
+         pthread_attr_t a;
 diff --git a/host/touch_report.h b/host/touch_report.h
 new file mode 100644
 index 0000000000000000000000000000000000000000..bf39de3e588c4733e21d71fe6cc118611b7d1705
@@ -767,8 +1001,25 @@ index 0339d987fa4bd10f18fa8a95b80ede0fc4cb3d25..bcedc0df41f2c144abbffb3c30a994c9
      private static var lastKey: CFTimeInterval = 0
 
      /// With the on-screen keyboard's view holding the keyboard, iOS may also offer a hardware key as
+diff --git a/ios/Henge/InstantResume.swift b/ios/Henge/InstantResume.swift
+index 23a093416624b189eb4093325e027c09c22708ff..64c5087f34460241184d77121b96bae371d15858 100644
+--- a/ios/Henge/InstantResume.swift
++++ b/ios/Henge/InstantResume.swift
+@@ -134,9 +134,11 @@ enum InstantResume {
+
+     /// Back in the foreground before iOS closed Henge (or active again after a moment inactive): the saved file, if
+     /// any, is out of date the moment the Mac runs on.
+-    static func cameBack(_ mac: VirtualMac) {
++    static func cameBack(_ mac: VirtualMac, finished: @escaping () -> Void) {
+         let generation = henge_vm_generation()
+         queue.async {
++            // The UI can be active while the serial save is still running.
++            defer { DispatchQueue.main.async { finished() } }
+             guard henge_vm_generation() == generation, henge_vm_state() == 4 else { return }
+             if henge_vm_continue() == 0 {
+                 discardConsumed(for: mac)
 diff --git a/ios/Henge/NativeTouchSession.swift b/ios/Henge/NativeTouchSession.swift
-index 0852f2e37b0029da98bce4eee6b8df0350206774..c421f99eb100ef4dfa60610d8a401d1c9affa1f9 100644
+index 0852f2e37b0029da98bce4eee6b8df0350206774..b87706e77fd611b7a77989c6a664b2974af9a2da 100644
 --- a/ios/Henge/NativeTouchSession.swift
 +++ b/ios/Henge/NativeTouchSession.swift
 @@ -15,6 +15,10 @@ final class NativeTouchSession {
@@ -782,7 +1033,52 @@ index 0852f2e37b0029da98bce4eee6b8df0350206774..c421f99eb100ef4dfa60610d8a401d1c
      static let integratedKey = "nativeTouchIntegratedPanel"
      private(set) var direct = false
      private var integrated = false
-@@ -80,13 +84,14 @@ final class NativeTouchSession {
+@@ -53,10 +57,40 @@ final class NativeTouchSession {
+             HengeLog.log("input", "Touch Display " + summary)
+         }
+     }
+-    /// A setup that runs out of time is tried again this many times: the Mac has to
+-    /// enumerate the USB device inside the helper's window, and an emulated macOS
+-    /// that is busy can miss it once. Permission and version failures are not retried.
+-    private static let setupRetries = 3
++    private var parked = false
++    private var resuming = false
++    private var activeConnection = false
++
++    func suspendInput() {
++        if parked { return }
++        if ready && direct && hv_native_touch_park() != 0 {
++            parked = true
++            ready = false
++            HengeLog.log("input", "Touch Display paused with an idle digitiser")
++        } else {
++            stop()
++        }
++    }
++
++    func resumeInput() {
++        guard parked else { return }
++        parked = false
++        if hv_native_touch_resume() != 0 {
++            resuming = true
++            status = 1
++            HengeLog.log("input", "Checking the existing touch connection")
++        } else {
++            stop()
++        }
++    }
++
++    func reconnect() {
++        probePending = false
++        changedRequest()
++        lastCheck = ""
++        HengeLog.log("input", "Reconnecting the touch helper on request")
++    }
++
+     private let defaults: UserDefaults
+     private let now: () -> TimeInterval
+     private var attempted = false
+@@ -80,13 +114,14 @@ final class NativeTouchSession {
 
      func changedRequest() {
          stop()
@@ -798,7 +1094,7 @@ index 0852f2e37b0029da98bce4eee6b8df0350206774..c421f99eb100ef4dfa60610d8a401d1c
          // The switch now lives in Settings, not beside this session: read what it stored, and
          // a change made while the Mac runs acts like a toggle here.
          if defaults.bool(forKey: Self.key) != requested {
-@@ -95,7 +100,9 @@ final class NativeTouchSession {
+@@ -95,7 +130,9 @@ final class NativeTouchSession {
          }
          let useDisplay = defaults.bool(forKey: Self.directKey)
          let tryPanel = useDisplay && (defaults.object(forKey: Self.integratedKey) as? Bool ?? true)
@@ -809,12 +1105,22 @@ index 0852f2e37b0029da98bce4eee6b8df0350206774..c421f99eb100ef4dfa60610d8a401d1c
              changedRequest()
              direct = useDisplay
              integrated = tryPanel
-@@ -124,11 +131,18 @@ final class NativeTouchSession {
+@@ -110,7 +147,7 @@ final class NativeTouchSession {
+         }
+         wasActive = true
+         // Booting the guest can take much longer than the negotiation timeout.
+-        guard helperRunning else {
++        guard helperRunning || resuming || hv_native_touch_agent_recent() != 0 else {
+             if attempted { stop() }
+             wasActive = true
+             status = 1
+@@ -124,27 +161,48 @@ final class NativeTouchSession {
          }
          if !attempted {
              attempted = true
 -            let epoch = direct ? hv_native_touch_enable_display(integrated ? 1 : 0, probePending ? 1 : 0)
 -                               : hv_native_touch_enable(1)
++            activeConnection = false
 +            enhanced = direct && wantsEnhanced && !compatibility
 +            let epoch: UInt32
 +            if enhanced {
@@ -831,18 +1137,43 @@ index 0852f2e37b0029da98bce4eee6b8df0350206774..c421f99eb100ef4dfa60610d8a401d1c
              HengeLog.log("input", "Asked the Mac's helper, epoch \(epoch)")
          }
          status = hv_native_touch_status()
-@@ -139,6 +153,10 @@ final class NativeTouchSession {
-         if status == 6 { retryAfter = now() + 2 }
-         if status == 5, retries < Self.setupRetries {
-             retries += 1
-+            if enhanced && retries >= 2 {
+         ready = status == 2
+-        if ready { retries = 0; recordEvidence() }
+-        // Retry timeouts and bound setup retries. Version and permission
+-        // errors need a configuration change.
+-        if status == 6 { retryAfter = now() + 2 }
+-        if status == 5, retries < Self.setupRetries {
+-            retries += 1
+-            retryAfter = now() + 3
++        if ready {
++            if resuming { HengeLog.log("input", "Touch helper confirmed the existing USB mapping") }
++            activeConnection = true
++            retries = 0
++            recordEvidence()
++        }
++        if status != 1 { resuming = false }
++        // Transport faults remain recoverable during long app switches.
++        // Back off to 30 seconds. Permission and version errors stay stopped.
++        if status == 5 || status == 6 {
++            retries = min(6, retries + 1)
++            if enhanced && status == 5 && !activeConnection && retries >= 2 {
 +                compatibility = true
 +                HengeLog.log("input", "Retrying with the five-contact digitiser")
 +            }
-             retryAfter = now() + 3
++            let delay = min(30, (status == 6 ? 2 : 3) * (1 << (retries - 1)))
++            retryAfter = now() + Double(delay)
          }
          logStatus(status)
-@@ -178,3 +196,16 @@ final class NativeTouchSession {
+     }
+
+     func stop() {
++        parked = false
++        resuming = false
++        activeConnection = false
+         if hv_native_touch_status() == 2 { recordEvidence() }
+         hv_native_touch_enable(0)
+         ready = false
+@@ -178,3 +236,16 @@ final class NativeTouchSession {
          }
      }
  }
@@ -1123,10 +1454,10 @@ index 6826cd230739e47eb6e160a4d11e1a612477be0c..7d665a5d81691adcb6ed82b68d1f1e23
              _ = hv_native_touch_pressure(generation, ids, x, y, pressure, ids.count)
          }
 diff --git a/ios/Henge/SessionView.swift b/ios/Henge/SessionView.swift
-index dc77f3436275c61a961ff2b32adee87ec32d0ef2..395a3097911a786554daad2998c14ff6b98d85d1 100644
+index dc77f3436275c61a961ff2b32adee87ec32d0ef2..624dc4fff931049f7dc417c71384553f49a42ef0 100644
 --- a/ios/Henge/SessionView.swift
 +++ b/ios/Henge/SessionView.swift
-@@ -62,6 +62,10 @@ struct SessionView: View {
+@@ -62,6 +62,12 @@ struct SessionView: View {
      @AppStorage(NativeTouchSession.key) private var nativeTouchEnabled = false
      @AppStorage(NativeTouchSession.directKey) private var directUSB = false
      @AppStorage(NativeTouchSession.integratedKey) private var tryIntegrated = true
@@ -1134,16 +1465,18 @@ index dc77f3436275c61a961ff2b32adee87ec32d0ef2..395a3097911a786554daad2998c14ff6
 +    @AppStorage("nativeTouchV2Palm") private var rejectPalms = true
 +    @AppStorage("nativeTouchV2Spotlight") private var spotlightPull = false
 +    @State private var measuringTouch = false
++    @State private var inputSuspended = false
++    @State private var resumeTicket: UInt64 = 0
      @State private var nativeTouch = NativeTouchSession()
      @State private var helperOutdated = false
      @State private var shown = CGSize(width: 0.5, height: 0.5) // how much of the Mac's screen the zoomed view shows
-@@ -148,8 +152,11 @@ struct SessionView: View {
+@@ -148,8 +154,11 @@ struct SessionView: View {
                      }
                      .position(x: layout.screen.midX, y: layout.screen.midY)
                  if state != 2 {
 -                    if nativeTouch.ready && !display.isExternal {
 -                        NativeTouchSurface(imageRect: layout.screen.offsetBy(dx: -layout.touch.minX, dy: -layout.touch.minY), revealsControls: controlsHidden, directUSB: nativeTouch.direct).frame(width: layout.touch.width, height: layout.touch.height).position(x: layout.touch.midX, y: layout.touch.midY)
-+                    if keepPanelInDetails {
++                    if keepPanelInDetails && nativeTouch.ready {
 +                        Color.clear.allowsHitTesting(false)
 +                    } else if nativeTouch.ready && !display.isExternal {
 +                        NativeTouchSurface(imageRect: layout.screen.offsetBy(dx: -layout.touch.minX, dy: -layout.touch.minY), revealsControls: controlsHidden && !v2Active, directUSB: nativeTouch.direct,
@@ -1151,7 +1484,7 @@ index dc77f3436275c61a961ff2b32adee87ec32d0ef2..395a3097911a786554daad2998c14ff6
                      } else {
                      Trackpad(
                          touchMode: touchMode,
-@@ -192,6 +199,30 @@ struct SessionView: View {
+@@ -192,6 +201,30 @@ struct SessionView: View {
                          floatingControls(layout)
                              .zIndex(10)
                      }
@@ -1182,7 +1515,7 @@ index dc77f3436275c61a961ff2b32adee87ec32d0ef2..395a3097911a786554daad2998c14ff6
                      if pointerRefused && !showRevealHint {
                          Label(L10n.text("Set iDream to full screen to pass trackpad or mouse input to the virtual Mac"), systemImage: "cursorarrow.rays")
                              .font(.system(size: 15, weight: .medium))
-@@ -203,7 +234,7 @@ struct SessionView: View {
+@@ -203,7 +236,7 @@ struct SessionView: View {
                              .allowsHitTesting(false)
                      }
                      if showRevealHint {
@@ -1191,7 +1524,7 @@ index dc77f3436275c61a961ff2b32adee87ec32d0ef2..395a3097911a786554daad2998c14ff6
                              .font(.system(size: 15, weight: .medium))
                              .foregroundStyle(.white)
                              .padding(.horizontal, 18).padding(.vertical, 12)
-@@ -260,6 +291,7 @@ struct SessionView: View {
+@@ -260,6 +293,7 @@ struct SessionView: View {
          }
          .statusBarHidden(zoomed || Device.isPad)
          .persistentSystemOverlays(.hidden)
@@ -1199,7 +1532,7 @@ index dc77f3436275c61a961ff2b32adee87ec32d0ef2..395a3097911a786554daad2998c14ff6
          .sheet(isPresented: $showDetails) { details }
          .confirmationDialog(L10n.format("Force shut down \"%@\"?", String(describing: mac.name)), isPresented: $confirmStop, titleVisibility: .visible) {
              Button(L10n.text("Force Shut Down"), role: .destructive) { finish() }
-@@ -270,8 +302,11 @@ struct SessionView: View {
+@@ -270,8 +304,11 @@ struct SessionView: View {
              zoomFollowing?.cancel()
              zoomFollowing = on ? Task { await followPointer() } : nil
          }
@@ -1212,22 +1545,54 @@ index dc77f3436275c61a961ff2b32adee87ec32d0ef2..395a3097911a786554daad2998c14ff6
          .onChange(of: nativeTouch.ready) { if !$0 { henge_vm_touch_cursor(0) } }
          .onReceive(NotificationCenter.default.publisher(for: ProcessInfo.thermalStateDidChangeNotification)
              .receive(on: RunLoop.main)) { _ in
-@@ -323,6 +358,8 @@ struct SessionView: View {
+@@ -283,7 +320,13 @@ struct SessionView: View {
+             guard phase != .active else {
+                 applyHostHeat(ProcessInfo.processInfo.thermalState)
+                 display.refresh()
+-                InstantResume.cameBack(currentMac)
++                let ticket = resumeTicket
++                InstantResume.cameBack(currentMac) {
++                    guard ticket == resumeTicket, scenePhase == .active else { return }
++                    if henge_vm_state() == 1 { nativeTouch.resumeInput() }
++                    else { nativeTouch.stop() }
++                    inputSuspended = false
++                }
+                 return
+             }
+             HardwareKeys.releaseAll()
+@@ -291,7 +334,9 @@ struct SessionView: View {
+             HardwareMouse.shared.releaseButtons()
+             henge_vm_absolute_cancel()
+             VolumeClicks.shared.releaseButtons()
+-            nativeTouch.stop()
++            resumeTicket &+= 1
++            inputSuspended = true
++            nativeTouch.suspendInput()
+             if phase == .inactive { InstantResume.pause() }
+             if phase == .background && bootRAM > 0 { InstantResume.suspend(currentMac, ramMB: bootRAM, cpus: bootCPUs) }
+         }
+@@ -322,7 +367,10 @@ struct SessionView: View {
+             LocationForwarder.shared.stop()
              MdnsBridge.shared.stop()
              MicForwarder.shared.unregister()
++            resumeTicket &+= 1
              CameraForwarder.shared.unregister()
 +            hv_native_touch_measure(0)
 +            measuringTouch = false
              nativeTouch.stop()
          }
          .modifier(ExternalMacDisplayModifier(presentation: MacPresentation(display: display, aspect: mac.aspect)))
-@@ -332,14 +369,21 @@ struct SessionView: View {
+@@ -332,14 +380,25 @@ struct SessionView: View {
              guard nativeTouchEnabled else { nativeTouch.stop(); return }
              defer { nativeTouch.stop() }
              while !Task.isCancelled {
 -                nativeTouch.poll(active: state == 1 && scenePhase == .active && !pointerNeeded && !display.isExternal,
 -                                 helperRunning: Sharing.helperRunning)
-+                nativeTouch.poll(active: state == 1 && scenePhase == .active && (!pointerNeeded || keepPanelInDetails) && !display.isExternal,
++                if inputSuspended || scenePhase != .active || henge_vm_state() == 4 {
++                    try? await Task.sleep(for: .milliseconds(150))
++                    continue
++                }
++                nativeTouch.poll(active: henge_vm_state() == 1 && (!pointerNeeded || keepPanelInDetails) && !display.isExternal,
 +                                 helperRunning: Sharing.helperRunning, maxHz: Int(Device.maxDisplayRefreshHz))
                  try? await Task.sleep(for: .milliseconds(nativeTouch.ready ? 1000 : 500))
              }
@@ -1239,13 +1604,13 @@ index dc77f3436275c61a961ff2b32adee87ec32d0ef2..395a3097911a786554daad2998c14ff6
 +        nativeTouch.ready && nativeTouch.enhanced && !pointerNeeded && !display.isExternal && scenePhase == .active
 +    }
 +    private var keepPanelInDetails: Bool {
-+        showDetails && nativeTouch.ready && nativeTouch.enhanced && !confirmStop && error == nil && state == 1
++        showDetails && nativeTouch.direct && !confirmStop && error == nil && henge_vm_state() == 1
 +    }
 +
      private var pointerNeeded: Bool { state == 2 || showDetails || confirmStop || error != nil }
 
      // MARK: Layout
-@@ -781,6 +825,17 @@ struct SessionView: View {
+@@ -781,6 +840,17 @@ struct SessionView: View {
                      if nativeTouchEnabled {
                          Toggle("Touch Display (experimental)", isOn: $directUSB)
                          if directUSB {
@@ -1263,7 +1628,35 @@ index dc77f3436275c61a961ff2b32adee87ec32d0ef2..395a3097911a786554daad2998c14ff6
                              Toggle("Try integrated digitiser", isOn: $tryIntegrated)
                              Text("If macOS declines the integrated profile, iDream retries as a standard USB touchscreen. Turn this off to test USB alone.")
                                  .font(.footnote).foregroundStyle(.secondary)
-@@ -1208,3 +1263,26 @@ private struct DirectTouchDelayControl: View {
+@@ -791,18 +861,24 @@ struct SessionView: View {
+                                 nativeTouch.requestProbe()
+                                 showDetails = false
+                             }
+-                            .disabled(!Sharing.helperRunning || display.isExternal)
++                            .disabled((!Sharing.helperRunning && hv_native_touch_agent_recent() == 0) || display.isExternal)
+                             Text("Tap the test window with a finger within 30 seconds. Then check Finder menus, window controls and System Settings → Touch Display.")
+                                 .font(.footnote).foregroundStyle(.secondary)
+                         }
+                         Text("In the guest, open Terminal and use Clipboard & Folder Sharing below to type the setup or update command. Press Return in Terminal. This helper also enables the shared folder and clipboard sync.")
+                             .font(.footnote).foregroundStyle(.secondary)
+-                        if !Sharing.helperRunning {
++                        Button("Reconnect touch helper") {
++                            nativeTouch.reconnect()
++                            showDetails = false
++                        }
++                        .disabled(display.isExternal)
++                        if !Sharing.helperRunning && hv_native_touch_agent_recent() == 0 {
+                             Text("Install or update the iDream helper inside macOS, then close Details.")
+                         } else if !nativeTouch.lastFailure.isEmpty {
+                             Text(nativeTouch.lastFailure)
+                         } else {
+-                            Text("Close Details to use the local display. The pad below it stays a trackpad.")
++                            Text(nativeTouch.ready ? "Touch helper connected. Close Details to use the display." : "Waiting for the touch helper. Reconnect to retry immediately.")
++                                .font(.footnote)
+                         }
+                     }
+                 }
+@@ -1208,3 +1284,26 @@ private struct DirectTouchDelayControl: View {
              .font(.footnote).foregroundStyle(.secondary)
      }
  }
@@ -1291,7 +1684,7 @@ index dc77f3436275c61a961ff2b32adee87ec32d0ef2..395a3097911a786554daad2998c14ff6
 +    }
 +}
 diff --git a/tests/test_native_touch_session.swift b/tests/test_native_touch_session.swift
-index 0fc324cce701c589a3d4d4951c49b6969ded453d..8b1703eaa0e3fe70b923fde4d3dd0b5d088fa28c 100644
+index 0fc324cce701c589a3d4d4951c49b6969ded453d..cb92d82123cab9dd9ac96f8c70c53af72ecb51f1 100644
 --- a/tests/test_native_touch_session.swift
 +++ b/tests/test_native_touch_session.swift
 @@ -74,6 +74,21 @@ import Foundation
@@ -1316,11 +1709,118 @@ index 0fc324cce701c589a3d4d4951c49b6969ded453d..8b1703eaa0e3fe70b923fde4d3dd0b5d
          precondition(NativeTouchSession.describeEvidence(15).contains("device only"))
          precondition(NativeTouchSession.describeEvidence(31).contains("untested"))
          precondition(NativeTouchSession.describeEvidence(63).contains("received a direct tap"))
+@@ -97,6 +112,22 @@ import Foundation
+         hv_native_touch_report(directEpoch, 2)
+         session.poll(active: true, helperRunning: true)
+         precondition(!session.ready && session.status == 5 && session.lastFailure.contains("mapping"))
++        // A persistent device fault backs off while still recovering past attempt three.
++        for _ in 0..<5 {
++            let failedGeneration = hv_native_touch_epoch()
++            time += 31
++            session.poll(active: true, helperRunning: true)
++            precondition(hv_native_touch_epoch() != failedGeneration)
++            hv_native_touch_report(hv_native_touch_epoch(), 5)
++            session.poll(active: true, helperRunning: true)
++        }
++        precondition(session.compatibility && !session.enhanced)
++        session.reconnect()
++        session.poll(active: true, helperRunning: true)
++        precondition(!session.compatibility && session.enhanced)
++        session.suspendInput()
++        session.resumeInput()
++        precondition(hv_native_touch_status() == 0, "Unmapped devices must reconnect cold")
+         defaults.set(false, forKey: NativeTouchSession.directKey)
+         session.poll(active: true, helperRunning: true)
+         precondition(!session.direct && hv_native_touch_epoch() != directEpoch)
+diff --git a/tests/test_touch_resume_http.c b/tests/test_touch_resume_http.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..d8c76ccf933dc411700098da0f280b0afda20a22
+--- /dev/null
++++ b/tests/test_touch_resume_http.c
+@@ -0,0 +1,78 @@
++/* Exercise the HTTP parser and live Unix-domain listener with a simulated USB plug. */
++#include "native_touch.h"
++#include "share.h"
++#include <assert.h>
++#include <signal.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/socket.h>
++#include <sys/un.h>
++#include <unistd.h>
++
++static struct sockaddr_un addr = {.sun_family = AF_UNIX};
++static int attached;
++static int plug(void *p, int on) { (void)p; attached=on; return 1; }
++static int live(void *p) { (void)p; return attached; }
++static int report(void *p, const uint8_t *r) { (void)p; return r[0]==1; }
++static int profile(void *p, unsigned hz) { (void)p; return hz==120; }
++static char response[4096];
++static char *exchange(const char *body, int expected) {
++    int fd=socket(AF_UNIX,SOCK_STREAM,0);
++    assert(fd>=0 && !connect(fd,(struct sockaddr *)&addr,sizeof addr));
++    char text[1024];
++    int n=snprintf(text,sizeof text,"%s /.henge/native-touch HTTP/1.1\r\nHost: 10.0.2.4\r\nConnection: close\r\nContent-Length: %zu\r\n\r\n%s",
++                   body?"PUT":"GET",body?strlen(body):0,body?body:"");
++    assert(n>0 && n<(int)sizeof text && write(fd,text,n)==n);
++    size_t used=0;
++    for (;;) {
++        ssize_t got=read(fd,response+used,sizeof response-1-used);
++        assert(got>=0);
++        if(!got) break;
++        used+=(size_t)got;
++    }
++    close(fd); response[used]=0;
++    int status=0;
++    assert(sscanf(response,"HTTP/1.1 %d",&status)==1 && status==expected);
++    char *start=strstr(response,"\r\n\r\n"); assert(start);
++    return start+4;
++}
++static unsigned get_challenge(void) {
++    char *key=strstr(exchange(NULL,200),"\"challenge\":");
++    unsigned n=0;
++    assert(key && sscanf(key,"\"challenge\":%u",&n)==1 && n);
++    return n;
++}
++int main(void) {
++    alarm(15);
++    char dir[]="/tmp/idream-resume-XXXXXX";
++    assert(mkdtemp(dir));
++    snprintf(addr.sun_path,sizeof addr.sun_path,"%s/s",dir);
++    assert(!hv_share_start(dir,addr.sun_path,NULL));
++    HvNativeTouchUSB usb={NULL,plug,live,report,NULL,live,live,profile,report};
++    hv_native_touch_set_usb(&usb);
++    unsigned e=hv_native_touch_enable_v2(1,0,120);
++    unsigned token=get_challenge();
++    assert(hv_native_touch_usb_connect(e,1) && hv_native_touch_usb_mapped(e));
++    char body[96];
++    snprintf(body,sizeof body,"%u 2 hid=31 ack=%u",e,token);
++    exchange(body,204);
++    assert(hv_native_touch_status()==HV_TOUCH_READY && hv_native_touch_park() && hv_native_touch_resume());
++    unsigned fresh=get_challenge();
++    assert(fresh!=token);
++    exchange(body,204);
++    assert(hv_native_touch_status()==HV_TOUCH_WAITING);
++    snprintf(body,sizeof body,"%u 2 hid=31 ack=%u",e,fresh);
++    exchange(body,204);
++    assert(hv_native_touch_status()==HV_TOUCH_READY && hv_native_touch_evidence()==31);
++    exchange("10 2 hid=31 ack=2oops",400);
++    hv_native_touch_enable(0);
++    e=hv_native_touch_enable_v2(1,0,120);
++    assert(hv_native_touch_usb_connect(e,1) && hv_native_touch_usb_mapped(e));
++    snprintf(body,sizeof body,"%u 2 hid=31",e);
++    exchange(body,204);
++    assert(hv_native_touch_status()==HV_TOUCH_READY && !hv_native_touch_park());
++    hv_native_touch_set_usb(NULL);
++    unlink(addr.sun_path); rmdir(dir);
++    puts("Touch HTTP: resume challenge, stale replies, legacy companion and malformed status passed");
++}
 diff --git a/tests/test_usb_touchscreen.c b/tests/test_usb_touchscreen.c
-index 37167548282ae7680c7aa297ce06eea1d07b23b3..763ccab3e69f0884c71b2aa5bef1248a03f9464e 100644
+index 37167548282ae7680c7aa297ce06eea1d07b23b3..c9f160d5541d401af02f68403b791882f9dfbe12 100644
 --- a/tests/test_usb_touchscreen.c
 +++ b/tests/test_usb_touchscreen.c
-@@ -210,6 +210,115 @@ static void test_direct(HvXhci *x) {
+@@ -210,6 +210,176 @@ static void test_direct(HvXhci *x) {
      puts("Touch Display: mapping, direct USB, backpressure, five contacts, pressure, lifts and reset passed");
  }
 
@@ -1336,6 +1836,67 @@ index 37167548282ae7680c7aa297ce06eea1d07b23b3..763ccab3e69f0884c71b2aa5bef1248a
 +    uint8_t *p = memory + 0x5000;
 +    assert(p[0] == 1 && p[HV_V2_COUNT] == count && p[HV_V2_BYTES] == 0xcc);
 +    return p;
++}
++static unsigned challenge(void) {
++    char json[1024];
++    unsigned n = 0;
++    assert(hv_native_touch_next(json,sizeof json));
++    const char *key = strstr(json,"\"challenge\":");
++    assert(key && sscanf(key, "\"challenge\":%u", &n) == 1 && n);
++    return n;
++}
++static void test_resume(HvXhci *x) {
++    HvNativeTouchUSB usb = {x, attach, connected, send_report, keepalive, mapped, drained, profile, send_v2};
++    hv_native_touch_set_usb(&usb);
++    assert(!hv_native_touch_agent_recent());
++    uint32_t e = hv_native_touch_enable_v2(1,0,120);
++    unsigned nonce = challenge();
++    assert(hv_native_touch_agent_recent());
++    assert(hv_native_touch_usb_connect(e,1)); hv_xhci_poll(x);
++    assert(hv_native_touch_usb_mapped(e));
++    hv_native_touch_ack(e,HV_TOUCH_READY,31,nonce);
++    assert(hv_native_touch_status() == HV_TOUCH_READY);
++    uint8_t id=2; double point=0.2;
++    for (int i=0;i<30;i++) {
++        assert(hv_native_touch_park());
++        assert(!hv_native_touch_submit(e,&id,&point,&point,1));
++        assert(hv_native_touch_park()); // inactive followed by background
++        assert(hv_native_touch_resume());
++        hv_native_touch_ack(e,HV_TOUCH_READY,31,nonce);
++        assert(hv_native_touch_poll()==HV_TOUCH_WAITING);
++        unsigned next=challenge();
++        assert(next!=nonce);
++        hv_native_touch_ack(e-1,HV_TOUCH_READY,31,next);
++        assert(hv_native_touch_poll()==HV_TOUCH_WAITING);
++        hv_native_touch_ack(e,HV_TOUCH_READY,31,next);
++        assert(hv_native_touch_poll()==HV_TOUCH_READY);
++        assert(connected(x) && !x->ts_connection_pending && hv_native_touch_epoch()==e);
++        nonce=next;
++    }
++    assert(hv_native_touch_park() && hv_native_touch_resume());
++    setenv("HV_TOUCH_REJOIN_SECONDS","0.01",1);
++    nanosleep(&(struct timespec){0,30000000},NULL);
++    assert(hv_native_touch_poll()==HV_TOUCH_TIMEOUT);
++    unsetenv("HV_TOUCH_REJOIN_SECONDS");
++    hv_xhci_poll(x);
++    assert(!connected(x));
++    hv_native_touch_ack(e,HV_TOUCH_READY,31,nonce);
++    assert(hv_native_touch_status()==HV_TOUCH_TIMEOUT);
++    e=hv_native_touch_enable_v2(1,0,60);
++    nonce=challenge();
++    assert(hv_native_touch_usb_connect(e,1)); hv_xhci_poll(x);
++    assert(hv_native_touch_usb_mapped(e));
++    hv_native_touch_ack(e,HV_TOUCH_READY,31,nonce);
++    assert(hv_native_touch_submit(e,&id,&point,&point,1));
++    assert(!hv_native_touch_park()); // no active contacts survive a pause
++    read_v2(x,1);
++    assert(!hv_native_touch_park());
++    hv_native_touch_set_usb(NULL); hv_xhci_poll(x);
++    read_v2(x,1); assert(memory[0x5002]==(128|id));
++    x->ts_release_at_ns=1; hv_xhci_poll(x); read_v2(x,0);
++    x->ts_release_at_ns=1; hv_xhci_poll(x);
++    assert(!connected(x));
++    puts("Resume: 30 warm cycles, stale replies, lost helper, reattach and active lift passed");
 +}
 +static void test_v2(HvXhci *x) {
 +    hv_xhci_poll(x);
@@ -1436,14 +1997,240 @@ index 37167548282ae7680c7aa297ce06eea1d07b23b3..763ccab3e69f0884c71b2aa5bef1248a
  int main(void) {
      assert(hv_machine_init(&machine, 1 << 20) == 0);
      assert(hv_machine_add_ram(&machine, BASE, sizeof memory, memory, 0) == 0);
-@@ -348,6 +457,7 @@ int main(void) {
+@@ -348,6 +518,8 @@ int main(void) {
      assert(normal && normal->ts_enabled && !normal->ts_connected);
      assert((normal->pci.bar_read(&normal->pci, 0, 4, 4) >> 24) == 5);
      test_direct(normal);
 +    test_v2(normal);
++    test_resume(normal);
      puts("USB touchscreen: descriptors, transfers, lifts, validation, overflow, reset, hot-plug and watchdog passed");
      return 0;
  }
+diff --git a/tools/henge-agent.m b/tools/henge-agent.m
+index 02099200cfdd2287f47c773b3fcc66505c3cd968..3f1a807ccc8ffa8e0d916b37340bfa057f5c756b 100644
+--- a/tools/henge-agent.m
++++ b/tools/henge-agent.m
+@@ -46,6 +46,7 @@ static int send_all(int fd, const void *p, size_t n) {
+     const char *c = p;
+     while (n) {
+         ssize_t w = send(fd, c, n, 0);
++        if (w < 0 && errno == EINTR) continue;
+         if (w <= 0) return -1;
+         c += w, n -= (size_t)w;
+     }
+@@ -55,13 +56,27 @@ static int send_all(int fd, const void *p, size_t n) {
+ static NSData *request(NSString *method, NSString *path, NSData *body, int *status, unsigned long *seq) {
+     int fd = socket(AF_INET, SOCK_STREAM, 0);
+     if (fd < 0) return nil;
+-    struct timeval timeout = {.tv_sec = 40};
++    BOOL touch = [path hasPrefix:@"/.henge/native-touch"];
++    struct timeval timeout = {.tv_sec = touch ? 2 : 35};
++    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof timeout);
+     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout);
+     int on = 1;
+     setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on);
+     struct sockaddr_in addr = {.sin_family = AF_INET, .sin_port = htons(80)};
+     inet_pton(AF_INET, HOST, &addr.sin_addr);
+-    if (connect(fd, (struct sockaddr *)&addr, sizeof addr) != 0) {
++    // A suspended TCP connection must not monopolize the clipboard loop
++    // or leave a backlog of stale touch requests after a resume.
++    int flags = fcntl(fd, F_GETFL, 0);
++    if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) != 0) { close(fd); return nil; }
++    int result = connect(fd, (struct sockaddr *)&addr, sizeof addr);
++    if (result != 0 && errno == EINPROGRESS) {
++        struct pollfd waiting = {.fd = fd, .events = POLLOUT};
++        int error = 0;
++        socklen_t size = sizeof error;
++        if (poll(&waiting, 1, touch ? 1200 : 3000) > 0 &&
++            getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &size) == 0 && !error) result = 0;
++    }
++    if (result != 0 || fcntl(fd, F_SETFL, flags) != 0) {
+         close(fd);
+         return nil;
+     }
+@@ -76,7 +91,9 @@ static NSData *request(NSString *method, NSString *path, NSData *body, int *stat
+     char piece[16384];
+     for (;;) {
+         ssize_t got = recv(fd, piece, sizeof piece, 0);
+-        if (got <= 0) break;
++        if (got < 0 && errno == EINTR) continue;
++        if (got < 0) { close(fd); return nil; }
++        if (!got) break;
+         [all appendBytes:piece length:(NSUInteger)got];
+     }
+     close(fd);
+@@ -97,9 +114,10 @@ static void followDevice(void) {
+     for (BOOL first = YES;; first = NO) {
+         int status = 0;
+         unsigned long now = seq;
++        @autoreleasepool {
+         NSData *body = request(@"GET", [NSString stringWithFormat:@"/.idream/clipboard?since=%lu", first ? ULONG_MAX >> 1 : seq], nil, &status, &now);
+         if (!body) {
+-            sleep(5);
++            sleep(2);
+             continue;
+         }
+         BOOL news = !first && status == 200 && now != seq;
+@@ -113,6 +131,7 @@ static void followDevice(void) {
+             [board setString:text forType:NSPasteboardTypeString];
+             lastChange = board.changeCount;
+         });
++        }
+     }
+ }
+
+@@ -160,7 +179,7 @@ static void followLocation(void) {
+         unsigned long now = seq;
+         NSData *body = request(@"GET", [NSString stringWithFormat:@"/.idream/location?since=%lu", seq], nil, &status, &now);
+         if (!body) {
+-            sleep(5);
++            sleep(2);
+             continue;
+         }
+         if (status == 200 && now != seq && body.length > 0) {
+@@ -354,10 +373,22 @@ static NSTask *launchTouch(NSString *bin) {
+     [inP.fileHandleForWriting closeAndReturnError:NULL]; [outP.fileHandleForReading closeAndReturnError:NULL];
+     NSLock *lk = [NSLock new]; NSFileHandle *rd = inP.fileHandleForReading, *wr = outP.fileHandleForWriting;
+     [NSThread detachNewThreadWithBlock:^{
++        // Count actual idle polls. Guest sleep does not count as 30 polls.
++        unsigned idle = 0;
+         NSMutableData *buf = [NSMutableData data]; NSData *nl = [NSData dataWithBytes:"\n" length:1];
+         for (;;) { @autoreleasepool {
+-            NSData *c = rd.availableData; if (!c.length) break; [buf appendData:c];
+-            if (buf.length > 16384) { [t terminate]; break; }
++            struct pollfd p = {.fd = rd.fileDescriptor, .events = POLLIN};
++            int rc = poll(&p, 1, 1000);
++            if (rc < 0 && errno == EINTR) continue;
++            if (rc == 0 && ++idle < 30) continue;
++            if (rc <= 0) break;
++            uint8_t chunk[4096];
++            ssize_t n = read(p.fd, chunk, sizeof chunk);
++            if (n < 0 && errno == EINTR) continue;
++            if (n <= 0) break;
++            idle = 0;
++            [buf appendBytes:chunk length:(NSUInteger)n];
++            if (buf.length > 16384) break;
+             for (;;) {
+                 NSRange r = [buf rangeOfData:nl options:0 range:NSMakeRange(0, buf.length)];
+                 if (r.location == NSNotFound) break;
+@@ -375,6 +406,11 @@ static NSTask *launchTouch(NSString *bin) {
+                 }});
+             }
+         }}
++        // Relaunch the supervised child even if it is alive with a broken pipe.
++        if (t.running) {
++            agentLog(@"touch companion pipe stopped responding, restarting");
++            @try { [t terminate]; } @catch (NSException *e) { (void)e; }
++        }
+         [lk lock]; [wr closeAndReturnError:NULL]; [lk unlock];
+     }];
+     return t;
+@@ -382,7 +418,14 @@ static NSTask *launchTouch(NSString *bin) {
+ static void superviseTouch(NSString *bin) {
+     for (unsigned d = 1;;) {
+         if (![NSFileManager.defaultManager isExecutableFileAtPath:bin]) { sleep(d); if (d < 30) d *= 2; continue; }
+-        NSTask *t = launchTouch(bin); if (t) { [t waitUntilExit]; d = 1; }
++        @autoreleasepool {
++            NSTask *t = launchTouch(bin);
++            if (t) {
++                NSTimeInterval began = NSProcessInfo.processInfo.systemUptime;
++                [t waitUntilExit];
++                if (NSProcessInfo.processInfo.systemUptime - began > 20) d = 1;
++            }
++        }
+         sleep(d); if (d < 30) d *= 2;
+     }
+ }
+@@ -393,7 +436,7 @@ int main(void) {
+         NSString *dir = [b.bundleURL.pathExtension isEqual:@"app"] ? b.bundleURL.URLByDeletingLastPathComponent.path : b.executablePath.stringByDeletingLastPathComponent;
+         NSString *cmp = [dir stringByAppendingPathComponent:@"Henge Touch Agent.app/Contents/MacOS/henge-touch-agent"];
+         if (@available(macOS 15.0, *)) { [NSThread detachNewThreadWithBlock:^{ superviseTouch(cmp); }]; }
+-        agentLog(@"agent started (idream v2 with Touch Display)");
++        agentLog(@"agent started (iDream Touch V2 resume supervision)");
+         lastChange = NSPasteboard.generalPasteboard.changeCount;
+         dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ followDevice(); });
+         dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ followLocation(); });
+diff --git a/tools/henge-touch-agent.swift b/tools/henge-touch-agent.swift
+index e375c010065e35a0594896c458a0213135ad2780..72b5110d978053b1bf3c440165a8821b1818e281 100644
+--- a/tools/henge-touch-agent.swift
++++ b/tools/henge-touch-agent.swift
+@@ -37,6 +37,7 @@ private struct Command: Decodable {
+     let usb: Bool?
+     let integrated: Bool?
+     let probe: Bool?
++    let challenge: UInt32?
+     let contacts: [NativeTouchContact]
+
+     var isValid: Bool {
+@@ -93,6 +94,7 @@ private enum TouchAgent {
+                 if command.epoch != state.generation {
+                     diagnostic("command epoch \(command.epoch), enabled \(command.enabled), USB \(command.usb == true)")
+                 }
++                state.direct = (command.challenge ?? 0) != 0
+                 state.lastCommand = ProcessInfo.processInfo.systemUptime
+                 if command.epoch != state.generation || !command.enabled {
+                     await state.device?.stop(); state.device = nil
+@@ -155,6 +157,7 @@ private enum TouchAgent {
+                 if state.failure == 0, let device = state.device {
+                     let bits = device.evidence
+                     said = " hid=\(bits)"
++                    if let nonce = command.challenge, nonce != 0 { said += " ack=\(nonce)" }
+                     if state.lastEvidence != bits {
+                         state.lastEvidence = bits
+                         diagnostic("HID evidence \(bits), direct AppKit tap \(bits & 32 != 0)")
+@@ -165,10 +168,24 @@ private enum TouchAgent {
+                 let (_, acknowledgment) = try await connection.data(for: report)
+                 guard (acknowledgment as? HTTPURLResponse)?.statusCode == 204 else { throw URLError(.badServerResponse) }
+                 state.lastError = nil
++                state.misses = 0
+             } catch {
++                if await connection.isClosed {
++                    diagnostic("touch companion pipe closed, requesting relaunch")
++                    break
++                }
+                 let failure = error as NSError
+                 let message = "\(failure.domain) \(failure.code): \(failure.localizedDescription)"
+                 if state.lastError != message { diagnostic(message); state.lastError = message }
++                // Direct reports come from the host. A single failed heartbeat
++                // should not unplug its mapped touchscreen. Never replay input.
++                state.misses += 1
++                if state.direct && state.device != nil && state.misses <= 2 && state.failure == 0 &&
++                    failure.domain == NSURLErrorDomain &&
++                    [NSURLErrorTimedOut, NSURLErrorNetworkConnectionLost, NSURLErrorCannotConnectToHost].contains(failure.code) {
++                    try? await Task.sleep(for: .milliseconds(180 * state.misses))
++                    continue
++                }
+                 await state.device?.stop(); state.device = nil
+                 state.generation = 0; state.neutralRequired = true
+                 try? await Task.sleep(for: .milliseconds(250))
+@@ -195,4 +212,6 @@ private final class AgentState {
+     var neutralRequired = true
+     var lastCommand = ProcessInfo.processInfo.systemUptime
+     var lastError: String?
++    var misses = 0
++    var direct = false
+ }
+diff --git a/tools/native-touch/GuestConnection.swift b/tools/native-touch/GuestConnection.swift
+index 63b8135554fb22fc79a03b3679906780a4430b90..32b3773e3c82e707f82c5e42027124a490a52ba4 100644
+--- a/tools/native-touch/GuestConnection.swift
++++ b/tools/native-touch/GuestConnection.swift
+@@ -25,6 +25,7 @@ actor GuestConnection {
+     private var nextID: UInt64 = 0
+     private var reader: Task<Void, Never>?
+     private var closed = false
++    var isClosed: Bool { closed }
+
+     func start() {
+         guard reader == nil else { return }
+@@ -66,7 +67,7 @@ actor GuestConnection {
+                 }
+                 pending[identifier] = Pending(url: url, continuation: continuation, timeout: timeout)
+                 do { try FileHandle.standardOutput.write(contentsOf: encoded) }
+-                catch { fail(identifier, error: error) }
++                catch { fail(identifier, error: error); close() }
+             }
+         } onCancel: {
+             Task { await self.fail(identifier, error: CancellationError()) }
 diff --git a/tools/native-touch/TouchInspection.swift b/tools/native-touch/TouchInspection.swift
 index de004b7600d71f7627fab1485183833a87c85c25..99a9c8ef621a61697ad064613b983d60df659c00 100644
 --- a/tools/native-touch/TouchInspection.swift
@@ -1500,6 +2287,26 @@ index de004b7600d71f7627fab1485183833a87c85c25..99a9c8ef621a61697ad064613b983d60
                  if let digitizer = value("Digitizer") as? [String: Any],
                     let grouped = digitizer["collectionDispatch"] {
                      items.append("collectionDispatch=\(grouped)")
+diff --git a/tools/native-touch/USBTouchTransport.swift b/tools/native-touch/USBTouchTransport.swift
+index a0e35d4f9f6b4531f13868bbe053896a8a46e3a0..7d66c91bf341bd477537593e92603aa162dbf86c 100644
+--- a/tools/native-touch/USBTouchTransport.swift
++++ b/tools/native-touch/USBTouchTransport.swift
+@@ -297,7 +297,15 @@ final class USBTouchTransport {
+     // Up to six phases including the standard USB retry, within the 90s host lease.
+     private func wait(for phase: String, _ waiting: () async throws -> Bool) async throws {
+         let deadline = ProcessInfo.processInfo.systemUptime + (integrated ? 12 : 20)
++        var nextHealth = ProcessInfo.processInfo.systemUptime + 0.75
+         while try await waiting() {
++            // Abandon a superseded attach promptly instead of waiting for
++            // every HID phase to time out after an app switch.
++            if phase != "USB detach" && ProcessInfo.processInfo.systemUptime >= nextHealth {
++                let live = try await state()
++                guard live.connected else { throw URLError(.networkConnectionLost) }
++                nextHealth = ProcessInfo.processInfo.systemUptime + 0.75
++            }
+             guard ProcessInfo.processInfo.systemUptime < deadline else {
+                 throw NSError(domain: NSURLErrorDomain, code: URLError.timedOut.rawValue,
+                               userInfo: [NSLocalizedDescriptionKey: "timed out waiting for \(phase)"])
 diff --git a/ios/Henge/Info.plist b/ios/Henge/Info.plist
 index d534b994654975f78cd5a7c5935021fe00c7d47e..c2bfd7d4b5253c77101aba5aa17df5bb8936e315 100644
 --- a/ios/Henge/Info.plist

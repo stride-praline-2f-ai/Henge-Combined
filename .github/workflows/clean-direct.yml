@@ -114,7 +114,9 @@ jobs:
       - name: Test the mapped digitizer and companion
         run: |
           set -euo pipefail
-          make -j3 build/test_usb_touchscreen build/henge-touch-agent.tar.gz
+          make -j3 build/test_usb_touchscreen build/henge-touch-agent.tar.gz build/henge-agent.gz
+          clang -Ihost -pthread tests/test_touch_resume_http.c host/share.c host/native_touch.c -o build/resume-http
+          build/resume-http
           build/test_usb_touchscreen
           clang -Ihost -DHV_TOUCH_READY_SECONDS=0.3 -c host/native_touch.c -o build/touch.o
           swiftc -parse-as-library -import-objc-header host/native_touch.h tests/test_native_touch_session.swift tests/native_touch_session_stub.swift ios/Henge/NativeTouchSession.swift build/touch.o -o build/session
@@ -287,6 +289,10 @@ jobs:
           unzip -q iDream-M4-Touch-Display-V2.ipa -d "$RUNNER_TEMP/verify"
           app="$RUNNER_TEMP/verify/Payload/Henge.app"
           exe=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")
+          gzip -t "$app/henge-agent.gz"
+          gzip -dc "$app/henge-agent.gz" > "$RUNNER_TEMP/share-agent"
+          strings "$RUNNER_TEMP/share-agent" > "$RUNNER_TEMP/share-agent-strings"
+          grep -F 'iDream Touch V2 resume supervision' "$RUNNER_TEMP/share-agent-strings"
           gzip -t "$app/henge-touch-agent.tar.gz"
           tar -tzf "$app/henge-touch-agent.tar.gz" | grep -Fx 'Henge Touch Agent.app/Contents/MacOS/henge-touch-agent'
           xcrun lipo -verify_arch arm64 "$app/$exe"
@@ -305,6 +311,7 @@ jobs:
           grep -F 'Sustained Metal' "$RUNNER_TEMP/strings"
           grep -F 'Sustained JIT' "$RUNNER_TEMP/strings"
           grep -F 'Sustained CPU' "$RUNNER_TEMP/strings"
+          grep -F 'Reconnect touch helper' "$RUNNER_TEMP/strings"
           grep -F 'nativeTouchEnhancedV2' "$RUNNER_TEMP/strings"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Info.plist")" = 0.0.2
           grep -F 'HV_RX_BATCH' "$RUNNER_TEMP/strings"
@@ -384,7 +391,7 @@ jobs:
           clang -Ihost -DHV_TOUCH_READY_SECONDS=0.3 -c host/native_touch.c -o "$RUNNER_TEMP/touch.o"
           swiftc -parse-as-library -import-objc-header host/native_touch.h tests/test_native_touch_session.swift tests/native_touch_session_stub.swift ios/Henge/NativeTouchSession.swift "$RUNNER_TEMP/touch.o" -o "$RUNNER_TEMP/session"
           "$RUNNER_TEMP/session"
-          swiftc -frontend -parse ios/Henge/{SessionView,NativeTouchSession,NativeTouchSurface}.swift tools/henge-touch-agent.swift tools/native-touch/*.swift
+          swiftc -frontend -parse ios/Henge/{SessionView,NativeTouchSession,NativeTouchSurface,InstantResume,Hardware}.swift tools/henge-touch-agent.swift tools/native-touch/*.swift
           gcc -std=gnu11 -O1 -g -Ihost -Icore -Idevices -ffunction-sections -fdata-sections -Wl,--gc-sections -fsanitize=undefined,address -fno-sanitize-recover=all -no-pie -pthread tests/test_usb_touchscreen.c devices/{xhci,pcie}.c host/native_touch.c tests/usb_linux_bus.c -o "$RUNNER_TEMP/usb"
           ASAN_OPTIONS=detect_leaks=0 "$RUNNER_TEMP/usb"
       - name: Linux alias and permission regression tests
