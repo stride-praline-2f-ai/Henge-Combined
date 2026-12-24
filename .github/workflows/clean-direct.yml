@@ -1,4 +1,4 @@
-name: iDream M4 Touch Display V2 • Build 4
+name: iDream M4 Touch Display V2 • Build 5
 on:
   push:
     branches: [codex/idream-m4-touch-reliability]
@@ -10,14 +10,14 @@ on:
         options: [macos-26, macos-15, self-hosted, xcode-27]
         default: xcode-27
 concurrency:
-  group: clean-idream-b4-${{ inputs.runner || 'self-hosted' }}-${{ github.ref }}
+  group: clean-idream-b5-${{ inputs.runner || 'xcode-27' }}-${{ github.ref }}
   cancel-in-progress: true
 permissions:
   contents: read
 jobs:
   arm64:
     if: github.ref == 'refs/heads/codex/idream-m4-touch-reliability'
-    runs-on: ${{ inputs.runner || 'self-hosted' }}
+    runs-on: ${{ inputs.runner || 'xcode-27' }}
     env:
       HOMEBREW_NO_AUTO_UPDATE: '1'
       HOMEBREW_NO_INSTALL_CLEANUP: '1'
@@ -38,7 +38,7 @@ jobs:
           path: build-${{ github.run_id }}-${{ github.run_attempt }}/engine
           persist-credentials: false
       - name: Select the iOS 26 SDK on macOS 15
-        if: runner.environment == 'github-hosted' && (inputs.runner || 'self-hosted') == 'macos-15'
+        if: runner.environment == 'github-hosted' && (inputs.runner || 'xcode-27') == 'macos-15'
         run: echo "DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer" >> "$GITHUB_ENV"
       - name: Locate the iOS toolchain on this Mac
         run: |
@@ -136,6 +136,7 @@ jobs:
           git apply --whitespace=error ../overlay/touch-v2.patch
           git apply --whitespace=error ../overlay/touch-reliability.patch
           git apply --whitespace=error ../overlay/touch-restore.patch
+          git apply --whitespace=error ../overlay/touch-priority.patch
           if [[ "$IOS_SDK_MAJOR" -lt 27 ]]; then
             git apply --whitespace=error ../overlay/sdk26.patch
           fi
@@ -316,7 +317,7 @@ jobs:
           export HUSK="$GITHUB_WORKSPACE/build-${{ github.run_id }}-${{ github.run_attempt }}/Husk"
           export IOS_DEPS="$HUSK/build/ios-arm64/sysroot"
           export HENGE_RELEASE_ROOT="$GITHUB_WORKSPACE/build-${{ github.run_id }}-${{ github.run_attempt }}/output"
-          export HENGE_IPA_OUT="$HENGE_RELEASE_ROOT/iDream-M4-Touch-Display-V2-B4.ipa"
+          export HENGE_IPA_OUT="$HENGE_RELEASE_ROOT/iDream-M4-Touch-Display-V2-B5.ipa"
           mkdir -p "$HENGE_RELEASE_ROOT"
           find . -name '*.sh' -exec chmod +x {} +
           zsh ios/scripts/fetch_deps.sh
@@ -328,8 +329,8 @@ jobs:
         run: |
           set -euo pipefail
           cd "$GITHUB_WORKSPACE/build-${{ github.run_id }}-${{ github.run_attempt }}/output"
-          unzip -tq iDream-M4-Touch-Display-V2-B4.ipa
-          unzip -q iDream-M4-Touch-Display-V2-B4.ipa -d "$RUNNER_TEMP/verify"
+          unzip -tq iDream-M4-Touch-Display-V2-B5.ipa
+          unzip -q iDream-M4-Touch-Display-V2-B5.ipa -d "$RUNNER_TEMP/verify"
           app="$RUNNER_TEMP/verify/Payload/Henge.app"
           exe=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")
           gzip -t "$app/henge-agent.gz"
@@ -357,18 +358,19 @@ jobs:
           grep -F 'Reconnect touch helper' "$RUNNER_TEMP/strings"
           grep -F 'nativeTouchEnhancedV2' "$RUNNER_TEMP/strings"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Info.plist")" = 0.0.2
-          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Info.plist")" = 4
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Info.plist")" = 5
+          grep -F 'retaining verified USB' "$RUNNER_TEMP/strings"
           grep -F 'reader verified' "$RUNNER_TEMP/strings"
           grep -F 'feature wait limit reached' "$RUNNER_TEMP/strings"
           grep -F 'HV_RX_BATCH' "$RUNNER_TEMP/strings"
           printf 'overlay=%s\nengine=%s\nrun=%s/%s/actions/runs/%s\n' "$GITHUB_SHA" "$(git -C ../engine rev-parse HEAD)" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" > build.txt
           xcodebuild -version >> build.txt
-          shasum -a 256 build.txt iDream-M4-Touch-Display-V2-B4.ipa baseline.txt efficiency.txt benchmarks.csv switches.csv remap.csv stress.txt sync.txt | tee SHA256SUMS
+          shasum -a 256 build.txt iDream-M4-Touch-Display-V2-B5.ipa baseline.txt efficiency.txt benchmarks.csv switches.csv remap.csv stress.txt sync.txt | tee SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
-          name: iDream-M4-Touch-Display-V2-B4-${{ inputs.runner || 'self-hosted' }}
+          name: iDream-M4-Touch-Display-V2-B5-${{ inputs.runner || 'xcode-27' }}
           path: |
-            build-${{ github.run_id }}-${{ github.run_attempt }}/output/iDream-M4-Touch-Display-V2-B4.ipa
+            build-${{ github.run_id }}-${{ github.run_attempt }}/output/iDream-M4-Touch-Display-V2-B5.ipa
             build-${{ github.run_id }}-${{ github.run_attempt }}/output/SHA256SUMS
             build-${{ github.run_id }}-${{ github.run_attempt }}/output/build.txt
             build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/stamp_build.py
@@ -396,6 +398,7 @@ jobs:
             build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/touch-v2.patch
             build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/touch-reliability.patch
             build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/touch-restore.patch
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/touch-priority.patch
             build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/sdk26.patch
             build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/TOUCH-V2.md
             build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/TOUCH-DISPLAY.md
@@ -427,6 +430,7 @@ jobs:
           git apply --whitespace=error ../overlay/touch-v2.patch
           git apply --whitespace=error ../overlay/touch-reliability.patch
           git apply --whitespace=error ../overlay/touch-restore.patch
+          git apply --whitespace=error ../overlay/touch-priority.patch
           git apply --whitespace=error ../overlay/sdk26.patch
           bash ../overlay/eff_check.sh efficiency
           python3 ../overlay/stamp_build.py "$GITHUB_SHA"

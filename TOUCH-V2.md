@@ -1,10 +1,18 @@
 # iDream Efficiency M4 · Touch Display V2
 
-V2 is based on the working [V1 revision](https://github.com/stride-praline-2f-ai/Henge-Combined/commit/2cb6e0d0ad1081eb3f5ff6f86fdb1884e6c8a8fd). The workflow applies the original seven patches byte for byte and then applies `touch-v2.patch`, `touch-reliability.patch` and `touch-restore.patch`. The app and JIT helper are version 0.0.2, build 4. The bundle identifier and signing requirements stay the same.
+V2 is based on the working [V1 revision](https://github.com/stride-praline-2f-ai/Henge-Combined/commit/2cb6e0d0ad1081eb3f5ff6f86fdb1884e6c8a8fd). The workflow applies the original seven patches byte for byte and then applies `touch-v2.patch`, `touch-reliability.patch`, `touch-restore.patch` and `touch-priority.patch`. The app and JIT helper are version 0.0.2, build 5. The bundle identifier and signing requirements stay the same.
 
 **Fully shut down macOS and back up your VM folder before installing or rolling back.** The virtual USB controller has a new memory layout. Suspended sessions are incompatible across versions. Keep the working V1 IPA. Replacing the app can affect the existing local VM, and deleting it can remove local files. Use the same signing identity and ordinary JIT setup.
 
 The Xcode 26 compatibility build also applies `sdk26.patch`. It uses the same touch and Efficiency M4 code. Xcode 26 cannot compile the iOS 27 external screen accessory or query the newer NSScreen touch capability diagnostic. Use the Xcode 27 build for those features. The local iPad display, helper association and direct AppKit tap check remain available in both builds.
+
+## Build 5 · returning to iDream
+
+On iPad, the session requests every screen edge even in trackpad mode, during setup and while reconnecting. Use the ellipsis to restore hidden controls. To stop Home and App Switcher taking over a pinch, turn off **Four & Five Finger App Switching** in **iPad Settings → Multitasking & Gestures**. This affects all apps. [Apple’s iPad guide](https://support.apple.com/guide/ipad/ipad2q9j404h2/ipados) describes the setting. Apps can request screen edges, but cannot change this switch.
+
+The native screen forwards contacts directly when ready. Without a native panel, iDream sends four fingers to the emulated USB trackpad until lift. Check **Trackpad** settings for fallback gestures and **Touch Display** for native gestures. Releasing a finger retires the four-finger chord without a toolbar toggle. Check pinch, spread and app switching both before and after connecting the helper.
+
+During a background save, wait for “Resuming Mac…” to clear. A live verified V2 reader can keep handling touches during a helper delay of up to 30 seconds. Only a matching helper reply renews this deadline. Lost mapping, a frozen reader and a stalled contact sender still have separate checks. A pending association can resume without restarting the whole setup. Test the first tap after a longer save, then a stationary hold and a four-finger spread. Stop testing if the device gets hot.
 
 ## First run
 

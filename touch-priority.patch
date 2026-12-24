@@ -1,0 +1,625 @@
+diff --git a/host/native_touch.c b/host/native_touch.c
+index 7663b239f3bf14023207a5e8955be18ccc81ec00..211c3e8836c436be4c2e59d5cc2bd03b18353eda 100644
+--- a/host/native_touch.c
++++ b/host/native_touch.c
+@@ -59,7 +59,8 @@ static struct {
+     int mapped, retiring, in_flight;
+     uint32_t evidence, challenge;
+     int can_resume, parked, verifying, restoring, reader_pending;
+-    double sent_at, resume_at, last_input;
++    int reader_verified, helper_late;
++    double sent_at, resume_at, last_input, paused_setup, last_keepalive;
+     double reuse_after[128], sample;
+     unsigned hz;
+     uint64_t scan;
+@@ -290,6 +291,8 @@ static void expire_locked(void) {
+             fail_direct_locked("touchscreen reader did not consume activation report");
+         } else if (drained) {
+             panel.reader_pending = panel.verifying = panel.restoring = 0;
++            panel.reader_verified = 1;
++            panel.helper_late = 0;
+             status = HV_TOUCH_READY;
+             reason[0] = 0;
+             fprintf(stderr, "hengevm: native touch: direct USB ready (epoch %u, reader verified, %.1f ms)\n",
+@@ -298,8 +301,21 @@ static void expire_locked(void) {
+         return;
+     }
+     const int idle = direct && !panel.down.count && !queued && !panel.retiring && !panel.in_flight;
+-    if (status == HV_TOUCH_READY &&
+-        t - last_helper > env_seconds("HV_TOUCH_READY_SECONDS", idle ? 8.0 : HV_TOUCH_READY_SECONDS)) {
++    if (status == HV_TOUCH_READY) {
++        /* The direct reader consumes reports without an HTTP round trip.
++           A finger landing must not shorten the helper's deadline. Only
++           a matching current-generation reply renews this window. */
++        double age = t - last_helper;
++        if (panel.reader_verified && age >= HV_TOUCH_READY_SECONDS && !panel.helper_late) {
++            if (usb.drained(usb.context) < 0) {
++                fail_direct_locked("USB mapping lost during helper delay");
++                return;
++            }
++            panel.helper_late = 1;
++            fprintf(stderr, "hengevm: native touch: helper delayed, retaining verified USB (epoch %u)\n", epoch);
++        }
++        double limit = panel.reader_verified ? 30.0 : (idle ? 8.0 : HV_TOUCH_READY_SECONDS);
++        if (age <= env_seconds("HV_TOUCH_READY_SECONDS", limit)) return;
+         fprintf(stderr, "hengevm: native touch: companion silent %.1f s (epoch %u)\n", t-last_helper, epoch);
+         snprintf(reason, sizeof reason, "touch companion stopped replying");
+         enabled = 0; reset_locked(); status = HV_TOUCH_TIMEOUT;
+@@ -365,6 +381,17 @@ int hv_native_touch_restore(unsigned saved_hz, unsigned requested_hz, int integr
+ int hv_native_touch_park(void) {
+     pthread_mutex_lock(&mutex);
+     expire_locked();
++    /* A pause during an already-running guest association must not
++       unplug it or charge the time spent saving against its deadline. */
++    if (enabled && (direct & ENHANCED) && taken && status == HV_TOUCH_WAITING &&
++        !panel.verifying && usb.quiesce) {
++        if (!panel.parked) {
++            panel.paused_setup = now();
++            panel.parked = 1;
++        }
++        pthread_mutex_unlock(&mutex);
++        return 1;
++    }
+     int ok = enabled && direct && (status == HV_TOUCH_READY || panel.verifying) &&
+              panel.can_resume && panel.mapped && usb.drained;
+     if (ok && !panel.parked) {
+@@ -393,6 +420,16 @@ int hv_native_touch_park(void) {
+ }
+ int hv_native_touch_resume(void) {
+     pthread_mutex_lock(&mutex);
++    if (panel.parked && panel.paused_setup && enabled && status == HV_TOUCH_WAITING) {
++        picked += now() - panel.paused_setup;
++        panel.paused_setup = 0;
++        panel.parked = 0;
++        panel.challenge = next_challenge();
++        fprintf(stderr, "hengevm: native touch: continuing pending association (epoch %u)\n", epoch);
++        pthread_cond_broadcast(&changed);
++        pthread_mutex_unlock(&mutex);
++        return 1;
++    }
+     int ok = panel.parked && enabled && (status == HV_TOUCH_READY || panel.verifying) &&
+              panel.mapped && usb.drained && usb.drained(usb.context) >= 0;
+     if (ok) {
+@@ -489,6 +526,14 @@ int hv_native_touch_sample(uint32_t generation, const uint8_t *ids, const double
+         pump_locked();
+         if (status != HV_TOUCH_READY) { pthread_mutex_unlock(&mutex); return 0; }
+         panel.last_input = now();
++        /* A stationary touch produces UIKit heartbeats but no motion
++           reports. Refresh only the controller watchdog. Keep both the
++           one-second lost-sender guard and the guest read deadline. */
++        if (count && panel.reader_verified && usb.keepalive &&
++            panel.last_input - panel.last_keepalive >= 0.25) {
++            usb.keepalive(usb.context);
++            panel.last_keepalive = panel.last_input;
++        }
+         if ((direct & ENHANCED) && !frame.stamp) frame.stamp = uptime();
+         const Frame *last = queued ? &queue[queued-1] : &panel.down;
+         const Frame *prior = queued >= 2 ? &queue[queued-2] : &panel.down;
+@@ -581,6 +626,11 @@ void hv_native_touch_ack(uint32_t generation, int value, uint32_t evidence, uint
+             panel.verifying = panel.restoring = 0;
+             fprintf(stderr, "hengevm: native touch: direct USB ready (epoch %u)\n", epoch);
+         }
++        if (panel.helper_late && value == HV_TOUCH_READY) {
++            fprintf(stderr, "hengevm: native touch: helper recovered after %.1f s (epoch %u)\n",
++                    now() - last_helper, epoch);
++            panel.helper_late = 0;
++        }
+         last_helper = now(); status = value;
+         if (value == HV_TOUCH_READY) reason[0] = 0; /* it worked: last time's words are stale */
+         if (value != HV_TOUCH_READY) {
+diff --git a/ios/Henge/Info.plist b/ios/Henge/Info.plist
+index e5358eb16bd332cae057cca619b4701d70940bb7..95b89f0f9abc5240c472a343fecfd59083da0906 100644
+--- a/ios/Henge/Info.plist
++++ b/ios/Henge/Info.plist
+@@ -41,7 +41,7 @@
+ 		</dict>
+ 	</array>
+ 	<key>CFBundleVersion</key>
+-	<string>4</string>
++	<string>5</string>
+ 	<key>GCSupportsGameMode</key>
+ 	<true/>
+ 	<key>LSApplicationCategoryType</key>
+diff --git a/ios/Henge/NativeTouchSession.swift b/ios/Henge/NativeTouchSession.swift
+index 16f36e19cc004cca12eeb1a0f7ffa8ccd809fc08..2ea3b1e0322d2d8851e652a7ac93bff070fac1c7 100644
+--- a/ios/Henge/NativeTouchSession.swift
++++ b/ios/Henge/NativeTouchSession.swift
+@@ -62,6 +62,7 @@ final class NativeTouchSession {
+     }
+     private var parked = false
+     private var resuming = false
++    var pollDelayMS: Int { ready ? 500 : (resuming ? 60 : 250) }
+     private var activeConnection = false
+ 
+     // Called synchronously after disk restore, before the ordinary poll.
+@@ -100,7 +101,7 @@ final class NativeTouchSession {
+             parked = true
+             resuming = false
+             ready = false
+-            HengeLog.log("input", "Touch Display suspended with USB retained")
++            HengeLog.log("input", "Touch Display suspended with connection or pending setup retained")
+         } else {
+             stop()
+         }
+@@ -283,8 +284,8 @@ final class NativeTouchSession {
+ 
+ enum TouchV2Policy {
+     // Overlay visibility and negotiation progress do not own edge priority.
+-    static func prioritise(enabled: Bool, local: Bool, foreground: Bool, modal: Bool) -> Bool {
+-        enabled && local && foreground && !modal
++    static func prioritise(iPad: Bool, v2Requested: Bool, foreground: Bool, modal: Bool) -> Bool {
++        (iPad || v2Requested) && foreground && !modal
+     }
+ 
+     // Only a swipe entering the Mac image can turn a letterbox start into
+diff --git a/ios/Henge/SessionView.swift b/ios/Henge/SessionView.swift
+index d8728f8c2c4959c332187ca5b4f68dc2f6f134be..4c08a8cd51d3c1dc54f7c8c767a03bd9f5f2c288 100644
+--- a/ios/Henge/SessionView.swift
++++ b/ios/Henge/SessionView.swift
+@@ -67,6 +67,7 @@ struct SessionView: View {
+     @AppStorage("nativeTouchV2Spotlight") private var spotlightPull = false
+     @State private var measuringTouch = false
+     @State private var inputSuspended = true
++    @State private var fallbackFour = false
+     @State private var resumeTicket: UInt64 = 0
+     @State private var nativeTouch = NativeTouchSession()
+     @State private var helperOutdated = false
+@@ -156,8 +157,8 @@ struct SessionView: View {
+                 if state != 2 {
+                     if pointerNeeded || inputSuspended || scenePhase != .active {
+                         Color.clear.allowsHitTesting(false)
+-                    } else if nativeTouch.ready && !display.isExternal {
+-                        NativeTouchSurface(imageRect: layout.screen.offsetBy(dx: -layout.touch.minX, dy: -layout.touch.minY), revealsControls: controlsHidden && !v2Requested, directUSB: nativeTouch.direct,
++                    } else if nativeTouch.ready && !display.isExternal && !fallbackFour {
++                        NativeTouchSurface(imageRect: layout.screen.offsetBy(dx: -layout.touch.minX, dy: -layout.touch.minY), revealsControls: controlsHidden && !guestGestures, directUSB: nativeTouch.direct,
+                                            enhanced: nativeTouch.enhanced, rejectPalms: rejectPalms).frame(width: layout.touch.width, height: layout.touch.height).position(x: layout.touch.midX, y: layout.touch.midY)
+                     } else {
+                     Trackpad(
+@@ -166,7 +167,8 @@ struct SessionView: View {
+                         pointerSpeed: mouseSpeed,
+                         scrollSpeed: scrollSpeed,
+                         reverseScrolling: reverseScrolling,
+-                        onToggleHud: { if !v2Requested { toggleControlsFromGesture() } }
++                        onToggleHud: { if !guestGestures { toggleControlsFromGesture() } },
++                        onFourChanged: { fallbackFour = $0 }
+                     )
+                     .frame(width: layout.touch.width, height: layout.touch.height)
+                     .position(x: layout.touch.midX, y: layout.touch.midY)
+@@ -201,7 +203,12 @@ struct SessionView: View {
+                         floatingControls(layout)
+                             .zIndex(10)
+                     }
+-                    if v2Active && controlsHidden && keyboard == .none {
++                    if inputSuspended && scenePhase == .active && !pointerNeeded {
++                        ProgressView("Resuming Mac…")
++                            .padding().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
++                            .allowsHitTesting(false).zIndex(12)
++                    }
++                    if guestGestures && !pointerNeeded && controlsHidden && keyboard == .none {
+                         Button(action: toggleControlsFromGesture) {
+                             Image(systemName: "ellipsis").foregroundStyle(.white)
+                                 .frame(width: 38, height: 28).background(.black.opacity(0.45), in: Capsule())
+@@ -210,7 +217,7 @@ struct SessionView: View {
+                         .accessibilityLabel("Show iDream controls")
+                         .position(x: full.width - insets.trailing - 30, y: full.height * 0.68)
+                         .zIndex(11)
+-                        if spotlightPull {
++                        if spotlightPull && v2Requested {
+                             Capsule().fill(.white).frame(width: 48, height: 4)
+                                 .padding(6).background(.black.opacity(0.5), in: Capsule())
+                                 .contentShape(Rectangle())
+@@ -236,7 +243,7 @@ struct SessionView: View {
+                             .allowsHitTesting(false)
+                     }
+                     if showRevealHint {
+-                        Label(v2Active ? "Tap … to show the toolbar" : L10n.text("Tap with four fingers to show the toolbar"), systemImage: "hand.tap")
++                        Label(guestGestures ? "Tap … to show the toolbar" : L10n.text("Tap with four fingers to show the toolbar"), systemImage: "hand.tap")
+                             .font(.system(size: 15, weight: .medium))
+                             .foregroundStyle(.white)
+                             .padding(.horizontal, 18).padding(.vertical, 12)
+@@ -286,14 +293,14 @@ struct SessionView: View {
+                 DispatchQueue.main.asyncAfter(deadline: .now() + 1) { pointerRefused = PointerLock.refused }
+             }
+             .onReceive(NotificationCenter.default.publisher(for: Trackpad.revealTap)) { _ in
+-                if !v2Requested { toggleControlsFromGesture() }
++                if !guestGestures { toggleControlsFromGesture() }
+             }
+             .onAppear { shown = layout.shown }
+             .onChange(of: layout.shown) { shown = $0 }
+         }
+         .statusBarHidden(zoomed || Device.isPad)
+         .persistentSystemOverlays(.hidden)
+-        .defersSystemGestures(on: v2Active ? .all : [])
++        .defersSystemGestures(on: sessionEdges ? .all : [])
+         .sheet(isPresented: $showDetails) { details }
+         .confirmationDialog(L10n.format("Force shut down \"%@\"?", String(describing: mac.name)), isPresented: $confirmStop, titleVisibility: .visible) {
+             Button(L10n.text("Force Shut Down"), role: .destructive) { finish() }
+@@ -304,10 +311,15 @@ struct SessionView: View {
+             zoomFollowing?.cancel()
+             zoomFollowing = on ? Task { await followPointer() } : nil
+         }
+-        .onChange(of: pointerNeeded) { PointerLock.set(!$0); if $0 && !keepPanelBehindModal { nativeTouch.stop() } }
++        .onChange(of: pointerNeeded) { needed in
++            PointerLock.set(!needed)
++            if needed { fallbackFour = false }
++            if needed && !keepPanelBehindModal { nativeTouch.stop() }
++        }
++        .onChange(of: touchMode) { _ in fallbackFour = false }
+         .onChange(of: display.isExternal) { if $0 { nativeTouch.stop() } }
+-        .onChange(of: v2Active) { active in
+-            HengeLog.log("input", active ? "V2 requested all screen edges" : "V2 yielded screen edges")
++        .onChange(of: sessionEdges) { active in
++            HengeLog.log("input", active ? "Session requested all screen edges" : "Session yielded screen edges")
+         }
+         .onChange(of: enhancedTouch && directUSB && nativeTouchEnabled) { on in
+             if !on && measuringTouch { hv_native_touch_measure(0); measuringTouch = false }
+@@ -342,6 +354,7 @@ struct SessionView: View {
+             VolumeClicks.shared.releaseButtons()
+             resumeTicket &+= 1
+             inputSuspended = true
++            fallbackFour = false
+             nativeTouch.suspendInput()
+             if phase == .inactive { InstantResume.pause() }
+             if phase == .background && bootRAM > 0 { InstantResume.suspend(currentMac, ramMB: bootRAM, cpus: bootCPUs) }
+@@ -363,6 +376,7 @@ struct SessionView: View {
+             VolumeClicks.shared.start()
+         }
+         .onDisappear {
++            fallbackFour = false
+             UIApplication.shared.isIdleTimerDisabled = false
+             zoomFollowing?.cancel()
+             StickyKeys.shared.releaseAll()
+@@ -394,7 +408,7 @@ struct SessionView: View {
+                 }
+                 nativeTouch.poll(active: henge_vm_state() == 1 && (!pointerNeeded || keepPanelBehindModal) && !display.isExternal,
+                                  helperRunning: Sharing.helperRunning, maxHz: Int(Device.maxDisplayRefreshHz))
+-                try? await Task.sleep(for: .milliseconds(nativeTouch.ready ? 500 : 250))
++                try? await Task.sleep(for: .milliseconds(nativeTouch.pollDelayMS))
+             }
+         }
+     }
+@@ -403,8 +417,9 @@ struct SessionView: View {
+     private var v2Requested: Bool {
+         nativeTouchEnabled && directUSB && enhancedTouch && !display.isExternal
+     }
+-    private var v2Active: Bool {
+-        TouchV2Policy.prioritise(enabled: v2Requested, local: !display.isExternal,
++    private var guestGestures: Bool { Device.isPad || v2Requested }
++    private var sessionEdges: Bool {
++        TouchV2Policy.prioritise(iPad: Device.isPad, v2Requested: v2Requested,
+                                  foreground: scenePhase == .active, modal: pointerNeeded)
+     }
+     private var keepPanelBehindModal: Bool {
+@@ -529,7 +544,7 @@ struct SessionView: View {
+                     pointerSpeed: mouseSpeed,
+                     scrollSpeed: scrollSpeed,
+                     reverseScrolling: reverseScrolling,
+-                    onToggleHud: { if !v2Requested { toggleControlsFromGesture() } }
++                    onToggleHud: { if !guestGestures { toggleControlsFromGesture() } }
+                 )
+                 if compact {
+                     Text(nativeTouch.ready || touchMode == .trackpad ? L10n.text("Sill Trackpad") : L10n.text("Direct Touch"))
+@@ -574,7 +589,7 @@ struct SessionView: View {
+         .tint(Desk.raised)
+     }
+ 
+-    /// Hides the session's controls; four fingers bring them back.
++    /// The ellipsis restores hidden controls on iPad.
+     private func hideControls() {
+         var hidden = controlsHidden
+         var kb = keyboard
+@@ -856,7 +871,7 @@ struct SessionView: View {
+                             if enhancedTouch {
+                                 Toggle("Ignore broad palm contacts", isOn: $rejectPalms)
+                                 Toggle("Pull down for Spotlight", isOn: $spotlightPull)
+-                                Text("Up to ten touches. iDream requests all edges even with the toolbar visible. iPadOS may still intercept gestures. Use … to restore hidden controls.")
++                                Text("Up to ten touches. Use … to restore controls. If a pinch opens the iPad Home Screen, turn off Four & Five Finger App Switching in iPad Settings → Multitasking & Gestures.")
+                                     .font(.footnote).foregroundStyle(.secondary)
+                                 if nativeTouch.compatibility {
+                                     Text("Using the five-contact profile after setup failed. Toggle Native Touch to retry V2.")
+diff --git a/ios/Henge/SettingsView.swift b/ios/Henge/SettingsView.swift
+index c7685d9f1989f1656cdb5f6305ecea2f4695506e..7fd131b6a5a188cc8d650cd29a46bc64613d9b23 100644
+--- a/ios/Henge/SettingsView.swift
++++ b/ios/Henge/SettingsView.swift
+@@ -109,7 +109,7 @@ struct SettingsView: View {
+                             Text(L10n.text("Direct Touch Pointer")).tag(TrackpadTouchMode.directPointer.rawValue)
+                         }
+                         .pickerStyle(.segmented)
+-                        Text(L10n.text("Four-finger tap shows/hides the toolbar. Sill Trackpad supports two-finger scroll/zoom and three-finger drag; Direct Pointer moves the cursor with one finger and scrolls with two."))
++                        Text(Device.isPad ? "Use … to restore the toolbar. Four fingers go to the Mac. For pinches and swipes, turn off Four & Five Finger App Switching in iPad Settings → Multitasking & Gestures." : L10n.text("Four-finger tap shows/hides the toolbar. Sill Trackpad supports two-finger scroll/zoom and three-finger drag; Direct Pointer moves the cursor with one finger and scrolls with two."))
+                             .font(.footnote).foregroundStyle(.secondary)
+                         VStack(alignment: .leading, spacing: 4) {
+                             Text(L10n.text("Cursor Speed"))
+diff --git a/ios/Henge/SillTouchEngine.swift b/ios/Henge/SillTouchEngine.swift
+index e1f37d7e10c6077c7e8d0b1bca8fba97af63b1e0..330b7f88f01f4997a0a1a6a1783574f764cb70cc 100644
+--- a/ios/Henge/SillTouchEngine.swift
++++ b/ios/Henge/SillTouchEngine.swift
+@@ -92,6 +92,10 @@ final class SillTouchEngine {
+     private(set) var threeFingerTracking = false
+     private(set) var threeFingerDragActive = false
+     private var threeFingerTravel: CGFloat = 0
++    // iPad sessions reserve the HUD for the ellipsis. In fallback mode
++    // send real contacts to the existing USB trackpad instead of shortcuts.
++    var forwardFour = false
++    private(set) var forwardingFour = false
+     private var fourFingerSuppressed = false
+     private(set) var fourFingerHoldFired = false
+ 
+@@ -182,7 +186,7 @@ final class SillTouchEngine {
+ 
+         let uniqueNew = samples.filter { s in !fingers.contains(where: { $0.token == s.token }) }
+         let projectedCount = min(fingers.count + uniqueNew.count, 5)
+-        let enteringFour = projectedCount >= 4
++        let enteringFour = forwardingFour || projectedCount >= 4
+         let enteringThreeTrackpad = (mode == .trackpad && projectedCount == 3 && !fourFingerSuppressed)
+ 
+         if mode == .trackpad && !enteringFour && !enteringThreeTrackpad && !fourFingerSuppressed && !threeFingerTracking && !tapsClick {
+@@ -218,6 +222,26 @@ final class SillTouchEngine {
+         var armFourHold = false
+         let cancelFourHold = false
+ 
++        if forwardingFour || (forwardFour && fingers.count >= 4) {
++            if !forwardingFour {
++                forwardingFour = true
++                doubleTapArmed = false
++                finishSyntheticScroll(tsMs: ts, actions: &actions)
++                releaseActiveDrags(at: directLastAbs, actions: &actions)
++                clearTapHistory()
++            }
++            // Preserve any two-finger contacts already down. A third
++            // finger may have lifted them to prepare a local drag.
++            if fingers.count >= 4 {
++                for idx in fingers.indices where !fingers[idx].hidDown {
++                    let pt = Self.sensorPoint(location: fingers[idx].lastPoint, in: viewSize)
++                    fingers[idx].lastSensor = pt
++                    fingers[idx].hidDown = true
++                    actions.append(.hidTouch(id: fingers[idx].id, phase: 0, x: pt.x, y: pt.y, tsMs: ts))
++                }
++            }
++            return (actions, false, true, false, true)
++        }
+         if fingers.count >= 4 {
+             doubleTapArmed = false
+             fourFingerSuppressed = true
+@@ -320,6 +344,16 @@ final class SillTouchEngine {
+             matchedCount += 1
+         }
+ 
++        if forwardingFour {
++            for sample in samples {
++                guard let idx = fingers.firstIndex(where: { $0.token == sample.token }), fingers[idx].hidDown else { continue }
++                let pt = Self.sensorPoint(location: sample.location, in: viewSize)
++                fingers[idx].lastSensor = pt
++                actions.append(.hidTouch(id: fingers[idx].id, phase: 1, x: pt.x, y: pt.y, tsMs: tsMs))
++            }
++            if !actions.isEmpty { actions.append(.hidTouchFrame(tsMs: tsMs)) }
++            return (actions, true, true)
++        }
+         let cancelFourHold = fourFingerSuppressed && !fourFingerHoldFired && travelled >= Self.fourFingerMaxTravel
+ 
+         if fourFingerSuppressed {
+@@ -443,7 +477,7 @@ final class SillTouchEngine {
+     }
+ 
+     func fireHoldTimer() -> [SillTouchAction] {
+-        guard !fourFingerSuppressed, !threeFingerTracking, fingers.count == 1 else {
++        guard !forwardingFour, !fourFingerSuppressed, !threeFingerTracking, fingers.count == 1 else {
+             return []
+         }
+         if mode == .directPointer {
+@@ -514,6 +548,17 @@ final class SillTouchEngine {
+             actions.append(.hidTouchFrame(tsMs: tsMs))
+         }
+ 
++        if forwardingFour {
++            // Retire the whole chord before a remaining finger could
++            // become a pointer, local drag or click.
++            if fingers.count < 4 { liftActiveHidContacts(tsMs: tsMs, actions: &actions) }
++            if fingers.isEmpty {
++                actions.append(.releaseStickyKeys)
++                resetGestureState(now: now)
++            }
++            return (actions, true, true)
++        }
++
+         guard fingers.isEmpty else {
+             let cancelFourHold = fourFingerSuppressed && fingers.count < 4
+             return (actions, false, cancelFourHold)
+@@ -662,6 +707,7 @@ final class SillTouchEngine {
+         threeFingerTracking = false
+         threeFingerDragActive = false
+         threeFingerTravel = 0
++        forwardingFour = false
+         fourFingerSuppressed = false
+         fourFingerHoldFired = false
+         directHeld = false
+diff --git a/ios/Henge/Trackpad.swift b/ios/Henge/Trackpad.swift
+index c800494ccbbebfcb906638ea4ee4ee589f839d05..2a166a69e47d9af753415a4fea909af0b9c4dc22 100644
+--- a/ios/Henge/Trackpad.swift
++++ b/ios/Henge/Trackpad.swift
+@@ -6,7 +6,7 @@ import UIKit
+ ///   (2-finger scroll/pinch), Mac-native 3-finger drag, plus optional tap-to-click / hold-to-drag.
+ /// - Direct Touch Pointer mode (Sill full-screen style): Port 3 USB absolute pointer
+ ///   (tap to click at location, hold for right-click, hold + drag 1:1, swipe for Magic Trackpad 2 scroll).
+-/// - Both modes: 4-finger tap OR 4-finger long press cleanly toggles the floating HUD capsule.
++/// - iPad forwards four-finger gestures over USB. Phones retain the toolbar shortcut.
+ struct Trackpad: UIViewRepresentable {
+     /// Four fingers tapped or held together: the session toggles its floating controls.
+     static let revealTap = Notification.Name("henge.trackpad.revealTap")
+@@ -17,6 +17,7 @@ struct Trackpad: UIViewRepresentable {
+     var scrollSpeed: Double = 0.3
+     var reverseScrolling: Bool = false
+     var onToggleHud: (() -> Void)? = nil
++    var onFourChanged: ((Bool) -> Void)? = nil
+ 
+     func makeUIView(context: Context) -> Surface {
+         let view = Surface()
+@@ -38,6 +39,7 @@ struct Trackpad: UIViewRepresentable {
+         view.scrollSpeed = scrollSpeed
+         view.reverseScrolling = reverseScrolling
+         view.onToggleHud = onToggleHud
++        view.onFourChanged = onFourChanged
+         view.setTouchMode(touchMode)
+     }
+ 
+@@ -45,6 +47,13 @@ struct Trackpad: UIViewRepresentable {
+         private static let clickPulseDuration: TimeInterval = 0.020
+ 
+         private let engine = SillTouchEngine(mode: .trackpad)
++        var onFourChanged: ((Bool) -> Void)?
++        private var reportedFour = false
++        private func reportFour() {
++            if reportedFour == engine.forwardingFour { return }
++            reportedFour = engine.forwardingFour
++            onFourChanged?(reportedFour)
++        }
+         private var holdTimer: Timer?
+         private var fourFingerHoldTimer: Timer?
+         private var pendingClickReleaseTimer: Timer?
+@@ -106,6 +115,7 @@ struct Trackpad: UIViewRepresentable {
+                 lightBuzz.prepare()
+                 mediumBuzz.prepare()
+             }
++            engine.forwardFour = Device.isPad
+             let result = engine.touchesBegan(
+                 samples,
+                 viewSize: bounds.size,
+@@ -116,6 +126,7 @@ struct Trackpad: UIViewRepresentable {
+             if result.cancelHoldTimer { cancelHold() }
+             if result.cancelFourFingerHoldTimer { cancelFourFingerHold() }
+             execute(result.actions)
++            reportFour()
+             if result.armHoldTimer { armHold() }
+             if result.armFourFingerHoldTimer { armFourFingerHold() }
+         }
+@@ -146,6 +157,7 @@ struct Trackpad: UIViewRepresentable {
+         override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+             guard touches.contains(where: { $0.type != .indirectPointer }) else { return }
+             cancelInput()
++            reportFour()
+         }
+ 
+         // The native panel can take over during a drag or a click pulse.
+@@ -173,6 +185,7 @@ struct Trackpad: UIViewRepresentable {
+             if result.cancelHoldTimer { cancelHold() }
+             if result.cancelFourFingerHoldTimer { cancelFourFingerHold() }
+             execute(result.actions)
++            reportFour()
+         }
+ 
+         private func execute(_ actions: [SillTouchAction]) {
+diff --git a/ios/HengeJITHelper/Info.plist b/ios/HengeJITHelper/Info.plist
+index ecd5618ea030059ac79e01cc10cfab26d43de03d..d124e3784ad95df9e5ae8e5f5e47d0e85d31cab2 100644
+--- a/ios/HengeJITHelper/Info.plist
++++ b/ios/HengeJITHelper/Info.plist
+@@ -23,7 +23,7 @@
+ 	<key>CFBundleShortVersionString</key>
+ 	<string>0.0.2</string>
+ 	<key>CFBundleVersion</key>
+-	<string>4</string>
++	<string>5</string>
+ 	<key>NSBonjourServices</key>
+ 	<array>
+ 		<string>_remotepairing._tcp</string>
+diff --git a/tests/test_native_touch_session.swift b/tests/test_native_touch_session.swift
+index ceefff63b9abfcb6c584699c4aa88b57662aa9df..f18aa70c7d58e03167827babb83a9e45f3788c86 100644
+--- a/tests/test_native_touch_session.swift
++++ b/tests/test_native_touch_session.swift
+@@ -15,8 +15,8 @@ import CoreGraphics
+             precondition(TouchV2Policy.entry(from: outside, to: outside, image: image) == nil)
+         }
+         for mask in 0..<16 {
+-            precondition(TouchV2Policy.prioritise(enabled: mask & 1 != 0, local: mask & 2 != 0,
+-                         foreground: mask & 4 != 0, modal: mask & 8 != 0) == (mask == 7))
++            precondition(TouchV2Policy.prioritise(iPad: mask & 1 != 0, v2Requested: mask & 2 != 0,
++                         foreground: mask & 4 != 0, modal: mask & 8 != 0) == [5, 6, 7].contains(mask))
+         }
+         let suite = "NativeTouchSessionTests.\(UUID().uuidString)"
+         let defaults = UserDefaults(suiteName: suite)!
+diff --git a/tests/test_sill_controls.swift b/tests/test_sill_controls.swift
+index 06631b11f21033ac178f6d5ce053d64d83c08c9b..489cf814a29b9be3c56a33e4e4634bb4d0fedab5 100644
+--- a/tests/test_sill_controls.swift
++++ b/tests/test_sill_controls.swift
+@@ -98,6 +98,38 @@ struct SillControlsTests {
+         expect(clampedHigh.x == SillTouchEngine.sensorW && clampedHigh.y == SillTouchEngine.sensorH, "Sensor high bounds clamp")
+ 
+         let engine = SillTouchEngine(mode: .trackpad)
++        for mode in TrackpadTouchMode.allCases {
++            let pad = SillTouchEngine(mode: mode)
++            pad.forwardFour = true
++            func hand(_ dx: CGFloat) -> [SillTouchSample] {
++                (1...4).map { i in
++                    let a = CGPoint(x: CGFloat(i) * 130, y: 300)
++                    let b = CGPoint(x: a.x + (i <= 2 ? dx : -dx), y: a.y)
++                    return SillTouchSample(token: i, location: b, previousLocation: a, timestamp: 1)
++                }
++            }
++            func countPhase(_ list: [SillTouchAction], _ phase: Int32) -> Int {
++                list.filter { if case .hidTouch(_, let p, _, _, _) = $0 { return p == phase }; return false }.count
++            }
++            for dx: CGFloat in [40, -40] {
++                let down = pad.touchesBegan(hand(0), viewSize: viewSize, tapsClick: true, now: 1)
++                expect(!down.armFourFingerHoldTimer && pad.forwardingFour && countPhase(down.actions, 0) == 4, "Four HID contacts at once")
++                expect(pad.fireFourFingerHoldTimer().isEmpty, "Hold cannot intercept Mac input")
++                let m = pad.touchesMoved(hand(dx), viewSize: viewSize, tapsClick: true, pointerSpeed: 1,
++                    scrollSpeed: 1, reverseScrolling: false, frameTimestamp: 1.1)
++                expect(countPhase(m.actions, 1) == 4 && m.actions.last == .hidTouchFrame(tsMs: 1100), "One coherent pinch or spread frame")
++                let partial = pad.touchesEnded([2], tapsClick: true, tsMs: 1200, now: 1.2)
++                expect(countPhase(partial.actions, 2) == 4 && pad.forwardingFour, "Retire all contacts and suppress trailing fingers")
++                let done = pad.touchesEnded([1,3,4], tapsClick: true, tsMs: 1205, now: 1.205)
++                expect(done.actions == [.releaseStickyKeys] && !pad.forwardingFour, "No toolbar or pointer click")
++            }
++            for contact in hand(0) {
++                _ = pad.touchesBegan([contact], viewSize: viewSize, tapsClick: true, now: 2)
++            }
++            expect(pad.forwardingFour && countPhase(pad.cancelAll(tsMs: 2100).actions, 2) == 4, "Cancel staggered fallback pinch on scene loss")
++            expect(!pad.forwardingFour && pad.activeFingerCount == 0, "Ready for a new gesture")
++        }
++
+         // 1-finger quick tap -> left click.
+         let b1 = engine.touchesBegan(
+             [SillTouchSample(token: 1, location: CGPoint(x: 300, y: 300), previousLocation: CGPoint(x: 300, y: 300), timestamp: 1.0)],
+diff --git a/tests/test_usb_touchscreen.c b/tests/test_usb_touchscreen.c
+index 634cc59be9d643325b752d405525e770fad18b8b..59e55769ed5192c8617a985af0143cb4d39b7fd9 100644
+--- a/tests/test_usb_touchscreen.c
++++ b/tests/test_usb_touchscreen.c
+@@ -252,6 +252,26 @@ static void test_resume(HvXhci *x) {
+     confirm_reader(x,e,nonce);
+     assert(hv_native_touch_status() == HV_TOUCH_READY);
+     uint8_t id=2; double point=0.2;
++    // A fourth second with no HTTP reply used to unplug the reader the
++    // moment a tap began. Hold still across the hardware watchdog as well.
++    assert(hv_native_touch_park() && hv_native_touch_resume());
++    nonce=challenge();
++    confirm_reader(x,e,nonce);
++    assert(hv_native_touch_submit(e,&id,&point,&point,1));
++    read_v2(x,1);
++    for (int n=0;n<33;n++) {
++        nanosleep(&(struct timespec){0,100000000},NULL);
++        hv_xhci_poll(x);
++        assert(hv_native_touch_submit(e,&id,&point,&point,1));
++    }
++    assert(hv_native_touch_submit(e,NULL,NULL,NULL,0));
++    assert(read_v2(x,1)[2]==(128|id));
++    assert(hv_native_touch_poll()==HV_TOUCH_READY);
++    read_v2(x,0);
++    hv_native_touch_ack(e,HV_TOUCH_READY,31,nonce);
++    assert(hv_native_touch_poll()==HV_TOUCH_READY && hv_native_touch_epoch()==e);
++    assert(connected(x) && !x->ts_connection_pending);
++    puts("Delayed companion: stationary hold and lift after resume kept the verified reader");
+     for (int i=0;i<30;i++) {
+         assert(hv_native_touch_park());
+         assert(!hv_native_touch_submit(e,&id,&point,&point,1));
+@@ -281,6 +301,12 @@ static void test_resume(HvXhci *x) {
+     nonce=challenge();
+     assert(hv_native_touch_usb_connect(e,1)); hv_xhci_poll(x);
+     assert(hv_native_touch_usb_mapped(e));
++    assert(hv_native_touch_park() && hv_native_touch_park() && hv_native_touch_resume());
++    hv_native_touch_ack(e,HV_TOUCH_READY,31,nonce);
++    assert(hv_native_touch_status()==HV_TOUCH_WAITING && drained(x)==1);
++    unsigned renewed=challenge();
++    assert(renewed!=nonce && hv_native_touch_epoch()==e);
++    nonce=renewed;
+     confirm_reader(x,e,nonce);
+     assert(hv_native_touch_submit(e,&id,&point,&point,1));
+     // A down still waiting for the guest cannot become a tap on return.
