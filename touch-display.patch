@@ -1,36 +1,36 @@
 diff --git a/Makefile b/Makefile
-index 1716c17f9fab455667dbec1e1fec6940089be21b..ebcdebe0af9068f007e888beeb17ffbfd8b1b7e9 100644
+index 1716c17f9fab455667dbec1e1fec6940089be21b..cb7ee6be0b7f632a8509b8c8abd507a0e4f7c2bf 100644
 --- a/Makefile
 +++ b/Makefile
 @@ -57,11 +57,18 @@ $(B)/henge-agent: tools/henge-agent.m tools/henge-agent.entitlements
  $(B)/henge-agent.gz: $(B)/henge-agent
  	gzip -9 -n -c $< > $@
- 
+
 +$(B)/henge-touch-agent: tools/henge-touch-agent.swift tools/native-touch/*.swift
 +	@mkdir -p $(B)
 +	env -u SDKROOT -u IPHONEOS_DEPLOYMENT_TARGET xcrun --sdk macosx swiftc -parse-as-library -target arm64-apple-macos15.0 -O tools/henge-touch-agent.swift tools/native-touch/*.swift -o $@
 +
-+$(B)/henge-touch-agent.tar.gz: $(B)/henge-touch-agent $(B)/henge-agent tools/package_native_touch.py
++$(B)/henge-touch-agent.tar.gz: $(B)/henge-touch-agent tools/package_native_touch.py
 +	python3 tools/package_native_touch.py --binary $< --output $@
 +
  $(B)/share.o: host/share.c host/share.h
  	$(CC) $(CFLAGS) -c $< -o $@
- 
+
 -$(B)/hengevm: host/main.c $(ENGINE) $(DEV) $(B)/pvg_mac.o $(B)/net_slirp.o $(B)/dns_proxy.o $(B)/share.o $(B)/audio_mac.o $(B)/vm.o $(B)/snapshot.o $(B)/dt_fixup.o $(B)/usb_host.o $(B)/mac-restore/libhengerestore.a
 -	$(CC) $(CFLAGS) host/main.c $(ENGINE) $(DEV) $(B)/pvg_mac.o $(B)/net_slirp.o $(B)/dns_proxy.o $(B)/share.o $(B)/audio_mac.o $(B)/vm.o $(B)/snapshot.o $(B)/dt_fixup.o $(B)/usb_host.o $(B)/mac-restore/libhengerestore.a -lz -lcompression -framework Foundation -framework CFNetwork -framework Security -framework SystemConfiguration -framework IOKit $(SLIRP_LIBS) -framework AudioToolbox -framework ParavirtualizedGraphics -framework Metal -framework IOSurface \
 +$(B)/hengevm: host/main.c $(ENGINE) $(DEV) $(B)/pvg_mac.o $(B)/net_slirp.o $(B)/dns_proxy.o $(B)/share.o $(B)/native_touch.o $(B)/audio_mac.o $(B)/vm.o $(B)/snapshot.o $(B)/dt_fixup.o $(B)/usb_host.o $(B)/mac-restore/libhengerestore.a
 +	$(CC) $(CFLAGS) host/main.c $(ENGINE) $(DEV) $(B)/pvg_mac.o $(B)/net_slirp.o $(B)/dns_proxy.o $(B)/share.o $(B)/native_touch.o $(B)/audio_mac.o $(B)/vm.o $(B)/snapshot.o $(B)/dt_fixup.o $(B)/usb_host.o $(B)/mac-restore/libhengerestore.a -lz -lcompression -framework Foundation -framework CFNetwork -framework Security -framework SystemConfiguration -framework IOKit $(SLIRP_LIBS) -framework AudioToolbox -framework ParavirtualizedGraphics -framework Metal -framework IOSurface \
  	    -framework Foundation -framework CoreGraphics -framework ImageIO -framework UniformTypeIdentifiers -framework CoreFoundation \
  	    -framework AppKit -framework QuartzCore -o $@
- 
+
 @@ -105,7 +112,7 @@ $(B)/test_shutdown: tests/test_shutdown.c $(ENGINE)
  $(B)/test_dns_lifecycle: tests/test_dns_lifecycle.c $(B)/dns_proxy.o
  	$(CC) $(CFLAGS) $^ -o $@
- 
+
 -$(B)/test_vm_lifecycle: tests/test_vm_lifecycle.c ios/Henge/Native/henge-vm.c $(ENGINE) $(DEV) $(B)/vm.o $(B)/snapshot.o $(B)/dt_fixup.o $(B)/audio_mac.o $(B)/net_slirp.o $(B)/dns_proxy.o $(B)/share.o $(B)/usb_host.o
 +$(B)/test_vm_lifecycle: tests/test_vm_lifecycle.c ios/Henge/Native/henge-vm.c $(ENGINE) $(DEV) $(B)/vm.o $(B)/snapshot.o $(B)/dt_fixup.o $(B)/audio_mac.o $(B)/net_slirp.o $(B)/dns_proxy.o $(B)/share.o $(B)/native_touch.o $(B)/usb_host.o
  	$(CC) $(CFLAGS) -Iios/Henge/Native $^ $(SLIRP_LIBS) $(METAL_LIBS) -framework AudioToolbox -lcompression -o $@
- 
+
  test-vm-lifecycle: $(B)/test_vm_lifecycle
 @@ -177,7 +184,7 @@ HUSK ?= $(if $(wildcard ../Husk/build/ios-arm64/sysroot/include/slirp/libslirp.h
  IOS_DEPS ?= $(if $(wildcard ios/deps/include/slirp/libslirp.h),ios/deps,$(HUSK)/build/ios-arm64/sysroot)
@@ -40,37 +40,121 @@ index 1716c17f9fab455667dbec1e1fec6940089be21b..ebcdebe0af9068f007e888beeb17ffbf
 +IOS_SRC = $(wildcard core/*.c) host/prof_ios.c host/jit_region.c host/disk.c host/vm.c host/legacy_vmm.c host/legacy_vmm_policy.c host/snapshot.c host/dt_fixup.c host/net_slirp.c host/dns_proxy.c host/share.c host/native_touch.c host/audio_mac.c host/hvsparse.c host/usb_host.c \
            $(filter-out devices/pvg_mac.m,$(wildcard devices/*.c))
  IOS_OBJ = $(patsubst %.c,$(IB)/%.o,$(IOS_SRC)) $(IB)/host/enter.o $(IB)/devices/pvg_metal.o
- 
+
 @@ -445,3 +452,6 @@ $(B)/bench_direct: tests/bench_direct.c tests/test_mem.c tests/mem_programs.S te
- 
+
  $(B)/test_sustained: tests/test_sustained.c tests/test_direct.c $(ENGINE)
  	$(CC) $(CFLAGS) tests/test_sustained.c $(ENGINE) -o $@
 +
 +$(B)/test_usb_touchscreen: tests/test_usb_touchscreen.c $(B)/native_touch.o $(ENGINE) $(DEV)
 +	$(CC) $(CFLAGS) $^ $(METAL_LIBS) -o $@
+diff --git a/devices/pvg_lite.c b/devices/pvg_lite.c
+index 8a7b10b076439c275b03d964318b3ff73d2fd87f..5529d9240a4beb313023c8d2104e692f6b414a2e 100644
+--- a/devices/pvg_lite.c
++++ b/devices/pvg_lite.c
+@@ -182,6 +182,12 @@ static void configure_refresh(HvPvgLite *p, uint8_t *page) {
+     p->next_vblank = 0;
+ }
+
++/* The virtual panel and its digitizer must agree on the physical axes. */
++uint32_t hv_pvg_lite_panel_mm(void) {
++    if (display_mm_w && display_mm_h) return display_mm_h << 16 | display_mm_w;
++    return ((display_w ? 400 * display_h / display_w : 225) << 16) | 400;
++}
++
+ static void display_set_page(HvPvgLite *p, uint64_t pa) {
+     uint8_t *d = hv_phys_ptr(p->m, pa, 0x4000);
+     if (!d) return;
+@@ -189,9 +195,9 @@ static void display_set_page(HvPvgLite *p, uint64_t pa) {
+ #define PUT32(off, v) (*(uint32_t *)(d + (off)) = (uint32_t)(v))
+ #define PUTF(off, v) (*(float *)(d + (off)) = (v))
+     PUT32(0x00, 1);
+-    uint32_t width_mm = 400, height_mm = 400 * display_h / display_w; /* the same pixel density at any shape */
+-    if (display_mm_w && display_mm_h) width_mm = display_mm_w, height_mm = display_mm_h;
+-    PUT32(0x14, height_mm << 16 | width_mm);
++    uint32_t mm = hv_pvg_lite_panel_mm();
++    uint32_t width_mm = mm & 65535, height_mm = mm >> 16;
++    PUT32(0x14, mm);
+     PUT32(0x18, 0x01000100);
+     PUT32(0x1c, 0x400);
+     PUT32(0x20, 3);
+diff --git a/devices/pvg_lite.h b/devices/pvg_lite.h
+index a7252b10a259ae55e1a21ccbfe12e3904ed3fe36..c5305b22ed4f55cb09e8930fc79cff5cec86f121 100644
+--- a/devices/pvg_lite.h
++++ b/devices/pvg_lite.h
+@@ -60,6 +60,7 @@ int hv_pvg_trace_on(void);
+
+ /* The size macOS is told its screen is. Set before the machine starts; default 1920 x 1080. */
+ void hv_pvg_lite_set_mode(uint32_t width, uint32_t height);
++uint32_t hv_pvg_lite_panel_mm(void);
+ void hv_pvg_lite_set_size_mm(uint32_t width_mm, uint32_t height_mm);
+
+ /* Instant resume (host/snapshot.c). State blobs: called with out NULL they return the size needed. */
 diff --git a/devices/xhci.c b/devices/xhci.c
-index e37e1a480a72c34af0c62b020b81ebcfabdd4b0d..9cec7b8670484cc4d7129766b6008d4f83ee6448 100644
+index e37e1a480a72c34af0c62b020b81ebcfabdd4b0d..1ec738f9b287a399ba4f7923bde728b632c1b241 100644
 --- a/devices/xhci.c
 +++ b/devices/xhci.c
 @@ -1,3 +1,4 @@
 +#define _POSIX_C_SOURCE 200809L
  #include "xhci.h"
- 
+
  #include <stdio.h>
-@@ -125,6 +126,12 @@ static const uint8_t tp_config_desc[34] = {
+@@ -125,6 +126,54 @@ static const uint8_t tp_config_desc[34] = {
  };
- 
+
  static const char *const tp_strings[] = {NULL, "Apple Inc.", "Magic Trackpad 2", "HengeVM"};
-+#define TS_FINGER 0x05,0x0d,0x09,0x22,0xa1,0x02, 0x09,0x42,0x09,0x47,0x15,0,0x25,1,0x75,1,0x95,2,0x81,2, 0x09,0x30,0x25,63,0x75,6,0x95,1,0x81,2, 0x09,0x51,0x25,0x7f,0x75,8,0x95,1,0x81,2, 0x05,1,0x09,0x30,0x09,0x31,0x16,0,0,0x26,0xff,0x7f, 0x75,16,0x95,2,0x81,2,0xc0
-+static const uint8_t ts_report_desc[] = {0x05,0x0d,0x09,4,0xa1,1,0x85,1, TS_FINGER,TS_FINGER,TS_FINGER,TS_FINGER,TS_FINGER, 0x05,0x0d,0x09,0x54,0x15,0,0x25,HV_TS_FINGERS,0x75,8,0x95,1,0x81,2, 0x85,2,0x09,0x55,0x75,8,0x95,1,0xb1,2, 0x85,3,0x09,0xa1,0x16,0,0,0x26,0xe8,3,0x75,16,0x95,1,0xb1,2,0xc0};
++/* IOHIDEventDriver recognises Untouch in a finger collection as a
++   request for grouped dispatch. IDs occupy seven bits. Keep Henge's
++   internal 32-byte format and encode the lift only at the USB boundary. */
++#define TS_FINGER \
++    0x05,0x0d,0x09,0x22,0xa1,0x02, \
++    0x09,0x42,0x09,0x47,0x15,0,0x25,1,0x75,1,0x95,2,0x81,2, \
++    0x09,0x30,0x25,63,0x75,6,0x95,1,0x81,2, \
++    0x09,0x51,0x25,127,0x75,7,0x81,2, \
++    0x09,0x34,0x25,1,0x75,1,0x81,2, \
++    0xa4,0x05,1,0x26,0xff,0x7f,0x75,16,0x55,0x0f,0x65,0x11, \
++    0x09,0x30,0x46,0,0,0x81,2, \
++    0x09,0x31,0x46,0,0,0x81,2,0xb4,0xc0
++static const uint8_t ts_report_desc[] = {
++    0x05,0x0d,0x09,4,0xa1,1,0x85,1,
++    TS_FINGER,TS_FINGER,TS_FINGER,TS_FINGER,TS_FINGER,
++    0x05,0x0d,0x09,0x54,0x15,0,0x25,HV_TS_FINGERS,0x75,8,0x95,1,0x81,2,
++    0x85,2,0x09,0x55,0x75,8,0x95,1,0xb1,2,
++    0x85,3,0x09,0xa1,0x16,0,0,0x26,0xe8,3,0x75,16,0x95,1,0xb1,2,0xc0
++};
 +#undef TS_FINGER
++
++/* Set once at VM setup alongside the single PVG display configuration.
++   HID SI Linear length in cm with exponent -1 gives millimetres. */
++static _Atomic uint32_t ts_panel_mm = (225u << 16) | 400;
++void hv_xhci_set_touchscreen_mm(uint32_t mm) {
++    uint32_t w = mm & 65535, h = mm >> 16;
++    ts_panel_mm = w && h && w <= 32767 && h <= 32767 ? mm : (225u << 16) | 400;
++}
++
++static void ts_descriptor(uint8_t *out) {
++    uint32_t mm = ts_panel_mm;
++    memcpy(out, ts_report_desc, sizeof ts_report_desc);
++    for (size_t i = 0; i + 4 < sizeof ts_report_desc; ++i) {
++        if (ts_report_desc[i] != 9 || ts_report_desc[i+2] != 0x46) continue;
++        unsigned axis = ts_report_desc[i+1] == 0x30 ? mm & 65535 : mm >> 16;
++        out[i+3] = (uint8_t)axis;
++        out[i+4] = (uint8_t)(axis >> 8);
++    }
++}
++
++static void ts_wire(uint8_t *out, const uint8_t *frame) {
++    memcpy(out, frame, HV_TS_REPORT_LEN);
++    for (unsigned i = 0; i < HV_TS_FINGERS && i < frame[31]; i++)
++        if (frame[1 + 6*i] == 2) out[2 + 6*i] |= 0x80;
++}
 +static const uint8_t ts_device_desc[18] = {18,1,0,2,0,0,0,64, 0x09,0x12,0x07,0xd0, 0,1,1,2,3,1};
 +static const uint8_t ts_config_desc[34] = {9,2,34,0,1,1,0,0x80,50, 9,4,0,0,1,3,0,0,0, 9,0x21,0x11,1,0,1,0x22,sizeof ts_report_desc & 0xff,sizeof ts_report_desc >> 8, 7,5,0x81,3,HV_TS_REPORT_LEN,0,4};
 +static const char *const ts_strings[] = {NULL, "Henge", "Henge touchscreen", "HengeTouch1"};
- 
- 
+
+
  /* Port 4: USB Video Class (UVC 1.1) Front Camera (1080p/720p/480p MJPEG, Bulk IN EP1) */
-@@ -271,12 +278,19 @@ static const uint8_t abs_config_desc[34] = {
+@@ -271,12 +320,19 @@ static const uint8_t abs_config_desc[34] = {
      9, 0x21, 0x11, 1, 0, 1, 0x22, sizeof abs_report_desc, 0, 7, 5, 0x81, 3, 8, 0, 4
  };
  static const char *const abs_strings[] = {NULL, "iPac", "iPac Touch Pointer", "3"};
@@ -93,18 +177,18 @@ index e37e1a480a72c34af0c62b020b81ebcfabdd4b0d..9cec7b8670484cc4d7129766b6008d4f
 +    if (dev == 3) return &cam_dev;
 +    return &port5_ts_dev;
 +}
- 
+
  static int xlog(void) {
      static int on = -1;
-@@ -395,7 +409,6 @@ static void set_ep_state(HvXhci *x, int slot, int dci, uint32_t state) {
+@@ -395,7 +451,6 @@ static void set_ep_state(HvXhci *x, int slot, int dci, uint32_t state) {
  /* ---- endpoint 0: the devices' control requests ---- */
- 
+
  static int tp_build_report(HvXhci *x, uint8_t *out);
 -
  /* The Magic Trackpad 2's surface, in 0.01 mm (160.0 x 114.9 mm). The guest's driver
     reads it out of the sensor-surface register to scale touches into millimetres. */
  #define HV_TP_PHYS_X 16000
-@@ -459,7 +472,7 @@ static void tp_select(HvXhci *x, int reg) {
+@@ -459,7 +514,7 @@ static void tp_select(HvXhci *x, int reg) {
  /* Answer a SETUP on endpoint 0. Returns the reply length (data to send for IN
     requests), or -1 to stall. */
  static int control(HvXhci *x, int slot, const uint8_t setup[8], uint8_t *out, int max) {
@@ -113,7 +197,29 @@ index e37e1a480a72c34af0c62b020b81ebcfabdd4b0d..9cec7b8670484cc4d7129766b6008d4f
      uint8_t type = setup[0], req = setup[1];
      uint16_t value = (uint16_t)(setup[2] | setup[3] << 8);
      if (xlog()) fprintf(stderr, "xhci: request %02x %02x value %04x len %u\n", type, req, value, setup[6] | setup[7] << 8);
-@@ -542,8 +555,12 @@ static int control(HvXhci *x, int slot, const uint8_t setup[8], uint8_t *out, in
+@@ -470,7 +525,7 @@ static int control(HvXhci *x, int slot, const uint8_t setup[8], uint8_t *out, in
+     }
+     const uint8_t *src = NULL;
+     int len = 0;
+-    uint8_t tmp[HV_TP_REPORT_LEN + 8];
++    uint8_t tmp[HV_TP_REPORT_LEN + 8 + sizeof ts_report_desc];
+     if (type == 0x80 && req == 6) { /* GET_DESCRIPTOR (device) */
+         uint8_t dt = value >> 8, idx = value & 0xff;
+         if (dt == 1) src = d->device_desc, len = 18;
+@@ -490,7 +545,11 @@ static int control(HvXhci *x, int slot, const uint8_t setup[8], uint8_t *out, in
+         } else
+             return -1; /* no device qualifier: full speed only */
+     } else if (type == 0x81 && req == 6) { /* GET_DESCRIPTOR (interface): HID, report */
+-        if ((value >> 8) == 0x22) src = d->report_desc, len = (int)d->report_desc_len;
++        if ((value >> 8) == 0x22) {
++            src = d->report_desc;
++            len = (int)d->report_desc_len;
++            if (d == &port5_ts_dev) { ts_descriptor(tmp); src = tmp; }
++        }
+         else if ((value >> 8) == 0x21) src = d->config_desc + 18, len = 9;
+         else return -1;
+     } else if (type == 0x80 && req == 0) { /* GET_STATUS */
+@@ -542,8 +601,12 @@ static int control(HvXhci *x, int slot, const uint8_t setup[8], uint8_t *out, in
                  tmp[0] = 0x02; tmp[1] = 0; tmp[2] = 0;
                  src = tmp; len = 3;
              } else return -1;
@@ -122,13 +228,13 @@ index e37e1a480a72c34af0c62b020b81ebcfabdd4b0d..9cec7b8670484cc4d7129766b6008d4f
 +        } else if (x->slots[slot].dev == 4) {
 +            if (value == 0x0302) { tmp[0] = 2; tmp[1] = HV_TS_FINGERS; src = tmp; len = 2; }
 +            else if (value == 0x0303) { pthread_mutex_lock(&x->mu); int m = x->ts_mapped; pthread_mutex_unlock(&x->mu); if (!m) return -2; tmp[0] = 3; tmp[1] = 60; tmp[2] = 0; src = tmp; len = 3; }
-+            else if (value == 0x0101) { pthread_mutex_lock(&x->mu); memcpy(tmp, x->ts_state, HV_TS_REPORT_LEN); pthread_mutex_unlock(&x->mu); src = tmp; len = HV_TS_REPORT_LEN; }
++            else if (value == 0x0101) { pthread_mutex_lock(&x->mu); ts_wire(tmp, x->ts_state); pthread_mutex_unlock(&x->mu); src = tmp; len = HV_TS_REPORT_LEN; }
 +            else return -1;
 +        } else {
              int rtype = value >> 8, rid = value & 0xff;
              if (rtype == 3) { /* feature: the sensor-configuration registers */
                  if (rid == 0x01) { /* the header for the register just selected */
-@@ -604,15 +621,17 @@ static void run_ep0(HvXhci *x, int slot) {
+@@ -604,15 +667,17 @@ static void run_ep0(HvXhci *x, int slot) {
      HvXhciRing *r = &x->slots[slot].ep[1];
      uint32_t trb[4];
      uint64_t at;
@@ -149,7 +255,7 @@ index e37e1a480a72c34af0c62b020b81ebcfabdd4b0d..9cec7b8670484cc4d7129766b6008d4f
              stalled = reply_len < 0;
              ring_advance(r);
              if (stalled) {
-@@ -628,8 +647,9 @@ static void run_ep0(HvXhci *x, int slot) {
+@@ -628,8 +693,9 @@ static void run_ep0(HvXhci *x, int slot) {
              int in = (trb[3] >> 16) & 1;
              uint32_t n = 0;
              if (in) {
@@ -161,7 +267,7 @@ index e37e1a480a72c34af0c62b020b81ebcfabdd4b0d..9cec7b8670484cc4d7129766b6008d4f
              } else {
                  n = want; /* SET_REPORT and friends: take the data and ignore it */
                  if (x->slots[slot].dev == 3 && want >= 26) {
-@@ -778,6 +798,19 @@ static void run_ep_in(HvXhci *x, int slot) {
+@@ -778,6 +844,21 @@ static void run_ep_in(HvXhci *x, int slot) {
                  transfer_event(x, at, CC_SUCCESS, 0, slot, dci);
              }
          }
@@ -173,7 +279,9 @@ index e37e1a480a72c34af0c62b020b81ebcfabdd4b0d..9cec7b8670484cc4d7129766b6008d4f
 +            uint32_t want = trb[2] & 0x1ffff;
 +            uint32_t n = want < HV_TS_REPORT_LEN ? want : HV_TS_REPORT_LEN;
 +            const uint8_t *report = x->ts_reports[x->ts_rhead++ % HV_TS_REPORTS];
-+            wr(x, buf, report, n);
++            uint8_t wire[HV_TS_REPORT_LEN];
++            ts_wire(wire, report);
++            wr(x, buf, wire, n);
 +            if (n == HV_TS_REPORT_LEN) memcpy(x->ts_device_state, report, n);
 +            x->ts_delivered++;
 +            transfer_event(x, at, n < want ? CC_SHORT_PACKET : CC_SUCCESS, want - n, slot, dci);
@@ -181,7 +289,7 @@ index e37e1a480a72c34af0c62b020b81ebcfabdd4b0d..9cec7b8670484cc4d7129766b6008d4f
      } else {
          while (x->tp_rhead != x->tp_rtail && ring_peek(x, r, trb, &at)) {
              int type = (trb[3] >> 10) & 0x3f;
-@@ -828,7 +861,7 @@ static int address_device(HvXhci *x, int slot, uint64_t input, int bsr) {
+@@ -828,7 +909,7 @@ static int address_device(HvXhci *x, int slot, uint64_t input, int bsr) {
      rd(x, input + 64, ep0, 32);
      int port = slot_ctx[6]; /* root hub port number, dword 1 bits 23:16 */
      int dev = port - 1;
@@ -190,7 +298,7 @@ index e37e1a480a72c34af0c62b020b81ebcfabdd4b0d..9cec7b8670484cc4d7129766b6008d4f
      x->slots[slot].dev = dev;
      uint32_t dw3 = (uint32_t)(bsr ? 1 : 2) << 27 | (uint32_t)(bsr ? 0 : slot); /* default or addressed; address = slot */
      memcpy(slot_ctx + 12, &dw3, 4);
-@@ -986,8 +1019,10 @@ static void run_commands(HvXhci *x) {
+@@ -986,8 +1067,10 @@ static void run_commands(HvXhci *x) {
     Magic Trackpad 2 is. */
  static void port_connect(HvXhci *x) {
      for (int p = 0; p < HV_XHCI_PORTS; p++) {
@@ -202,8 +310,8 @@ index e37e1a480a72c34af0c62b020b81ebcfabdd4b0d..9cec7b8670484cc4d7129766b6008d4f
 +        else port_event(x, p);
      }
  }
- 
-@@ -1039,19 +1074,19 @@ static void reset(HvXhci *x) {
+
+@@ -1039,19 +1122,19 @@ static void reset(HvXhci *x) {
      memset(x->tp_fingers, 0, sizeof x->tp_fingers);
      x->tp_button = 0;
      x->tp_ts = 0;
@@ -234,11 +342,11 @@ index e37e1a480a72c34af0c62b020b81ebcfabdd4b0d..9cec7b8670484cc4d7129766b6008d4f
 +    }
      update_irq(x);
  }
- 
-@@ -1221,6 +1256,57 @@ static void bar_write(HvPciDev *d, int bar, uint64_t off, uint64_t v, unsigned s
+
+@@ -1221,6 +1304,57 @@ static void bar_write(HvPciDev *d, int bar, uint64_t off, uint64_t v, unsigned s
      }
  }
- 
+
 +static uint64_t touchscreen_now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec; }
 +#define TS_WATCHDOG_NS 3000000000ull
 +int hv_xhci_touchscreen_report(HvXhci *x, const uint8_t report[HV_TS_REPORT_LEN]) {
@@ -291,10 +399,10 @@ index e37e1a480a72c34af0c62b020b81ebcfabdd4b0d..9cec7b8670484cc4d7129766b6008d4f
 +    return a;
 +}
  /* ---- the keyboard's reports ---- */
- 
+
  void hv_xhci_key(HvXhci *x, uint8_t usage, int down) {
-@@ -1280,7 +1366,7 @@ void hv_xhci_key_linux(HvXhci *x, uint16_t code, int down) {
- 
+@@ -1280,7 +1414,7 @@ void hv_xhci_key_linux(HvXhci *x, uint16_t code, int down) {
+
  int hv_xhci_input_state_valid(const HvXhci *x) {
      if (x->rtail - x->rhead > HV_XHCI_REPORTS || x->abs_tail - x->abs_head > HV_XHCI_REPORTS ||
 -        x->tp_rtail - x->tp_rhead > HV_TP_REPORTS ||
@@ -302,8 +410,8 @@ index e37e1a480a72c34af0c62b020b81ebcfabdd4b0d..9cec7b8670484cc4d7129766b6008d4f
          x->tp_f1_len < 0 || (size_t)x->tp_f1_len > sizeof x->tp_f1) return 0;
      for (uint32_t i = x->tp_rhead; i != x->tp_rtail; i++) {
          unsigned len = x->tp_rlen[i % HV_TP_REPORTS];
-@@ -1593,36 +1679,83 @@ int hv_xhci_camera_push(HvXhci *x, const uint8_t *jpeg, uint32_t len) {
- 
+@@ -1593,36 +1727,83 @@ int hv_xhci_camera_push(HvXhci *x, const uint8_t *jpeg, uint32_t len) {
+
  void hv_xhci_poll(HvXhci *x) {
      if (!x) return;
 +    int changed = 0; pthread_mutex_lock(&x->mu); uint64_t now = touchscreen_now();
@@ -401,7 +509,7 @@ index e37e1a480a72c34af0c62b020b81ebcfabdd4b0d..9cec7b8670484cc4d7129766b6008d4f
 +    reset(x); return x;
  }
 diff --git a/devices/xhci.h b/devices/xhci.h
-index d88b70591986e72811899470ebe05f51aa2ab896..63b8086614468c8b128ad9f288b3df2c70237ef8 100644
+index d88b70591986e72811899470ebe05f51aa2ab896..af5f5e6350c5054e7d03977dd66efea681e83122 100644
 --- a/devices/xhci.h
 +++ b/devices/xhci.h
 @@ -13,8 +13,8 @@
@@ -444,7 +552,15 @@ index d88b70591986e72811899470ebe05f51aa2ab896..63b8086614468c8b128ad9f288b3df2c
      /* UVC 1.1 front camera (port 4, bulk IN MJPEG 640x480) */
      uint8_t uvc_probe[34];
      int uvc_streaming;
-@@ -125,6 +140,12 @@ void hv_xhci_touch_button(HvXhci *x, int down);
+@@ -99,6 +114,7 @@ typedef struct HvXhci {
+ } HvXhci;
+
+ typedef void (*hv_xhci_cam_cb)(int active);
++void hv_xhci_set_touchscreen_mm(uint32_t mm);
+ void hv_xhci_set_cam_callback(hv_xhci_cam_cb cb);
+ int hv_xhci_camera_push(HvXhci *x, const uint8_t *jpeg, uint32_t len);
+
+@@ -125,6 +141,12 @@ void hv_xhci_touch_button(HvXhci *x, int down);
  /* Any thread: absolute USB HID pointer (0..32767 x 0..32767, button bitmask). */
  int hv_xhci_absolute(HvXhci *x, int px, int py, unsigned buttons);
  void hv_xhci_absolute_cancel(HvXhci *x);
@@ -456,13 +572,13 @@ index d88b70591986e72811899470ebe05f51aa2ab896..63b8086614468c8b128ad9f288b3df2c
 +int hv_xhci_touchscreen_mapped(HvXhci *x);
  /* CPU thread: hand waiting reports to the guest. */
  void hv_xhci_poll(HvXhci *x);
- 
+
 diff --git a/host/native_touch.c b/host/native_touch.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..baa2935b2c24f3581ea39b8ea4b8672e8a8a1819
+index 0000000000000000000000000000000000000000..aaa0826cb301852de3bf610d0c181b298dbfaca9
 --- /dev/null
 +++ b/host/native_touch.c
-@@ -0,0 +1,423 @@
+@@ -0,0 +1,450 @@
 +#include "native_touch.h"
 +#include <math.h>
 +#include <pthread.h>
@@ -507,10 +623,12 @@ index 0000000000000000000000000000000000000000..baa2935b2c24f3581ea39b8ea4b8672e
 +/* In direct mode the companion still associates port 5 with the guest
 +   display and renews its lease. Only the host writes contact reports.
 +   All state below is protected by mutex and belongs to one epoch. */
++enum { DIRECT_USB = 1, TRY_INTEGRATED = 2, TEST_APPKIT = 4 };
 +static int direct;
 +static struct {
 +    Frame down;
 +    int mapped, retiring, in_flight;
++    uint32_t evidence;
 +    double sent_at, resume_at, last_input;
 +} panel;
 +
@@ -693,7 +811,16 @@ index 0000000000000000000000000000000000000000..baa2935b2c24f3581ea39b8ea4b8672e
 +    uint32_t value = epoch; pthread_mutex_unlock(&mutex); return value;
 +}
 +uint32_t hv_native_touch_enable(int on) { return enable_mode(on, 0); }
-+uint32_t hv_native_touch_enable_direct(void) { return enable_mode(1, 1); }
++uint32_t hv_native_touch_enable_display(int integrated, int probe) {
++    return enable_mode(1, DIRECT_USB | (integrated ? TRY_INTEGRATED : 0) | (probe ? TEST_APPKIT : 0));
++}
++uint32_t hv_native_touch_enable_direct(void) { return hv_native_touch_enable_display(0, 0); }
++uint32_t hv_native_touch_evidence(void) {
++    pthread_mutex_lock(&mutex);
++    uint32_t value = status == HV_TOUCH_READY ? panel.evidence : 0;
++    pthread_mutex_unlock(&mutex);
++    return value;
++}
 +uint32_t hv_native_touch_reset(void) {
 +    pthread_mutex_lock(&mutex); reset_locked(); uint32_t value = epoch;
 +    pthread_mutex_unlock(&mutex); return value;
@@ -762,6 +889,9 @@ index 0000000000000000000000000000000000000000..baa2935b2c24f3581ea39b8ea4b8672e
 +    pthread_cond_signal(&changed); pthread_mutex_unlock(&mutex); return 1;
 +}
 +void hv_native_touch_report(uint32_t generation, int value) {
++    hv_native_touch_report_info(generation, value, 0);
++}
++void hv_native_touch_report_info(uint32_t generation, int value, uint32_t evidence) {
 +    pthread_mutex_lock(&mutex); expire_locked();
 +    if (enabled && generation == epoch && value >= HV_TOUCH_READY && value <= HV_TOUCH_DEVICE) {
 +        if (direct && value == HV_TOUCH_READY && (!panel.mapped || !usb.report || !usb.drained)) {
@@ -769,6 +899,14 @@ index 0000000000000000000000000000000000000000..baa2935b2c24f3581ea39b8ea4b8672e
 +            pthread_mutex_unlock(&mutex);
 +            return;
 +        }
++        /* Older helpers do not verify the current event service. Keep
++           them usable in the original profile, never for the new test. */
++        if ((direct & (TRY_INTEGRATED | TEST_APPKIT)) && value == HV_TOUCH_READY && !(evidence & 1)) {
++            fail_direct_locked("update iDream Helper for the display test");
++            pthread_mutex_unlock(&mutex);
++            return;
++        }
++        panel.evidence = value == HV_TOUCH_READY ? evidence : 0;
 +        if (direct && status == HV_TOUCH_WAITING && value == HV_TOUCH_READY) {
 +            panel.sent_at = now();
 +            fprintf(stderr, "hengevm: native touch: direct USB ready (epoch %u)\n", epoch);
@@ -804,7 +942,12 @@ index 0000000000000000000000000000000000000000..baa2935b2c24f3581ea39b8ea4b8672e
 +        picked = now(); taken = 1;
 +        fprintf(stderr, "hengevm: native touch: the Mac's companion took the command (epoch %u)\n", epoch);
 +    }
-+    size_t n = (size_t)snprintf(json, capacity, "{\"version\":1,\"epoch\":%u,\"enabled\":%s,\"usb\":%s,\"contacts\":[", epoch, enabled ? "true" : "false", usb.connect ? "true" : "false");
++    size_t n = (size_t)snprintf(json, capacity,
++        "{\"version\":1,\"epoch\":%u,\"enabled\":%s,\"usb\":%s,"
++        "\"integrated\":%s,\"probe\":%s,\"contacts\":[",
++        epoch, enabled ? "true" : "false", usb.connect ? "true" : "false",
++        enabled && (direct & TRY_INTEGRATED) ? "true" : "false",
++        enabled && (direct & TEST_APPKIT) ? "true" : "false");
 +    for (size_t i = 0; i < current.count; i++) n += (size_t)snprintf(json+n, capacity-n,
 +        "%s{\"id\":%u,\"x\":%.9f,\"y\":%.9f,\"pressure\":%u}", i ? "," : "", current.ids[i], current.x[i], current.y[i], current.pressure[i]);
 +    n += (size_t)snprintf(json+n, capacity-n, "]");
@@ -888,10 +1031,10 @@ index 0000000000000000000000000000000000000000..baa2935b2c24f3581ea39b8ea4b8672e
 +}
 diff --git a/host/native_touch.h b/host/native_touch.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..4aff7d1bd3225cd918e6e001673d54c369c399f0
+index 0000000000000000000000000000000000000000..78cb3d935a3699b24cb79da69b964420045270e0
 --- /dev/null
 +++ b/host/native_touch.h
-@@ -0,0 +1,44 @@
+@@ -0,0 +1,47 @@
 +#ifndef HENGE_NATIVE_TOUCH_H
 +#define HENGE_NATIVE_TOUCH_H
 +#include <stddef.h>
@@ -902,6 +1045,9 @@ index 0000000000000000000000000000000000000000..4aff7d1bd3225cd918e6e001673d54c3
 +uint32_t hv_native_touch_enable(int enabled);
 +/* Opt-in direct reports still require a mapped guest helper and READY. */
 +uint32_t hv_native_touch_enable_direct(void);
++uint32_t hv_native_touch_enable_display(int integrated, int probe);
++uint32_t hv_native_touch_evidence(void);
++void hv_native_touch_report_info(uint32_t epoch, int status, uint32_t evidence);
 +int hv_native_touch_poll(void);
 +uint32_t hv_native_touch_epoch(void);
 +uint32_t hv_native_touch_reset(void);
@@ -937,23 +1083,23 @@ index 0000000000000000000000000000000000000000..4aff7d1bd3225cd918e6e001673d54c3
 +int hv_native_touch_usb_report(uint32_t epoch, const uint8_t report[32]);
 +#endif
 diff --git a/host/share.c b/host/share.c
-index 40bbe85c9cf80576d28cbfef68a42e5f664def24..49d80d0edd062be621aa1f543d5cdda1b2088c50 100644
+index 40bbe85c9cf80576d28cbfef68a42e5f664def24..c266fb267ed6d42cd8f92beb41141269891993d3 100644
 --- a/host/share.c
 +++ b/host/share.c
 @@ -1,3 +1,4 @@
 +#include "native_touch.h"
  /* The folder and clipboard a virtual Mac shares with the device it runs on.
- 
+
     The folder is a small WebDAV server, because macOS has a WebDAV client built in, so it mounts like any
 @@ -36,7 +37,7 @@
  #define TEMP_PREFIX ".henge-put-"
- 
+
  static char root[PATH_MAX];
 -static char agent_path[PATH_MAX];
 +static char agent_path[PATH_MAX], touch_agent_path[PATH_MAX];
- 
+
  /* ---- the clipboard ---- */
- 
+
 @@ -638,6 +639,7 @@ static const char install_script[] =
      "mkdir -p \"$HOME/iDream\"\n"
      "curl -fsS http://" HV_SHARE_ADDR "/.idream/agent -o \"$D/henge-agent.gz\" && gunzip -f \"$D/henge-agent.gz\" || { rm -f \"$D/henge-agent.gz\"; echo 'Could not reach iDream.'; exit 1; }\n"
@@ -965,7 +1111,7 @@ index 40bbe85c9cf80576d28cbfef68a42e5f664def24..49d80d0edd062be621aa1f543d5cdda1
 @@ -703,9 +705,9 @@ static const char unlighten_script[] =
      "echo 'Back as it was, apart from the wallpaper (System Settings, Wallpaper).'\n"
      "echo 'Log out and back in (or restart) for all of it to take effect.'\n";
- 
+
 -static int serve_agent(Conn *c, Request *r) {
 +static int serve_file(Conn *c, Request *r, const char *path) {
      if (body_discard(c, r) != 0) return -1;
@@ -974,7 +1120,7 @@ index 40bbe85c9cf80576d28cbfef68a42e5f664def24..49d80d0edd062be621aa1f543d5cdda1
      struct stat st;
      if (fd < 0 || fstat(fd, &st) != 0) {
          if (fd >= 0) close(fd);
-@@ -802,7 +804,13 @@ static int serve_henge(Conn *c, Request *r, size_t prefix_len) {
+@@ -802,7 +804,32 @@ static int serve_henge(Conn *c, Request *r, size_t prefix_len) {
          const char *s = what[0] == 'l' ? lighten_script : unlighten_script;
          return respond(c, r, 200, "OK", "Content-Type: text/plain\r\n", s, strlen(s));
      }
@@ -985,11 +1131,30 @@ index 40bbe85c9cf80576d28cbfef68a42e5f664def24..49d80d0edd062be621aa1f543d5cdda1
 +    if (!strcmp(what, "native-touch-usb") && !strcmp(r->method, "PUT")) { size_t l; char *b = body_small(c, r, &l); unsigned g; int a; if (!b) return -1; int ok = sscanf(b, "%u %d", &g, &a) == 2 && a >= 0 && a <= 2; free(b); if (!ok) return respond_empty(c, r, 400, "Bad Request"); int acc = a == 2 ? hv_native_touch_usb_mapped(g) : hv_native_touch_usb_connect(g, a); if (!acc && !a && g != hv_native_touch_epoch()) acc = 1; return acc ? respond_empty(c, r, 204, "No Content") : respond_empty(c, r, 409, "Conflict"); }
 +    if (!strcmp(what, "native-touch-usb/report") && !strcmp(r->method, "PUT")) { if (r->chunked || r->length != 36) return respond_empty(c, r, 400, "Bad Request"); size_t l; uint8_t *b = (uint8_t *)body_small(c, r, &l); if (!b) return -1; uint32_t g = (uint32_t)b[0] | (uint32_t)b[1] << 8 | (uint32_t)b[2] << 16 | (uint32_t)b[3] << 24; int acc = l == 36 && hv_native_touch_usb_report(g, b + 4); free(b); return acc ? respond_empty(c, r, 204, "No Content") : respond_empty(c, r, 409, "Conflict"); }
 +    if (!strcmp(what, "native-touch") && !strcmp(r->method, "GET")) { if (body_discard(c, r)) return -1; char j[1024]; size_t n = hv_native_touch_next(j, sizeof j); return respond(c, r, 200, "OK", "Content-Type: application/json\r\n", j, n); }
-+    if (!strcmp(what, "native-touch") && !strcmp(r->method, "PUT")) { size_t l; char *b = body_small(c, r, &l); unsigned g; int st; if (!b) return -1; int ok = sscanf(b, "%u %d", &g, &st) == 2 && st >= HV_TOUCH_READY && st <= HV_TOUCH_DEVICE; if (ok) { hv_native_touch_report(g, st); char *m = strchr(b, ' '); m = m ? strchr(m + 1, ' ') : NULL; if (m && g == hv_native_touch_epoch()) { while (*m == ' ') m++; if (*m) hv_native_touch_reason(m); } } free(b); return ok ? respond_empty(c, r, 204, "No Content") : respond_empty(c, r, 400, "Bad Request"); }
++    if (!strcmp(what, "native-touch") && !strcmp(r->method, "PUT")) {
++        size_t length;
++        char *body = body_small(c, r, &length);
++        if (!body) return -1;
++        unsigned generation, evidence = 0;
++        int status, used = 0;
++        int ok = sscanf(body, "%u %d %n", &generation, &status, &used) == 2 &&
++                 status >= HV_TOUCH_READY && status <= HV_TOUCH_DEVICE;
++        if (ok && status == HV_TOUCH_READY && body[used]) {
++            char extra;
++            ok = sscanf(body + used, "hid=%u%c", &evidence, &extra) == 1 && evidence <= 255;
++        }
++        if (ok) {
++            hv_native_touch_report_info(generation, status, evidence);
++            if (status != HV_TOUCH_READY && body[used] && generation == hv_native_touch_epoch())
++                hv_native_touch_reason(body + used);
++        }
++        free(body);
++        return ok ? respond_empty(c, r, 204, "No Content") : respond_empty(c, r, 400, "Bad Request");
++    }
      int is_idream = (prefix_len == 9);
      if (!strcmp(what, "clipboard") && !strcmp(r->method, "GET")) return clipboard_get(c, r, is_idream);
      if (!strcmp(what, "clipboard") && !strcmp(r->method, "PUT")) return clipboard_put(c, r, is_idream);
-@@ -970,6 +978,9 @@ int hv_share_start(const char *folder, const char *socket_path, const char *agen
+@@ -970,6 +997,9 @@ int hv_share_start(const char *folder, const char *socket_path, const char *agen
      if (started) return 0;
      if (!realpath(folder, root)) return -1;
      if (agent) snprintf(agent_path, sizeof agent_path, "%s", agent);
@@ -1000,7 +1165,7 @@ index 40bbe85c9cf80576d28cbfef68a42e5f664def24..49d80d0edd062be621aa1f543d5cdda1
      if (strlen(socket_path) >= sizeof addr.sun_path) {
          fprintf(stderr, "hengevm: share: socket path too long: %s\n", socket_path);
 diff --git a/host/vm.c b/host/vm.c
-index d6b46c6958731eb7619f12a3d060eb052d09791d..edb070040bf4eeacbd0e3c2ee6ad2369c71b8ecc 100644
+index d6b46c6958731eb7619f12a3d060eb052d09791d..be77333175eb302ef01a82f56f9e3c37dc940f89 100644
 --- a/host/vm.c
 +++ b/host/vm.c
 @@ -1,3 +1,5 @@
@@ -1008,10 +1173,10 @@ index d6b46c6958731eb7619f12a3d060eb052d09791d..edb070040bf4eeacbd0e3c2ee6ad2369
 +#include "xhci.h"
  #include "vm.h"
  #include "pvg_lite.h"
- 
+
 @@ -132,7 +134,14 @@ const char *hv_vm_reason_name(int r) {
  }
- 
+
  /* Host-side device work on CPU 0's thread each tick. */
 +static int tu_c(void *c,int v){return hv_xhci_touchscreen_connect(c,v);}
 +static int tu_q(void *c){return hv_xhci_touchscreen_connected(c);}
@@ -1024,15 +1189,19 @@ index d6b46c6958731eb7619f12a3d060eb052d09791d..edb070040bf4eeacbd0e3c2ee6ad2369
      if (extra_poll) extra_poll();
      if (dt_fixup_on) {
          /* The identity scan runs on its own thread (dt_fixup.c). Once the guest's
-@@ -331,6 +340,7 @@ int hv_vm_create(const HvVmConfig *c, char *err, size_t errlen) {
+@@ -331,6 +340,11 @@ int hv_vm_create(const HvVmConfig *c, char *err, size_t errlen) {
      if (sound_on) hv_audio_attach(board.snd);
      pause_state = 0;
      board.poll = board_poll;
-+    if(board.usb){HvNativeTouchUSB t={board.usb,tu_c,tu_q,tu_r,tu_k,tu_m,tu_d};hv_native_touch_set_usb(&t);}
++    if (board.usb) {
++        hv_xhci_set_touchscreen_mm(hv_pvg_lite_panel_mm());
++        HvNativeTouchUSB t = {board.usb, tu_c, tu_q, tu_r, tu_k, tu_m, tu_d};
++        hv_native_touch_set_usb(&t);
++    }
      if (board.vusb && getenv("HV_VUSB_PROBE")) hv_usb_probe_start(board.vusb);
      // The setter and publication share this lock: an older preboot target can
      // never overwrite a monitor change made while the board was being built.
-@@ -361,6 +371,7 @@ void hv_vm_destroy(void) {
+@@ -361,6 +375,7 @@ void hv_vm_destroy(void) {
          hv_dt_fixup_stop();
          dt_fixup_on = 0;
      }
@@ -1051,10 +1220,10 @@ index eb1fd5ece8a0dd367675baeecc75b60d0e6cde6c..4b8d49bfd5a3efbc87f269ebe798b758
 +#include "native_touch.h"
 diff --git a/ios/Henge/NativeTouchSession.swift b/ios/Henge/NativeTouchSession.swift
 new file mode 100644
-index 0000000000000000000000000000000000000000..29df59ffd8a649c931577c5af694503f2ac5ae0a
+index 0000000000000000000000000000000000000000..0852f2e37b0029da98bce4eee6b8df0350206774
 --- /dev/null
 +++ b/ios/Henge/NativeTouchSession.swift
-@@ -0,0 +1,135 @@
+@@ -0,0 +1,180 @@
 +import Foundation
 +import Observation
 +
@@ -1072,7 +1241,44 @@ index 0000000000000000000000000000000000000000..29df59ffd8a649c931577c5af694503f
 +    /// The switch's key, also read directly by Settings's toggle.
 +    static let key = "nativeTouchRequested"
 +    static let directKey = "nativeTouchDirectUSB"
++    static let integratedKey = "nativeTouchIntegratedPanel"
 +    private(set) var direct = false
++    private var integrated = false
++    private var probePending = false
++    private(set) var lastCheck = ""
++
++    func requestProbe() {
++        stop()
++        probePending = true
++        lastCheck = ""
++    }
++
++    // Keep the last result when Details pauses the VM input session.
++    static func describeEvidence(_ bits: UInt32) -> String {
++        guard bits & 1 != 0 else { return "Update iDream Helper to check the digitiser." }
++        var items = [bits & 16 != 0 ? "Display ID on event service" : "Display ID on USB device only"]
++        if bits & 2 != 0 { items.append("Built-In") }
++        if bits & 4 != 0 { items.append("DisplayIntegrated") }
++        if bits & 8 != 0 { items.append("grouped contacts") }
++        let test: String
++        switch bits & 224 {
++        case 32: test = "AppKit received a direct tap."
++        case 64: test = "Test started. No direct tap recorded yet."
++        case 128: test = "Test ended without a direct tap."
++        default: test = "Direct tap untested."
++        }
++        return items.joined(separator: ", ") + ". " + test
++    }
++
++    private func recordEvidence() {
++        guard direct, ready else { return }
++        let bits = hv_native_touch_evidence()
++        let summary = Self.describeEvidence(bits)
++        if lastCheck != summary {
++            lastCheck = summary
++            HengeLog.log("input", "Touch Display " + summary)
++        }
++    }
 +    /// A setup that runs out of time is tried again this many times: the Mac has to
 +    /// enumerate the USB device inside the helper's window, and an emulated macOS
 +    /// that is busy can miss it once. Permission and version failures are not retried.
@@ -1114,10 +1320,14 @@ index 0000000000000000000000000000000000000000..29df59ffd8a649c931577c5af694503f
 +            changedRequest()
 +        }
 +        let useDisplay = defaults.bool(forKey: Self.directKey)
-+        if direct != useDisplay {
++        let tryPanel = useDisplay && (defaults.object(forKey: Self.integratedKey) as? Bool ?? true)
++        if direct != useDisplay || integrated != tryPanel {
 +            changedRequest()
 +            direct = useDisplay
++            integrated = tryPanel
++            lastCheck = ""
 +        }
++        if !requested || !direct { probePending = false }
 +        let wantsInput = requested && active
 +        if !wantsInput {
 +            if wasActive { stop() }
@@ -1140,13 +1350,16 @@ index 0000000000000000000000000000000000000000..29df59ffd8a649c931577c5af694503f
 +        }
 +        if !attempted {
 +            attempted = true
-+            let epoch = direct ? hv_native_touch_enable_direct() : hv_native_touch_enable(1)
++            let epoch = direct ? hv_native_touch_enable_display(integrated ? 1 : 0, probePending ? 1 : 0)
++                               : hv_native_touch_enable(1)
++            probePending = false
++            lastCheck = ""
 +            HengeLog.log("input", direct ? "Touch Display: direct USB" : "Native Touch: helper relay")
 +            HengeLog.log("input", "Asked the Mac's helper, epoch \(epoch)")
 +        }
 +        status = hv_native_touch_status()
 +        ready = status == 2
-+        if status == 2 { retries = 0 }
++        if ready { retries = 0; recordEvidence() }
 +        // Retry timeouts and bound setup retries. Version and permission
 +        // errors need a configuration change.
 +        if status == 6 { retryAfter = now() + 2 }
@@ -1158,6 +1371,7 @@ index 0000000000000000000000000000000000000000..29df59ffd8a649c931577c5af694503f
 +    }
 +
 +    func stop() {
++        if hv_native_touch_status() == 2 { recordEvidence() }
 +        hv_native_touch_enable(0)
 +        ready = false
 +        attempted = false
@@ -1376,20 +1590,21 @@ index 0000000000000000000000000000000000000000..6826cd230739e47eb6e160a4d11e1a61
 +    }
 +}
 diff --git a/ios/Henge/SessionView.swift b/ios/Henge/SessionView.swift
-index 42ba3bc0f924043ab0ce61a2c4635c2568d68399..67005765c5a22d451f582254b48149bed2770659 100644
+index 42ba3bc0f924043ab0ce61a2c4635c2568d68399..dc77f3436275c61a961ff2b32adee87ec32d0ef2 100644
 --- a/ios/Henge/SessionView.swift
 +++ b/ios/Henge/SessionView.swift
-@@ -59,6 +59,9 @@ struct SessionView: View {
+@@ -59,6 +59,10 @@ struct SessionView: View {
      @State private var map: UIImage?
      @State private var zoomFollowing: Task<Void, Never>?
      @State private var helperRunning = false
 +    @AppStorage(NativeTouchSession.key) private var nativeTouchEnabled = false
 +    @AppStorage(NativeTouchSession.directKey) private var directUSB = false
++    @AppStorage(NativeTouchSession.integratedKey) private var tryIntegrated = true
 +    @State private var nativeTouch = NativeTouchSession()
      @State private var helperOutdated = false
      @State private var shown = CGSize(width: 0.5, height: 0.5) // how much of the Mac's screen the zoomed view shows
      @Environment(\.scenePhase) private var scenePhase
-@@ -144,6 +147,9 @@ struct SessionView: View {
+@@ -144,6 +148,9 @@ struct SessionView: View {
                      }
                      .position(x: layout.screen.midX, y: layout.screen.midY)
                  if state != 2 {
@@ -1399,7 +1614,7 @@ index 42ba3bc0f924043ab0ce61a2c4635c2568d68399..67005765c5a22d451f582254b48149be
                      Trackpad(
                          touchMode: touchMode,
                          screenRect: layout.screen.offsetBy(dx: -layout.touch.minX, dy: -layout.touch.minY),
-@@ -154,6 +160,7 @@ struct SessionView: View {
+@@ -154,6 +161,7 @@ struct SessionView: View {
                      )
                      .frame(width: layout.touch.width, height: layout.touch.height)
                      .position(x: layout.touch.midX, y: layout.touch.midY)
@@ -1407,7 +1622,7 @@ index 42ba3bc0f924043ab0ce61a2c4635c2568d68399..67005765c5a22d451f582254b48149be
                      if inputMode == .volumeButtons && volumeMode == .intercept {
                          // The capture interaction must live in the SwiftUI hierarchy to receive
                          // the volume-button events; it passes touches through to the trackpad.
-@@ -262,7 +269,9 @@ struct SessionView: View {
+@@ -262,7 +270,9 @@ struct SessionView: View {
              zoomFollowing?.cancel()
              zoomFollowing = on ? Task { await followPointer() } : nil
          }
@@ -1418,7 +1633,7 @@ index 42ba3bc0f924043ab0ce61a2c4635c2568d68399..67005765c5a22d451f582254b48149be
          .onReceive(NotificationCenter.default.publisher(for: ProcessInfo.thermalStateDidChangeNotification)
              .receive(on: RunLoop.main)) { _ in
              let current = ProcessInfo.processInfo.thermalState
-@@ -281,6 +290,7 @@ struct SessionView: View {
+@@ -281,6 +291,7 @@ struct SessionView: View {
              HardwareMouse.shared.releaseButtons()
              henge_vm_absolute_cancel()
              VolumeClicks.shared.releaseButtons()
@@ -1426,7 +1641,7 @@ index 42ba3bc0f924043ab0ce61a2c4635c2568d68399..67005765c5a22d451f582254b48149be
              if phase == .inactive { InstantResume.pause() }
              if phase == .background && bootRAM > 0 { InstantResume.suspend(currentMac, ramMB: bootRAM, cpus: bootCPUs) }
          }
-@@ -312,10 +322,20 @@ struct SessionView: View {
+@@ -312,10 +323,20 @@ struct SessionView: View {
              MdnsBridge.shared.stop()
              MicForwarder.shared.unregister()
              CameraForwarder.shared.unregister()
@@ -1445,9 +1660,9 @@ index 42ba3bc0f924043ab0ce61a2c4635c2568d68399..67005765c5a22d451f582254b48149be
 +            }
 +        }
      }
- 
+
      /// When there is something of the app's to point at, iPadOS gets its own pointer back.
-@@ -433,14 +453,14 @@ struct SessionView: View {
+@@ -433,14 +454,14 @@ struct SessionView: View {
          return VStack(spacing: 0) {
              ZStack {
                  Trackpad(
@@ -1464,10 +1679,10 @@ index 42ba3bc0f924043ab0ce61a2c4635c2568d68399..67005765c5a22d451f582254b48149be
                          .font(.system(size: 14)).foregroundStyle(Desk.faint).allowsHitTesting(false)
                  } else {
                      VStack(spacing: 6) {
-@@ -502,7 +522,29 @@ struct SessionView: View {
+@@ -502,7 +523,29 @@ struct SessionView: View {
          UIImpactFeedbackGenerator(style: .light).impactOccurred()
      }
- 
+
 -    private func touchModeSwitch(onGlass: Bool) -> some View {
 +    @ViewBuilder private func touchModeSwitch(onGlass: Bool) -> some View {
 +        if nativeTouch.ready {
@@ -1495,7 +1710,7 @@ index 42ba3bc0f924043ab0ce61a2c4635c2568d68399..67005765c5a22d451f582254b48149be
          HStack(spacing: 2) {
              modeSegment(
                  mode: .trackpad,
-@@ -733,6 +775,21 @@ struct SessionView: View {
+@@ -733,6 +776,36 @@ struct SessionView: View {
                      Text(L10n.text("Adjusts display brightness of the virtual Mac screen only."))
                          .font(.footnote).foregroundStyle(.secondary)
                  }
@@ -1503,6 +1718,21 @@ index 42ba3bc0f924043ab0ce61a2c4635c2568d68399..67005765c5a22d451f582254b48149be
 +                    Toggle("Native Touch (macOS 27.2+)", isOn: $nativeTouchEnabled)
 +                    if nativeTouchEnabled {
 +                        Toggle("Touch Display (experimental)", isOn: $directUSB)
++                        if directUSB {
++                            Toggle("Try integrated digitiser", isOn: $tryIntegrated)
++                            Text("If macOS declines the integrated profile, iDream retries as a standard USB touchscreen. Turn this off to test USB alone.")
++                                .font(.footnote).foregroundStyle(.secondary)
++                            if !nativeTouch.lastCheck.isEmpty {
++                                Text(nativeTouch.lastCheck).font(.footnote)
++                            }
++                            Button("Test direct touch in macOS") {
++                                nativeTouch.requestProbe()
++                                showDetails = false
++                            }
++                            .disabled(!Sharing.helperRunning || display.isExternal)
++                            Text("Tap the test window with a finger within 30 seconds. Then check Finder menus, window controls and System Settings → Touch Display.")
++                                .font(.footnote).foregroundStyle(.secondary)
++                        }
 +                        Text("In the guest, open Terminal and use Clipboard & Folder Sharing below to type the setup or update command. Press Return in Terminal. This helper also enables the shared folder and clipboard sync.")
 +                            .font(.footnote).foregroundStyle(.secondary)
 +                        if !Sharing.helperRunning {
@@ -1517,7 +1747,7 @@ index 42ba3bc0f924043ab0ce61a2c4635c2568d68399..67005765c5a22d451f582254b48149be
                  Section(L10n.text("Pointer")) {
                      DirectTouchDelayControl()
                      Picker(L10n.text("Cursor Scale"), selection: $cursorScale) {
-@@ -822,8 +879,8 @@ struct SessionView: View {
+@@ -822,8 +895,8 @@ struct SessionView: View {
                  }
                  Section(L10n.text("Clipboard & Folder Sharing")) {
                      LabeledContent(L10n.text("Status"), value: !helperRunning ? L10n.text("Not Configured") : (helperOutdated ? L10n.text("Update Required") : L10n.text("Active")))
@@ -1565,10 +1795,10 @@ index 0000000000000000000000000000000000000000..22847d63aa8b74b60b331e5bfcd9def3
 +}
 diff --git a/tests/test_native_touch_packaging.py b/tests/test_native_touch_packaging.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..0025967698442454c5ad1a957fd4a3177fceb87b
+index 0000000000000000000000000000000000000000..187a5e608ab91de80fb6c65155d36b35ce364153
 --- /dev/null
 +++ b/tests/test_native_touch_packaging.py
-@@ -0,0 +1,47 @@
+@@ -0,0 +1,65 @@
 +#!/usr/bin/env python3
 +"""The guest helpers claim no entitlements: the touch companion publishes
 +Henge's emulated USB touchscreen, so no signing variable or provisioning
@@ -1578,6 +1808,10 @@ index 0000000000000000000000000000000000000000..0025967698442454c5ad1a957fd4a317
 +from pathlib import Path
 +import re
 +import unittest
++from unittest.mock import patch
++from types import SimpleNamespace
++import tarfile
++import tempfile
 +import sys
 +sys.dont_write_bytecode = True
 +
@@ -1588,6 +1822,20 @@ index 0000000000000000000000000000000000000000..0025967698442454c5ad1a957fd4a317
 +
 +
 +class PackagingTests(unittest.TestCase):
++    def test_archive_contains_only_touch_companion(self):
++        with tempfile.TemporaryDirectory() as directory:
++            root = Path(directory)
++            binary = root / 'touch'
++            binary.write_bytes(b'test executable')
++            output = root / 'touch.tar.gz'
++            with patch.object(packaging, 'sign') as sign:
++                packaging.package(SimpleNamespace(binary=binary, output=output, bundle_id='test.touch'))
++                sign.assert_called_once()
++            with tarfile.open(output) as archive:
++                names = archive.getnames()
++                self.assertEqual({name.split('/')[0] for name in names}, {'Henge Touch Agent.app'})
++                self.assertIn('Henge Touch Agent.app/Contents/MacOS/henge-touch-agent', names)
++
 +    def test_no_provisioning_surface(self):
 +        # The entitlement machinery is gone: no profile variables, no
 +        # entitlement constants, nothing to sign with but the default.
@@ -1618,10 +1866,10 @@ index 0000000000000000000000000000000000000000..0025967698442454c5ad1a957fd4a317
 +    unittest.main()
 diff --git a/tests/test_native_touch_session.swift b/tests/test_native_touch_session.swift
 new file mode 100644
-index 0000000000000000000000000000000000000000..ef18aa83f1db95bb01242bf524289eb29da145d8
+index 0000000000000000000000000000000000000000..0fc324cce701c589a3d4d4951c49b6969ded453d
 --- /dev/null
 +++ b/tests/test_native_touch_session.swift
-@@ -0,0 +1,91 @@
+@@ -0,0 +1,109 @@
 +import Foundation
 +
 +@main enum NativeTouchSessionTests {
@@ -1698,6 +1946,24 @@ index 0000000000000000000000000000000000000000..ef18aa83f1db95bb01242bf524289eb2
 +        precondition(NativeTouchSession(defaults: defaults).requested, "Stopping must preserve the choice")
 +        defaults.set(true, forKey: NativeTouchSession.directKey)
 +        session.poll(active: true, helperRunning: true)
++        precondition(NativeTouchSession.describeEvidence(15).contains("device only"))
++        precondition(NativeTouchSession.describeEvidence(31).contains("untested"))
++        precondition(NativeTouchSession.describeEvidence(63).contains("received a direct tap"))
++        precondition(NativeTouchSession.describeEvidence(159).contains("without a direct tap"))
++        var json = [CChar](repeating: 0, count: 1024)
++        precondition(hv_native_touch_next(&json, 1024) > 0)
++        precondition(String(cString: json).contains("\"integrated\":true"))
++        defaults.set(false, forKey: NativeTouchSession.integratedKey)
++        session.requestProbe()
++        session.poll(active: false, helperRunning: true)
++        session.poll(active: true, helperRunning: true)
++        precondition(hv_native_touch_next(&json, 1024) > 0)
++        precondition(String(cString: json).contains("\"integrated\":false"))
++        precondition(String(cString: json).contains("\"probe\":true"))
++        session.stop()
++        session.poll(active: true, helperRunning: true)
++        precondition(hv_native_touch_next(&json, 1024) > 0)
++        precondition(String(cString: json).contains("\"probe\":false"))
 +        let directEpoch = hv_native_touch_epoch()
 +        precondition(session.direct && !session.ready)
 +        hv_native_touch_report(directEpoch, 2)
@@ -1713,12 +1979,37 @@ index 0000000000000000000000000000000000000000..ef18aa83f1db95bb01242bf524289eb2
 +        print("native touch session: persistence, delayed helper, suspend, fallback and automatic retry passed")
 +    }
 +}
+diff --git a/tests/test_touch_binding.swift b/tests/test_touch_binding.swift
+new file mode 100644
+index 0000000000000000000000000000000000000000..f44a0cdbe326bcdd011fd780991c000ccba9921f
+--- /dev/null
++++ b/tests/test_touch_binding.swift
+@@ -0,0 +1,19 @@
++@main enum BindingTests {
++    static func main() {
++        let b = TouchBinding(provider: 7, display: "AB-CD", previous: [3])
++        precondition(!b.owns(service: 3, ancestors: [7], page: 13, usage: 4))
++        precondition(!b.owns(service: 4, ancestors: [9], page: 13, usage: 4))
++        precondition(!b.owns(service: 4, ancestors: [7], page: 13, usage: 5))
++        precondition(!b.owns(service: 4, ancestors: [7], page: 1, usage: 4))
++        precondition(b.owns(service: 4, ancestors: [8, 7], page: 13, usage: 4))
++        precondition(b.evidence(uuid: "other", builtIn: true, integrated: true, grouped: true) == nil)
++        let parentOnly = b.evidence(uuid: nil, builtIn: true, integrated: true, grouped: true)!
++        precondition(parentOnly == 15 && !TouchBinding.panelMatched(parentOnly))
++        let external = b.evidence(uuid: "ab-cd", builtIn: false, integrated: true, grouped: true)!
++        precondition(external == 29 && !TouchBinding.panelMatched(external))
++        let panel = b.evidence(uuid: "ab-cd", builtIn: true, integrated: true, grouped: true)!
++        precondition(panel == 31 && TouchBinding.panelMatched(panel))
++        precondition(panel & 32 == 0, "An event service cannot prove AppKit received a tap")
++        print("Touch binding identity, display conflicts and evidence checks passed")
++    }
++}
 diff --git a/tests/test_usb_touchscreen.c b/tests/test_usb_touchscreen.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..5112e0b74ffc401a0d41c23bc9c9fac7386fae52
+index 0000000000000000000000000000000000000000..37167548282ae7680c7aa297ce06eea1d07b23b3
 --- /dev/null
 +++ b/tests/test_usb_touchscreen.c
-@@ -0,0 +1,313 @@
+@@ -0,0 +1,353 @@
 +/* Exercise the guest-facing USB path, without a ROM or a guest installation. */
 +#include "machine.h"
 +#include "xhci.h"
@@ -1770,7 +2061,11 @@ index 0000000000000000000000000000000000000000..5112e0b74ffc401a0d41c23bc9c9fac7
 +    x->slots[3].ep[3] = (HvXhciRing){RING, 1};
 +    write_trb(RING, DATA, HV_TS_REPORT_LEN, 1u << 10);
 +    x->pci.bar_write(&x->pci, 0, 0x2000 + 3 * 4, 3, 4);
-+    assert(memcmp(memory + 0x5000, expected, HV_TS_REPORT_LEN) == 0);
++    uint8_t wire[HV_TS_REPORT_LEN];
++    memcpy(wire, expected, sizeof wire);
++    for (unsigned i = 0; i < wire[31]; ++i)
++        if (!(wire[1 + i*6] & 1)) wire[2 + i*6] |= 128;
++    assert(memcmp(memory + 0x5000, wire, sizeof wire) == 0);
 +}
 +static void finish_release(HvXhci *x, const uint8_t lifted[HV_TS_REPORT_LEN], const uint8_t up[HV_TS_REPORT_LEN]) {
 +    assert(hv_xhci_touchscreen_connected(x) && x->ts_release_phase == 1);
@@ -1896,6 +2191,28 @@ index 0000000000000000000000000000000000000000..5112e0b74ffc401a0d41c23bc9c9fac7
 +    hv_xhci_poll(x);
 +    tap[1] = 2;
 +    finish_release(x, tap, idle);
++    // An older helper may acknowledge the HID device without verifying its service.
++    e = hv_native_touch_enable_display(1, 1);
++    assert(hv_native_touch_next(json, sizeof json));
++    assert(strstr(json, "\"integrated\":true") && strstr(json, "\"probe\":true"));
++    assert(hv_native_touch_usb_connect(e, 1)); hv_xhci_poll(x);
++    assert(hv_native_touch_usb_mapped(e));
++    hv_native_touch_report(e, HV_TOUCH_READY);
++    assert(hv_native_touch_status() == HV_TOUCH_DEVICE && !hv_native_touch_evidence());
++    assert(strstr(hv_native_touch_last_reason(), "update"));
++    hv_xhci_poll(x);
++    e = hv_native_touch_enable_display(1, 1);
++    assert(hv_native_touch_usb_connect(e, 1)); hv_xhci_poll(x);
++    assert(hv_native_touch_usb_mapped(e));
++    hv_native_touch_report_info(e, HV_TOUCH_READY, 79);
++    assert(hv_native_touch_evidence() == 79);
++    hv_native_touch_report_info(e-1, HV_TOUCH_READY, 47);
++    assert(hv_native_touch_evidence() == 79);
++    hv_native_touch_report_info(e, HV_TOUCH_READY, 47);
++    assert(hv_native_touch_evidence() == 47);
++    assert(hv_native_touch_enable_display(0, 1) != e && !hv_native_touch_evidence());
++    assert(hv_native_touch_next(json, sizeof json));
++    assert(strstr(json, "\"integrated\":false") && strstr(json, "\"probe\":true"));
 +    // Switch back to relay mode. No old direct state may reach its reader.
 +    e = hv_native_touch_enable(1);
 +    hv_native_touch_report(e, HV_TOUCH_READY);
@@ -1934,7 +2251,19 @@ index 0000000000000000000000000000000000000000..5112e0b74ffc401a0d41c23bc9c9fac7
 +    uint16_t descriptor_size = memory[0x5000 + 25] | memory[0x5000 + 26] << 8;
 +    assert(descriptor_size > 256 && descriptor_size < 512);
 +    assert(memory[0x5000 + 15] == 0 && memory[0x5000 + 16] == 0);
++    hv_xhci_set_touchscreen_mm((203u << 16) | 301);
 +    control(x, 0x81, 6, 0x2200, descriptor_size);
++    uint8_t *desc = memory + 0x5000;
++    unsigned axes = 0, lifts = 0;
++    for (unsigned j = 0; j + 5 < descriptor_size; ++j) {
++        if (desc[j] != 9) continue;
++        if (desc[j+1] == 0x34 && desc[j+4] == 0x75 && desc[j+5] == 1) lifts++;
++        if (desc[j+2] != 0x46) continue;
++        assert(desc[j+1] == 0x30 + axes % 2);
++        assert((desc[j+3] | desc[j+4] << 8) == (axes % 2 ? 203 : 301));
++        axes++;
++    }
++    assert(axes == 10 && lifts == 5);
 +    assert(memory[0x5000] == 5 && memory[0x5001] == 13 && memory[0x5003] == 4);
 +    assert(memory[0x5000 + descriptor_size - 1] == 0xc0);
 +    control(x, 0xa1, 1, 0x0302, 2);
@@ -1947,6 +2276,8 @@ index 0000000000000000000000000000000000000000..5112e0b74ffc401a0d41c23bc9c9fac7
 +    uint8_t lifted[HV_TS_REPORT_LEN]; memcpy(lifted, down, sizeof down); lifted[1] = 2;
 +    assert(hv_xhci_touchscreen_report(x, down));
 +    assert(hv_xhci_touchscreen_report(x, lifted));
++    control(x, 0xa1, 1, 0x0101, HV_TS_REPORT_LEN);
++    assert(memory[0x5001] == 2 && memory[0x5002] == (128 | 42));
 +    assert(hv_xhci_touchscreen_report(x, up));
 +    receive(x, down); receive(x, lifted); receive(x, up);
 +    assert(x->ts_delivered == 3);
@@ -2032,6 +2363,51 @@ index 0000000000000000000000000000000000000000..5112e0b74ffc401a0d41c23bc9c9fac7
 +    puts("USB touchscreen: descriptors, transfers, lifts, validation, overflow, reset, hot-plug and watchdog passed");
 +    return 0;
 +}
+diff --git a/tests/usb_linux_bus.c b/tests/usb_linux_bus.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..257a756e757149c1da5c5d6e5f28bd8482e951b0
+--- /dev/null
++++ b/tests/usb_linux_bus.c
+@@ -0,0 +1,39 @@
++/* Minimal Linux test bus for test_usb_touchscreen.c. Only RAM, wake and
++   interrupt delivery are stubbed. The Mac tests use the whole engine. */
++#if defined(__linux__)
++#include "machine.h"
++#include "gicv3.h"
++#include <string.h>
++
++static uint8_t *ram;
++static uint64_t start, size;
++
++int hv_machine_init(HvMachine *m, size_t jit_bytes) { return 0; }
++int hv_machine_add_ram(HvMachine *m, uint64_t pa, uint64_t bytes, void *host, int readonly) {
++    start = pa;
++    size = bytes;
++    ram = host;
++    return 0;
++}
++
++void *hv_phys_ptr(HvMachine *m, uint64_t pa, uint64_t len) {
++    return len <= size && pa - start <= size - len ? ram + (pa - start) : NULL;
++}
++
++int hv_phys_write(HvMachine *m, uint64_t pa, const void *buf, unsigned len) {
++    void *p = hv_phys_ptr(m, pa, len);
++    if (!p) return -1;
++    memcpy(p, buf, len);
++    return 0;
++}
++
++int hv_phys_read(HvMachine *m, uint64_t pa, void *buf, unsigned len) {
++    void *p = hv_phys_ptr(m, pa, len);
++    if (!p) return -1;
++    memcpy(buf, p, len);
++    return 0;
++}
++
++void hv_machine_wake(HvMachine *m) {}
++void hv_gicv3_set_irq(HvGic *g, int intid, int level) {}
++#endif
 diff --git a/tools/henge-agent.m b/tools/henge-agent.m
 index fccfb314f6092acd3136689de69ab157bb7ad6e1..02099200cfdd2287f47c773b3fcc66505c3cd968 100644
 --- a/tools/henge-agent.m
@@ -2047,7 +2423,7 @@ index fccfb314f6092acd3136689de69ab157bb7ad6e1..02099200cfdd2287f47c773b3fcc6650
 @@ -344,9 +345,55 @@ static void keepMounted(void) {
      });
  }
- 
+
 +static NSTask *launchTouch(NSString *bin) {
 +    NSTask *t = [NSTask new]; NSPipe *inP = [NSPipe pipe], *outP = [NSPipe pipe];
 +    t.executableURL = [NSURL fileURLWithPath:bin];
@@ -2103,10 +2479,10 @@ index fccfb314f6092acd3136689de69ab157bb7ad6e1..02099200cfdd2287f47c773b3fcc6650
          dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ followLocation(); });
 diff --git a/tools/henge-touch-agent.swift b/tools/henge-touch-agent.swift
 new file mode 100644
-index 0000000000000000000000000000000000000000..7279fc82e86c2d8edc439d1f8a6d70967793ff6b
+index 0000000000000000000000000000000000000000..e375c010065e35a0594896c458a0213135ad2780
 --- /dev/null
 +++ b/tools/henge-touch-agent.swift
-@@ -0,0 +1,181 @@
+@@ -0,0 +1,198 @@
 +import AppKit
 +import Foundation
 +import Darwin
@@ -2144,6 +2520,8 @@ index 0000000000000000000000000000000000000000..7279fc82e86c2d8edc439d1f8a6d7096
 +    let epoch: UInt32
 +    let enabled: Bool
 +    let usb: Bool?
++    let integrated: Bool?
++    let probe: Bool?
 +    let contacts: [NativeTouchContact]
 +
 +    var isValid: Bool {
@@ -2156,6 +2534,10 @@ index 0000000000000000000000000000000000000000..7279fc82e86c2d8edc439d1f8a6d7096
 +@main
 +private enum TouchAgent {
 +    @MainActor static func main() {
++        if CommandLine.arguments.dropFirst().first == "--inspect" {
++            TouchInspection.run()
++            return
++        }
 +        // USB publication callbacks need the main CFRunLoop as well as the
 +        // main actor used by contact handling.
 +        let application = NSApplication.shared
@@ -2199,7 +2581,7 @@ index 0000000000000000000000000000000000000000..7279fc82e86c2d8edc439d1f8a6d7096
 +                state.lastCommand = ProcessInfo.processInfo.systemUptime
 +                if command.epoch != state.generation || !command.enabled {
 +                    await state.device?.stop(); state.device = nil
-+                    state.generation = command.epoch; state.failure = 0; state.reason = nil
++                    state.generation = command.epoch; state.lastEvidence = 0; state.failure = 0; state.reason = nil
 +                    state.neutralRequired = true
 +                }
 +                guard command.enabled else { continue }
@@ -2211,7 +2593,9 @@ index 0000000000000000000000000000000000000000..7279fc82e86c2d8edc439d1f8a6d7096
 +                        // no Accessibility permission and no virtual-HID entitlement; the
 +                        // virtual-device path that preceded it did, and is gone.
 +                        if command.usb == true {
-+                            let next = SystemNativeTouchDevice(usb: USBTouchTransport(connection: connection, epoch: command.epoch))
++                            let next = SystemNativeTouchDevice(usb: USBTouchTransport(
++                                connection: connection, epoch: command.epoch,
++                                integrated: command.integrated == true, test: command.probe == true))
 +                            next.onFailure = { reason in
 +                                diagnostic("report failed: \(reason)"); state.failure = 5; state.reason = reason
 +                            }
@@ -2223,7 +2607,7 @@ index 0000000000000000000000000000000000000000..7279fc82e86c2d8edc439d1f8a6d7096
 +                                // The phase that ran out (the old device detaching, the new one
 +                                // attaching, the display associating it) is in the error, and
 +                                // goes on to Henge: the engine cannot see it.
-+                                diagnostic("setup failed: \(error)")
++                                diagnostic("setup failed: \(error) \(next.note)")
 +                                await next.stop(); state.failure = 5
 +                                state.reason = error.localizedDescription
 +                            }
@@ -2253,6 +2637,14 @@ index 0000000000000000000000000000000000000000..7279fc82e86c2d8edc439d1f8a6d7096
 +                // sentence is cut to fit the forwarder's body bound with the two
 +                // numbers in front of it.
 +                var said = ""
++                if state.failure == 0, let device = state.device {
++                    let bits = device.evidence
++                    said = " hid=\(bits)"
++                    if state.lastEvidence != bits {
++                        state.lastEvidence = bits
++                        diagnostic("HID evidence \(bits), direct AppKit tap \(bits & 32 != 0)")
++                    }
++                }
 +                if state.failure != 0, let reason = state.reason { said = " \(reason.prefix(48))" }
 +                report.httpBody = Data("\(state.generation) \(state.failure == 0 ? 2 : state.failure)\(said)".utf8)
 +                let (_, acknowledgment) = try await connection.data(for: report)
@@ -2283,10 +2675,76 @@ index 0000000000000000000000000000000000000000..7279fc82e86c2d8edc439d1f8a6d7096
 +    var display: CGDirectDisplayID = 0
 +    var bounds = CGRect.zero
 +    var failure = 0
++    var lastEvidence: UInt32 = 0
 +    var reason: String?
 +    var neutralRequired = true
 +    var lastCommand = ProcessInfo.processInfo.systemUptime
 +    var lastError: String?
++}
+diff --git a/tools/native-touch/DirectTouchProbe.swift b/tools/native-touch/DirectTouchProbe.swift
+new file mode 100644
+index 0000000000000000000000000000000000000000..917cfa40d64d59075b5201a9cf959a9b239edb4f
+--- /dev/null
++++ b/tools/native-touch/DirectTouchProbe.swift
+@@ -0,0 +1,59 @@
++import AppKit
++
++/// Only shown on an explicit test request. The recognizer ignores buttons,
++/// including trackpad clicks. It listens only within this window.
++@MainActor
++final class DirectTouchProbe: NSObject {
++    private var window: NSWindow?
++    private let label = NSTextField(labelWithString: "Tap here with one finger")
++    private var deadline: TimeInterval = 0
++    private var result: UInt32 = 0
++
++    func show(on display: CGDirectDisplayID) {
++        guard let screen = NSScreen.screens.first(where: {
++            ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == display
++        }) else { result = 128; return }
++        let frame = screen.visibleFrame
++        let panel = NSWindow(contentRect: NSRect(x: frame.midX - 180, y: frame.midY - 85,
++                                                  width: 360, height: 170),
++                             styleMask: [.titled, .closable], backing: .buffered, defer: false)
++        panel.title = "iDream • Direct touch test"
++        panel.isReleasedWhenClosed = false
++        let view = NSView(frame: NSRect(x: 0, y: 0, width: 360, height: 170))
++        label.font = .systemFont(ofSize: 19, weight: .medium)
++        label.alignment = .center
++        label.frame = NSRect(x: 0, y: 72, width: 360, height: 28)
++        view.addSubview(label)
++        let tap = NSClickGestureRecognizer(target: self, action: #selector(tapped(_:)))
++        tap.buttonMask = 0
++        tap.allowedTouchTypes = .direct
++        view.addGestureRecognizer(tap)
++        panel.contentView = view
++        window = panel
++        result = 64
++        deadline = ProcessInfo.processInfo.systemUptime + 30
++        NSApp.activate()
++        panel.makeKeyAndOrderFront(nil)
++    }
++
++    @objc private func tapped(_ sender: NSClickGestureRecognizer) {
++        guard result == 64, let window, window.isVisible,
++              ProcessInfo.processInfo.systemUptime < deadline else { return }
++        result = 32
++        label.stringValue = "AppKit received a direct tap"
++        deadline = ProcessInfo.processInfo.systemUptime + 2
++    }
++
++    var evidence: UInt32 {
++        if let window, !window.isVisible || ProcessInfo.processInfo.systemUptime >= deadline {
++            if result == 64 { result = 128 }
++            close()
++        }
++        return result
++    }
++
++    func close() {
++        window?.orderOut(nil)
++        window = nil
++    }
 +}
 diff --git a/tools/native-touch/GuestConnection.swift b/tools/native-touch/GuestConnection.swift
 new file mode 100644
@@ -2428,7 +2886,7 @@ index 0000000000000000000000000000000000000000..f51ccfb1a1b234f7a137f63b8e969c7b
 +}
 diff --git a/tools/native-touch/SystemNativeTouchDevice.swift b/tools/native-touch/SystemNativeTouchDevice.swift
 new file mode 100644
-index 0000000000000000000000000000000000000000..2303d42a324c4546288b1cbdd7cd3929b1aaa580
+index 0000000000000000000000000000000000000000..6e1ac3a736fe1eeebbb4b7a1ed00805297d72a10
 --- /dev/null
 +++ b/tools/native-touch/SystemNativeTouchDevice.swift
 @@ -0,0 +1,157 @@
@@ -2461,14 +2919,14 @@ index 0000000000000000000000000000000000000000..2303d42a324c4546288b1cbdd7cd3929
 +    var onFailure: ((String) -> Void)?
 +    /// What the USB transport found once it was ready, for helper.log ("the screen reports
 +    /// no touch; HengeTouch1 (Transport=USB, ...)").
-+    private(set) var note = ""
++    var note: String { usb.note }
++    var evidence: UInt32 { usb.evidence }
 +
 +    init(usb: USBTouchTransport) { self.usb = usb }
 +
 +    func start(displayID: CGDirectDisplayID) async throws {
 +        try await usb.start(displayID: displayID)
 +        started = true
-+        note = usb.note
 +        try await dispatch(report())
 +    }
 +
@@ -2589,168 +3047,308 @@ index 0000000000000000000000000000000000000000..2303d42a324c4546288b1cbdd7cd3929
 +        return Data(bytes)
 +    }
 +}
+diff --git a/tools/native-touch/TouchBinding.swift b/tools/native-touch/TouchBinding.swift
+new file mode 100644
+index 0000000000000000000000000000000000000000..ce7d4dfa207b6839d688beb9a11ccdabd2763eaf
+--- /dev/null
++++ b/tools/native-touch/TouchBinding.swift
+@@ -0,0 +1,27 @@
++import Foundation
++
++/// A fresh touchscreen service under the current USB device is required
++/// even for the standard profile. A missing local UUID is distinguishable
++/// from a conflicting one. Never redirect a service bound to another screen.
++struct TouchBinding {
++    let provider: UInt64
++    let display: String
++    let previous: Set<UInt64>
++
++    func owns(service: UInt64, ancestors: [UInt64], page: Int?, usage: Int?) -> Bool {
++        provider != 0 && service != 0 && !previous.contains(service)
++            && ancestors.contains(provider) && page == 0x0d && usage == 4
++    }
++
++    func evidence(uuid: String?, builtIn: Bool, integrated: Bool, grouped: Bool) -> UInt32? {
++        if let uuid, uuid.lowercased() != display.lowercased() { return nil }
++        var result: UInt32 = 1
++        if builtIn { result |= 2 }
++        if integrated { result |= 4 }
++        if grouped { result |= 8 }
++        if uuid != nil { result |= 16 }
++        return result
++    }
++
++    static func panelMatched(_ bits: UInt32) -> Bool { bits & 23 == 23 }
++}
+diff --git a/tools/native-touch/TouchInspection.swift b/tools/native-touch/TouchInspection.swift
+new file mode 100644
+index 0000000000000000000000000000000000000000..1655a329b472d5763fea852e3bbbe0ff3d9c3cae
+--- /dev/null
++++ b/tools/native-touch/TouchInspection.swift
+@@ -0,0 +1,58 @@
++import CoreGraphics
++import Foundation
++import IOKit
++
++/// Read-only. Runs independently from the USB mapper and never installs
++/// the helper or registers a service. Avoid exporting hardware identifiers.
++enum TouchInspection {
++    static func run() {
++        let display = CGMainDisplayID()
++        guard let uuid = CGDisplayCreateUUIDFromDisplayID(display)?.takeRetainedValue() else {
++            print("No active main display")
++            return
++        }
++        let mainID = CFUUIDCreateString(nil, uuid) as String
++        let mm = CGDisplayScreenSize(display)
++        print(ProcessInfo.processInfo.operatingSystemVersionString)
++        print("Main display  built-in=\(CGDisplayIsBuiltin(display))  mm=\(Int(mm.width))×\(Int(mm.height))")
++        for kind in ["IOHIDDevice", "IOHIDEventService", "IOFramebuffer", "IOMobileFramebuffer"] {
++            guard let match = IOServiceMatching(kind) else { continue }
++            var iterator: io_iterator_t = 0
++            guard IOServiceGetMatchingServices(kIOMainPortDefault, match, &iterator) == KERN_SUCCESS else { continue }
++            defer { IOObjectRelease(iterator) }
++            var count = 0
++            while true {
++                let entry = IOIteratorNext(iterator)
++                guard entry != 0 else { break }
++                defer { IOObjectRelease(entry) }
++                func value(_ key: String) -> Any? {
++                    IORegistryEntryCreateCFProperty(entry, key as CFString, nil, 0)?.takeRetainedValue()
++                }
++                let hid = kind.hasPrefix("IOHID")
++                if hid && !(value("PrimaryUsagePage") as? Int == 13 && value("PrimaryUsage") as? Int == 4) {
++                    continue
++                }
++                count += 1
++                var cls = [CChar](repeating: 0, count: 128)
++                IOObjectGetClass(entry, &cls)
++                var items = [kind, String(cString: cls)]
++                let key = hid ? "displayUUID" : "IOMFBUUID"
++                let identifier = value(key)
++                let matchState: String
++                if let text = identifier as? String {
++                    matchState = text.lowercased() == mainID.lowercased() ? "main" : "different"
++                } else { matchState = identifier == nil ? "missing" : "non-string" }
++                items.append("\(key)=\(matchState)")
++                for flag in ["Transport", "Built-In", "DisplayIntegrated", "DigitizerCollectionDispatch"] {
++                    if let v = value(flag) { items.append("\(flag)=\(v)") }
++                }
++                if let digitizer = value("Digitizer") as? [String: Any],
++                   let grouped = digitizer["collectionDispatch"] {
++                    items.append("collectionDispatch=\(grouped)")
++                }
++                print(items.joined(separator: "  "))
++            }
++            if count == 0 { print("\(kind)  no matching entries visible") }
++        }
++    }
++}
 diff --git a/tools/native-touch/USBTouchTransport.swift b/tools/native-touch/USBTouchTransport.swift
 new file mode 100644
-index 0000000000000000000000000000000000000000..7caae79e0f766c62c5c12fbbfd9b4125d8f523aa
+index 0000000000000000000000000000000000000000..1ce0905aad8e4e6d3c73de801cc5f40e4aa0d042
 --- /dev/null
 +++ b/tools/native-touch/USBTouchTransport.swift
-@@ -0,0 +1,291 @@
+@@ -0,0 +1,340 @@
 +import AppKit
 +import Foundation
 +import IOKit
 +import IOKit.hid
 +
-+/// Adds the display identity before the touchscreen's event service is matched.
-+/// This observes ordinary USB hardware; it never creates a virtual HID device.
 +@MainActor
 +private final class USBDisplayMapper {
 +    private var port: IONotificationPortRef?
-+    private var iterator: io_iterator_t = 0
++    private var devices: io_iterator_t = 0
++    private var services: io_iterator_t = 0
 +    private var displayUUID = ""
-+    private var mappedRegistryID: UInt64 = 0
-+    /* The services in the registry before the attach, so the attach waits can
-+       tell the new device's entries from the previous session's: macOS keeps a
-+       removed device's registry entries for seconds after the controller has
-+       already dropped it, and waiting for that cleanup delayed every reconnect
-+       by however long macOS took, while trusting the stale entries would have
-+       ended the attach waits before the new device was up at all. */
++    private var integrated = false
 +    private var priorDevices: Set<UInt64> = []
 +    private var priorServices: Set<UInt64> = []
++    private var binding: TouchBinding?
++    private var armed = false
++    private var tried = Set<UInt64>()
++    private(set) var description = ""
++    private(set) var evidence: UInt32 = 0
 +
-+    static func matching(_ serviceClass: String) -> CFDictionary {
-+        let matching = IOServiceMatching(serviceClass)! as NSMutableDictionary
-+        matching["IOPropertyMatch"] = ["VendorID": 0x1209, "ProductID": 0xD007]
-+        return matching as CFDictionary
++    private func matching(_ name: String) -> CFDictionary {
++        let match = IOServiceMatching(name)! as NSMutableDictionary
++        match["IOPropertyMatch"] = ["VendorID": 0x1209, "ProductID": 0xD007]
++        return match as CFDictionary
 +    }
 +
-+    /// Visits every matching service. A device that re-enumerates briefly leaves two:
-+    /// reading only the first can judge the live device's identity missing while the
-+    /// entry macOS was about to drop answered the query.
-+    private func forEachMatching(_ serviceClass: String, _ body: (io_registry_entry_t) -> Void) {
-+        var iterator: io_iterator_t = 0
-+        guard IOServiceGetMatchingServices(kIOMainPortDefault, Self.matching(serviceClass), &iterator) == KERN_SUCCESS else { return }
-+        defer { IOObjectRelease(iterator) }
++    private func each(_ iterator: io_iterator_t, _ body: (io_registry_entry_t) -> Void) {
 +        while true {
-+            let device = IOIteratorNext(iterator)
-+            guard device != 0 else { return }
-+            body(device)
-+            IOObjectRelease(device)
++            let item = IOIteratorNext(iterator)
++            guard item != 0 else { return }
++            body(item)
++            IOObjectRelease(item)
 +        }
++    }
++
++    private func visit(_ name: String, _ body: (io_registry_entry_t) -> Void) {
++        var iterator: io_iterator_t = 0
++        guard IOServiceGetMatchingServices(kIOMainPortDefault, matching(name), &iterator) == KERN_SUCCESS else { return }
++        defer { IOObjectRelease(iterator) }
++        each(iterator, body)
++    }
++
++    private func id(_ entry: io_registry_entry_t) -> UInt64 {
++        var result: UInt64 = 0
++        IORegistryEntryGetRegistryEntryID(entry, &result)
++        return result
++    }
++
++    private func local(_ entry: io_registry_entry_t, _ key: String) -> Any? {
++        IORegistryEntryCreateCFProperty(entry, key as CFString, nil, 0)?.takeRetainedValue()
++    }
++
++    private func ancestors(_ entry: io_registry_entry_t) -> [UInt64] {
++        var ids: [UInt64] = []
++        var child = entry
++        for _ in 0..<16 {
++            var parent: io_registry_entry_t = 0
++            let result = IORegistryEntryGetParentEntry(child, kIOServicePlane, &parent)
++            if child != entry { IOObjectRelease(child) }
++            guard result == KERN_SUCCESS else { return ids }
++            ids.append(id(parent))
++            child = parent
++        }
++        IOObjectRelease(child)
++        return ids
 +    }
 +
 +    func start(displayUUID: String) throws {
 +        self.displayUUID = displayUUID
-+        guard let port = IONotificationPortCreate(kIOMainPortDefault),
-+              let source = IONotificationPortGetRunLoopSource(port)?.takeUnretainedValue() else {
++        guard let port = IONotificationPortCreate(kIOMainPortDefault) else { throw CocoaError(.featureUnsupported) }
++        self.port = port
++        guard let source = IONotificationPortGetRunLoopSource(port)?.takeUnretainedValue() else {
++            stop()
 +            throw CocoaError(.featureUnsupported)
 +        }
-+        self.port = port
 +        CFRunLoopAddSource(CFRunLoopGetMain(), source, .defaultMode)
-+        let result = IOServiceAddMatchingNotification(port, kIOPublishNotification,
-+            Self.matching("IOHIDDevice"), { context, iterator in
-+                guard let context else { return }
-+                MainActor.assumeIsolated {
-+                    Unmanaged<USBDisplayMapper>.fromOpaque(context).takeUnretainedValue().bind(iterator)
-+                }
-+            }, Unmanaged.passUnretained(self).toOpaque(), &iterator)
-+        guard result == KERN_SUCCESS else {
-+            stop()
-+            throw NSError(domain: NSOSStatusErrorDomain, code: Int(result))
-+        }
-+        bind(iterator)
++        do {
++            devices = try observe(port, "IOHIDDevice")
++            services = try observe(port, "IOHIDEventService")
++        } catch { stop(); throw error }
 +    }
 +
-+    private func bind(_ iterator: io_iterator_t) {
-+        while true {
-+            let device = IOIteratorNext(iterator)
-+            guard device != 0 else { return }
-+            /* Only the display's identity. `DisplayIntegrated` was tried here and is left off
-+               on purpose: the desktop refused to touch the screen with it present, with it
-+               absent, on a built-in display either way, while the registry showed it as Yes on
-+               the event service -- an integrated flag on a USB transport is not a combination
-+               the desktop's adoption accepts. The configuration upstream's validation passed
-+               carries only displayUUID, on a display that reports itself external. */
-+            if IORegistryEntrySetCFProperty(device, "displayUUID" as CFString, displayUUID as CFString) == KERN_SUCCESS {
-+                IORegistryEntryGetRegistryEntryID(device, &mappedRegistryID)
-+            }
-+            IOObjectRelease(device)
++    private func observe(_ port: IONotificationPortRef, _ name: String) throws -> io_iterator_t {
++        var iterator: io_iterator_t = 0
++        let result = IOServiceAddMatchingNotification(port, kIOPublishNotification, matching(name),
++            { context, iterator in
++                guard let context else { return }
++                MainActor.assumeIsolated {
++                    let mapper = Unmanaged<USBDisplayMapper>.fromOpaque(context).takeUnretainedValue()
++                    mapper.each(iterator) { entry in
++                        if iterator == mapper.devices { mapper.bind(entry) }
++                        else if iterator == mapper.services { mapper.inspect(entry) }
++                    }
++                }
++            }, Unmanaged.passUnretained(self).toOpaque(), &iterator)
++        guard result == KERN_SUCCESS else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(result)) }
++        each(iterator) { _ in } // drain existing entries without changing them
++        return iterator
++    }
++
++    func disarm() { armed = false; binding = nil; evidence = 0 }
++
++    func prepareAttachment(integrated: Bool) {
++        disarm()
++        self.integrated = integrated
++        tried.removeAll()
++        priorDevices.removeAll()
++        priorServices.removeAll()
++        visit("IOHIDDevice") { priorDevices.insert(id($0)) }
++        visit("IOHIDEventService") { priorServices.insert(id($0)) }
++        description = integrated ? "panel" : "standard USB"
++        armed = true
++    }
++
++    private func bind(_ device: io_registry_entry_t) {
++        let number = id(device)
++        guard armed, binding == nil, number != 0, !priorDevices.contains(number),
++              local(device, "Transport") as? String == "USB",
++              local(device, "PrimaryUsagePage") as? Int == 13,
++              local(device, "PrimaryUsage") as? Int == 4 else { return }
++        if let serial = local(device, "SerialNumber") as? String {
++            guard serial == "HengeTouch1" else { return }
++        } else if local(device, "Product") as? String != "Henge touchscreen" { return }
++        if let existing = local(device, "displayUUID") {
++            guard (existing as? String)?.lowercased() == displayUUID.lowercased() else { return }
 +        }
++        if tried.contains(number) {
++            if (local(device, "displayUUID") as? String)?.lowercased() == displayUUID.lowercased() {
++                binding = TouchBinding(provider: number, display: displayUUID, previous: priorServices)
++            }
++            return
++        }
++        tried.insert(number)
++        description += " device=\(number)"
++        if integrated {
++            for key in ["DigitizerCollectionDispatch", "DisplayIntegrated", "Built-In"] {
++                let result = IORegistryEntrySetCFProperty(device, key as CFString, kCFBooleanTrue)
++                description += " \(key) write=\(result)"
++            }
++        }
++        let result = IORegistryEntrySetCFProperty(device, "displayUUID" as CFString, displayUUID as CFString)
++        description += " UUID write=\(result)"
++        guard (local(device, "displayUUID") as? String)?.lowercased() == displayUUID.lowercased() else { return }
++        binding = TouchBinding(provider: number, display: displayUUID, previous: priorServices)
 +    }
 +
 +    var mapped: Bool {
-+        guard mappedRegistryID != 0 else { return false }
-+        var found = false
-+        forEachMatching("IOHIDDevice") { device in
-+            guard !found else { return }
-+            var id: UInt64 = 0
-+            IORegistryEntryGetRegistryEntryID(device, &id)
-+            guard !priorDevices.contains(id) else { return }
-+            let value = IORegistryEntrySearchCFProperty(device, kIOServicePlane, "displayUUID" as CFString, nil, 0)
-+            found = value as? String == displayUUID
-+        }
-+        return found
-+    }
-+
-+    private func collectIDs(_ serviceClass: String) -> Set<UInt64> {
-+        var ids: Set<UInt64> = []
-+        forEachMatching(serviceClass) { device in
-+            var id: UInt64 = 0
-+            IORegistryEntryGetRegistryEntryID(device, &id)
-+            ids.insert(id)
-+        }
-+        return ids
-+    }
-+
-+    func prepareAttachment() {
-+        mappedRegistryID = 0
-+        priorDevices = collectIDs("IOHIDDevice")
-+        priorServices = collectIDs("IOHIDEventService")
-+    }
-+
-+    func isAssociated() -> Bool {
-+        var associated = false
-+        forEachMatching("IOHIDEventService") { service in
-+            guard !associated else { return }
-+            var id: UInt64 = 0
-+            IORegistryEntryGetRegistryEntryID(service, &id)
-+            guard !priorServices.contains(id) else { return }
-+            let value = IORegistryEntrySearchCFProperty(service, kIOServicePlane, "displayUUID" as CFString, nil,
-+                IOOptionBits(kIORegistryIterateRecursively | kIORegistryIterateParents))
-+            associated = value as? String == displayUUID
-+        }
-+        return associated
-+    }
-+
-+    /// What the guest's HID stack made of the digitizer, in one line for helper.log: the
-+    /// event service the driver created for it, and the properties macOS set on that
-+    /// service. A service here is the driver's acceptance; the properties say how the
-+    /// desktop classed the device (a transport of "USB" with Built-In off is a screen's
-+    /// digitizer on a cable, not a panel's).
-+    var serviceDescription: String {
-+        var said = "no event service"
-+        forEachMatching("IOHIDEventService") { service in
-+            guard said == "no event service" else { return }
-+            var name = [CChar](repeating: 0, count: 128)
-+            guard IORegistryEntryGetName(service, &name) == KERN_SUCCESS else { return }
-+            var parts: [String] = []
-+            for key in [kIOHIDTransportKey, kIOHIDBuiltInKey, "DisplayIntegrated"] {
-+                guard let value = IORegistryEntryCreateCFProperty(service, key as CFString, nil, 0)?.takeRetainedValue()
-+                else { continue }
-+                parts.append("\(key)=\(value)")
++        var live = false
++        visit("IOHIDDevice") { device in
++            if binding == nil { bind(device) }
++            if id(device) == binding?.provider,
++               (local(device, "displayUUID") as? String)?.lowercased() == displayUUID.lowercased() {
++                live = true
 +            }
-+            let text = name.withUnsafeBufferPointer { buffer in
-+                String(decoding: buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
-+            }
-+            said = text + (parts.isEmpty ? "" : " (\(parts.joined(separator: ", ")))")
 +        }
-+        return said
++        if !live { binding = nil }
++        return live
++    }
++
++    private func inspect(_ service: io_registry_entry_t) {
++        let number = id(service)
++        guard armed, let binding,
++              binding.owns(service: number, ancestors: ancestors(service),
++                           page: local(service, "PrimaryUsagePage") as? Int,
++                           usage: local(service, "PrimaryUsage") as? Int) else { return }
++        if local(service, "displayUUID") == nil && tried.insert(number).inserted {
++            let result = IORegistryEntrySetCFProperty(service, "displayUUID" as CFString, displayUUID as CFString)
++            description += " service=\(number) UUID write=\(result)"
++        }
++        let raw = local(service, "displayUUID")
++        guard raw == nil || raw is String else { return }
++        let digitizer = local(service, "Digitizer") as? [String: Any]
++        guard let bits = binding.evidence(uuid: raw as? String,
++                builtIn: local(service, "Built-In") as? Bool == true,
++                integrated: local(service, "DisplayIntegrated") as? Bool == true,
++                grouped: digitizer?["collectionDispatch"] as? Bool == true) else { return }
++        if (TouchBinding.panelMatched(bits) && !TouchBinding.panelMatched(evidence)) ||
++            (TouchBinding.panelMatched(bits) == TouchBinding.panelMatched(evidence) && bits > evidence) {
++            evidence = bits
++        }
++    }
++
++    func associated() -> Bool {
++        evidence = 0
++        guard mapped else { return false }
++        visit("IOHIDEventService") { inspect($0) }
++        return evidence != 0 && (!integrated || TouchBinding.panelMatched(evidence))
++    }
++
++    var summary: String {
++        "\(description) service UUID=\(evidence & 16 != 0) Built-In=\(evidence & 2 != 0) DisplayIntegrated=\(evidence & 4 != 0) grouped=\(evidence & 8 != 0)"
 +    }
 +
 +    func stop() {
++        disarm()
 +        if let port { IONotificationPortDestroy(port) }
 +        port = nil
-+        if iterator != 0 { IOObjectRelease(iterator); iterator = 0 }
-+        mappedRegistryID = 0
++        if devices != 0 { IOObjectRelease(devices); devices = 0 }
++        if services != 0 { IOObjectRelease(services); services = 0 }
 +    }
 +}
 +
@@ -2771,7 +3369,16 @@ index 0000000000000000000000000000000000000000..7caae79e0f766c62c5c12fbbfd9b4125
 +    /// believed) and the event service the guest's driver made for the digitizer.
 +    private(set) var note = ""
 +
-+    init(connection: GuestConnection, epoch: UInt32) { self.connection = connection; self.epoch = epoch }
++    private let integrated: Bool
++    private let probe: DirectTouchProbe?
++    var evidence: UInt32 { mapper.evidence | (probe?.evidence ?? 0) }
++
++    init(connection: GuestConnection, epoch: UInt32, integrated: Bool, test: Bool) {
++        self.connection = connection
++        self.epoch = epoch
++        self.integrated = integrated
++        probe = test ? DirectTouchProbe() : nil
++    }
 +
 +    private func setConnected(_ connected: Bool) async throws {
 +        try await control(connected ? 1 : 0)
@@ -2800,51 +3407,47 @@ index 0000000000000000000000000000000000000000..7caae79e0f766c62c5c12fbbfd9b4125
 +        }
 +        let displayUUID = CFUUIDCreateString(nil, uuid) as String
 +        try mapper.start(displayUUID: displayUUID)
++        note = "display=\(displayUUID) built-in=\(CGDisplayIsBuiltin(displayID))"
 +        do {
-+            // Detach at the host, then attach again. Each of the three phases gets
-+            // its own window: on an emulated Mac the guest's USB stack can take
-+            // seconds for a single phase, and one shared deadline let the teardown
-+            // eat the time the attach needed, so a healthy attach timed out as a
-+            // whole. The phase's name is in the timeout error, which the companion
-+            // logs as `setup failed:` -- that is what tells a slow teardown apart
-+            // from a slow enumeration on the next run, and a plain
-+            // NSURLErrorTimedOut otherwise says "(null)".
-+            // The detach wait is the controller's state, not macOS's registry:
-+            // waiting there for the old device's entries to vanish cost macOS's
-+            // own cleanup time -- seconds after the controller had already
-+            // dropped the device -- and made every reconnect start late. The
-+            // attach waits below compare against the snapshot prepareAttachment
-+            // takes, so the stale entries cannot satisfy them either.
-+            try await setConnected(false)
-+            try await wait(for: "the previous touchscreen to detach") {
-+                try await state().connected
++            if integrated {
++                do {
++                    try await attach(panel: true)
++                } catch {
++                    guard !Task.isCancelled else { throw error }
++                    note += " [\(mapper.summary) \(error.localizedDescription)] retrying standard USB"
++                    try await attach(panel: false)
++                }
++            } else {
++                try await attach(panel: false)
 +            }
-+            mapper.prepareAttachment()
-+            try await setConnected(true)
-+            try await wait(for: "the touchscreen to attach") { !mapper.mapped }
-+            // The Report Rate feature query holds event-driver initialization
-+            // until this acknowledgement, closing the publication/cache race.
-+            try await control(2)
-+            try await wait(for: "the display to associate the touchscreen") { !mapper.isAssociated() }
-+            /* The setup ends here, because everything after it is the desktop's and is not
-+               observable from here. macOS 27's NSScreen.touchCapabilities is not a per-screen
-+               answer: Apple's TN3212 says it "returns true for all displays when a touch-capable
-+               Sidecar display is connected" and tells apps to handle events regardless of input
-+               source rather than to check it. Waited on as a phase, it timed out a screen the
-+               guest had already adopted, and reported it as "no touch" -- the state this setting
-+               was stuck in. It is recorded here, and the digitizer's own reports are the test. */
-+            note = "the screen reports \(Self.screenSaysTouch(displayID) ? "multi-touch" : "no touch"); "
-+                + mapper.serviceDescription
++            note += " [\(mapper.summary)] screen multi-touch=\(Self.screenSaysTouch(displayID))"
 +            active = true
++            probe?.show(on: displayID)
 +        } catch {
++            note += " [\(mapper.summary)]"
 +            await stop()
 +            throw error
 +        }
 +    }
 +
-+    /// Polls until `waiting` is false, with a twenty-second window for this phase.
++    private func attach(panel: Bool) async throws {
++        mapper.disarm()
++        try await setConnected(false)
++        try await wait(for: "USB detach") { try await state().connected }
++        mapper.prepareAttachment(integrated: panel)
++        try await setConnected(true)
++        try await wait(for: "USB display UUID") { !mapper.mapped }
++        // The controller holds the report-rate feature query while we
++        // publish the provider properties. Only now release the driver.
++        try await control(2)
++        try await wait(for: panel ? "integrated HID service" : "USB touch service") {
++            !mapper.associated()
++        }
++    }
++
++    // Up to six phases including the standard USB retry, within the 90s host lease.
 +    private func wait(for phase: String, _ waiting: () async throws -> Bool) async throws {
-+        let deadline = ProcessInfo.processInfo.systemUptime + 20
++        let deadline = ProcessInfo.processInfo.systemUptime + (integrated ? 12 : 20)
 +        while try await waiting() {
 +            guard ProcessInfo.processInfo.systemUptime < deadline else {
 +                throw NSError(domain: NSURLErrorDomain, code: URLError.timedOut.rawValue,
@@ -2854,8 +3457,7 @@ index 0000000000000000000000000000000000000000..7caae79e0f766c62c5c12fbbfd9b4125
 +        }
 +    }
 +
-+    /// macOS 27's own answer about one screen. Read once, for the log: see the note in
-+    /// `start` about why it is not a gate. A guest older than 27 has no such API at all.
++    /// Sidecar can affect all screens. This is a diagnostic only.
 +    private static func screenSaysTouch(_ displayID: CGDirectDisplayID) -> Bool {
 +        #if compiler(>=6.4)
 +        if #available(macOS 27.0, *) {
@@ -2882,21 +3484,23 @@ index 0000000000000000000000000000000000000000..7caae79e0f766c62c5c12fbbfd9b4125
 +
 +    func stop() async {
 +        active = false
++        probe?.close()
++        mapper.disarm()
 +        try? await setConnected(false)
 +        mapper.stop()
 +    }
 +}
 diff --git a/tools/package_native_touch.py b/tools/package_native_touch.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..cccd1c061468fe63c074be60c8e279c5440417ba
+index 0000000000000000000000000000000000000000..9deaf5cce7308ab25d31c91c116d4f4991950579
 --- /dev/null
 +++ b/tools/package_native_touch.py
-@@ -0,0 +1,132 @@
+@@ -0,0 +1,82 @@
 +#!/usr/bin/env python3
-+"""Bundle the guest helpers: ad-hoc signed, claiming no entitlements.
++"""Bundle only the guest touch companion: ad-hoc signed, claiming no entitlements.
 +
 +The touch companion publishes Henge's emulated USB touchscreen, so it needs no
-+virtual-HID entitlement and no provisioning profile. Both bundles are signed
++virtual-HID entitlement and no provisioning profile. The bundle is signed
 +ad-hoc with empty entitlements, and the packager verifies that claim before
 +writing the archive, so a stripped or restricted claim fails the build rather
 +than quietly shipping.
@@ -2952,58 +3556,9 @@ index 0000000000000000000000000000000000000000..cccd1c061468fe63c074be60c8e279c5
 +        }))
 +        sign(app)
 +
-+        sharing_app = None
-+        if args.sharing_binary:
-+            sharing_app = root / 'Henge Helper.app'
-+            sharing_contents = sharing_app / 'Contents'
-+            sharing_executable = sharing_contents / 'MacOS' / 'henge-agent'
-+            sharing_executable.parent.mkdir(parents=True)
-+            shutil.copy2(args.sharing_binary, sharing_executable)
-+            sharing_executable.chmod(0o755)
-+            (sharing_contents / 'Info.plist').write_bytes(plistlib.dumps({
-+                'CFBundleIdentifier': 'dev.henge.helper',
-+                'CFBundleExecutable': sharing_executable.name,
-+                'CFBundleName': 'Henge Helper',
-+                'CFBundlePackageType': 'APPL',
-+                'CFBundleVersion': '1',
-+                'LSMinimumSystemVersion': '12.0',
-+                'LSUIElement': True,
-+                'NSLocalNetworkUsageDescription': 'Connect to Henge on your device for the shared folder, clipboard and touch input. Henge Helper is required for native touch to work on macOS 27 guests.',
-+            }))
-+            sign(sharing_app)
-+
-+            # Henge Input: the same binary, run from an input method bundle. macOS tells an
-+            # input method when a text field takes the text, which is the one way to know it
-+            # without Accessibility permission; it passes every key on untouched.
-+            input_app = root / 'Henge Input.app'
-+            input_contents = input_app / 'Contents'
-+            input_executable = input_contents / 'MacOS' / 'henge-input'
-+            input_executable.parent.mkdir(parents=True)
-+            shutil.copy2(args.sharing_binary, input_executable)
-+            input_executable.chmod(0o755)
-+            (input_contents / 'Info.plist').write_bytes(plistlib.dumps({
-+                'CFBundleIdentifier': 'dev.henge.input',
-+                'CFBundleExecutable': input_executable.name,
-+                'CFBundleName': 'Henge Input',
-+                'CFBundlePackageType': 'APPL',
-+                'CFBundleVersion': '1',
-+                'CFBundleShortVersionString': '1.0',
-+                'LSMinimumSystemVersion': '12.0',
-+                'LSUIElement': True,
-+                'InputMethodConnectionName': 'HengeInput_Connection',
-+                'InputMethodServerControllerClass': 'HengeInputController',
-+                'tsInputMethodCharacterRepertoireKey': ['Latn'],
-+                'TISIntendedLanguage': 'en',
-+                'NSHumanReadableCopyright': 'Henge contributors',
-+            }))
-+            sign(input_app)
-+
 +        archive = root / 'helper.tar.gz'
 +        with tarfile.open(archive, 'w:gz') as tar:
 +            tar.add(app, arcname=app.name)
-+            if sharing_app:
-+                tar.add(sharing_app, arcname=sharing_app.name)
-+                tar.add(input_app, arcname=input_app.name)
 +        os.replace(archive, args.output)
 +    print(f'{args.output}: USB touch; no entitlements claimed')
 +
@@ -3011,7 +3566,6 @@ index 0000000000000000000000000000000000000000..cccd1c061468fe63c074be60c8e279c5
 +def main():
 +    parser = argparse.ArgumentParser(description=__doc__)
 +    parser.add_argument('--binary', type=Path, required=True)
-+    parser.add_argument('--helper-binary', '--sharing-binary', dest='sharing_binary', type=Path)
 +    parser.add_argument('--output', type=Path, required=True)
 +    parser.add_argument('--bundle-id', default=os.getenv('HENGE_TOUCH_BUNDLE_ID', 'dev.henge.touch-agent'))
 +    args = parser.parse_args()

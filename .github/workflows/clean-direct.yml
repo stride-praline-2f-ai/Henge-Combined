@@ -371,8 +371,14 @@ jobs:
         run: |
           set -euo pipefail
           python3 tests/test_native_touch_packaging.py
+          swiftc -parse-as-library tools/native-touch/TouchBinding.swift tests/test_touch_binding.swift -o "$RUNNER_TEMP/binding"
+          "$RUNNER_TEMP/binding"
+          clang -Ihost -DHV_TOUCH_READY_SECONDS=0.3 -c host/native_touch.c -o "$RUNNER_TEMP/touch.o"
+          swiftc -parse-as-library -import-objc-header host/native_touch.h tests/test_native_touch_session.swift tests/native_touch_session_stub.swift ios/Henge/NativeTouchSession.swift "$RUNNER_TEMP/touch.o" -o "$RUNNER_TEMP/session"
+          "$RUNNER_TEMP/session"
           swiftc -frontend -parse ios/Henge/{SessionView,NativeTouchSession,NativeTouchSurface}.swift tools/henge-touch-agent.swift tools/native-touch/*.swift
-          gcc -std=gnu11 -Ihost -Icore -Idevices -fsyntax-only host/native_touch.c devices/xhci.c tests/test_usb_touchscreen.c
+          gcc -std=gnu11 -O1 -g -Ihost -Icore -Idevices -ffunction-sections -fdata-sections -Wl,--gc-sections -fsanitize=undefined,address -fno-sanitize-recover=all -no-pie -pthread tests/test_usb_touchscreen.c devices/{xhci,pcie}.c host/native_touch.c tests/usb_linux_bus.c -o "$RUNNER_TEMP/usb"
+          ASAN_OPTIONS=detect_leaks=0 "$RUNNER_TEMP/usb"
       - name: Linux alias and permission regression tests
         working-directory: engine
         run: |
