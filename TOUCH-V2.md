@@ -1,10 +1,21 @@
 # iDream Efficiency M4 · Touch Display V2
 
-V2 is based on the working [V1 revision](https://github.com/stride-praline-2f-ai/Henge-Combined/commit/2cb6e0d0ad1081eb3f5ff6f86fdb1884e6c8a8fd). The workflow applies the original seven patches byte for byte and then applies `touch-v2.patch`, `touch-reliability.patch`, `touch-restore.patch`, `touch-priority.patch` and `helper-recovery.patch`. The app and JIT helper are version 0.0.2, build 6. The bundle identifier and signing requirements stay the same.
+V2 is based on the working [V1 revision](https://github.com/stride-praline-2f-ai/Henge-Combined/commit/2cb6e0d0ad1081eb3f5ff6f86fdb1884e6c8a8fd). The workflow applies the original seven patches byte for byte and then applies `touch-v2.patch`, `touch-reliability.patch`, `touch-restore.patch`, `touch-priority.patch`, `helper-recovery.patch` and `pvg207.patch`. The app and JIT helper are version 0.0.2, build 7. The bundle identifier and signing requirements stay the same.
 
 **Fully shut down macOS and back up your VM folder before installing or rolling back.** The virtual USB controller has a new memory layout. Suspended sessions are incompatible across versions. Keep the working V1 IPA. Replacing the app can affect the existing local VM, and deleting it can remove local files. Use the same signing identity and ordinary JIT setup.
 
 The Xcode 26 compatibility build also applies `sdk26.patch`. It uses the same touch and Efficiency M4 code. Xcode 26 cannot compile the iOS 27 external screen accessory or query the newer NSScreen touch capability diagnostic. Use the Xcode 27 build for those features. The local iPad display, helper association and direct AppKit tap check remain available in both builds.
+
+## Build 7 · experimental graphics stability
+
+Based on [Elvis-Luo’s upstream work in Leviidev/Henge #207](https://github.com/Leviidev/Henge/pull/207) at `52ccc268f78119c8ffc04ba09010cc92790a9a3e`. Includes all touch and helper changes from [Build 6](https://github.com/stride-praline-2f-ai/Henge-Combined/commit/2a15e130620839b14eb01df353361dfc3906c118). No further guest helper changes.
+
+* Surfaces above 4096 pages use a directory with both flag bits checked. Page remap batching, the compact descriptor and shared planar cache remain enabled.
+* Unmap acknowledgement waits on the existing Metal queue and participates in the completion group drained before saving. Reinitialising the ring invalidates old callbacks.
+* Virtqueue writes notify the existing translated code invalidator for the bytes actually written. Unallocated 0xfe/0xff words follow guest undefined-instruction handling.
+* Optional page hashing and the JIT size override are omitted. No change to the Efficiency M4 memory configuration.
+
+The automated mapper test models asynchronous completions. It cannot establish real GPU behaviour, thermal effects or touchscreen latency. To compare the builds, use independent cold boots from a backed-up VM with identical settings. Check large windows in Safari and Terminal, repeated switches and a same-build save/restore. Distinguish a complete VM stall from touch loss while the hardware pointer still moves. Stop on thermal rise or any corruption. Keep Build 6 as the touch-only comparison.
 
 ## Build 6 · keeping the digitiser connected
 

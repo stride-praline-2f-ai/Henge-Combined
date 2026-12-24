@@ -1,7 +1,7 @@
-name: iDream M4 Touch Display V2 • Build 6
+name: iDream M4 Touch Display V2 • Build 7 · GPU 207
 on:
   push:
-    branches: [codex/idream-m4-touch-reliability]
+    branches: [codex/idream-m4-touch-pvg207]
   workflow_dispatch:
     inputs:
       runner:
@@ -10,13 +10,13 @@ on:
         options: [macos-26, macos-15, self-hosted, xcode-27]
         default: xcode-27
 concurrency:
-  group: clean-idream-b6-${{ inputs.runner || 'xcode-27' }}-${{ github.ref }}
+  group: clean-idream-b7-${{ inputs.runner || 'xcode-27' }}-${{ github.ref }}
   cancel-in-progress: true
 permissions:
   contents: read
 jobs:
   arm64:
-    if: github.ref == 'refs/heads/codex/idream-m4-touch-reliability'
+    if: github.ref == 'refs/heads/codex/idream-m4-touch-pvg207'
     runs-on: ${{ inputs.runner || 'xcode-27' }}
     env:
       HOMEBREW_NO_AUTO_UPDATE: '1'
@@ -138,6 +138,10 @@ jobs:
           git apply --whitespace=error ../overlay/touch-restore.patch
           git apply --whitespace=error ../overlay/touch-priority.patch
           git apply --whitespace=error ../overlay/helper-recovery.patch
+          git apply --whitespace=error ../overlay/pvg207.patch
+          python3 tests/test_mapper_order.py
+          cc -std=c11 -Idevices -Wall -Wextra -Werror tests/test_surface_pages.c -o "$RUNNER_TEMP/surfaces"
+          "$RUNNER_TEMP/surfaces"
           python3 tests/test_helper_install.py
           if [[ "$IOS_SDK_MAJOR" -lt 27 ]]; then
             git apply --whitespace=error ../overlay/sdk26.patch
@@ -161,6 +165,8 @@ jobs:
         run: |
           set -euo pipefail
           make -j3 build/test_usb_touchscreen build/henge-touch-agent.tar.gz build/henge-agent.gz
+          make build/test_classify
+          build/test_classify
           clang -Ihost -pthread tests/test_touch_resume_http.c host/share.c host/native_touch.c -o build/resume-http
           build/resume-http
           build/test_usb_touchscreen
@@ -319,7 +325,7 @@ jobs:
           export HUSK="$GITHUB_WORKSPACE/build-${{ github.run_id }}-${{ github.run_attempt }}/Husk"
           export IOS_DEPS="$HUSK/build/ios-arm64/sysroot"
           export HENGE_RELEASE_ROOT="$GITHUB_WORKSPACE/build-${{ github.run_id }}-${{ github.run_attempt }}/output"
-          export HENGE_IPA_OUT="$HENGE_RELEASE_ROOT/iDream-M4-Touch-Display-V2-B6.ipa"
+          export HENGE_IPA_OUT="$HENGE_RELEASE_ROOT/iDream-M4-Touch-Display-V2-B7.ipa"
           mkdir -p "$HENGE_RELEASE_ROOT"
           find . -name '*.sh' -exec chmod +x {} +
           zsh ios/scripts/fetch_deps.sh
@@ -331,8 +337,8 @@ jobs:
         run: |
           set -euo pipefail
           cd "$GITHUB_WORKSPACE/build-${{ github.run_id }}-${{ github.run_attempt }}/output"
-          unzip -tq iDream-M4-Touch-Display-V2-B6.ipa
-          unzip -q iDream-M4-Touch-Display-V2-B6.ipa -d "$RUNNER_TEMP/verify"
+          unzip -tq iDream-M4-Touch-Display-V2-B7.ipa
+          unzip -q iDream-M4-Touch-Display-V2-B7.ipa -d "$RUNNER_TEMP/verify"
           app="$RUNNER_TEMP/verify/Payload/Henge.app"
           exe=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")
           gzip -t "$app/henge-agent.gz"
@@ -361,19 +367,19 @@ jobs:
           grep -F 'Reconnect touch helper' "$RUNNER_TEMP/strings"
           grep -F 'nativeTouchEnhancedV2' "$RUNNER_TEMP/strings"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Info.plist")" = 0.0.2
-          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Info.plist")" = 6
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Info.plist")" = 7
           grep -F 'retaining verified USB' "$RUNNER_TEMP/strings"
           grep -F 'reader verified' "$RUNNER_TEMP/strings"
           grep -F 'feature wait limit reached' "$RUNNER_TEMP/strings"
           grep -F 'HV_RX_BATCH' "$RUNNER_TEMP/strings"
           printf 'overlay=%s\nengine=%s\nrun=%s/%s/actions/runs/%s\n' "$GITHUB_SHA" "$(git -C ../engine rev-parse HEAD)" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" > build.txt
           xcodebuild -version >> build.txt
-          shasum -a 256 build.txt iDream-M4-Touch-Display-V2-B6.ipa baseline.txt efficiency.txt benchmarks.csv switches.csv remap.csv stress.txt sync.txt | tee SHA256SUMS
+          shasum -a 256 build.txt iDream-M4-Touch-Display-V2-B7.ipa baseline.txt efficiency.txt benchmarks.csv switches.csv remap.csv stress.txt sync.txt | tee SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
-          name: iDream-M4-Touch-Display-V2-B6-${{ inputs.runner || 'xcode-27' }}
+          name: iDream-M4-Touch-Display-V2-B7-${{ inputs.runner || 'xcode-27' }}
           path: |
-            build-${{ github.run_id }}-${{ github.run_attempt }}/output/iDream-M4-Touch-Display-V2-B6.ipa
+            build-${{ github.run_id }}-${{ github.run_attempt }}/output/iDream-M4-Touch-Display-V2-B7.ipa
             build-${{ github.run_id }}-${{ github.run_attempt }}/output/SHA256SUMS
             build-${{ github.run_id }}-${{ github.run_attempt }}/output/build.txt
             build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/stamp_build.py
@@ -403,6 +409,7 @@ jobs:
             build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/touch-restore.patch
             build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/touch-priority.patch
             build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/helper-recovery.patch
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/pvg207.patch
             build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/sdk26.patch
             build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/TOUCH-V2.md
             build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/TOUCH-DISPLAY.md
@@ -436,6 +443,10 @@ jobs:
           git apply --whitespace=error ../overlay/touch-restore.patch
           git apply --whitespace=error ../overlay/touch-priority.patch
           git apply --whitespace=error ../overlay/helper-recovery.patch
+          git apply --whitespace=error ../overlay/pvg207.patch
+          python3 tests/test_mapper_order.py
+          cc -std=c11 -Idevices -Wall -Wextra -Werror tests/test_surface_pages.c -o "$RUNNER_TEMP/surfaces"
+          "$RUNNER_TEMP/surfaces"
           python3 tests/test_helper_install.py
           git apply --whitespace=error ../overlay/sdk26.patch
           bash ../overlay/eff_check.sh efficiency
@@ -448,6 +459,8 @@ jobs:
         run: |
           set -euo pipefail
           python3 tests/test_native_touch_packaging.py
+          gcc -std=gnu11 -Ihost -Icore -Idevices -O1 -ffunction-sections -fdata-sections -Wl,--gc-sections -fsanitize=address,undefined -fno-sanitize-recover=all -no-pie tests/test_dma_notice.c devices/virtio.c core/classify.c -o "$RUNNER_TEMP/dma"
+          "$RUNNER_TEMP/dma"
           swiftc -parse-as-library tools/native-touch/TouchBinding.swift tests/test_touch_binding.swift -o "$RUNNER_TEMP/binding"
           "$RUNNER_TEMP/binding"
           clang -Ihost -DHV_TOUCH_READY_SECONDS=0.3 -c host/native_touch.c -o "$RUNNER_TEMP/touch.o"
