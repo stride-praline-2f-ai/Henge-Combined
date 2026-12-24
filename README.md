@@ -1,6 +1,6 @@
 # Direct Touch edition
 
-This IPA includes the same optional FastMem engine and the separate touch.patch. Apply both patches in order to the pinned upstream source. Use **Direct Touch Pointer** in the Mac session. Start moving promptly for a one-finger swipe. Hold still for 0.16 seconds before moving at least six points to drag from the original contact. Stationary long press retains the existing 0.42-second right click. Two-finger scrolling and trackpad gestures remain available.
+This IPA includes the same optional FastMem engine and the separate touch.patch. Apply both patches in order to the pinned upstream source. Use **Direct Touch Pointer** in the Mac session. Start moving promptly for a one-finger swipe. Use Details → Pointer → Direct Touch drag delay to set a delay of 0–420 ms in 1 ms steps. It starts at 160 ms and applies at the next touch. At zero use two fingers to scroll. Hold still for your chosen delay before moving at least six points to drag from the original contact. Stationary long press retains the existing 0.42-second right click. Two-finger scrolling and trackpad gestures remain available.
 
 Touch hides the Mac cursor overlay until mouse input or trackpad mode. Both Metal and the software presenter honour the override. The guest pointer position, button state and cursor image belong to the guest as before. Cursors drawn by individual Mac applications into their own content can remain visible. The Swift tests exercise gesture decisions. Physical touch and cursor presentation require device testing.
 

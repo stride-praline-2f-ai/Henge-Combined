@@ -144,20 +144,56 @@ index 0a084b04d10b7a1209a89ac99cb63fabbdc33341..da4d6b5ddd55e794b0fb59997a183621
  void henge_vm_set_cursor_style(int scale, int sharp);
  /* The Magic Trackpad 2 the Mac sees on its USB bus: a finger on it. phase: 0 down, 1 move, 2 up;
     finger a stable 1..15 per touch; x, y sensor units 0..8134, 0..5206. ts_ms is the touch
+diff --git a/ios/Henge/SessionView.swift b/ios/Henge/SessionView.swift
+index 4782590025f425868b94de1e45738c7a0fd294cd..c24a22d99083d6d7f197677105548badd2566966 100644
+--- a/ios/Henge/SessionView.swift
++++ b/ios/Henge/SessionView.swift
+@@ -728,6 +728,7 @@ struct SessionView: View {
+                         .font(.footnote).foregroundStyle(.secondary)
+                 }
+                 Section(L10n.text("Pointer")) {
++                    DirectTouchDelayControl()
+                     Picker(L10n.text("Cursor Scale"), selection: $cursorScale) {
+                         Text("1×").tag(1)
+                         Text("2×").tag(2)
+@@ -1108,3 +1109,16 @@ struct SessionView: View {
+         InstantResume.forceStop(currentMac)
+     }
+ }
++
++private struct DirectTouchDelayControl: View {
++    @AppStorage(SillTouchEngine.dragDelayKey) private var milliseconds = SillTouchEngine.defaultDragMS
++
++    var body: some View {
++        LabeledContent("Direct Touch drag delay", value: "\(Int(milliseconds.rounded())) ms")
++        Slider(value: $milliseconds, in: 0...SillTouchEngine.maximumDragMS, step: 1)
++            .accessibilityLabel("Direct Touch drag delay")
++            .accessibilityValue("\(Int(milliseconds.rounded())) milliseconds")
++        Text("Hold before moving to drag. Swipe sooner to scroll. At 0 ms use two fingers to scroll. The original delay is 420 ms. Stationary long presses still right-click.")
++            .font(.footnote).foregroundStyle(.secondary)
++    }
++}
 diff --git a/ios/Henge/SillTouchEngine.swift b/ios/Henge/SillTouchEngine.swift
-index 6f4afd77792969355f4c2cff960561a3b36c4eed..99fada98f01f6de1ee9a6fb3cb4bab5cec08f395 100644
+index 6f4afd77792969355f4c2cff960561a3b36c4eed..e1f37d7e10c6077c7e8d0b1bca8fba97af63b1e0 100644
 --- a/ios/Henge/SillTouchEngine.swift
 +++ b/ios/Henge/SillTouchEngine.swift
-@@ -59,6 +59,8 @@ final class SillTouchEngine {
+@@ -59,6 +59,15 @@ final class SillTouchEngine {
      static let fourFingerMaxTravel: CGFloat = 64.0
      static let threeFingerDragSlop: CGFloat = 5.0
      static let directScrollSlop: CGFloat = 16.0
-+    static let directDragDelay: TimeInterval = 0.16
++    static let dragDelayKey = "idream.directTouch.dragHoldMilliseconds"
++    static let defaultDragMS = 160.0
++    static let maximumDragMS = holdDelay * 1000
++    private(set) var directDragDelay: TimeInterval = SillTouchEngine.defaultDragMS / 1000
++    func setDragDelay(milliseconds: Double) {
++        let ms = milliseconds.isFinite ? milliseconds : Self.defaultDragMS
++        directDragDelay = min(max(0, ms), Self.maximumDragMS) / 1000
++    }
 +    static let directDragDistance: CGFloat = 6.0
  
      struct Finger {
          let token: Int
-@@ -367,7 +369,16 @@ final class SillTouchEngine {
+@@ -367,7 +376,16 @@ final class SillTouchEngine {
              return (actions, cancelHold, false)
          }
  
@@ -167,7 +203,7 @@ index 6f4afd77792969355f4c2cff960561a3b36c4eed..99fada98f01f6de1ee9a6fb3cb4bab5c
 +        // already started scrolling can never become a drag mid-gesture.
 +        if !directHeld && !directMovedPastSlop && !directScrolling && !doubleTapArmed,
 +           fingers.count == 1, mostFingers == 1, matchedCount == 1,
-+           frameTimestamp - fingers[0].initialTimestamp >= Self.directDragDelay,
++           frameTimestamp - fingers[0].initialTimestamp >= directDragDelay,
 +           hypot(fingers[0].lastPoint.x - startPoint.x, fingers[0].lastPoint.y - startPoint.y) >= Self.directDragDistance {
 +            directHeld = true
 +            actions.append(.hapticLight)
@@ -175,7 +211,7 @@ index 6f4afd77792969355f4c2cff960561a3b36c4eed..99fada98f01f6de1ee9a6fb3cb4bab5c
          if !directMovedPastSlop && travelled >= Self.directScrollSlop {
              directMovedPastSlop = true
              if doubleTapArmed && !directHeld && fingers.count == 1 && mostFingers == 1 {
-@@ -383,6 +394,9 @@ final class SillTouchEngine {
+@@ -383,6 +401,9 @@ final class SillTouchEngine {
              let absPt = Self.absolutePoint(location: pt, in: screenRect, fallbackSize: viewSize)
              directLastAbs = absPt
              if directHeld {
@@ -186,7 +222,7 @@ index 6f4afd77792969355f4c2cff960561a3b36c4eed..99fada98f01f6de1ee9a6fb3cb4bab5c
                      directDragging = true
                      actions.append(.absolutePointer(x: directAnchorAbs.x, y: directAnchorAbs.y, buttons: 1))
 diff --git a/ios/Henge/Trackpad.swift b/ios/Henge/Trackpad.swift
-index 19b63c60c46bd66c832a10170e8247cc4c4e6722..a283f94a4df94ffae152003bd68d10f69ed7c702 100644
+index 19b63c60c46bd66c832a10170e8247cc4c4e6722..9cc49f7369b57e408cb3beb96aeb0c93cb7b70be 100644
 --- a/ios/Henge/Trackpad.swift
 +++ b/ios/Henge/Trackpad.swift
 @@ -70,6 +70,7 @@ struct Trackpad: UIViewRepresentable {
@@ -197,15 +233,20 @@ index 19b63c60c46bd66c832a10170e8247cc4c4e6722..a283f94a4df94ffae152003bd68d10f6
              let result = engine.switchMode(to: mode, tsMs: SillTouchEngine.ms(ProcessInfo.processInfo.systemUptime))
              if result.cancelHoldTimer { cancelHold() }
              if result.cancelFourFingerHoldTimer { cancelFourFingerHold() }
-@@ -92,6 +93,7 @@ struct Trackpad: UIViewRepresentable {
+@@ -92,7 +93,12 @@ struct Trackpad: UIViewRepresentable {
              let samples = makeSamples(touches)
              guard !samples.isEmpty else { return }
              flushPendingClickRelease()
 +            henge_vm_touch_cursor(engine.mode == .directPointer ? 1 : 0)
              if engine.activeFingerCount == 0 {
++                if engine.mode == .directPointer {
++                    let ms = UserDefaults.standard.object(forKey: SillTouchEngine.dragDelayKey) as? Double
++                    engine.setDragDelay(milliseconds: ms ?? SillTouchEngine.defaultDragMS)
++                }
                  lightBuzz.prepare()
                  mediumBuzz.prepare()
-@@ -134,7 +136,12 @@ struct Trackpad: UIViewRepresentable {
+             }
+@@ -134,7 +140,12 @@ struct Trackpad: UIViewRepresentable {
          }
  
          override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -220,10 +261,10 @@ index 19b63c60c46bd66c832a10170e8247cc4c4e6722..a283f94a4df94ffae152003bd68d10f6
  
          private func endTouches(_ touches: Set<UITouch>) {
 diff --git a/tests/test_sill_controls.swift b/tests/test_sill_controls.swift
-index 06b2102e8952552f83285d361be5c6e327b9c1a7..978e4023f1ad3aa06b67181313946a190949dcb0 100644
+index 06b2102e8952552f83285d361be5c6e327b9c1a7..e1fa96bbaefea1757ee464c021293cb39ae2dc0f 100644
 --- a/tests/test_sill_controls.swift
 +++ b/tests/test_sill_controls.swift
-@@ -209,6 +209,40 @@ struct SillControlsTests {
+@@ -209,6 +209,59 @@ struct SillControlsTests {
          let mappedMid = SillTouchEngine.absolutePoint(location: CGPoint(x: 500, y: 350), in: screenRect, fallbackSize: viewSize)
          expect(mappedMid.x == 16384 && mappedMid.y == 16384, "screenRect center maps accurately to 0...32767 midpoint")
  
@@ -261,6 +302,25 @@ index 06b2102e8952552f83285d361be5c6e327b9c1a7..978e4023f1ad3aa06b67181313946a19
 +        let stationary = fast.touchesEnded([71], tapsClick: true, tsMs: 23500, now: 23.5)
 +        expect(stationary.actions.contains(.absolutePointer(x: 16384, y: 16384, buttons: 2)), "Stationary hold tolerates jitter")
 +
++        fast.setDragDelay(milliseconds: -1)
++        expect(fast.directDragDelay == 0, "Minimum delay clamps at zero")
++        beginTouch(24)
++        _ = moveTouch(24.01, 550)
++        expect(fast.directDragging && !fast.directScrolling, "Zero delay supports immediate dragging")
++        _ = fast.cancelAll(tsMs: 24040)
++        fast.setDragDelay(milliseconds: 500)
++        expect(fast.directDragDelay == SillTouchEngine.holdDelay, "Maximum equals the original hold time")
++        beginTouch(25)
++        _ = moveTouch(25.35, 550)
++        expect(fast.directScrolling && !fast.directDragging, "Original delay preserves slower swipes")
++        _ = fast.cancelAll(tsMs: 25390)
++        fast.setDragDelay(milliseconds: 237)
++        beginTouch(26)
++        _ = moveTouch(26.23, 508)
++        expect(!fast.directDragging, "Intermediate delay waits for the selected threshold")
++        _ = moveTouch(26.24, 523)
++        expect(fast.directDragging, "Intermediate delay starts dragging just past the selected threshold")
++        _ = fast.cancelAll(tsMs: 26260)
          let direct = SillTouchEngine(mode: .directPointer)
          // 1-finger tap -> left click at touched absolute position.
          let db = direct.touchesBegan(

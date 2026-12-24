@@ -132,7 +132,7 @@ jobs:
           export HUSK="$GITHUB_WORKSPACE/Husk"
           export IOS_DEPS="$HUSK/build/ios-arm64/sysroot"
           export HENGE_RELEASE_ROOT="$GITHUB_WORKSPACE/output"
-          export HENGE_IPA_OUT="$HENGE_RELEASE_ROOT/iDream-Direct-Touch.ipa"
+          export HENGE_IPA_OUT="$HENGE_RELEASE_ROOT/iDream-Touch-Slider.ipa"
           mkdir -p "$HENGE_RELEASE_ROOT"
           find . -name '*.sh' -exec chmod +x {} +
           zsh ios/scripts/fetch_deps.sh
@@ -144,8 +144,8 @@ jobs:
         run: |
           set -euo pipefail
           cd "$GITHUB_WORKSPACE/output"
-          unzip -tq iDream-Direct-Touch.ipa
-          unzip -q iDream-Direct-Touch.ipa -d "$RUNNER_TEMP/verify"
+          unzip -tq iDream-Touch-Slider.ipa
+          unzip -q iDream-Touch-Slider.ipa -d "$RUNNER_TEMP/verify"
           app="$RUNNER_TEMP/verify/Payload/Henge.app"
           exe=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")
           xcrun lipo -verify_arch arm64 "$app/$exe"
@@ -155,12 +155,13 @@ jobs:
           grep -F 'Direct FastMem (Experimental)' "$RUNNER_TEMP/strings"
           grep -F 'HV_DIRECT_MB' "$RUNNER_TEMP/strings"
           grep -F 'HV_DIRECT_ORDER' "$RUNNER_TEMP/strings"
-          shasum -a 256 iDream-Direct-Touch.ipa benchmarks.csv | tee SHA256SUMS
+          grep -F 'idream.directTouch.dragHoldMilliseconds' "$RUNNER_TEMP/strings"
+          shasum -a 256 iDream-Touch-Slider.ipa benchmarks.csv | tee SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
-          name: iDream-Direct-Touch
+          name: iDream-Touch-Slider
           path: |
-            output/iDream-Direct-Touch.ipa
+            output/iDream-Touch-Slider.ipa
             output/SHA256SUMS
             output/benchmarks.csv
             overlay/direct.patch
