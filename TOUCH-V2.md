@@ -1,10 +1,10 @@
 # iDream Efficiency M4 · Touch Display V2
 
-V2 is based on the working [V1 revision](https://github.com/stride-praline-2f-ai/Henge-Combined/commit/2cb6e0d0ad1081eb3f5ff6f86fdb1884e6c8a8fd). The workflow applies the original seven patches byte for byte and then applies `touch-v2.patch` and `touch-reliability.patch`. The app and JIT helper are version 0.0.2, build 3. The bundle identifier and signing requirements stay the same.
+V2 is based on the working [V1 revision](https://github.com/stride-praline-2f-ai/Henge-Combined/commit/2cb6e0d0ad1081eb3f5ff6f86fdb1884e6c8a8fd). The workflow applies the original seven patches byte for byte and then applies `touch-v2.patch`, `touch-reliability.patch` and `touch-restore.patch`. The app and JIT helper are version 0.0.2, build 4. The bundle identifier and signing requirements stay the same.
 
 **Fully shut down macOS and back up your VM folder before installing or rolling back.** The virtual USB controller has a new memory layout. Suspended sessions are incompatible across versions. Keep the working V1 IPA. Replacing the app can affect the existing local VM, and deleting it can remove local files. Use the same signing identity and ordinary JIT setup.
 
-The macOS 26 compatibility build also applies `sdk26.patch`. It uses the same touch and Efficiency M4 code. Xcode 26 cannot compile the iOS 27 external screen accessory or query the newer NSScreen touch capability diagnostic. Use the Xcode 27 build for those features. The local iPad display, helper association and direct AppKit tap check remain available in both builds.
+The Xcode 26 compatibility build also applies `sdk26.patch`. It uses the same touch and Efficiency M4 code. Xcode 26 cannot compile the iOS 27 external screen accessory or query the newer NSScreen touch capability diagnostic. Use the Xcode 27 build for those features. The local iPad display, helper association and direct AppKit tap check remain available in both builds.
 
 ## First run
 
@@ -14,6 +14,16 @@ The macOS 26 compatibility build also applies `sdk26.patch`. It uses the same to
 4. V2 requests priority at all four edges even with the toolbar visible or while the helper reconnects. Hide controls to remove their hit areas. Only a swipe entering the image from a black bar counts as a contact. Tap the floating ellipsis to reveal it. An optional small top handle sends Command-Space when pulled down. Leave this off to keep the full top edge available. Use full screen with a trackpad. iPadOS can still retain system gestures.
 5. For a 120 Hz guest, select 120 Hz in the existing display refresh preference on a compatible device and cold boot. Input pacing and guest display refresh are separate. Low Power Mode, thermal limits, frame scheduling and guest load can reduce throughput.
 6. Disable Enhanced Touch V2 for the original five-contact pipeline. Two device setup errors trigger a five-contact retry. Switch off Touch Display to test the original relay, or disable Native Touch for pointer input. For a complete rollback, shut down fully, sign and reinstall V1 and update its helper from that build.
+
+## Loading a save and recovering frozen input
+
+Use only a save created in the same installed build with the same VM settings. The app checks snapshot compatibility before loading. Never delete an incompatible save to upgrade. First use the old build to resume and fully shut down the guest. Keep your backup.
+
+On disk restore, iDream starts a fresh host session before vCPUs run. For a compatible local V2 device, the guest helper can retain its panel after checking the live service and display UUID. A missing helper, mismatched settings or rejected association takes the normal reconnect path. Touch stays blocked during verification. The hardware pointer is available when the VM is running.
+
+A current helper must acknowledge the challenge and the guest USB reader must consume a neutral report before direct V2 input opens. Look for “reader verified” in the session log. If the activation report stalls for two seconds the host retires the attempt and retries. This tests transport, not whether an application acted on the touch. An old helper without challenge support cannot provide the same checks.
+
+To check disk restore separately from app switching, use a backed-up test VM and an existing valid save from this exact build. Check for “start=resume”, then “verifying saved panel” and “reader verified” or a fresh attachment. Verify a first tap, pinch, scroll and hardware pointer response. Do not interrupt a save to test this.
 
 ## Helper recovery
 
@@ -25,7 +35,7 @@ The updated helper limits TCP connection waits, allows the host to time out tran
 
 To check it, switch away while idle and return after the save completes. Look for “Touch helper confirmed the existing USB mapping” in the log. Repeat while dragging and verify the contact is released. Quit the touch companion inside a test guest and check that it returns. Also test a long background stay, a clipboard paste and rapid app switches. If iPadOS terminates the whole host, restarting from a compatible snapshot or cold boot is still required.
 
-## Reliability checks for build 3
+## Reliability checks for build 4
 
 Update the guest helper from this build after shutdown, backup and installation. The host owns direct reports, including releases. The companion checks the live display UUID and HID service on return, when the display changes, after transport errors and every ten seconds during direct operation. Three missed mapping checks trigger recovery. A guest resolution change with the same valid association should preserve the panel.
 
