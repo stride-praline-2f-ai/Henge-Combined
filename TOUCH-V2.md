@@ -1,18 +1,24 @@
 # iDream Efficiency M4 · Touch Display V2
 
-V2 is based on the working [V1 revision](https://github.com/stride-praline-2f-ai/Henge-Combined/commit/2cb6e0d0ad1081eb3f5ff6f86fdb1884e6c8a8fd). The workflow applies the original seven patches byte for byte and then applies `touch-v2.patch`, `touch-reliability.patch`, `touch-restore.patch` and `touch-priority.patch`. The app and JIT helper are version 0.0.2, build 5. The bundle identifier and signing requirements stay the same.
+V2 is based on the working [V1 revision](https://github.com/stride-praline-2f-ai/Henge-Combined/commit/2cb6e0d0ad1081eb3f5ff6f86fdb1884e6c8a8fd). The workflow applies the original seven patches byte for byte and then applies `touch-v2.patch`, `touch-reliability.patch`, `touch-restore.patch`, `touch-priority.patch` and `helper-recovery.patch`. The app and JIT helper are version 0.0.2, build 6. The bundle identifier and signing requirements stay the same.
 
 **Fully shut down macOS and back up your VM folder before installing or rolling back.** The virtual USB controller has a new memory layout. Suspended sessions are incompatible across versions. Keep the working V1 IPA. Replacing the app can affect the existing local VM, and deleting it can remove local files. Use the same signing identity and ordinary JIT setup.
 
 The Xcode 26 compatibility build also applies `sdk26.patch`. It uses the same touch and Efficiency M4 code. Xcode 26 cannot compile the iOS 27 external screen accessory or query the newer NSScreen touch capability diagnostic. Use the Xcode 27 build for those features. The local iPad display, helper association and direct AppKit tap check remain available in both builds.
 
-## Build 5 · returning to iDream
+## Build 6 · keeping the digitiser connected
+
+Update the guest helper **once per guest user** from this build. Setup stages and checks both signed components before replacing the login job. It reuses an identical pair and rolls back a failed registration. The login job supervises the companion. Keep the background item enabled and allow Local Network if prompted. If the job is unloaded, **Restart Installed Helper in Terminal** reuses the installed files without downloading anything. Open Terminal first, review the typed command, then press Return.
+
+The verified V2 panel is owned by the running VM. A clipboard timeout, network silence or companion restart alone no longer unplugs it. A restarted companion checks the existing provider UUID, device identity and associated HID service before reusing them. An interrupted gesture is released and its unsent moves discarded. A same-session return can resume through a consumed neutral USB report after half a second without a helper response. This requires a previously verified display in the same VM. A disk restore still requires fresh guest evidence. A disconnected controller, a failed reader check or an invalid display binding still requires recovery. Input pauses while saving.
+
+## Returning to iDream
 
 On iPad, the session requests every screen edge even in trackpad mode, during setup and while reconnecting. Use the ellipsis to restore hidden controls. To stop Home and App Switcher taking over a pinch, turn off **Four & Five Finger App Switching** in **iPad Settings → Multitasking & Gestures**. This affects all apps. [Apple’s iPad guide](https://support.apple.com/guide/ipad/ipad2q9j404h2/ipados) describes the setting. Apps can request screen edges, but cannot change this switch.
 
 The native screen forwards contacts directly when ready. Without a native panel, iDream sends four fingers to the emulated USB trackpad until lift. Check **Trackpad** settings for fallback gestures and **Touch Display** for native gestures. Releasing a finger retires the four-finger chord without a toolbar toggle. Check pinch, spread and app switching both before and after connecting the helper.
 
-During a background save, wait for “Resuming Mac…” to clear. A live verified V2 reader can keep handling touches during a helper delay of up to 30 seconds. Only a matching helper reply renews this deadline. Lost mapping, a frozen reader and a stalled contact sender still have separate checks. A pending association can resume without restarting the whole setup. Test the first tap after a longer save, then a stationary hold and a four-finger spread. Stop testing if the device gets hot.
+During a background save, wait for “Resuming Mac…” to clear. A verified V2 reader can keep handling touches during a helper delay without a fixed HTTP deadline. Lost mapping, a frozen reader and a stalled contact sender still have separate checks. A pending association can resume without restarting the whole setup. Test the first tap after a longer save, then a stationary hold and a four-finger spread. Stop testing if the device gets hot.
 
 ## First run
 
@@ -29,7 +35,7 @@ Use only a save created in the same installed build with the same VM settings. T
 
 On disk restore, iDream starts a fresh host session before vCPUs run. For a compatible local V2 device, the guest helper can retain its panel after checking the live service and display UUID. A missing helper, mismatched settings or rejected association takes the normal reconnect path. Touch stays blocked during verification. The hardware pointer is available when the VM is running.
 
-A current helper must acknowledge the challenge and the guest USB reader must consume a neutral report before direct V2 input opens. Look for “reader verified” in the session log. If the activation report stalls for two seconds the host retires the attempt and retries. This tests transport, not whether an application acted on the touch. An old helper without challenge support cannot provide the same checks.
+On first attachment or disk restore a current helper must acknowledge the challenge and the guest USB reader must consume a neutral report before direct V2 input opens. Look for “reader verified” in the session log. If the activation report stalls for two seconds the host retires the attempt and retries. This tests transport, not whether an application acted on the touch. An old helper without challenge support cannot provide the same checks.
 
 To check disk restore separately from app switching, use a backed-up test VM and an existing valid save from this exact build. Check for “start=resume”, then “verifying saved panel” and “reader verified” or a fresh attachment. Verify a first tap, pinch, scroll and hardware pointer response. Do not interrupt a save to test this.
 
@@ -37,15 +43,13 @@ To check disk restore separately from app switching, use a backed-up test VM and
 
 **Install both updated guest components once**, even if the previous app showed Active. Open Terminal in macOS, then choose the setup or update command in Clipboard & Folder Sharing and press Return in Terminal. The parent supervisor and touch companion travel together. An older helper can still connect using the previous protocol, with a fresh attachment on return.
 
-A verified Enhanced V2 panel stays mapped when iDream leaves the foreground. The app waits for the save and resume queue, then requires a new challenge response before accepting contacts. An old reply cannot enable input. The host discards unseen presses and releases the contacts already delivered. New touches wait for those releases to drain and a fresh reply. A repeat pause invalidates the previous challenge on return. A lost mapping or a missing reply after eight seconds gets a new session. The pointer remains available during setup.
+The guest can rejoin a live connection after a helper restart. The host waits for pending releases and checks for an actual guest read before accepting new touches. The supervisor retries child launches with a delay of one to eight seconds and restarts a silent child after thirty idle polls. Hardware pointer input remains available while a running VM reconnects. Use **Reconnect touch helper** only to explicitly force a new handshake. Permission and OS version errors still require user action.
 
-The updated helper limits TCP connection waits, allows the host to time out transient direct-mode network failures, and restarts the companion on a broken pipe or 30 consecutive silent one-second pipe polls. Touch availability also uses its own polling traffic, independent of clipboard activity. Recoverable faults retry with increasing delays capped at 30 seconds. Permission and OS version failures still require user action. Choose **Reconnect touch helper** in Details to clear the backoff and restart the handshake immediately.
-
-To check it, switch away while idle and return after the save completes. Look for “Touch helper confirmed the existing USB mapping” in the log. Repeat while dragging and verify the contact is released. Quit the touch companion inside a test guest and check that it returns. Also test a long background stay, a clipboard paste and rapid app switches. If iPadOS terminates the whole host, restarting from a compatible snapshot or cold boot is still required.
+To check it, switch away while idle and return after the save completes. Look for “Touch Display reader reverified” in the log. Repeat while dragging and verify the contact is released. Quit the touch companion inside a test guest and check that it returns. Also test a long background stay, a clipboard paste and rapid app switches. If iPadOS terminates the whole host, restarting from a compatible snapshot or cold boot is still required.
 
 ## Reliability checks for build 4
 
-Update the guest helper from this build after shutdown, backup and installation. The host owns direct reports, including releases. The companion checks the live display UUID and HID service on return, when the display changes, after transport errors and every ten seconds during direct operation. Three missed mapping checks trigger recovery. A guest resolution change with the same valid association should preserve the panel.
+Update the guest helper from this build after shutdown, backup and installation. The host owns direct reports, including releases. The companion checks the live display UUID and HID service on return, when the display changes, after transport errors and every ten seconds during direct operation. Eight missed direct mapping checks trigger recovery. A guest resolution change with the same valid association should preserve the panel.
 
 The controller now waits up to 750 ms of running time before answering the report-rate query on the next board poll even if the mapper is late. This limit is provisional. A rate answer alone cannot enable touch. Check the log for “feature wait limit reached” and confirm integrated properties and a direct tap, especially on a busy cold boot.
 
