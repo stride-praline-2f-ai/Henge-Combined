@@ -2,13 +2,6 @@ name: iDream M4 Touch Display V2 • Build 4
 on:
   push:
     branches: [codex/idream-m4-touch-reliability]
-  workflow_dispatch:
-    inputs:
-      runner:
-        description: Apple Silicon runner
-        type: choice
-        options: [xcode-27, macos-26, macos-15]
-        default: xcode-27
 concurrency:
   group: clean-idream-b4-${{ github.ref }}
   cancel-in-progress: true
@@ -17,30 +10,37 @@ permissions:
 jobs:
   arm64:
     needs: portable
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: ${{ fromJSON(inputs.runner && format('["{0}"]', inputs.runner) || '["xcode-27","macos-15"]') }}
-    runs-on: ${{ matrix.runner }}
+    runs-on: self-hosted
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+      HOMEBREW_NO_INSTALL_CLEANUP: '1'
     timeout-minutes: 90
     defaults:
       run:
-        working-directory: engine
+        working-directory: build-${{ github.run_id }}-${{ github.run_attempt }}/engine
         shell: bash
     steps:
       - uses: actions/checkout@v5
         with:
-          path: overlay
+          path: build-${{ github.run_id }}-${{ github.run_attempt }}/overlay
           persist-credentials: false
       - uses: actions/checkout@v5
         with:
           repository: JacobSalih/iDream
           ref: ce54699322b49cb532c6ab3801e3179d02cc35b4
-          path: engine
+          path: build-${{ github.run_id }}-${{ github.run_attempt }}/engine
           persist-credentials: false
-      - name: Select Xcode 26.3 on macOS 15
-        if: ${{ (matrix.runner) == 'macos-15' }}
-        run: echo "DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer" >> "$GITHUB_ENV"
+      - name: Check self-hosted Mac toolchain
+        run: |
+          set -euo pipefail
+          test "$(uname -s)" = Darwin
+          test "$(uname -m)" = arm64
+          echo /opt/homebrew/bin >> "$GITHUB_PATH"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          sdk=$(xcrun --sdk iphoneos --show-sdk-version)
+          test "${sdk%%.*}" -ge 26
+          echo "IOS_SDK_MAJOR=${sdk%%.*}" >> "$GITHUB_ENV"
+          mkdir ../output
       - name: Verify pristine iDream and ARM64 runner
         run: |
           set -euo pipefail
@@ -102,7 +102,7 @@ jobs:
           git apply --whitespace=error ../overlay/touch-v2.patch
           git apply --whitespace=error ../overlay/touch-reliability.patch
           git apply --whitespace=error ../overlay/touch-restore.patch
-          if [[ "${{ matrix.runner }}" != "xcode-27" ]]; then
+          if [[ "$IOS_SDK_MAJOR" -lt 27 ]]; then
             git apply --whitespace=error ../overlay/sdk26.patch
           fi
           git diff --check
@@ -265,10 +265,10 @@ jobs:
         with:
           repository: Leviidev/Husk
           ref: a1c8039673101202e96566110d407ff9408cd3a1
-          path: Husk
+          path: build-${{ github.run_id }}-${{ github.run_attempt }}/Husk
           persist-credentials: false
       - name: Install build tools and build libraries for iOS
-        working-directory: Husk
+        working-directory: build-${{ github.run_id }}-${{ github.run_attempt }}/Husk
         run: |
           set -euo pipefail
           brew install xcodegen meson ninja pkg-config
@@ -279,9 +279,9 @@ jobs:
       - name: Build clean iDream with the verified patch
         run: |
           set -euo pipefail
-          export HUSK="$GITHUB_WORKSPACE/Husk"
+          export HUSK="$GITHUB_WORKSPACE/build-${{ github.run_id }}-${{ github.run_attempt }}/Husk"
           export IOS_DEPS="$HUSK/build/ios-arm64/sysroot"
-          export HENGE_RELEASE_ROOT="$GITHUB_WORKSPACE/output"
+          export HENGE_RELEASE_ROOT="$GITHUB_WORKSPACE/build-${{ github.run_id }}-${{ github.run_attempt }}/output"
           export HENGE_IPA_OUT="$HENGE_RELEASE_ROOT/iDream-M4-Touch-Display-V2-B4.ipa"
           mkdir -p "$HENGE_RELEASE_ROOT"
           find . -name '*.sh' -exec chmod +x {} +
@@ -293,7 +293,7 @@ jobs:
       - name: Verify package, engine marker, architecture and signature
         run: |
           set -euo pipefail
-          cd "$GITHUB_WORKSPACE/output"
+          cd "$GITHUB_WORKSPACE/build-${{ github.run_id }}-${{ github.run_attempt }}/output"
           unzip -tq iDream-M4-Touch-Display-V2-B4.ipa
           unzip -q iDream-M4-Touch-Display-V2-B4.ipa -d "$RUNNER_TEMP/verify"
           app="$RUNNER_TEMP/verify/Payload/Henge.app"
@@ -332,40 +332,40 @@ jobs:
           shasum -a 256 build.txt iDream-M4-Touch-Display-V2-B4.ipa baseline.txt efficiency.txt benchmarks.csv switches.csv remap.csv stress.txt sync.txt | tee SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
-          name: iDream-M4-Touch-Display-V2-B4-${{ matrix.runner }}
+          name: iDream-M4-Touch-Display-V2-B4-self-hosted
           path: |
-            output/iDream-M4-Touch-Display-V2-B4.ipa
-            output/SHA256SUMS
-            output/build.txt
-            overlay/stamp_build.py
-            overlay/late_stress.c
-            overlay/m4stress.c
-            output/benchmarks.csv
-            output/switches.csv
-            output/remap.csv
-            output/stress.txt
-            output/sync.txt
-            output/baseline.txt
-            output/efficiency.txt
-            overlay/efficiency.patch
-            overlay/eff*.c
-            overlay/eff*.sh
-            overlay/eff.mk
-            overlay/sustained.patch
-            overlay/hybrid.patch
-            overlay/selective.patch
-            overlay/switch.c
-            overlay/switch.mk
-            overlay/direct.patch
-            overlay/touch.patch
-            overlay/touch-display.patch
-            overlay/touch-v2.patch
-            overlay/touch-reliability.patch
-            overlay/touch-restore.patch
-            overlay/sdk26.patch
-            overlay/TOUCH-V2.md
-            overlay/TOUCH-DISPLAY.md
-            overlay/README.md
+            build-${{ github.run_id }}-${{ github.run_attempt }}/output/iDream-M4-Touch-Display-V2-B4.ipa
+            build-${{ github.run_id }}-${{ github.run_attempt }}/output/SHA256SUMS
+            build-${{ github.run_id }}-${{ github.run_attempt }}/output/build.txt
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/stamp_build.py
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/late_stress.c
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/m4stress.c
+            build-${{ github.run_id }}-${{ github.run_attempt }}/output/benchmarks.csv
+            build-${{ github.run_id }}-${{ github.run_attempt }}/output/switches.csv
+            build-${{ github.run_id }}-${{ github.run_attempt }}/output/remap.csv
+            build-${{ github.run_id }}-${{ github.run_attempt }}/output/stress.txt
+            build-${{ github.run_id }}-${{ github.run_attempt }}/output/sync.txt
+            build-${{ github.run_id }}-${{ github.run_attempt }}/output/baseline.txt
+            build-${{ github.run_id }}-${{ github.run_attempt }}/output/efficiency.txt
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/efficiency.patch
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/eff*.c
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/eff*.sh
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/eff.mk
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/sustained.patch
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/hybrid.patch
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/selective.patch
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/switch.c
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/switch.mk
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/direct.patch
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/touch.patch
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/touch-display.patch
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/touch-v2.patch
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/touch-reliability.patch
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/touch-restore.patch
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/sdk26.patch
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/TOUCH-V2.md
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/TOUCH-DISPLAY.md
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/README.md
           if-no-files-found: error
           retention-days: 14
   portable:
