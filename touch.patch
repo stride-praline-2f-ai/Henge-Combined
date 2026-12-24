@@ -261,7 +261,7 @@ index 19b63c60c46bd66c832a10170e8247cc4c4e6722..9cc49f7369b57e408cb3beb96aeb0c93
  
          private func endTouches(_ touches: Set<UITouch>) {
 diff --git a/tests/test_sill_controls.swift b/tests/test_sill_controls.swift
-index 06b2102e8952552f83285d361be5c6e327b9c1a7..c2fb7bfa885e339ae9823b6fdd409f6bb0ddbcdc 100644
+index 06b2102e8952552f83285d361be5c6e327b9c1a7..2b0a7c6c924cd0eaffb1640d0270e8f0722f0d53 100644
 --- a/tests/test_sill_controls.swift
 +++ b/tests/test_sill_controls.swift
 @@ -29,12 +29,11 @@ struct SillControlsTests {
@@ -282,7 +282,22 @@ index 06b2102e8952552f83285d361be5c6e327b9c1a7..c2fb7bfa885e339ae9823b6fdd409f6b
  
          // 2. Sticky modifiers, Caps Lock, hold-repeat, shortcut isolation, and releaseAll.
          var keyEvents: [(UInt16, Bool)] = []
-@@ -209,6 +208,59 @@ struct SillControlsTests {
+@@ -127,7 +126,13 @@ struct SillControlsTests {
+             viewSize: viewSize, tapsClick: true, now: 3.0
+         )
+         let holdActs = engine.fireHoldTimer()
+-        expect(engine.holdingDrag && holdActs == [.mouseButton(button: 0, down: true), .hapticMedium], "Hold timer starts drag with haptic")
++        let holdPoint = SillTouchEngine.sensorPoint(location: CGPoint(x: 400, y: 300), in: viewSize)
++        let startsContact = holdActs.first.map { action -> Bool in
++            guard case let .hidTouch(id, phase, x, y, _) = action else { return false }
++            return id == 1 && phase == 0 && x == holdPoint.x && y == holdPoint.y
++        } ?? false
++        expect(startsContact && holdActs.count == 3, "Hold begins one trackpad contact at the anchor")
++        expect(engine.holdingDrag && Array(holdActs.dropFirst()) == [.mouseButton(button: 0, down: true), .hapticMedium], "Hold timer starts drag with haptic")
+         let addSecond = engine.touchesBegan(
+             [SillTouchSample(token: 11, location: CGPoint(x: 430, y: 300), previousLocation: CGPoint(x: 430, y: 300), timestamp: 3.5)],
+             viewSize: viewSize, tapsClick: true, now: 3.5
+@@ -209,6 +214,59 @@ struct SillControlsTests {
          let mappedMid = SillTouchEngine.absolutePoint(location: CGPoint(x: 500, y: 350), in: screenRect, fallbackSize: viewSize)
          expect(mappedMid.x == 16384 && mappedMid.y == 16384, "screenRect center maps accurately to 0...32767 midpoint")
  

@@ -45,3 +45,5 @@ CI compares native ARM64 results and requires genuine direct load and store hits
 The portable job runs 200,000 seeded alias, privilege and TLB collision trials with sanitizers and exercises the Swift gesture state machine using Foundation geometry. The separate Apple Silicon job runs the native suite, benchmarks, iOS build and package verification.
 
 The pinned upstream Swift test references zhuyinMap, zhuyinLegend and SillKeyboardInputMode, absent from its keyboard model. The test patch checks the three corresponding shipped keys and shifted legends. Keyboard behaviour is unchanged.
+
+The trackpad hold test asserts that the upstream HID contact begins at the anchor before the button press and haptic.

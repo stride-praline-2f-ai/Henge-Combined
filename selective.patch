@@ -298,10 +298,20 @@ index e521e30b68d10bedf98d545ed1ee9f1495db2261..ffccfba4103e5064305cc24f5d74ad0d
      uint64_t *ijc;           /* indirect-branch cache tables (cpu->ijc points here) */
      uint64_t ijc_pages[2][1024]; /* hashed bitmap of the user pages any process cached targets in (for all-ASID TLBIs) */
 diff --git a/core/mmu.c b/core/mmu.c
-index cc7290d02fbdbd82a35a32c908dacc64ce660544..0b3b9ecdf7867fa76c8dc1ad5897c1ea603037dc 100644
+index cc7290d02fbdbd82a35a32c908dacc64ce660544..cc7be1e60b180697372d29fc683439d2aca223c1 100644
 --- a/core/mmu.c
 +++ b/core/mmu.c
-@@ -314,7 +314,7 @@ void hv_ijc_reset(HvCpu *cpu, int kernel) {
+@@ -10,6 +10,9 @@
+ /* VMSAv8-64 stage 1 translation for the EL1&0 regime, 4 KB, 16 KB and 64 KB
+    granules, 48-bit VA and PA. There is no stage 2: HengeVM is the hypervisor. */
+ 
++#ifdef PAGE_MASK
++#undef PAGE_MASK /* Mach host mask. This file uses the guest TLB page size. */
++#endif
+ #define PAGE_MASK ((1ull << HV_TLB_PAGE_BITS) - 1)
+ #define OA_MASK 0x0000ffffffffffffull
+ 
+@@ -314,7 +317,7 @@ void hv_ijc_reset(HvCpu *cpu, int kernel) {
  /* TTBR0 changed or an ASID was dropped: only user-half (TTBR0) translations go;
     the kernel's TTBR1 entries stay. */
  void hv_tlb_flush_user(HvCpu *cpu) {
@@ -310,7 +320,7 @@ index cc7290d02fbdbd82a35a32c908dacc64ce660544..0b3b9ecdf7867fa76c8dc1ad5897c1ea
      if (cpu->m) cpu->m->stats.tlb_flushes++;
      uint32_t n = cpu->nuser_fills;
      cpu->nuser_fills = 0;
-@@ -1234,7 +1234,6 @@ int hv_tlb_check_all(HvCpu *cpu) {
+@@ -1234,7 +1237,6 @@ int hv_tlb_check_all(HvCpu *cpu) {
     aside, drop them from the TLB, and bring back now's if they were kept and no
     TLBI touched them since. */
  void hv_tlb_switch_user(HvCpu *cpu, uint64_t old, uint64_t now) {
@@ -318,7 +328,7 @@ index cc7290d02fbdbd82a35a32c908dacc64ce660544..0b3b9ecdf7867fa76c8dc1ad5897c1ea
      HvPerCpu *p = cpu->pc_state;
      HvMachine *m = cpu->m;
      if (old == now) return; /* the same address space: a TLB tagged by ASID would keep everything too */
-@@ -1244,6 +1243,7 @@ void hv_tlb_switch_user(HvCpu *cpu, uint64_t old, uint64_t now) {
+@@ -1244,6 +1246,7 @@ void hv_tlb_switch_user(HvCpu *cpu, uint64_t old, uint64_t now) {
          hv_tlb_flush_user(cpu);
          return;
      }
@@ -327,7 +337,7 @@ index cc7290d02fbdbd82a35a32c908dacc64ce660544..0b3b9ecdf7867fa76c8dc1ad5897c1ea
      m->stats.tlb_flushes++;
      uint32_t n = cpu->nuser_fills;
 diff --git a/tests/test_direct.c b/tests/test_direct.c
-index 2a79a44273da20590e67e16784d874ac15c7634d..554f6344a819c62c9f0aafb10e967a23d0b6d926 100644
+index 2a79a44273da20590e67e16784d874ac15c7634d..8de2b5121455b097e0c84471a3ef69c57c832c00 100644
 --- a/tests/test_direct.c
 +++ b/tests/test_direct.c
 @@ -28,7 +28,8 @@ static int reject;
@@ -383,3 +393,9 @@ index 2a79a44273da20590e67e16784d874ac15c7634d..554f6344a819c62c9f0aafb10e967a23
      assert(hv_tlbi_drop_remote_va(&cpu, K, -1) == -1);
      assert(hv_tlbi_drop_remote_range(&cpu, U, 2, -1) == -1);
      for (unsigned i = 0; i < 512; i++) {
+@@ -260,4 +283,5 @@ int main(void) {
+     munmap(ram, BYTES);
+ #endif
+     puts("direct: coherence, collision, remap, permission, invalidation and teardown passed");
++    return 0;
+ }
