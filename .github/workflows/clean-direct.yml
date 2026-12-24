@@ -1,7 +1,7 @@
-name: iDream Efficiency M4 at 60 Hz or higher
+name: iDream M4 Touch Display
 on:
   push:
-    branches: [experiment/idream-efficiency-m4]
+    branches: [codex/idream-m4-touch-display]
   workflow_dispatch:
     inputs:
       runner:
@@ -92,6 +92,7 @@ jobs:
           bash ../overlay/eff_arm.sh sustained | tee ../output/baseline.txt
           git apply --check ../overlay/efficiency.patch
           git apply ../overlay/efficiency.patch
+          git apply --whitespace=error ../overlay/touch-display.patch
           git diff --check
           make clean
           bash ../overlay/eff_arm.sh efficiency | tee ../output/efficiency.txt
@@ -107,6 +108,14 @@ jobs:
               assert new < old if before['recheck']=='1' else new == old
           PYTEST
           make clean
+      - name: Test the mapped digitizer and companion
+        run: |
+          set -euo pipefail
+          make -j3 build/test_usb_touchscreen build/henge-touch-agent.tar.gz
+          build/test_usb_touchscreen
+          clang -Ihost -DHV_TOUCH_READY_SECONDS=0.3 -c host/native_touch.c -o build/touch.o
+          swiftc -parse-as-library -import-objc-header host/native_touch.h tests/test_native_touch_session.swift tests/native_touch_session_stub.swift ios/Henge/NativeTouchSession.swift build/touch.o -o build/session
+          build/session
       - name: Cross compile iPhoneOS engine
         run: |
           set -euo pipefail
@@ -259,7 +268,7 @@ jobs:
           export HUSK="$GITHUB_WORKSPACE/Husk"
           export IOS_DEPS="$HUSK/build/ios-arm64/sysroot"
           export HENGE_RELEASE_ROOT="$GITHUB_WORKSPACE/output"
-          export HENGE_IPA_OUT="$HENGE_RELEASE_ROOT/iDream-Efficiency-M4.ipa"
+          export HENGE_IPA_OUT="$HENGE_RELEASE_ROOT/iDream-M4-Touch-Display.ipa"
           mkdir -p "$HENGE_RELEASE_ROOT"
           find . -name '*.sh' -exec chmod +x {} +
           zsh ios/scripts/fetch_deps.sh
@@ -271,10 +280,12 @@ jobs:
         run: |
           set -euo pipefail
           cd "$GITHUB_WORKSPACE/output"
-          unzip -tq iDream-Efficiency-M4.ipa
-          unzip -q iDream-Efficiency-M4.ipa -d "$RUNNER_TEMP/verify"
+          unzip -tq iDream-M4-Touch-Display.ipa
+          unzip -q iDream-M4-Touch-Display.ipa -d "$RUNNER_TEMP/verify"
           app="$RUNNER_TEMP/verify/Payload/Henge.app"
           exe=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")
+          gzip -t "$app/henge-touch-agent.tar.gz"
+          tar -tzf "$app/henge-touch-agent.tar.gz" | grep -Fx 'Henge Touch Agent.app/Contents/MacOS/henge-touch-agent'
           xcrun lipo -verify_arch arm64 "$app/$exe"
           codesign --verify --deep --strict "$app"
           strings "$app/$exe" > "$RUNNER_TEMP/strings"
@@ -294,12 +305,12 @@ jobs:
           grep -F 'HV_RX_BATCH' "$RUNNER_TEMP/strings"
           printf 'overlay=%s\nengine=%s\nrun=%s/%s/actions/runs/%s\n' "$GITHUB_SHA" "$(git -C ../engine rev-parse HEAD)" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" > build.txt
           xcodebuild -version >> build.txt
-          shasum -a 256 build.txt iDream-Efficiency-M4.ipa baseline.txt efficiency.txt benchmarks.csv switches.csv remap.csv stress.txt sync.txt | tee SHA256SUMS
+          shasum -a 256 build.txt iDream-M4-Touch-Display.ipa baseline.txt efficiency.txt benchmarks.csv switches.csv remap.csv stress.txt sync.txt | tee SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
-          name: iDream-Efficiency-M4
+          name: iDream-M4-Touch-Display
           path: |
-            output/iDream-Efficiency-M4.ipa
+            output/iDream-M4-Touch-Display.ipa
             output/SHA256SUMS
             output/build.txt
             overlay/stamp_build.py
@@ -323,6 +334,8 @@ jobs:
             overlay/switch.mk
             overlay/direct.patch
             overlay/touch.patch
+            overlay/touch-display.patch
+            overlay/TOUCH-DISPLAY.md
             overlay/README.md
           if-no-files-found: error
           retention-days: 14
@@ -347,11 +360,19 @@ jobs:
           for p in direct selective touch hybrid sustained; do git apply "../overlay/$p.patch"; done
           bash ../overlay/eff_check.sh sustained
           git apply ../overlay/efficiency.patch
+          git apply --whitespace=error ../overlay/touch-display.patch
           bash ../overlay/eff_check.sh efficiency
           python3 ../overlay/stamp_build.py "$GITHUB_SHA"
           grep -F "henge: Efficiency M4 revision=$GITHUB_SHA" ios/Henge/Native/henge-vm.c
           gcc -std=gnu11 -Icore -Ihost -Idevices -Itests -DEFFICIENCY_BUILD -fsyntax-only ../overlay/eff_jit.c
           git diff --check
+      - name: Check guest packaging and touch source syntax
+        working-directory: engine
+        run: |
+          set -euo pipefail
+          python3 tests/test_native_touch_packaging.py
+          swiftc -frontend -parse ios/Henge/{SessionView,NativeTouchSession,NativeTouchSurface}.swift tools/henge-touch-agent.swift tools/native-touch/*.swift
+          gcc -std=gnu11 -Ihost -Icore -Idevices -fsyntax-only host/native_touch.c devices/xhci.c tests/test_usb_touchscreen.c
       - name: Linux alias and permission regression tests
         working-directory: engine
         run: |
