@@ -50,7 +50,7 @@ jobs:
           path: engine
           persist-credentials: false
       - name: Select Xcode 26.3 on macOS 15
-        if: ${{ (inputs.runner || 'xcode-27') == 'macos-15' }}
+        if: steps.queue.outputs.skip != 'true' && (inputs.runner || 'macos-15') == 'macos-15'
         run: echo "DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer" >> "$GITHUB_ENV"
       - name: Verify pristine iDream and ARM64 runner
         if: steps.queue.outputs.skip != 'true'
