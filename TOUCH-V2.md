@@ -1,10 +1,18 @@
 # iDream Efficiency M4 · Touch Display V2
 
-V2 is based on the working [V1 revision](https://github.com/stride-praline-2f-ai/Henge-Combined/commit/2cb6e0d0ad1081eb3f5ff6f86fdb1884e6c8a8fd). The workflow applies the original seven patches byte for byte and then applies `touch-v2.patch`, `touch-reliability.patch`, `touch-restore.patch`, `touch-priority.patch` and `helper-recovery.patch`. The app and JIT helper are version 0.0.2, build 6. The bundle identifier and signing requirements stay the same.
+V2 is based on the working [V1 revision](https://github.com/stride-praline-2f-ai/Henge-Combined/commit/2cb6e0d0ad1081eb3f5ff6f86fdb1884e6c8a8fd). The workflow applies the original seven patches byte for byte and then applies `touch-v2.patch`, `touch-reliability.patch`, `touch-restore.patch`, `touch-priority.patch`, `helper-recovery.patch` and `touch-idle.patch`. The app and JIT helper are version 0.0.2, build 8. The bundle identifier and signing requirements stay the same.
 
 **Fully shut down macOS and back up your VM folder before installing or rolling back.** The virtual USB controller has a new memory layout. Suspended sessions are incompatible across versions. Keep the working V1 IPA. Replacing the app can affect the existing local VM, and deleting it can remove local files. Use the same signing identity and ordinary JIT setup.
 
 The Xcode 26 compatibility build also applies `sdk26.patch`. It uses the same touch and Efficiency M4 code. Xcode 26 cannot compile the iOS 27 external screen accessory or query the newer NSScreen touch capability diagnostic. Use the Xcode 27 build for those features. The local iPad display, helper association and direct AppKit tap check remain available in both builds.
+
+## Build 8 · first press after idle
+
+This touch-only build uses the same guest helper as Build 6. If both components were updated from Build 6, leave them installed. As with any build change, shut down the virtual Mac fully and keep a backup first.
+
+Enhanced Touch V2 now sends a zero-contact report after half a second with no outstanding contacts, releases or transfers. It pauses these checks while parked. This keeps the 16-bit scan clock advancing and checks the actual guest USB reader before the next gesture. A missed read after 600 ms triggers same-port verification even when helper acknowledgments are arriving. No failed touch is replayed. The separate graphics experiment is excluded.
+
+In Session Details → Touch input, look at the counters before and after waiting ten seconds and tapping once. A finger start without a gesture sent points to filtering, layout or an interrupted gesture. A sent gesture with no matching first-press read points to USB delivery. If both advance and the app still ignores the tap, try the explicit AppKit test and repeat the idle interval within its window. Idle checks alone cannot prove an app received a direct touch. These counts contain no positions and reset on a fresh connection.
 
 ## Build 6 · keeping the digitiser connected
 

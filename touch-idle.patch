@@ -1,0 +1,398 @@
+diff --git a/devices/xhci.c b/devices/xhci.c
+index 5ac4fd06bced81e76dbdf024301ffb47c425b477..d593c60d431b797049ec45d0b8b3f94d090471b0 100644
+--- a/devices/xhci.c
++++ b/devices/xhci.c
+@@ -905,15 +905,16 @@ static void run_ep_in(HvXhci *x, int slot) {
+             const uint8_t *report = x->ts_reports[x->ts_rhead++ % HV_TS_REPORTS];
+             uint8_t wire[HV_V2_BYTES];
+             ts_wire(x, wire, report);
+-            wr(x, buf, wire, n);
+-            if (n == ts_size(x)) memcpy(x->ts_device_state, report, n);
++            int copied = n && hv_phys_write(x->m, buf, wire, n) == 0;
++            if (copied && n == ts_size(x)) memcpy(x->ts_device_state, report, n);
+             else if (x->ts_hz) {
+                 /* A truncated snapshot cannot count as delivery. */
+                 x->ts_wanted = 0;
+                 x->ts_connection_pending = 1;
+             }
+-            x->ts_delivered++;
+-            transfer_event(x, at, n < want ? CC_SHORT_PACKET : CC_SUCCESS, want - n, slot, dci);
++            if (copied && n == ts_size(x)) x->ts_delivered++;
++            int completion = !copied ? CC_TRB_ERROR : (n < want ? CC_SHORT_PACKET : CC_SUCCESS);
++            transfer_event(x, at, completion, copied ? want - n : want, slot, dci);
+         }
+     } else {
+         while (x->tp_rhead != x->tp_rtail && ring_peek(x, r, trb, &at)) {
+diff --git a/host/native_touch.c b/host/native_touch.c
+index 1c76d17664dce981e1db1446c9e7a361da3772ae..95c3d321063ee8cf491037f1029fea3b58ffe2c8 100644
+--- a/host/native_touch.c
++++ b/host/native_touch.c
+@@ -60,7 +60,9 @@ static struct {
+     uint32_t evidence, challenge;
+     int can_resume, parked, verifying, restoring, reader_pending;
+     int reader_verified, helper_late;
+-    double next_health;
++    double next_health, last_read;
++    int idle_pending, press_pending;
++    HvTouchHealth health;
+     double sent_at, resume_at, last_input, paused_setup, last_keepalive;
+     double reuse_after[128], sample;
+     unsigned hz;
+@@ -81,6 +83,20 @@ static double uptime(void) {
+     return now();
+ #endif
+ }
++void hv_native_touch_began(unsigned count, unsigned filtered) {
++    pthread_mutex_lock(&mutex);
++    panel.health.began += count;
++    panel.health.filtered += filtered;
++    pthread_mutex_unlock(&mutex);
++}
++HvTouchHealth hv_native_touch_health(void) {
++    pthread_mutex_lock(&mutex);
++    HvTouchHealth h = panel.health;
++    h.age = panel.last_read ? now() - panel.last_read : -1;
++    h.pending = panel.idle_pending || panel.reader_pending || panel.in_flight;
++    pthread_mutex_unlock(&mutex);
++    return h;
++}
+ static _Atomic int measuring;
+ static uint32_t session;
+ static HvTouchStats stats;
+@@ -170,6 +186,8 @@ static int recover_reader_locked(double t) {
+     queued = 0;
+     panel.down = (Frame){0};
+     panel.in_flight = panel.retiring = 0;
++    panel.idle_pending = panel.press_pending = 0;
++    panel.health.stalls++;
+     panel.sample = marker.sample = 0;
+     panel.scan += 2;
+     panel.verifying = 1;
+@@ -185,7 +203,7 @@ static int recover_reader_locked(double t) {
+    frame of each gesture and replace only subsequent motion. Give AppKit a
+    separate lift and retirement before allowing a contact ID to be reused. */
+ static void pump_locked(void) {
+-    if (!direct || panel.parked || status != HV_TOUCH_READY) return;
++    if (!direct || panel.parked || panel.idle_pending || status != HV_TOUCH_READY) return;
+     if (!queued && !panel.down.count && !panel.retiring && !panel.in_flight) return;
+     double t = now();
+     if ((panel.down.count || queued) && t - panel.last_input > 1.0) {
+@@ -204,6 +222,11 @@ static void pump_locked(void) {
+     if (!drained) return;
+     if (panel.in_flight) {
+         panel.in_flight = 0;
++        panel.last_read = t;
++        if (panel.press_pending) {
++            panel.health.reads++;
++            panel.press_pending = 0;
++        }
+         if (measuring && panel.sample > 0) {
+             double ms = (uptime() - panel.sample)*1000;
+             if (ms >= 0 && ms < 10000) {
+@@ -294,6 +317,11 @@ static void pump_locked(void) {
+         fail_direct_locked("USB touchscreen rejected the report");
+         return;
+     }
++    // Count the first down of a gesture, never its motion or idle checks.
++    if (!panel.down.count && next.count) {
++        panel.press_pending = 1;
++        panel.health.presses++;
++    }
+     panel.down = next;
+     panel.retiring = lifting;
+     panel.in_flight = 1;
+@@ -301,7 +329,7 @@ static void pump_locked(void) {
+     panel.resume_at = t + 0.008;
+ }
+ 
+-static void probe_reader_locked(void) {
++static void probe_reader_locked(int idle_check) {
+     panel.sent_at = now();
+     /* A helper heartbeat proves association, not a working IN
+        endpoint. Never give UIKit the panel until a neutral
+@@ -312,7 +340,8 @@ static void probe_reader_locked(void) {
+     idle[HV_V2_SCAN] = (uint8_t)panel.scan;
+     idle[HV_V2_SCAN+1] = (uint8_t)(panel.scan >> 8);
+     if (usb.v2(usb.context, idle)) {
+-        panel.reader_pending = panel.verifying = 1;
++        if (idle_check) panel.idle_pending = 1;
++        else panel.reader_pending = panel.verifying = 1;
+     } else {
+         fail_direct_locked("touchscreen activation report refused");
+     }
+@@ -329,6 +358,7 @@ static void expire_locked(void) {
+         } else if (drained) {
+             panel.reader_pending = panel.verifying = panel.restoring = 0;
+             panel.reader_verified = 1;
++            panel.last_read = t;
+             status = HV_TOUCH_READY;
+             reason[0] = 0;
+             fprintf(stderr, "hengevm: native touch: direct USB ready (epoch %u, reader verified, %.1f ms)\n",
+@@ -338,6 +368,24 @@ static void expire_locked(void) {
+     }
+     const int idle = direct && !panel.down.count && !queued && !panel.retiring && !panel.in_flight;
+     if (status == HV_TOUCH_READY) {
++        /* An empty queue during silence cannot prove that a reader is
++           still posted. Only a complete neutral read confirms liveness.
++           Real input behind a check stays ordered, including a quick lift. */
++        if (panel.idle_pending) {
++            int drain = usb.drained(usb.context);
++            if (drain < 0) {
++                fail_direct_locked("USB mapping lost during idle read");
++                return;
++            }
++            if (drain) {
++                panel.idle_pending = 0;
++                panel.last_read = t;
++                panel.health.checks++;
++            } else if (t - panel.sent_at >= 0.6) {
++                if (!recover_reader_locked(t)) fail_direct_locked("idle reader stopped");
++                return;
++            }
++        }
+         /* Keep helper freshness separate from USB reader health. */
+         double age = t - last_helper;
+         if (panel.reader_verified && age >= HV_TOUCH_READY_SECONDS && !panel.helper_late) {
+@@ -374,7 +422,7 @@ static void expire_locked(void) {
+         if (panel.verifying && panel.reader_verified && !panel.restoring && t - started >= 0.5) {
+             int drain = usb.drained(usb.context);
+             if (drain < 0) { fail_direct_locked("USB mapping lost during rejoin"); return; }
+-            if (drain) { probe_reader_locked(); return; }
++            if (drain) { probe_reader_locked(0); return; }
+         }
+         double limit = panel.verifying ? env_seconds("HV_TOUCH_REJOIN_SECONDS", 8.0) :
+             (taken ? env_seconds("HV_TOUCH_SETUP_SECONDS", HV_TOUCH_SETUP_SECONDS)
+@@ -453,6 +501,7 @@ int hv_native_touch_park(void) {
+                 queued = 0;
+                 panel.down = (Frame){0};
+                 panel.in_flight = panel.retiring = 0;
++                panel.idle_pending = panel.press_pending = 0;
+                 panel.scan += 2;
+             }
+         } else {
+@@ -543,6 +592,16 @@ int hv_native_touch_poll(void) {
+     if (pthread_mutex_trylock(&mutex)) return status;
+     expire_locked();
+     pump_locked();
++    /* Board poll only. Keep Scan Time advancing across long idle gaps and
++       exercise the actual IN endpoint, at most twice a second. Never send
++       a neutral report over a drag, lift, unconsumed report or pause. */
++    if (status == HV_TOUCH_READY && panel.reader_verified && !panel.parked &&
++        !panel.down.count && !panel.in_flight && !queued && !panel.retiring &&
++        !panel.idle_pending && now() - panel.last_read >= 0.5) {
++        int drain = usb.drained(usb.context);
++        if (drain == 1) probe_reader_locked(1);
++        else if (drain < 0) fail_direct_locked("USB mapping lost while idle");
++    }
+     int value = status;
+     pthread_mutex_unlock(&mutex);
+     return value;
+@@ -662,7 +721,7 @@ void hv_native_touch_ack(uint32_t generation, int value, uint32_t evidence, uint
+             panel.sent_at = now();
+             if ((direct & ENHANCED) && challenge && usb.quiesce) {
+                 last_helper = panel.sent_at;
+-                probe_reader_locked();
++                probe_reader_locked(0);
+                 pthread_mutex_unlock(&mutex);
+                 return;
+             }
+diff --git a/host/native_touch.h b/host/native_touch.h
+index c9ec488dc7198a9d92e7bdb3a42f7e869b6ccf27..54ddbd13d8c26306d3b6b806a83c71326b257187 100644
+--- a/host/native_touch.h
++++ b/host/native_touch.h
+@@ -14,6 +14,14 @@ typedef struct {
+     double usb_ms, max_usb_ms, display_ms, max_display_ms;
+ } HvTouchStats;
+ typedef struct { double sample; uint32_t generation, session; } HvTouchMarker;
++/* Diagnostic counts only. No coordinates or input content. */
++typedef struct {
++    uint32_t began, presses, reads, checks, stalls, filtered;
++    double age;
++    int pending;
++} HvTouchHealth;
++void hv_native_touch_began(unsigned count, unsigned filtered);
++HvTouchHealth hv_native_touch_health(void);
+ void hv_native_touch_measure(int on);
+ HvTouchStats hv_native_touch_stats(void);
+ HvTouchMarker hv_native_touch_take_marker(void);
+diff --git a/ios/Henge/Info.plist b/ios/Henge/Info.plist
+index 6f5d5910526ebc8029b2f3c0b7d7351f41da4873..4ec032ce2eb46c3016447c28a84651dfdba43a76 100644
+--- a/ios/Henge/Info.plist
++++ b/ios/Henge/Info.plist
+@@ -41,7 +41,7 @@
+ 		</dict>
+ 	</array>
+ 	<key>CFBundleVersion</key>
+-	<string>6</string>
++	<string>8</string>
+ 	<key>GCSupportsGameMode</key>
+ 	<true/>
+ 	<key>LSApplicationCategoryType</key>
+diff --git a/ios/Henge/NativeTouchSurface.swift b/ios/Henge/NativeTouchSurface.swift
+index 8b2569763395758c705d54fb0352b3b4bc09a21c..f70fc48a03efcdec927a71176987f64f98adae75 100644
+--- a/ios/Henge/NativeTouchSurface.swift
++++ b/ios/Henge/NativeTouchSurface.swift
+@@ -169,6 +169,7 @@ struct NativeTouchSurface: UIViewRepresentable {
+                 if !lost.isEmpty { lift(Set(lost), stamp: event?.timestamp) }
+             }
+             if generation != hv_native_touch_epoch() || inputToken != hv_native_touch_input_token() { send() }
++            if enhanced { hv_native_touch_began(UInt32(direct.count), 0) }
+             held.formUnion(direct)
+             guard !waitForLift, hv_native_touch_status() == 2 else { waitForLift = true; return }
+             // Preserve a pinch or rotation's original separation. Only the
+@@ -178,7 +179,10 @@ struct NativeTouchSurface: UIViewRepresentable {
+             for touch in direct where fingers.count < (enhanced ? 10 : 5) {
+                 let point = touch.location(in: self)
+                 if enhanced && rejectPalms && touch.type == .direct &&
+-                    TouchV2Policy.broad(radius: Double(touch.majorRadius), tolerance: Double(touch.majorRadiusTolerance)) { continue }
++                    TouchV2Policy.broad(radius: Double(touch.majorRadius), tolerance: Double(touch.majorRadiusTolerance)) {
++                    hv_native_touch_began(0, 1)
++                    continue
++                }
+                 guard imageRect.contains(point) else {
+                     if enhanced && touch.type == .direct { outside[touch] = point }
+                     continue
+diff --git a/ios/Henge/SessionView.swift b/ios/Henge/SessionView.swift
+index cbe567355a38f437aa37009bd668a5b0de0220d2..f58016dff21dcaf6300ed226438c15e06dc15044 100644
+--- a/ios/Henge/SessionView.swift
++++ b/ios/Henge/SessionView.swift
+@@ -876,6 +876,9 @@ struct SessionView: View {
+                                 if nativeTouch.compatibility {
+                                     Text("Using the five-contact profile after setup failed. Toggle Native Touch to retry V2.")
+                                 }
++                                if nativeTouch.ready && nativeTouch.enhanced {
++                                    TouchReaderStatus()
++                                }
+                                 TouchTimingView(enabled: $measuringTouch)
+                             }
+                             Toggle("Try integrated digitiser", isOn: $tryIntegrated)
+@@ -903,8 +906,11 @@ struct SessionView: View {
+                             Text("Waiting for the login helper. After signing in, try Restart Installed Helper before running setup again.")
+                         } else if !nativeTouch.lastFailure.isEmpty {
+                             Text(nativeTouch.lastFailure)
++                        } else if nativeTouch.enhanced && !nativeTouch.ready && nativeTouch.status == 1 {
++                            Text("Checking display association and USB reader. Input resumes after verification.")
++                                .font(.footnote)
+                         } else {
+-                            Text(nativeTouch.ready ? "Touch Display ready. Close Details to use the display." : "Waiting for the touch helper. Reconnect to retry immediately.")
++                            Text(nativeTouch.ready ? "Digitiser connected. Close Details to try touch." : "Waiting for the touch helper. Reconnect to retry immediately.")
+                                 .font(.footnote)
+                         }
+                     }
+@@ -1325,6 +1331,30 @@ private struct DirectTouchDelayControl: View {
+     }
+ }
+ 
++private struct TouchReaderStatus: View {
++    private func reader(_ h: HvTouchHealth) -> String {
++        if h.age < 0 { return "Waiting for a USB read" }
++        if h.age >= 1.5 { return "No recent USB read" }
++        if h.pending != 0 { return "Waiting for the next USB read" }
++        return "USB reader responding"
++    }
++
++    var body: some View {
++        TimelineView(.periodic(from: .now, by: 1)) { _ in
++            let h = hv_native_touch_health()
++            VStack(alignment: .leading, spacing: 4) {
++                Text(reader(h)).font(.subheadline)
++                Text("Finger or pencil starts \(h.began) · Filtered \(h.filtered)")
++                Text("Gestures sent \(h.presses) · USB reads of first press \(h.reads)")
++                Text("Idle checks read \(h.checks) · Stalls \(h.stalls)")
++                Text("Counts cover this connection. USB reads do not confirm that an app acted on the touch.")
++                    .foregroundStyle(.secondary)
++            }
++            .font(.footnote.monospacedDigit())
++        }
++    }
++}
++
+ private struct TouchTimingView: View {
+     @Binding var enabled: Bool
+     @State private var summary = ""
+diff --git a/ios/HengeJITHelper/Info.plist b/ios/HengeJITHelper/Info.plist
+index 5e2b53d275ec9569caad4370ab0b24a46f3639f9..799a642bacc758ed229fc988e8cc5da8c3f26071 100644
+--- a/ios/HengeJITHelper/Info.plist
++++ b/ios/HengeJITHelper/Info.plist
+@@ -23,7 +23,7 @@
+ 	<key>CFBundleShortVersionString</key>
+ 	<string>0.0.2</string>
+ 	<key>CFBundleVersion</key>
+-	<string>6</string>
++	<string>8</string>
+ 	<key>NSBonjourServices</key>
+ 	<array>
+ 		<string>_remotepairing._tcp</string>
+diff --git a/tests/test_usb_touchscreen.c b/tests/test_usb_touchscreen.c
+index 99988d2008839cc415a361cc1ba6e72783bb1552..7fd8e233437cee24fe0511b94baba3eedae059e5 100644
+--- a/tests/test_usb_touchscreen.c
++++ b/tests/test_usb_touchscreen.c
+@@ -442,6 +442,68 @@ static void test_resume(HvXhci *x) {
+     confirm_reader(x,e,nonce);
+     free(saved);
+     puts("Saved panel: fresh epoch, stale input rejected, reader stall and first tap after reattach passed");
++    // Leave the touchscreen completely idle for longer than a full
++    // 16-bit Scan Time wrap. No synthetic contacts, no idle disconnect.
++    HvTouchHealth h=hv_native_touch_health();
++    unsigned checks=h.checks;
++    uint16_t scan=0;
++    for (int i=0; i<13; i++) {
++        nanosleep(&(struct timespec){0,520000000},NULL);
++        assert(hv_native_touch_poll()==HV_TOUCH_READY);
++        assert(hv_native_touch_health().pending && !drained(x));
++        assert(hv_native_touch_poll()==HV_TOUCH_READY && x->ts_rtail-x->ts_rhead==1);
++        if (i==12) {
++            // Race the very first rapid tap against a pending idle check.
++            id++;
++            hv_native_touch_began(1,0);
++            assert(hv_native_touch_submit(e,&id,&point,&point,1));
++            assert(hv_native_touch_submit(e,NULL,NULL,NULL,0));
++        }
++        uint8_t *idle=read_v2(x,0);
++        uint16_t stamp=idle[HV_V2_SCAN] | (idle[HV_V2_SCAN+1]<<8);
++        if (i) assert((uint16_t)(stamp-scan)>0 && (uint16_t)(stamp-scan)<32768);
++        scan=stamp;
++        assert(hv_native_touch_poll()==HV_TOUCH_READY);
++        if (i!=12) assert(drained(x)==1);
++        assert(hv_native_touch_health().checks==++checks);
++    }
++    assert(read_v2(x,1)[2]==id);
++    assert(hv_native_touch_poll()==HV_TOUCH_READY);
++    assert(read_v2(x,1)[2]==(128|id));
++    assert(hv_native_touch_poll()==HV_TOUCH_READY);
++    read_v2(x,0);
++    assert(hv_native_touch_poll()==HV_TOUCH_READY && hv_native_touch_epoch()==e);
++    HvTouchHealth after=hv_native_touch_health();
++    assert(after.began==h.began+1 && after.presses==h.presses+1 && after.reads==h.reads+1);
++    assert(connected(x) && !x->ts_connection_pending);
++    puts("Idle across scan wrap: first tap delivered in order behind the neutral read");
++    // No idle read, even as the helper continues to acknowledge the mapping.
++    nanosleep(&(struct timespec){0,520000000},NULL);
++    assert(hv_native_touch_poll()==HV_TOUCH_READY && !drained(x));
++    nanosleep(&(struct timespec){0,650000000},NULL);
++    hv_native_touch_ack(e,HV_TOUCH_READY,31,nonce);
++    assert(hv_native_touch_poll()==HV_TOUCH_WAITING && drained(x)==1);
++    assert(hv_native_touch_health().stalls==after.stalls+1);
++    nonce=challenge();
++    confirm_reader(x,e,nonce);
++    assert(connected(x) && hv_native_touch_epoch()==e);
++    id++;
++    assert(hv_native_touch_submit(e,&id,&point,&point,1));
++    assert(read_v2(x,1)[2]==id);
++    assert(hv_native_touch_submit(e,NULL,NULL,NULL,0));
++    read_v2(x,1);
++    assert(hv_native_touch_poll()==HV_TOUCH_READY);
++    read_v2(x,0);
++    assert(hv_native_touch_poll()==HV_TOUCH_READY);
++    nanosleep(&(struct timespec){0,520000000},NULL);
++    assert(hv_native_touch_poll()==HV_TOUCH_READY && !drained(x));
++    assert(hv_native_touch_park() && drained(x)==1);
++    nanosleep(&(struct timespec){0,630000000},NULL);
++    hv_native_touch_poll();
++    assert(drained(x)==1 && hv_native_touch_resume());
++    nonce=challenge();
++    confirm_reader(x,e,nonce);
++    puts("Idle stall caught with live helper, verified on same port, no idle polling while parked");
+     // A controller reset while idle must invalidate the cached READY.
+     x->ts_mapped=0;
+     hv_native_touch_ack(e,HV_TOUCH_READY,31,nonce);
