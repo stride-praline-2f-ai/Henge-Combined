@@ -7,8 +7,8 @@ on:
       runner:
         description: Apple Silicon runner
         type: choice
-        options: [macos-26, xcode-27, macos-15]
-        default: macos-26
+        options: [xcode-27, macos-26, macos-15]
+        default: xcode-27
 concurrency:
   group: clean-idream-${{ github.ref }}
   cancel-in-progress: true
@@ -16,7 +16,8 @@ permissions:
   contents: read
 jobs:
   arm64:
-    runs-on: ${{ inputs.runner || 'macos-26' }}
+    needs: portable
+    runs-on: ${{ inputs.runner || 'xcode-27' }}
     timeout-minutes: 90
     defaults:
       run:
@@ -34,13 +35,14 @@ jobs:
           path: engine
           persist-credentials: false
       - name: Select Xcode 26.3 on macOS 15
-        if: ${{ (inputs.runner || 'macos-26') == 'macos-15' }}
+        if: ${{ (inputs.runner || 'xcode-27') == 'macos-15' }}
         run: echo "DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer" >> "$GITHUB_ENV"
       - name: Verify pristine iDream and ARM64 runner
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "ce54699322b49cb532c6ab3801e3179d02cc35b4"
           test -z "$(git status --porcelain)"
+          test "$(git -C ../overlay rev-parse HEAD)" = "$GITHUB_SHA"
           uname -m
           test "$(uname -m)" = arm64
           xcodebuild -version
@@ -108,6 +110,7 @@ jobs:
       - name: Cross compile iPhoneOS engine
         run: |
           set -euo pipefail
+          python3 ../overlay/stamp_build.py "$GITHUB_SHA"
           make -j3 build/ios/core/{machine,translate,mmu,direct,dispatch,sysreg,memop}.o build/ios/host/enter.o
       - name: Compare ARM64 JIT to native execution
         run: |
@@ -275,6 +278,7 @@ jobs:
           xcrun lipo -verify_arch arm64 "$app/$exe"
           codesign --verify --deep --strict "$app"
           strings "$app/$exe" > "$RUNNER_TEMP/strings"
+          grep -F "henge: Efficiency M4 revision=$GITHUB_SHA" "$RUNNER_TEMP/strings"
           grep -F 'iDream direct RAM requested' "$RUNNER_TEMP/strings"
           grep -F 'Direct FastMem (Experimental)' "$RUNNER_TEMP/strings"
           grep -F 'HV_DIRECT_MB' "$RUNNER_TEMP/strings"
@@ -288,13 +292,19 @@ jobs:
           grep -F 'Sustained JIT' "$RUNNER_TEMP/strings"
           grep -F 'Sustained CPU' "$RUNNER_TEMP/strings"
           grep -F 'HV_RX_BATCH' "$RUNNER_TEMP/strings"
-          shasum -a 256 iDream-Efficiency-M4.ipa baseline.txt efficiency.txt benchmarks.csv switches.csv remap.csv stress.txt sync.txt | tee SHA256SUMS
+          printf 'overlay=%s\nengine=%s\nrun=%s/%s/actions/runs/%s\n' "$GITHUB_SHA" "$(git -C ../engine rev-parse HEAD)" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" > build.txt
+          xcodebuild -version >> build.txt
+          shasum -a 256 build.txt iDream-Efficiency-M4.ipa baseline.txt efficiency.txt benchmarks.csv switches.csv remap.csv stress.txt sync.txt | tee SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
           name: iDream-Efficiency-M4
           path: |
             output/iDream-Efficiency-M4.ipa
             output/SHA256SUMS
+            output/build.txt
+            overlay/stamp_build.py
+            overlay/late_stress.c
+            overlay/m4stress.c
             output/benchmarks.csv
             output/switches.csv
             output/remap.csv
@@ -338,6 +348,9 @@ jobs:
           bash ../overlay/eff_check.sh sustained
           git apply ../overlay/efficiency.patch
           bash ../overlay/eff_check.sh efficiency
+          python3 ../overlay/stamp_build.py "$GITHUB_SHA"
+          grep -F "henge: Efficiency M4 revision=$GITHUB_SHA" ios/Henge/Native/henge-vm.c
+          gcc -std=gnu11 -Icore -Ihost -Idevices -Itests -DEFFICIENCY_BUILD -fsyntax-only ../overlay/eff_jit.c
           git diff --check
       - name: Linux alias and permission regression tests
         working-directory: engine
