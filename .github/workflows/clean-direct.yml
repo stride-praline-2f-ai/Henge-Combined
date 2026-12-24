@@ -329,6 +329,15 @@ jobs:
           mkdir -p "$HENGE_RELEASE_ROOT"
           find . -name '*.sh' -exec chmod +x {} +
           zsh ios/scripts/fetch_deps.sh
+          # Xcode 26.3 predates Swift 6.4 module selectors. Translate only
+          # the textual module references in this build's local dependency.
+          if [[ "$IOS_SDK_MAJOR" == 26 ]]; then
+            mod=ios/deps/StikJIT.xcframework/ios-arm64/StikJIT.framework/Modules/StikJIT.swiftmodule
+            for interface in "$mod"/arm64-apple-ios*.swiftinterface; do
+              sed -i '' -E 's/(Swift|Foundation|StikJIT|_Concurrency)::/\1./g' "$interface"
+              xcrun swiftc -frontend -parse "$interface"
+            done
+          fi
           zsh tools/build_ios_restore.sh
           make -j3 ios-lib
           zsh ios/scripts/package_ipa.sh
