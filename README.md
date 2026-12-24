@@ -1,3 +1,5 @@
+> [Experimental Touch Display setup, testing and rollback](TOUCH-DISPLAY.md) · This branch contains source changes. Earlier IPA downloads do not include them.
+
 # Henge Combined Ultimate
 
 **[Download Build 276 · Henge-Combined-Ultimate.ipa](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/download/idream-0.0.3-session-276/Henge-Combined-Ultimate.ipa)** · [Prerelease, source and checksums](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/tag/idream-0.0.3-session-276) · [Test results](DEVELOPMENT_STATUS.md)

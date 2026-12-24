@@ -1,0 +1,870 @@
+From e109d6d180b833a0f0a6c73439057faf94518e36 Mon Sep 17 00:00:00 2001
+From: Codex <codex@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 16:40:40 +0000
+Subject: [PATCH] Deliver mapped display contacts through port 5 and preserve
+ an independent trackpad
+
+---
+ Makefile                              |   2 +-
+ devices/xhci.c                        |   8 ++
+ devices/xhci.h                        |   1 +
+ host/native_touch.c                   | 181 +++++++++++++++++++++++++-
+ host/native_touch.h                   |   7 +-
+ host/vm.c                             |   5 +-
+ ios/Henge/NativeTouchSession.swift    |  17 ++-
+ ios/Henge/NativeTouchSurface.swift    |  49 ++++---
+ ios/Henge/SessionView.swift           |  48 ++++++-
+ ios/Henge/SettingsView.swift          |   6 +
+ tests/test_native_touch.c             |   2 +-
+ tests/test_native_touch_session.swift |  14 ++
+ tests/test_usb_touchscreen.c          | 126 ++++++++++++++++++
+ 13 files changed, 430 insertions(+), 36 deletions(-)
+
+diff --git a/Makefile b/Makefile
+index f5c7891..9166fd3 100644
+--- a/Makefile
++++ b/Makefile
+@@ -449,7 +449,7 @@ $(B)/test_pvg_replay_cost: tests/test_pvg_replay_cost.m $(ENGINE) $(DEV)
+ $(B)/test_pvg_compute_dispatch: tests/test_pvg_compute_dispatch.m devices/pvg_metal.m devices/*.h $(ENGINE) $(filter-out $(B)/pvg_metal.o,$(DEV))
+ 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations $< $(filter %.o,$^) $(METAL_LIBS) -o $@
+ 
+-$(B)/test_usb_touchscreen: tests/test_usb_touchscreen.c $(ENGINE) $(DEV)
++$(B)/test_usb_touchscreen: tests/test_usb_touchscreen.c $(B)/native_touch.o $(ENGINE) $(DEV)
+ 	$(CC) $(CFLAGS) $^ $(METAL_LIBS) -o $@
+ 
+ $(B)/test_segment_jit: tests/test_segment_jit.c tests/segment_jit.S tests/harness.S $(ENGINE)
+diff --git a/devices/xhci.c b/devices/xhci.c
+index c839d60..06c8e75 100644
+--- a/devices/xhci.c
++++ b/devices/xhci.c
+@@ -1304,6 +1304,14 @@ int hv_xhci_touchscreen_connect(HvXhci *x, int connected) {
+     pthread_mutex_lock(&x->mu); x->ts_wanted = connected; x->ts_connection_pending = 1; pthread_mutex_unlock(&x->mu);
+     hv_machine_wake(x->m); return 1;
+ }
++int hv_xhci_touchscreen_drained(HvXhci *x) {
++    if (!x) return -1;
++    pthread_mutex_lock(&x->mu);
++    int ready = x->ts_connected && x->ts_mapped && x->ts_wanted && !x->ts_release_phase;
++    int state = ready ? (x->ts_rhead == x->ts_rtail) : -1;
++    pthread_mutex_unlock(&x->mu);
++    return state;
++}
+ int hv_xhci_touchscreen_connected(HvXhci *x) {
+     if (!x) return 0;
+     pthread_mutex_lock(&x->mu); int c = x->ts_connected; pthread_mutex_unlock(&x->mu); return c;
+diff --git a/devices/xhci.h b/devices/xhci.h
+index 0adcb31..82e23af 100644
+--- a/devices/xhci.h
++++ b/devices/xhci.h
+@@ -156,6 +156,7 @@ void hv_xhci_absolute_cancel(HvXhci *x);
+ int hv_xhci_touchscreen_report(HvXhci *x, const uint8_t report[HV_TS_REPORT_LEN]);
+ int hv_xhci_touchscreen_connect(HvXhci *x, int connected);
+ int hv_xhci_touchscreen_connected(HvXhci *x);
++int hv_xhci_touchscreen_drained(HvXhci *x);
+ void hv_xhci_touchscreen_keepalive(HvXhci *x);
+ int hv_xhci_touchscreen_mapped(HvXhci *x);
+ #define HV_PTR_MAX 32767
+diff --git a/host/native_touch.c b/host/native_touch.c
+index bfa58f5..baa2935 100644
+--- a/host/native_touch.c
++++ b/host/native_touch.c
+@@ -39,7 +39,18 @@ static double env_seconds(const char *name, double fallback) {
+     const char *v = getenv(name);
+     return v && atof(v) > 0 ? atof(v) : fallback;
+ }
++/* In direct mode the companion still associates port 5 with the guest
++   display and renews its lease. Only the host writes contact reports.
++   All state below is protected by mutex and belongs to one epoch. */
++static int direct;
++static struct {
++    Frame down;
++    int mapped, retiring, in_flight;
++    double sent_at, resume_at, last_input;
++} panel;
++
+ static void reset_locked(void) {
++    memset(&panel, 0, sizeof panel);
+     if (usb.connect) usb.connect(usb.context, 0);
+     if (++epoch == 0) epoch = 1;
+     queued = 0; memset(&current, 0, sizeof current);
+@@ -47,6 +58,114 @@ static void reset_locked(void) {
+     status = enabled ? HV_TOUCH_WAITING : HV_TOUCH_OFF;
+     pthread_cond_broadcast(&changed);
+ }
++static int same_ids(const Frame *a, const Frame *b) {
++    return a->count == b->count && !memcmp(a->ids, b->ids, a->count);
++}
++
++static int index_of(const Frame *frame, uint8_t id) {
++    for (size_t i = 0; i < frame->count; ++i)
++        if (frame->ids[i] == id) return (int)i;
++    return -1;
++}
++
++static void pack_contact(uint8_t *out, const Frame *f, size_t i, int down) {
++    unsigned x = (unsigned)(f->x[i] * 32767 + 0.5);
++    unsigned y = (unsigned)(f->y[i] * 32767 + 0.5);
++    out[0] = down ? (uint8_t)(3 | (f->pressure[i] << 2)) : 2;
++    out[1] = f->ids[i];
++    out[2] = (uint8_t)x; out[3] = (uint8_t)(x >> 8);
++    out[4] = (uint8_t)y; out[5] = (uint8_t)(y >> 8);
++}
++
++static void fail_direct_locked(const char *why) {
++    snprintf(reason, sizeof reason, "%s", why);
++    enabled = 0;
++    reset_locked();
++    status = HV_TOUCH_DEVICE;
++}
++
++/* One unconsumed report at most. While a guest is busy, preserve the first
++   frame of each gesture and replace only subsequent motion. Give AppKit a
++   separate lift and retirement before allowing a contact ID to be reused. */
++static void pump_locked(void) {
++    if (!direct || status != HV_TOUCH_READY) return;
++    if (!queued && !panel.down.count && !panel.retiring && !panel.in_flight) return;
++    double t = now();
++    if ((panel.down.count || queued) && t - panel.last_input > 1.0) {
++        fail_direct_locked("touch sender stopped during contact");
++        return;
++    }
++    if (!panel.in_flight && !queued && !panel.retiring) return;
++    if (t < panel.resume_at) return;
++    int drained = usb.drained(usb.context);
++    if (drained < 0 || (!drained && t - panel.sent_at > 1.0)) {
++        fail_direct_locked("USB touchscreen disconnected or stalled");
++        return;
++    }
++    if (!drained) return;
++    if (panel.in_flight) {
++        panel.in_flight = 0;
++        if (panel.retiring) {
++            panel.resume_at = t + 0.060;
++            return;
++        }
++    }
++    if (!queued && !panel.retiring) return;
++
++    uint8_t report[32] = {1};
++    Frame next = {0};
++    int lifting = 0;
++    if (panel.retiring) {
++        next = panel.down;
++    } else {
++        const Frame *want = &queue[0];
++        for (size_t i = 0; i < panel.down.count; ++i) {
++            if (index_of(want, panel.down.ids[i]) < 0) lifting = 1;
++        }
++        if (lifting) {
++            // Keep old positions for lifts. A replacement for a full hand
++            // must wait until all old IDs have been retired.
++            for (size_t i = 0; i < panel.down.count; ++i) {
++                int k = index_of(want, panel.down.ids[i]);
++                uint8_t *out = report + 1 + 6*i;
++                if (k < 0) {
++                    pack_contact(out, &panel.down, i, 0);
++                } else {
++                    pack_contact(out, want, k, 1);
++                    size_t j = next.count++;
++                    next.ids[j] = want->ids[k]; next.pressure[j] = want->pressure[k];
++                    next.x[j] = want->x[k]; next.y[j] = want->y[k];
++                }
++            }
++            report[31] = (uint8_t)panel.down.count;
++        } else {
++            next = *want;
++        }
++        if (!lifting || next.count == want->count) {
++            --queued;
++            memmove(queue, queue + 1, queued * sizeof(Frame));
++        }
++    }
++    if (!lifting) {
++        if (!panel.retiring && same_ids(&panel.down, &next) &&
++            !memcmp(panel.down.x, next.x, next.count * sizeof(double)) &&
++            !memcmp(panel.down.y, next.y, next.count * sizeof(double)) &&
++            !memcmp(panel.down.pressure, next.pressure, next.count)) return;
++        for (size_t i = 0; i < next.count; ++i)
++            pack_contact(report + 1 + 6*i, &next, i, 1);
++        report[31] = (uint8_t)next.count;
++    }
++    if (!usb.report(usb.context, report)) {
++        fail_direct_locked("USB touchscreen rejected the report");
++        return;
++    }
++    panel.down = next;
++    panel.retiring = lifting;
++    panel.in_flight = 1;
++    panel.sent_at = t;
++    panel.resume_at = t + 0.008;
++}
++
+ static void expire_locked(void) {
+     double t = now();
+     /* The guest's own setup runs four phases one after another -- the previous touchscreen
+@@ -99,11 +218,17 @@ static void expire_locked(void) {
+         enabled = 0; reset_locked(); status = HV_TOUCH_TIMEOUT;
+     }
+ }
+-uint32_t hv_native_touch_enable(int on) {
++static uint32_t enable_mode(int on, int use_direct) {
+     pthread_mutex_lock(&mutex);
+-    if (enabled != !!on || (!on && status != HV_TOUCH_OFF)) { enabled = !!on; reset_locked(); }
++    if (enabled != !!on || direct != use_direct || (!on && status != HV_TOUCH_OFF)) {
++        enabled = !!on;
++        direct = use_direct;
++        reset_locked();
++    }
+     uint32_t value = epoch; pthread_mutex_unlock(&mutex); return value;
+ }
++uint32_t hv_native_touch_enable(int on) { return enable_mode(on, 0); }
++uint32_t hv_native_touch_enable_direct(void) { return enable_mode(1, 1); }
+ uint32_t hv_native_touch_reset(void) {
+     pthread_mutex_lock(&mutex); reset_locked(); uint32_t value = epoch;
+     pthread_mutex_unlock(&mutex); return value;
+@@ -115,6 +240,16 @@ int hv_native_touch_status(void) {
+     if (status == HV_TOUCH_OFF) return HV_TOUCH_OFF;
+     pthread_mutex_lock(&mutex); expire_locked(); int value = status; pthread_mutex_unlock(&mutex); return value;
+ }
++/* Called by the existing board poll, including after the final UI lift. */
++int hv_native_touch_poll(void) {
++    if (status == HV_TOUCH_OFF) return HV_TOUCH_OFF;
++    pthread_mutex_lock(&mutex);
++    expire_locked();
++    pump_locked();
++    int value = status;
++    pthread_mutex_unlock(&mutex);
++    return value;
++}
+ int hv_native_touch_submit(uint32_t generation, const uint8_t *ids, const double *x, const double *y, size_t count) {
+     return hv_native_touch_pressure(generation, ids, x, y, NULL, count);
+ }
+@@ -130,6 +265,26 @@ int hv_native_touch_pressure(uint32_t generation, const uint8_t *ids, const doub
+     }
+     pthread_mutex_lock(&mutex); expire_locked();
+     if (!enabled || status != HV_TOUCH_READY || generation != epoch) { pthread_mutex_unlock(&mutex); return 0; }
++    if (direct) {
++        pump_locked();
++        if (status != HV_TOUCH_READY) { pthread_mutex_unlock(&mutex); return 0; }
++        panel.last_input = now();
++        const Frame *last = queued ? &queue[queued-1] : &panel.down;
++        const Frame *prior = queued >= 2 ? &queue[queued-2] : &panel.down;
++        if (same_ids(last, &frame) && !count) {
++            // Idle UI updates and duplicate lifts need no USB traffic.
++        } else if (queued && same_ids(last, &frame) && same_ids(prior, last)) {
++            queue[queued-1] = frame;
++        } else if (queued < QUEUE_SIZE) {
++            queue[queued++] = frame;
++        } else {
++            fail_direct_locked("too many pending touch transitions");
++        }
++        pump_locked();
++        int accepted = status == HV_TOUCH_READY;
++        pthread_mutex_unlock(&mutex);
++        return accepted;
++    }
+     // An unchanged idle frame wakes no one: the companion's long poll holds it.
+     if (!count && !queued && !current.count) {
+         pthread_mutex_unlock(&mutex);
+@@ -144,6 +299,15 @@ int hv_native_touch_pressure(uint32_t generation, const uint8_t *ids, const doub
+ void hv_native_touch_report(uint32_t generation, int value) {
+     pthread_mutex_lock(&mutex); expire_locked();
+     if (enabled && generation == epoch && value >= HV_TOUCH_READY && value <= HV_TOUCH_DEVICE) {
++        if (direct && value == HV_TOUCH_READY && (!panel.mapped || !usb.report || !usb.drained)) {
++            fail_direct_locked("touchscreen did not confirm display mapping");
++            pthread_mutex_unlock(&mutex);
++            return;
++        }
++        if (direct && status == HV_TOUCH_WAITING && value == HV_TOUCH_READY) {
++            panel.sent_at = now();
++            fprintf(stderr, "hengevm: native touch: direct USB ready (epoch %u)\n", epoch);
++        }
+         last_helper = now(); status = value;
+         if (value == HV_TOUCH_READY) reason[0] = 0; /* it worked: last time's words are stale */
+         if (value != HV_TOUCH_READY) {
+@@ -156,13 +320,13 @@ void hv_native_touch_report(uint32_t generation, int value) {
+ size_t hv_native_touch_next(char *json, size_t capacity) {
+     if (capacity < 1024) return 0;
+     pthread_mutex_lock(&mutex); expire_locked();
+-    if (!queued && !(enabled && status == HV_TOUCH_WAITING && !taken)) {
++    if ((direct || !queued) && !(enabled && status == HV_TOUCH_WAITING && !taken)) {
+         struct timespec until; clock_gettime(CLOCK_REALTIME, &until);
+         until.tv_nsec += 250000000;
+         if (until.tv_nsec >= 1000000000) { until.tv_sec++; until.tv_nsec -= 1000000000; }
+         pthread_cond_timedwait(&changed, &mutex, &until); expire_locked();
+     }
+-    if (queued) { current = queue[0]; memmove(queue, queue+1, (--queued)*sizeof(Frame)); }
++    if (!direct && queued) { current = queue[0]; memmove(queue, queue+1, (--queued)*sizeof(Frame)); }
+     /* The companion taking the command is what tells a slow setup from an absent one: from
+        here the wait covers the guest's whole four-phase run. Said once per epoch, so the
+        engine's log says the companion reached the host at all. The taking is marked when the
+@@ -216,7 +380,7 @@ const char *hv_native_touch_last_reason(void) {
+ 
+ void hv_native_touch_set_usb(const HvNativeTouchUSB *transport) {
+     pthread_mutex_lock(&mutex);
+-    enabled = 0; reset_locked();
++    enabled = direct = 0; reset_locked();
+     usb = transport ? *transport : (HvNativeTouchUSB){0};
+     pthread_mutex_unlock(&mutex);
+ }
+@@ -234,6 +398,10 @@ int hv_native_touch_usb_connect(uint32_t generation, int connected) {
+     if (connected != 0 && connected != 1) return 0;
+     pthread_mutex_lock(&mutex); expire_locked();
+     int accepted = enabled && generation == epoch && usb.connect && usb.connect(usb.context, connected);
++    if (accepted && !connected) {
++        panel.mapped = 0;
++        if (direct && status == HV_TOUCH_READY) fail_direct_locked("guest disconnected the touchscreen");
++    }
+     pthread_mutex_unlock(&mutex); return accepted;
+ }
+ 
+@@ -242,7 +410,7 @@ int hv_native_touch_usb_report(uint32_t generation, const uint8_t report[32]) {
+     pthread_mutex_lock(&mutex); expire_locked();
+     /* The startup dispatch is neutral. Contacts cannot precede readiness. */
+     int accepted = enabled && generation == epoch && usb.report &&
+-                   (status == HV_TOUCH_READY || (status == HV_TOUCH_WAITING && report[31] == 0)) &&
++                   ((status == HV_TOUCH_READY && !direct) || (status == HV_TOUCH_WAITING && report[31] == 0)) &&
+                    usb.report(usb.context, report);
+     pthread_mutex_unlock(&mutex); return accepted;
+ }
+@@ -250,5 +418,6 @@ int hv_native_touch_usb_report(uint32_t generation, const uint8_t report[32]) {
+ int hv_native_touch_usb_mapped(uint32_t generation) {
+     pthread_mutex_lock(&mutex); expire_locked();
+     int accepted = enabled && generation == epoch && usb.mapped && usb.mapped(usb.context);
++    if (accepted) panel.mapped = 1;
+     pthread_mutex_unlock(&mutex); return accepted;
+ }
+diff --git a/host/native_touch.h b/host/native_touch.h
+index da871fa..4aff7d1 100644
+--- a/host/native_touch.h
++++ b/host/native_touch.h
+@@ -6,6 +6,9 @@
+ enum { HV_TOUCH_OFF, HV_TOUCH_WAITING, HV_TOUCH_READY, HV_TOUCH_VERSION,
+        HV_TOUCH_PERMISSION, HV_TOUCH_DEVICE, HV_TOUCH_TIMEOUT };
+ uint32_t hv_native_touch_enable(int enabled);
++/* Opt-in direct reports still require a mapped guest helper and READY. */
++uint32_t hv_native_touch_enable_direct(void);
++int hv_native_touch_poll(void);
+ uint32_t hv_native_touch_epoch(void);
+ uint32_t hv_native_touch_reset(void);
+ int hv_native_touch_status(void);
+@@ -22,7 +25,7 @@ void hv_native_touch_report(uint32_t epoch, int status);
+ void hv_native_touch_reason(const char *text);
+ const char *hv_native_touch_last_reason(void);
+ /* The emulator supplies this transport; the guest only associates the USB
+-   device with its display and encodes reports. No virtual-HID grant is needed. */
++   device with its display and, in relay mode, encodes reports. No virtual-HID grant is needed. */
+ typedef struct HvNativeTouchUSB {
+     void *context;
+     int (*connect)(void *context, int connected);
+@@ -30,6 +33,8 @@ typedef struct HvNativeTouchUSB {
+     int (*report)(void *context, const uint8_t report[32]);
+     void (*keepalive)(void *context);
+     int (*mapped)(void *context);
++    /* 1 when the IN ring is clear, 0 for backpressure, -1 on detach. */
++    int (*drained)(void *context);
+ } HvNativeTouchUSB;
+ void hv_native_touch_set_usb(const HvNativeTouchUSB *transport);
+ size_t hv_native_touch_usb_state(char *json, size_t capacity);
+diff --git a/host/vm.c b/host/vm.c
+index 28dd102..0433359 100644
+--- a/host/vm.c
++++ b/host/vm.c
+@@ -151,8 +151,9 @@ static int tu_q(void *c){return hv_xhci_touchscreen_connected(c);}
+ static int tu_r(void *c,const uint8_t r[32]){return hv_xhci_touchscreen_report(c,r);}
+ static void tu_k(void *c){hv_xhci_touchscreen_keepalive(c);}
+ static int tu_m(void *c){return hv_xhci_touchscreen_mapped(c);}
++static int tu_d(void *c){return hv_xhci_touchscreen_drained(c);}
+ static void board_poll(void) {
+-    int nv=hv_native_touch_status()==HV_TOUCH_READY;
++    int nv=hv_native_touch_poll()==HV_TOUCH_READY;
+     if(nv!=tn&&board.usb){tn=nv;hv_xhci_set_native_touch(board.usb,nv);}
+     if (extra_poll) extra_poll();
+     if (!wc_gate_on && hv_vm_gpu_frames() > 0) {
+@@ -359,7 +360,7 @@ int hv_vm_create(const HvVmConfig *c, char *err, size_t errlen) {
+     if (sound_on) hv_audio_attach(board.snd);
+     pause_state = 0;
+     board.poll = board_poll;
+-    if(board.usb){HvNativeTouchUSB t={board.usb,tu_c,tu_q,tu_r,tu_k,tu_m};hv_native_touch_set_usb(&t);}
++    if(board.usb){HvNativeTouchUSB t={board.usb,tu_c,tu_q,tu_r,tu_k,tu_m,tu_d};hv_native_touch_set_usb(&t);}
+     if (board.vusb && getenv("HV_VUSB_PROBE")) hv_usb_probe_start(board.vusb);
+     // The setter and publication share this lock: an older preboot target can
+     // never overwrite a monitor change made while the board was being built.
+diff --git a/ios/Henge/NativeTouchSession.swift b/ios/Henge/NativeTouchSession.swift
+index 029317b..7aee9e9 100644
+--- a/ios/Henge/NativeTouchSession.swift
++++ b/ios/Henge/NativeTouchSession.swift
+@@ -14,6 +14,8 @@ final class NativeTouchSession {
+     private(set) var lastFailure = ""
+     /// The switch's key, also read directly by Settings's toggle.
+     static let key = "nativeTouchRequested"
++    static let directKey = "nativeTouchDirectUSB"
++    private(set) var direct = false
+     /// A setup that runs out of time is tried again this many times: the Mac has to
+     /// enumerate the USB device inside the helper's window, and an emulated macOS
+     /// that is busy can miss it once. Permission and version failures are not retried.
+@@ -42,6 +44,7 @@ final class NativeTouchSession {
+     func changedRequest() {
+         stop()
+         status = 0
++        lastFailure = ""
+         retries = 0
+         HengeLog.log("input", "native touch: \(requested ? "on" : "off")")
+     }
+@@ -53,6 +56,11 @@ final class NativeTouchSession {
+             requested = defaults.bool(forKey: Self.key)
+             changedRequest()
+         }
++        let useDisplay = defaults.bool(forKey: Self.directKey)
++        if direct != useDisplay {
++            changedRequest()
++            direct = useDisplay
++        }
+         let wantsInput = requested && active
+         if !wantsInput {
+             if wasActive { stop() }
+@@ -75,14 +83,15 @@ final class NativeTouchSession {
+         }
+         if !attempted {
+             attempted = true
+-            let epoch = hv_native_touch_enable(1)
++            let epoch = direct ? hv_native_touch_enable_direct() : hv_native_touch_enable(1)
++            HengeLog.log("input", direct ? "Touch Display: direct USB" : "Native Touch: helper relay")
+             HengeLog.log("input", "Asked the Mac's helper, epoch \(epoch)")
+         }
+         status = hv_native_touch_status()
+         ready = status == 2
+         if status == 2 { retries = 0 }
+-        // Only timeouts are transient. Permission and device errors
+-        // remain visible until the user changes the setup or reconnects.
++        // Retry timeouts and bound setup retries. Version and permission
++        // errors need a configuration change.
+         if status == 6 { retryAfter = now() + 2 }
+         if status == 5, retries < Self.setupRetries {
+             retries += 1
+@@ -107,7 +116,7 @@ final class NativeTouchSession {
+                                              .touchReady:status == 2 ? 1 : 0])
+         toldStatus = status
+         toldRequest = requested
+-        lastFailure = String(cString: hv_native_touch_last_reason())
++        lastFailure = status >= 3 ? String(cString: hv_native_touch_last_reason()) : ""
+         // A failure is worth the guest's sentence; being off is not.
+         let said = status >= 3 && !lastFailure.isEmpty ? "; the Mac says: \(lastFailure)" : ""
+         HengeLog.log("input", "native touch: \(Self.describe(status)) (epoch \(hv_native_touch_epoch())\(note.map { "; \($0)" } ?? "")\(said))")
+diff --git a/ios/Henge/NativeTouchSurface.swift b/ios/Henge/NativeTouchSurface.swift
+index ade62c5..4e6347b 100644
+--- a/ios/Henge/NativeTouchSurface.swift
++++ b/ios/Henge/NativeTouchSurface.swift
+@@ -6,9 +6,10 @@ import UIKit
+ struct NativeTouchSurface: UIViewRepresentable {
+     let imageRect: CGRect
+     let revealsControls: Bool
++    let directUSB: Bool
+ 
+     func makeUIView(context: Context) -> Surface { Surface() }
+-    func updateUIView(_ view: Surface, context: Context) { view.configure(imageRect, revealsControls: revealsControls) }
++    func updateUIView(_ view: Surface, context: Context) { view.configure(imageRect, revealsControls: revealsControls, directUSB: directUSB) }
+     static func dismantleUIView(_ view: Surface, coordinator: ()) { view.cancel() }
+ 
+     final class Surface: UIView {
+@@ -30,6 +31,7 @@ struct NativeTouchSurface: UIViewRepresentable {
+         /// a tap's worth (a scroll, a pinch, a Spaces swipe) un-ghosts them.
+         private static let ghostTravel: CGFloat = 24
+         private var unghosted = false
++        private var directUSB = false
+         private let controlsTap = UITapGestureRecognizer()
+ 
+         override init(frame: CGRect) {
+@@ -48,22 +50,15 @@ struct NativeTouchSurface: UIViewRepresentable {
+         }
+         required init?(coder: NSCoder) { fatalError("made in code") }
+ 
+-        func configure(_ rect: CGRect, revealsControls: Bool) {
++        func configure(_ rect: CGRect, revealsControls: Bool, directUSB: Bool) {
++            self.directUSB = directUSB
+             if controlsTap.isEnabled != revealsControls {
+                 controlsTap.isEnabled = revealsControls
+             }
+             if imageRect != rect {
+                 cancel()
+-                // A layout change (the controls, a rotation) moves the image in the view, but the
+-                // guest's display keeps its shape. Resetting the guest's touch session for that
+-                // unplugged a ready touchscreen and asked the helper to set it up again; under a
+-                // full code cache the helper missed the new command and the session timed out.
+-                // Only a change of the display's shape is a new mapping.
+-                let oldAspect = imageRect.width / max(imageRect.height, 1)
+-                let newAspect = rect.width / max(rect.height, 1)
+-                if imageRect != .zero, abs(oldAspect - newAspect) > 0.01 {
+-                    hv_native_touch_reset()
+-                }
++                // The guest geometry acknowledgement owns USB resets. Host
++                // zoom, rotation and letterboxing only change this transform.
+                 imageRect = rect
+                 generation = hv_native_touch_epoch()
+                 waitForLift = !held.isEmpty
+@@ -86,7 +81,10 @@ struct NativeTouchSurface: UIViewRepresentable {
+ 
+         override func didMoveToWindow() {
+             super.didMoveToWindow()
+-            if window == nil { cancel(); heartbeat?.invalidate(); heartbeat = nil }
++            if window == nil {
++                held.removeAll()
++                cancel()
++            }
+         }
+ 
+         func cancel() {
+@@ -98,9 +96,12 @@ struct NativeTouchSurface: UIViewRepresentable {
+ 
+         override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+             let direct = touches.filter { $0.type == .direct || $0.type == .pencil }
++            guard !direct.isEmpty else { return }
+             held.formUnion(direct)
+             guard !waitForLift, hv_native_touch_status() == 2 else { waitForLift = true; return }
+-            if fingers.isEmpty { unghosted = false }
++            // Preserve a pinch or rotation's original separation. Only the
++            // compatibility relay uses the old two-finger pointer workaround.
++            if fingers.isEmpty { unghosted = directUSB }
+             for touch in direct where fingers.count < 5 {
+                 let point = touch.location(in: self)
+                 guard imageRect.contains(point) else { continue }
+@@ -120,8 +121,24 @@ struct NativeTouchSurface: UIViewRepresentable {
+             }
+             send()
+         }
+-        override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) { lift(touches) }
+-        override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { cancel(); lift(touches) }
++        override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
++            // UIKit can deliver a final movement with the lift, particularly
++            // for quick flicks. Preserve it before removing the contact.
++            if directUSB, !waitForLift {
++                var moved = false
++                for i in fingers.indices where touches.contains(fingers[i].touch) {
++                    let point = fingers[i].touch.location(in: self)
++                    if point != fingers[i].point { fingers[i].point = point; moved = true }
++                }
++                if moved { send() }
++            }
++            lift(touches)
++        }
++        override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
++            guard !held.isDisjoint(with: touches) else { return }
++            cancel()
++            lift(touches)
++        }
+         private func lift(_ touches: Set<UITouch>) {
+             held.subtract(touches)
+             fingers.removeAll { touches.contains($0.touch) }
+diff --git a/ios/Henge/SessionView.swift b/ios/Henge/SessionView.swift
+index 2178f24..13be1f4 100644
+--- a/ios/Henge/SessionView.swift
++++ b/ios/Henge/SessionView.swift
+@@ -68,6 +68,7 @@ struct SessionView: View {
+     @State private var zoomFollowing: Task<Void, Never>?
+     @State private var helperRunning = false
+     @AppStorage(NativeTouchSession.key) private var nativeTouchEnabled = false
++    @AppStorage(NativeTouchSession.directKey) private var directUSB = false
+     @State private var nativeTouch = NativeTouchSession()
+     @State private var shown = CGSize(width: 0.5, height: 0.5) // how much of the Mac's screen the zoomed view shows
+     @Environment(\.scenePhase) private var scenePhase
+@@ -186,7 +187,7 @@ struct SessionView: View {
+                     .position(x: layout.screen.midX, y: layout.screen.midY)
+                 if state != 2 {
+                     if nativeTouch.ready && !display.isExternal {
+-                        NativeTouchSurface(imageRect: layout.screen.offsetBy(dx: -layout.touch.minX, dy: -layout.touch.minY), revealsControls: controlsHidden).frame(width: layout.touch.width, height: layout.touch.height).position(x: layout.touch.midX, y: layout.touch.midY)
++                        NativeTouchSurface(imageRect: layout.screen.offsetBy(dx: -layout.touch.minX, dy: -layout.touch.minY), revealsControls: controlsHidden, directUSB: nativeTouch.direct).frame(width: layout.touch.width, height: layout.touch.height).position(x: layout.touch.midX, y: layout.touch.midY)
+                     } else {
+                     Trackpad(
+                         touchMode: touchMode,
+@@ -296,7 +297,7 @@ struct SessionView: View {
+             .onChange(of: full) { localScene = $0 }
+             .onChange(of: insets) { sceneInsets = $0 }
+             .onChange(of: layout.screen) { _ in
+-                if !zoomed { henge_vm_absolute_cancel(); hv_native_touch_reset() }
++                if !zoomed { henge_vm_absolute_cancel() }
+             }
+             .task(id: bootAttempt) { await run(viewport: full) }
+             .onChange(of: layout.shown) { shown = $0 }
+@@ -513,14 +514,14 @@ struct SessionView: View {
+         return VStack(spacing: 0) {
+             ZStack {
+                 Trackpad(
+-                    touchMode: touchMode,
++                    touchMode: nativeTouch.ready ? .trackpad : touchMode,
+                     pointerSpeed: mouseSpeed,
+                     scrollSpeed: scrollSpeed,
+                     reverseScrolling: reverseScrolling,
+                     onToggleHud: toggleControlsFromGesture
+                 )
+                 if compact {
+-                    Text(touchMode == .trackpad ? L10n.text("Sill Trackpad") : L10n.text("Direct Touch"))
++                    Text(nativeTouch.ready || touchMode == .trackpad ? L10n.text("Sill Trackpad") : L10n.text("Direct Touch"))
+                         .font(.system(size: 14)).foregroundStyle(Desk.faint).allowsHitTesting(false)
+                 } else {
+                     VStack(spacing: 6) {
+@@ -583,7 +584,29 @@ struct SessionView: View {
+         UIImpactFeedbackGenerator(style: .light).impactOccurred()
+     }
+ 
+-    private func touchModeSwitch(onGlass: Bool) -> some View {
++    @ViewBuilder private func touchModeSwitch(onGlass: Bool) -> some View {
++        if nativeTouch.ready {
++            Menu {
++                Button("Switch to Trackpad") {
++                    nativeTouchEnabled = false
++                    selectTouchMode(.trackpad)
++                }
++                Button("Switch to Direct Pointer") {
++                    nativeTouchEnabled = false
++                    selectTouchMode(.directPointer)
++                }
++            } label: {
++                Label(nativeTouch.direct ? "Touch Display" : "Native Touch", systemImage: "hand.tap.fill")
++                    .font(.caption).lineLimit(1).minimumScaleFactor(0.7)
++            }
++            .foregroundStyle(onGlass ? Color.white : Desk.text)
++            .accessibilityHint("Choose another input mode")
++        } else {
++            pointerModeSwitch(onGlass: onGlass)
++        }
++    }
++
++    private func pointerModeSwitch(onGlass: Bool) -> some View {
+         HStack(spacing: 2) {
+             modeSegment(
+                 mode: .trackpad,
+@@ -883,6 +906,21 @@ struct SessionView: View {
+                                         thermal: thermalState)
+                 }
+                 Section("Automatic diagnostics") { DiagnosticShare() }
++                Section("Touch input") {
++                    Toggle("Native Touch (macOS 27.2+)", isOn: $nativeTouchEnabled)
++                    if nativeTouchEnabled {
++                        Toggle("Touch Display (experimental)", isOn: $directUSB)
++                        if !Sharing.allowed("folder") {
++                            Text("Enable Shared folder and guest helper in Guest access before starting this Mac.")
++                        } else if !Sharing.helperRunning {
++                            Text("Waiting for Henge Helper inside this Mac. Install it or check that it is running.")
++                        } else if !nativeTouch.lastFailure.isEmpty {
++                            Text(nativeTouch.lastFailure)
++                        } else {
++                            Text("Close Details to resume touch on the local display. Laptop layout keeps a separate trackpad below the screen.")
++                        }
++                    }
++                }
+                 Section("Local display and power") {
+                     Picker("Layout", selection: $layoutMode) {
+                         Text("Automatic").tag(LocalLayout.automatic.rawValue)
+diff --git a/ios/Henge/SettingsView.swift b/ios/Henge/SettingsView.swift
+index 1b384bb..d7c0871 100644
+--- a/ios/Henge/SettingsView.swift
++++ b/ios/Henge/SettingsView.swift
+@@ -49,6 +49,7 @@ struct SettingsView: View {
+     @AppStorage(TrackpadTouchMode.storageKey) private var sillTouchMode = TrackpadTouchMode.trackpad.rawValue
+     @AppStorage(EngineTuning.powerKey) private var powerPolicy = EngineTuning.PowerPolicy.automatic.rawValue
+     @AppStorage(NativeTouchSession.key) private var nativeTouch = false
++    @AppStorage(NativeTouchSession.directKey) private var directUSB = false
+     @AppStorage(EngineTuning.refreshKey) private var refreshRate = 60
+     @AppStorage(EngineTuning.fastFlushKey) private var fastFlush = true
+     @AppStorage(EngineTuning.pCoreQosKey) private var pCoreQos = false
+@@ -153,6 +154,11 @@ struct SettingsView: View {
+                         Toggle("Ignore physical mouse wheel", isOn: $disableWheel)
+                         Toggle(L10n.text("Natural Scrolling"), isOn: $reverseScrolling)
+                         Toggle(L10n.text("Native Touch (macOS 27.2+)"), isOn: $nativeTouch)
++                        if nativeTouch {
++                            Toggle("Touch Display (experimental)", isOn: $directUSB)
++                            Text("Send each finger directly to the virtual USB display. Try a one-finger scroll, pinch or three-finger swipe. Turn this off to use the original helper relay.")
++                                .font(.footnote).foregroundStyle(.secondary)
++                        }
+                         Text(L10n.text("Enable Shared folder and guest helper in Guest access, then install Henge Helper on your Mac. Up to five contacts, including Pencil. Trackpad stays available until the helper connects.")).font(.footnote).foregroundStyle(.secondary)
+                         VStack(alignment: .leading, spacing: 4) {
+                             Text(L10n.text("Scroll Speed"))
+diff --git a/tests/test_native_touch.c b/tests/test_native_touch.c
+index f62c0f8..c05f105 100644
+--- a/tests/test_native_touch.c
++++ b/tests/test_native_touch.c
+@@ -277,7 +277,7 @@ int main(void) {
+     http("/.henge/native-touch", NULL, response, sizeof response, socket_path);
+     assert(strstr(response, "\"enabled\":false") && strstr(response, "\"contacts\":[]"));
+     USB usb = {0};
+-    HvNativeTouchUSB transport = {&usb, usb_connect, usb_connected, usb_report, usb_heartbeat, usb_mapped};
++    HvNativeTouchUSB transport = {&usb, usb_connect, usb_connected, usb_report, usb_heartbeat, usb_mapped, NULL};
+     hv_native_touch_set_usb(&transport);
+     e = hv_native_touch_enable(1);
+     http("/.henge/native-touch", NULL, response, sizeof response, socket_path);
+diff --git a/tests/test_native_touch_session.swift b/tests/test_native_touch_session.swift
+index ef2a2ca..ef18aa8 100644
+--- a/tests/test_native_touch_session.swift
++++ b/tests/test_native_touch_session.swift
+@@ -72,6 +72,20 @@ import Foundation
+         session.stop()
+         precondition(!session.ready && hv_native_touch_status() == 0)
+         precondition(NativeTouchSession(defaults: defaults).requested, "Stopping must preserve the choice")
++        defaults.set(true, forKey: NativeTouchSession.directKey)
++        session.poll(active: true, helperRunning: true)
++        let directEpoch = hv_native_touch_epoch()
++        precondition(session.direct && !session.ready)
++        hv_native_touch_report(directEpoch, 2)
++        session.poll(active: true, helperRunning: true)
++        precondition(!session.ready && session.status == 5 && session.lastFailure.contains("mapping"))
++        defaults.set(false, forKey: NativeTouchSession.directKey)
++        session.poll(active: true, helperRunning: true)
++        precondition(!session.direct && hv_native_touch_epoch() != directEpoch)
++        hv_native_touch_report(hv_native_touch_epoch(), 2)
++        session.poll(active: true, helperRunning: true)
++        precondition(session.ready && session.lastFailure.isEmpty)
++        session.stop()
+         print("native touch session: persistence, delayed helper, suspend, fallback and automatic retry passed")
+     }
+ }
+diff --git a/tests/test_usb_touchscreen.c b/tests/test_usb_touchscreen.c
+index d018698..a318cd8 100644
+--- a/tests/test_usb_touchscreen.c
++++ b/tests/test_usb_touchscreen.c
+@@ -1,6 +1,8 @@
+ /* Exercise the guest-facing USB path, without a ROM or a guest installation. */
+ #include "machine.h"
+ #include "xhci.h"
++#include "native_touch.h"
++#include <time.h>
+ #include <assert.h>
+ #include <stdio.h>
+ #include <stdlib.h>
+@@ -59,6 +61,129 @@ static void finish_release(HvXhci *x, const uint8_t lifted[HV_TS_REPORT_LEN], co
+     assert(!hv_xhci_touchscreen_connected(x));
+     assert(x->ts_rhead == x->ts_rtail && !x->ts_state[31]);
+ }
++/* Drive the same host API used by UIKit and consume the result through the
++   guest's interrupt endpoint. No guest helper encodes these contacts. */
++static int attach(void *x, int on) { return hv_xhci_touchscreen_connect(x, on); }
++static int connected(void *x) { return hv_xhci_touchscreen_connected(x); }
++static int send_report(void *x, const uint8_t *r) { return hv_xhci_touchscreen_report(x, r); }
++static void keepalive(void *x) { hv_xhci_touchscreen_keepalive(x); }
++static int mapped(void *x) { return hv_xhci_touchscreen_mapped(x); }
++static int drained(void *x) { return hv_xhci_touchscreen_drained(x); }
++
++static void expect_report(HvXhci *x, const uint8_t expected[32]) {
++    for (int i = 0; i < 250 && drained(x) == 1; ++i) {
++        struct timespec delay = {0, 2000000};
++        nanosleep(&delay, NULL);
++        assert(hv_native_touch_poll() == HV_TOUCH_READY);
++    }
++    assert(drained(x) == 0);
++    receive(x, expected);
++    assert(drained(x) == 1);
++}
++
++static void test_direct(HvXhci *x) {
++    HvNativeTouchUSB usb = {x, attach, connected, send_report, keepalive, mapped, drained};
++    hv_native_touch_set_usb(&usb);
++    uint8_t idle[32] = {1};
++    uint8_t ids[] = {1, 2, 3, 4, 5};
++    double a[] = {0, 1, 0.5, 0.25, 0.75};
++    double b[] = {1, 0, 0.25, 0.5, 1};
++    uint8_t pressure[] = {0, 0, 0, 0, 63};
++    char json[1024];
++    uint32_t e = hv_native_touch_enable_direct();
++    hv_native_touch_report(e, HV_TOUCH_READY);
++    assert(hv_native_touch_status() == HV_TOUCH_DEVICE); // unassociated
++    e = hv_native_touch_enable_direct();
++    assert(hv_native_touch_next(json, sizeof json) && strstr(json, "\"enabled\":true"));
++    assert(hv_native_touch_usb_connect(e, 1));
++    hv_xhci_poll(x);
++    assert(hv_native_touch_usb_mapped(e));
++    assert(!hv_native_touch_submit(e, ids, a, b, 2));
++    assert(hv_native_touch_usb_report(e, idle));
++    receive(x, idle);
++    hv_native_touch_report(e, HV_TOUCH_READY);
++    assert(!hv_native_touch_usb_report(e, idle)); // exactly one writer
++    assert(!hv_native_touch_submit(e-1, ids, a, b, 2));
++    assert(!hv_native_touch_submit(e, ids, a, b, 6));
++    assert(hv_native_touch_submit(e, ids, a, b, 2));
++    uint8_t pinch[32] = {1, 3,1,0,0,255,127, 3,2,255,127,0,0};
++    pinch[31] = 2;
++    // Leave the first frame unread. A burst must preserve both contact
++    // origins, the final movement, the partial lift and the complete lift.
++    for (int i = 0; i < 300; ++i) {
++        a[0] = (double)i / 299;
++        assert(hv_native_touch_submit(e, ids, a, b, 2));
++    }
++    assert(hv_native_touch_submit(e, ids+1, a+1, b+1, 1));
++    assert(hv_native_touch_submit(e, NULL, NULL, NULL, 0));
++    assert(x->ts_rtail - x->ts_rhead == 1);
++    assert(hv_native_touch_next(json, sizeof json) && strstr(json, "\"contacts\":[]"));
++    expect_report(x, pinch);
++    pinch[3] = 255; pinch[4] = 127;
++    expect_report(x, pinch);
++    pinch[1] = 2;
++    expect_report(x, pinch);
++    uint8_t one[32] = {1, 3,2,255,127,0,0};
++    one[31] = 1;
++    expect_report(x, one);
++    one[1] = 2;
++    expect_report(x, one);
++    expect_report(x, idle);
++    a[0] = 0;
++    uint8_t hand[32] = {1, 3,1,0,0,255,127, 3,2,255,127,0,0,
++        3,3,0,64,0,32, 3,4,0,32,0,64, 255,5,255,95,255,127, 5};
++    assert(hv_native_touch_pressure(e, ids, a, b, pressure, 5));
++    expect_report(x, hand);
++    // A sixth distinct finger replacing an old one requires a lift first.
++    ids[4] = 6;
++    assert(hv_native_touch_pressure(e, ids, a, b, pressure, 5));
++    hand[25] = 2;
++    expect_report(x, hand);
++    uint8_t four[32] = {0};
++    memcpy(four, hand, 25); four[31] = 4;
++    expect_report(x, four);
++    hand[25] = 255; hand[26] = 6;
++    expect_report(x, hand);
++    // A second tap with the same ID has a distinct down after the release.
++    assert(hv_native_touch_submit(e, NULL, NULL, NULL, 0));
++    assert(hv_native_touch_submit(e, ids, a, b, 1));
++    for (int i = 0; i < 5; ++i) hand[1 + 6*i] = 2;
++    expect_report(x, hand);
++    expect_report(x, idle);
++    uint8_t tap[32] = {1, 3,1,0,0,255,127};
++    tap[31] = 1;
++    expect_report(x, tap);
++    assert(hv_native_touch_reset() != e);
++    assert(!hv_native_touch_submit(e, ids, a, b, 1));
++    hv_xhci_poll(x);
++    tap[1] = 2;
++    finish_release(x, tap, idle);
++    // A helper heartbeat alone must not keep a finger down if the UI dies.
++    e = hv_native_touch_enable_direct();
++    assert(hv_native_touch_usb_connect(e, 1));
++    hv_xhci_poll(x);
++    assert(hv_native_touch_usb_mapped(e));
++    hv_native_touch_report(e, HV_TOUCH_READY);
++    assert(hv_native_touch_submit(e, ids, a, b, 1));
++    tap[1] = 3;
++    expect_report(x, tap);
++    struct timespec stall = {1, 50000000};
++    nanosleep(&stall, NULL);
++    hv_native_touch_report(e, HV_TOUCH_READY);
++    assert(hv_native_touch_poll() == HV_TOUCH_DEVICE);
++    assert(strstr(hv_native_touch_last_reason(), "sender stopped"));
++    hv_xhci_poll(x);
++    tap[1] = 2;
++    finish_release(x, tap, idle);
++    // Switch back to relay mode. No old direct state may reach its reader.
++    e = hv_native_touch_enable(1);
++    hv_native_touch_report(e, HV_TOUCH_READY);
++    assert(hv_native_touch_submit(e, ids, a, b, 2));
++    assert(hv_native_touch_next(json, sizeof json) && strstr(json, "\"id\":2"));
++    hv_native_touch_set_usb(NULL);
++    puts("Touch Display: mapping, direct USB, backpressure, five contacts, pressure, lifts and reset passed");
++}
++
+ int main(void) {
+     assert(hv_machine_init(&machine, 1 << 20) == 0);
+     assert(hv_machine_add_ram(&machine, BASE, sizeof memory, memory, 0) == 0);
+@@ -224,6 +349,7 @@ int main(void) {
+     HvXhci *normal = hv_xhci_create(&machine, &bus);
+     assert(normal && normal->ts_enabled && !normal->ts_connected);
+     assert((normal->pci.bar_read(&normal->pci, 0, 4, 4) >> 24) == 5);
++    test_direct(normal);
+     puts("USB touchscreen: descriptors, transfers, lifts, validation, overflow, reset, hot-plug and watchdog passed");
+     return 0;
+ }
