@@ -2,13 +2,30 @@
 
 This branch builds pristine JacobSalih/iDream at ce54699322b49cb532c6ab3801e3179d02cc35b4 with direct.patch, selective.patch, touch.patch, hybrid.patch, sustained.patch and efficiency.patch applied in that order. The previous Direct Touch IPA remains on experiment/idream-direct-touch. This branch adds no app entitlements. Sign the IPA as usual and use the normal iDream JIT setup. Back up existing disks and shut down macOS completely before changing builds or strategies. The app identifier stays the same.
 
+## Building when a hosted Apple runner is unavailable
+
+If the ARM64 job ends with no steps and a runner acquisition error, retry only the failed job. The portable job cannot produce an IPA. A local Apple Silicon Mac can run the same ARM64 checks and packaging commands using the workflow in this checkout. This leaves the existing VM and installed app alone.
+
+Use a clean, trusted checkout of this branch, native arm64 Terminal, Python 3.9+, PyYAML, Git, an Xcode installation selected with the iPhoneOS SDK (Xcode 27.1 worked for Sustained), XcodeGen, CMake, Meson, Ninja, pkg-config and Rust with the aarch64-apple-ios target. Set up the tools before compiling. Run from the repository root. The check mode works on Linux as well.
+
+```sh
+python3 -m venv "$HOME/.venvs/henge-m4"
+source "$HOME/.venvs/henge-m4/bin/activate"
+python3 -m pip install PyYAML
+python3 build_local.py --check
+```
+
+On the Mac, if any build dependencies are missing, the corresponding setup commands are `brew install xcodegen cmake meson ninja pkg-config` and `rustup target add aarch64-apple-ios` with Homebrew and rustup installed. Run `python3 build_local.py` to build. The script executes the checkout's workflow commands and upstream build scripts, so review them before running a different revision.
+
+The builder fetches pinned iDream and Husk sources in a fresh temporary workspace, checks the patch stack, runs both versions of the ARM64 tests and benchmarks, and verifies the package and its checksums. It prints the workspace location before starting. Copy the output folder to permanent storage after success. The build receipt says `run=local`. Nothing is uploaded or published. This path covers the ARM64 job only. It does not replace the separate Linux tests or on-device validation.
+
 ## Changes from Sustained M4
 
 The parent is [32db060](https://github.com/stride-praline-2f-ai/Henge-Combined/commit/32db060a7ff49e9f099c9c1a365caa46b0aaab15). CI verifies the original five patch hashes against the Sustained M4 artifact. Use that build to roll back after a clean guest shutdown.
 
 * Adapted from [oliverames, Henge #176](https://github.com/Leviidev/Henge/pull/176) at 2e3b79c. CPU 0 drains up to 32 already waiting RX frames per batch. Single frames need no timer. When fewer than 32 slots are free, the consumer releases each one immediately. The first unaccepted frame stays queued. Set HV_RX_BATCH=1 in Documents/henge-env.txt and restart the VM for per-frame delivery. This is independent of the FastMem batch control. The PCI layer already filters repeated level assertions, so the test counts requests to assert INTx. Socket buffers, compiler flags, Metal retry, TX, DNS and discovery stay as on Sustained.
 * Adapted from [Leviidev, Henge #250](https://github.com/Leviidev/Henge/pull/250) at ba06f2a. Private interrupt changes can refresh a single CPU. Shared interrupts retain global refreshes, including an immediate refresh when routing changes. Block records occupy 64 bytes with full generation counters. The narrow page-end recheck uses a single conditional branch. A 16-byte access already has an exact tag test. The late FastMem probe, permission checks, retry targets and CPU ownership rules are preserved.
-* Both versions run the same device and memory boundary cases. Test-only code counts priority scans and emitted words. The release adds no default logging. Thermal and frame diagnostics now include a CPU 0 JIT sample when the publication lock is free. Results measure synthetic work. Compare the same web workload, network, settings, charge state and initial thermal state on the device before drawing conclusions. Check for missed input, network stalls, frame pacing and thermal transitions over 20 minutes. Use separate cold starts for each build.
+* Both versions run the same device and memory boundary cases. Test-only code counts priority scans and emitted words. The workflow adds a single startup line with the overlay revision and cold or resume path. Performance counters remain opt-in. Thermal and frame diagnostics now include a CPU 0 JIT sample when the publication lock is free. Results measure synthetic work. Compare the same web workload, network, settings, charge state and initial thermal state on the device before drawing conclusions. Check for missed input, network stalls, frame pacing and thermal transitions over 20 minutes. Use separate cold starts for each build.
 
 ## JIT and interrupt checks for the fork
 
