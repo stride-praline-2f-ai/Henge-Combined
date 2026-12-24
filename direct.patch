@@ -39,10 +39,10 @@ index aa9b938a7a15b74cc76afaa507c1efd96a5acdb9..b0663d04561d1a10c31288f8569de3a3
         [slot][EL0, EL1, EL1 with PAN, unused]: a slot's three in one 128-byte cache line. */
 diff --git a/core/direct.c b/core/direct.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..3ca69358ddf0a7e4f90db082ef343b2eb401e386
+index 0000000000000000000000000000000000000000..5581f60fa35373d140e60e7aa869be223734429f
 --- /dev/null
 +++ b/core/direct.c
-@@ -0,0 +1,169 @@
+@@ -0,0 +1,170 @@
 +#include "direct.h"
 +#include <mach/mach.h>
 +#include <mach/mach_time.h>
@@ -118,6 +118,7 @@ index 0000000000000000000000000000000000000000..3ca69358ddf0a7e4f90db082ef343b2e
 +static void resize_window(HvCpu *cpu, unsigned mb) {
 +    HvDirect *d = cpu->pc_state->direct;
 +    dm_detach(cpu);
++    dm_reset_filter(cpu, d);
 +    release_window(d);
 +    d->healthy = d->busy = 0;
 +    while (mb && !reserve(d, mb)) {
@@ -192,11 +193,11 @@ index 0000000000000000000000000000000000000000..3ca69358ddf0a7e4f90db082ef343b2e
 +    hv_direct_adjust(cpu, available);
 +    if (cpu->m->direct_stats && (++d->polls % 10 == 0 || d->stopped))
 +        fprintf(stderr, "FastMem CPU %u MiB=%llu availableMiB=%llu probes=%llu loads=%llu stores=%llu "
-+                "fills=%llu maps=%llu conflicts=%llu deferred=%llu evictions=%llu failures=%llu\n",
++                "fills=%llu skipped=%llu maps=%llu conflicts=%llu deferred=%llu evictions=%llu failures=%llu\n",
 +                cpu->index, d->size / DM_MIB, (unsigned long long)available,
 +                (unsigned long long)cpu->dm_probes, (unsigned long long)cpu->dm_hits[0],
 +                (unsigned long long)cpu->dm_hits[1], (unsigned long long)d->fills,
-+                (unsigned long long)d->maps, (unsigned long long)d->conflicts,
++                (unsigned long long)d->skipped, (unsigned long long)d->maps, (unsigned long long)d->conflicts,
 +                (unsigned long long)d->deferred, (unsigned long long)d->evictions,
 +                (unsigned long long)d->failures);
 +}
@@ -214,10 +215,10 @@ index 0000000000000000000000000000000000000000..3ca69358ddf0a7e4f90db082ef343b2e
 +}
 diff --git a/core/direct.h b/core/direct.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..85dc4e83b7b46a603ecbc366b8e8492f35e42508
+index 0000000000000000000000000000000000000000..6c5cdffa221aed794a5b192b491e832237b6bd1a
 --- /dev/null
 +++ b/core/direct.h
-@@ -0,0 +1,147 @@
+@@ -0,0 +1,193 @@
 +#ifndef IDREAM_DIRECT_H
 +#define IDREAM_DIRECT_H
 +
@@ -244,6 +245,9 @@ index 0000000000000000000000000000000000000000..85dc4e83b7b46a603ecbc366b8e8492f
 +    uintptr_t base;
 +    uint64_t size, count;
 +    uint64_t maps, failures, clears, fills, conflicts, deferred, evictions;
++    uint16_t displaced[HV_TLB_SIZE]; /* TLB-first admission hints, no permissions */
++    uint64_t skipped;
++    unsigned marked;
 +    uint64_t last_conflicts, last_fills, next_check, interval;
 +    unsigned healthy, busy, polls, ceiling;
 +    int stopped;
@@ -282,6 +286,25 @@ index 0000000000000000000000000000000000000000..85dc4e83b7b46a603ecbc366b8e8492f
 +        tags[0] = tags[1] = 0;
 +    }
 +}
++/* A positive bit may be stale. A negative bit, checked inside walk_seq,
++   proves that no alias in this TLB bucket needs a posted invalidation.
++   A full clear revokes all permissions before clearing any bits. */
++static inline void dm_reset_filter(HvCpu *cpu, HvDirect *d) {
++    if (!d->marked) return;
++    for (unsigned i = 0; i < HV_TLB_SIZE / 64; i++)
++        __atomic_store_n(&cpu->pc_state->direct_used[i], 0, __ATOMIC_RELEASE);
++    d->marked = 0;
++}
++static inline int dm_needs_owner(HvCpu *cpu, uint64_t va, uint64_t pages) {
++    if (!cpu->m || !cpu->m->direct_enabled) return 0;
++    if (!cpu->m->direct_late || pages > 64) return 1;
++    for (uint64_t i = 0; i < pages; i++) {
++        unsigned k = ((va >> HV_TLB_PAGE_BITS) + i) & (HV_TLB_SIZE - 1);
++        uint64_t bits = __atomic_load_n(&cpu->pc_state->direct_used[k / 64], __ATOMIC_ACQUIRE);
++        if (bits & (1ull << (k % 64))) return 1;
++    }
++    return 0;
++}
 +static inline void dm_drop(HvCpu *cpu, uint64_t va, uint64_t len) {
 +    HvDirect *d = cpu->dm;
 +    if (!d || !len) return;
@@ -289,6 +312,7 @@ index 0000000000000000000000000000000000000000..85dc4e83b7b46a603ecbc366b8e8492f
 +    uint64_t n = len >= d->size ? d->count : (off + len + DM_PAGE - 1) >> HV_TLB_PAGE_BITS;
 +    if (n >= d->count) {
 +        d->clears++;
++        if (!d->marked) return;
 +        for (size_t i = 0; i < d->count / 64; i++) {
 +            uint64_t used = d->used[i];
 +            if (!used) continue;
@@ -296,6 +320,7 @@ index 0000000000000000000000000000000000000000..85dc4e83b7b46a603ecbc366b8e8492f
 +            for (; used; used &= used - 1)
 +                dm_invalidate_slot(&d->slots[i * 64 + __builtin_ctzll(used)]);
 +        }
++        dm_reset_filter(cpu, d);
 +        return;
 +    }
 +    for (uint64_t i = 0; i < n; i++) {
@@ -305,8 +330,11 @@ index 0000000000000000000000000000000000000000..85dc4e83b7b46a603ecbc366b8e8492f
 +    }
 +}
 +
++static inline uint16_t dm_fingerprint(uint64_t page) {
++    return (uint16_t)((page >> 28) ^ (page >> 43)) | 0x8000;
++}
 +static inline void dm_fill(HvCpu *cpu, uint64_t va, int el, const HvWalk *w, HvRam *ram,
-+                           uint64_t page_pa, uint64_t pg, const HvTlbEntry *e) {
++                           uint64_t page_pa, uint64_t pg, const HvTlbEntry *e, uint64_t previous) {
 +    HvDirect *d = cpu->dm;
 +    if (!d || d->stopped) return;
 +    unsigned k = DM_SLOT(d, va);
@@ -326,6 +354,19 @@ index 0000000000000000000000000000000000000000..85dc4e83b7b46a603ecbc366b8e8492f
 +    uintptr_t source = (uintptr_t)(ram->host + (page_pa - ram->pa));
 +    if (!source || (source & (DM_PAGE - 1))) return;
 +    d->fills++;
++    unsigned idx = (va >> HV_TLB_PAGE_BITS) & (HV_TLB_SIZE - 1);
++    if (cpu->m->direct_late && !same) {
++        /* Do not pay for a Mach mapping on the first touch. Remember
++           which page the TLB evicted. A,B,A at one index admits A.
++           A hash collision affects cost only. Every permission still
++           comes from the current walk. */
++        uint16_t prior = d->displaced[idx];
++        d->displaced[idx] = previous == HV_TLB_INVALID ? 0 : dm_fingerprint(previous + HV_TLB_ADJ);
++        if (previous == HV_TLB_INVALID || previous == tag || prior != dm_fingerprint(va)) {
++            d->skipped++;
++            return;
++        }
++    }
 +    /* A one-off conflict should not evict a hot alias. A second matching
 +       challenger wins. Same-VA remaps must always take effect immediately.
 +       The TLB always gets the refill, even when admission is deferred. */
@@ -358,6 +399,12 @@ index 0000000000000000000000000000000000000000..85dc4e83b7b46a603ecbc366b8e8492f
 +        d->maps++;
 +        s->source = source;
 +        s->code = ram->code_pages + pg;
++    }
++    d->marked = 1;
++    if (cpu->m->direct_late) {
++        uint64_t *bits = &cpu->pc_state->direct_used[idx / 64];
++        uint64_t old = __atomic_load_n(bits, __ATOMIC_RELAXED);
++        __atomic_store_n(bits, old | (1ull << (idx % 64)), __ATOMIC_RELEASE);
 +    }
 +    d->used[k / 64] |= 1ull << (k % 64);
 +    if (e->read_tag == tag) s->tag[table][0] = tag;
@@ -432,18 +479,20 @@ index 0513f9b02a45d3471ae706bb17bdd4e6f2ae29f9..a57bf98c6168cb0d1fb93a814ddeda71
      if (m->ncpus <= (int)index) m->ncpus = (int)index + 1;
      if (index == 0) m->cpu = cpu;
 diff --git a/core/machine.h b/core/machine.h
-index 1faad395939ca05be6393aa9fe1826dbfaa49ccf..adc547ef1a84cd0f5bbc94e8538e368d277994c7 100644
+index 1faad395939ca05be6393aa9fe1826dbfaa49ccf..e521e30b68d10bedf98d545ed1ee9f1495db2261 100644
 --- a/core/machine.h
 +++ b/core/machine.h
-@@ -163,6 +163,7 @@ typedef struct HvPerCpu {
+@@ -163,6 +163,9 @@ typedef struct HvPerCpu {
      /* Interrupt lines into this CPU, driven by the GIC. First and together:
         translated code reads both with one load (HvCpu.lines_ptr). */
      int irq_line, fiq_line;
++    /* Stable during resizing. Only the owner writes these conservative bits. */
++    uint64_t direct_used[HV_TLB_SIZE / 64];
 +    struct HvDirect *direct; /* owned across resets, never serialized */
      uint64_t *ijc;           /* indirect-branch cache tables (cpu->ijc points here) */
      uint64_t ijc_pages[2][1024]; /* hashed bitmap of the user pages any process cached targets in (for all-ASID TLBIs) */
      /* Hashed bitmap of (page, salt) pairs with cached targets: a TLBI for one
-@@ -223,6 +224,8 @@ enum { HV_PHASE_RUN, HV_PHASE_TRANSLATE, HV_PHASE_HELPER, HV_PHASE_SYNC, HV_PHAS
+@@ -223,6 +226,8 @@ enum { HV_PHASE_RUN, HV_PHASE_TRANSLATE, HV_PHASE_HELPER, HV_PHASE_SYNC, HV_PHAS
  
  typedef struct HvMachine {
      int locks_initialized;
@@ -453,7 +502,7 @@ index 1faad395939ca05be6393aa9fe1826dbfaa49ccf..adc547ef1a84cd0f5bbc94e8538e368d
      int nram;
      HvRam *main_ram;     /* the largest region: guest RAM */
 diff --git a/core/mmu.c b/core/mmu.c
-index 5a2957f43c26bbffccb5cb1d2df4f7bc35d70b6f..3f24f4d6bc90b7c69e3ea394b337464ec59b7aea 100644
+index 5a2957f43c26bbffccb5cb1d2df4f7bc35d70b6f..cc7290d02fbdbd82a35a32c908dacc64ce660544 100644
 --- a/core/mmu.c
 +++ b/core/mmu.c
 @@ -1,3 +1,4 @@
@@ -527,15 +576,23 @@ index 5a2957f43c26bbffccb5cb1d2df4f7bc35d70b6f..3f24f4d6bc90b7c69e3ea394b337464e
      if ((va >> 55) & 1) kva_note(va & ~(uint64_t)PAGE_MASK);
      if (w->block_size < (1ull << HV_TLB_PAGE_BITS)) return; /* smaller guest pages: slow path only */
      HvRam *ram = ram_of(cpu->m, w->pa);
-@@ -676,6 +683,7 @@ static void tlb_fill(HvCpu *cpu, uint64_t va, int el, const HvWalk *w) {
+@@ -666,6 +673,7 @@ static void tlb_fill(HvCpu *cpu, uint64_t va, int el, const HvWalk *w) {
+         if (cpu->nkernel_fills < HV_KERNEL_FILLS) cpu->kernel_fills[cpu->nkernel_fills] = (uint16_t)hv_tlb_code(slot, table);
+         if (cpu->nkernel_fills <= HV_KERNEL_FILLS) cpu->nkernel_fills++;
+     }
++    uint64_t previous = data && cpu->dm ? __atomic_load_n(&e->read_tag, __ATOMIC_RELAXED) : 0;
+     e->addend = (int64_t)((uint64_t)(uintptr_t)(ram->host + (page_pa - ram->pa)) - page_va);
+     e->read_tag = w->r ? page_va - HV_TLB_ADJ : HV_TLB_INVALID;
+     /* Writes to ROM or to pages we translated from take the slow path. */
+@@ -676,6 +684,7 @@ static void tlb_fill(HvCpu *cpu, uint64_t va, int el, const HvWalk *w) {
      if (cpu->m->watch_pa && (cpu->m->watch_pa & ~PAGE_MASK) == page_pa) e->write_tag = HV_TLB_INVALID;
      e->exec_tag = w->x ? hv_exec_key(page_va, e->addend) : HV_TLB_INVALID;
      if (e->write_tag != HV_TLB_INVALID) write_guard(cpu, ram, pg, hv_tlb_code(slot, table), e);
-+    if (data && cpu->dm) dm_fill(cpu, va, el, w, ram, page_pa, pg, e);
++    if (data && cpu->dm) dm_fill(cpu, va, el, w, ram, page_pa, pg, e, previous);
  }
  
  /* Walks that may fill the TLB are bracketed by the CPU's walk_seq (odd while
-@@ -721,7 +729,7 @@ uint32_t hv_mmu_access(HvCpu *cpu, uint64_t va, HvAccess acc, int el, uint64_t *
+@@ -721,7 +730,7 @@ uint32_t hv_mmu_access(HvCpu *cpu, uint64_t va, HvAccess acc, int el, uint64_t *
      HvWalk w;
      walk_begin(cpu, va);
      hv_mmu_walk(cpu, va, acc, el, &w);
@@ -544,23 +601,23 @@ index 5a2957f43c26bbffccb5cb1d2df4f7bc35d70b6f..3f24f4d6bc90b7c69e3ea394b337464e
      walk_end(cpu);
      if (w.fsc) return w.fsc;
      *pa = w.pa;
-@@ -752,6 +760,7 @@ static int walks_elsewhere(HvCpu *target, uint32_t s1, uint32_t s2, uint64_t va,
- }
- 
+@@ -754,6 +763,7 @@ static int walks_elsewhere(HvCpu *target, uint32_t s1, uint32_t s2, uint64_t va,
  int hv_tlbi_drop_remote_va(HvCpu *target, uint64_t va, int asid) {
-+    if (target->m && target->m->direct_enabled) return -1; /* owner must post/ack */
      HvPerCpu *p = target->pc_state;
      uint32_t s1 = __atomic_load_n(&p->walk_seq, __ATOMIC_SEQ_CST);
++    if (dm_needs_owner(target, va, 1)) return -1;
      /* mid-walk: it may be about to fill from the old table, unless the walk is of another page (and not a switch's) */
-@@ -791,6 +800,7 @@ int hv_tlbi_drop_remote_va(HvCpu *target, uint64_t va, int asid) {
- static void stash_drop_range(HvPerCpu *p, uint64_t va, uint64_t npages, int asid);
- 
+     if ((s1 & 1) && !walks_elsewhere(target, s1, s1, va, 1)) { if (target->m->stats_interval) target->m->stats.race_kind[0]++; return 0; }
+     uint32_t c1 = __atomic_load_n(&p->ijc_seq, __ATOMIC_SEQ_CST);
+@@ -793,6 +803,7 @@ static void stash_drop_range(HvPerCpu *p, uint64_t va, uint64_t npages, int asid
  int hv_tlbi_drop_remote_range(HvCpu *target, uint64_t va, uint64_t npages, int asid) {
-+    if (target->m && target->m->direct_enabled) return -1; /* owner must post/ack */
      HvPerCpu *p = target->pc_state;
      uint32_t s1 = __atomic_load_n(&p->walk_seq, __ATOMIC_SEQ_CST);
++    if (dm_needs_owner(target, va, npages)) return -1;
      if ((s1 & 1) && !walks_elsewhere(target, s1, s1, va, npages)) { if (target->m->stats_interval) target->m->stats.race_kind[0]++; return 0; }
-@@ -848,7 +858,7 @@ const uint32_t *hv_mmu_fetch(HvCpu *cpu, uint64_t va, uint64_t *pa, uint32_t *av
+     uint32_t c1 = __atomic_load_n(&p->ijc_seq, __ATOMIC_SEQ_CST);
+     if (c1 & 1) { if (target->m->stats_interval) target->m->stats.race_kind[1]++; return 0; }
+@@ -848,7 +859,7 @@ const uint32_t *hv_mmu_fetch(HvCpu *cpu, uint64_t va, uint64_t *pa, uint32_t *av
      cpu->m->stats.fetch_walks++;
      walk_begin(cpu, va);
      hv_mmu_walk(cpu, va, HV_ACC_EXEC, cpu->el, &w);
@@ -569,7 +626,7 @@ index 5a2957f43c26bbffccb5cb1d2df4f7bc35d70b6f..3f24f4d6bc90b7c69e3ea394b337464e
      walk_end(cpu);
      if (w.fsc) {
          hv_raise_abort(cpu, 1, va, w.fsc, 0, w.s1ptw, va);
-@@ -887,7 +897,7 @@ int hv_tlb_refill(HvCpu *cpu, uint64_t va, uint32_t flags) {
+@@ -887,7 +898,7 @@ int hv_tlb_refill(HvCpu *cpu, uint64_t va, uint32_t flags) {
      HvWalk w;
      walk_begin(cpu, va);
      hv_mmu_walk(cpu, va, write ? HV_ACC_WRITE : HV_ACC_READ, el, &w);
@@ -578,7 +635,7 @@ index 5a2957f43c26bbffccb5cb1d2df4f7bc35d70b6f..3f24f4d6bc90b7c69e3ea394b337464e
      walk_end(cpu);
      if (w.fsc) return 1;
      HvTlbEntry *e = hv_tlb_ent(cpu, (va >> HV_TLB_PAGE_BITS) & (HV_TLB_SIZE - 1), table);
-@@ -1037,7 +1047,7 @@ static void *ijc_resolve(HvCpu *cpu, uint64_t va, uint32_t flags) {
+@@ -1037,7 +1048,7 @@ static void *ijc_resolve(HvCpu *cpu, uint64_t va, uint32_t flags) {
          HvWalk w;
          walk_begin(cpu, va);
          hv_mmu_walk(cpu, va, HV_ACC_EXEC, kernel ? 1 : 0, &w);
@@ -587,7 +644,7 @@ index 5a2957f43c26bbffccb5cb1d2df4f7bc35d70b6f..3f24f4d6bc90b7c69e3ea394b337464e
          walk_end(cpu);
          if (w.fsc || e->exec_tag != hv_exec_key(va & ~(uint64_t)PAGE_MASK, e->addend)) FAIL(2);
          if (m->stats_interval) m->stats.light_walks++;
-@@ -1223,6 +1233,7 @@ int hv_tlb_check_all(HvCpu *cpu) {
+@@ -1223,6 +1234,7 @@ int hv_tlb_check_all(HvCpu *cpu) {
     aside, drop them from the TLB, and bring back now's if they were kept and no
     TLBI touched them since. */
  void hv_tlb_switch_user(HvCpu *cpu, uint64_t old, uint64_t now) {
@@ -845,10 +902,10 @@ index 98fcca67fb594b43dc3da8d9d8ff4a9893536f38..4facd68a99f38473c0902fd988441314
 +}
 diff --git a/tests/bench_direct.c b/tests/bench_direct.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..2d6a6496e272e7ec82f598ea070b014de7a827f1
+index 0000000000000000000000000000000000000000..551c20a799717c8ab587eb624107fc6c99e839cd
 --- /dev/null
 +++ b/tests/bench_direct.c
-@@ -0,0 +1,87 @@
+@@ -0,0 +1,88 @@
 +/* Same guest code and harness compiled against pristine and patched engines. */
 +#define main original_test_mem_main
 +#include "test_mem.c"
@@ -910,6 +967,7 @@ index 0000000000000000000000000000000000000000..2d6a6496e272e7ec82f598ea070b014d
 +#ifdef IDREAM_DIRECT_H
 +        if (machine.direct_enabled) {
 +            assert(guest.dm && !guest.dm->failures);
++            if (!w && machine.direct_late) assert(guest.dm->maps == 0 && guest.dm->skipped >= 2);
 +            if (machine.direct_stats && w == 1 && machine.direct_start >= 512) {
 +                assert(guest.dm_hits[0] && guest.dm_hits[1]);
 +                fprintf(stderr, "FastMem %s proven hits loads=%llu stores=%llu\n", argv[1],
@@ -938,10 +996,10 @@ index 0000000000000000000000000000000000000000..2d6a6496e272e7ec82f598ea070b014d
 +}
 diff --git a/tests/test_direct.c b/tests/test_direct.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..7ef47a3f2232b2a0628451582f49c8e4dddbda98
+index 0000000000000000000000000000000000000000..2a79a44273da20590e67e16784d874ac15c7634d
 --- /dev/null
 +++ b/tests/test_direct.c
-@@ -0,0 +1,243 @@
+@@ -0,0 +1,263 @@
 +/* Real walker, real guest tables, deliberately discontiguous backing.
 +   Darwin uses the production Mach bridge. The Linux policy test uses
 +   shared file mappings to check address selection without an Apple SDK. */
@@ -1019,6 +1077,7 @@ index 0000000000000000000000000000000000000000..7ef47a3f2232b2a0628451582f49c8e4
 +#else
 +static void setup(void) {
 +    assert(!setenv("HV_DIRECT", "1", 1));
++    assert(!setenv("HV_DIRECT_ORDER", "direct", 1));
 +    assert(!hv_machine_init(&m, 8 << 20));
 +    ram = mmap(NULL, BYTES, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
 +    assert(ram != MAP_FAILED && !hv_machine_add_ram(&m, PA, BYTES, ram, 0));
@@ -1064,6 +1123,25 @@ index 0000000000000000000000000000000000000000..7ef47a3f2232b2a0628451582f49c8e4
 +    if (getenv("HV_DIRECT_MB"))
 +        assert(DM_SIZE == (unsigned)atoi(getenv("HV_DIRECT_MB")) * DM_MIB);
 +    configure(&cpu);
++    m.direct_late = 1;
++    uint64_t rival = K + HV_TLB_SIZE * DM_PAGE;
++    /* Install two descriptors in distinct L3 tables at the same TLB index. */
++    map_page(K, 9, 0, 0);
++    pt(1)[(rival >> 25) & 2047] = (PA + 3 * DM_PAGE) | 3;
++    pt(3)[(rival >> 14) & 2047] = (PA + 10 * DM_PAGE) | 3 | (1u << 10);
++    assert(!hv_tlb_refill(&cpu, K, 514));
++    assert(!hv_tlb_refill(&cpu, rival, 514));
++    assert(!cpu.dm->maps && cpu.dm->skipped == 2);
++    assert(!dm_needs_owner(&cpu, K, 1));
++    assert(!hv_tlb_refill(&cpu, K, 514));
++    assert(cpu.dm->maps == 1 && probe(&cpu, K, 1, 0));
++    assert(hv_tlbi_drop_remote_va(&cpu, K, -1) == -1);
++    assert(hv_tlbi_drop_remote_range(&cpu, K - DM_PAGE, 2, -1) == -1);
++    assert(!dm_needs_owner(&cpu, K + DM_PAGE, 1));
++    assert(hv_tlbi_drop_remote_va(&cpu, K + DM_PAGE, -1) == 1);
++    hv_tlb_flush(&cpu);
++    assert(!dm_needs_owner(&cpu, K, 1) && !probe(&cpu, K, 1, 0));
++    m.direct_late = 0;
 +    map_page(K, 9, 0, 0);
 +    map_page(K + DM_PAGE, 15, 0, 0);
 +    read_ok(&cpu, K, 1, 9);
