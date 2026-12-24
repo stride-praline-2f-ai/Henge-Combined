@@ -9,8 +9,12 @@ permissions:
   contents: read
 jobs:
   arm64:
-    needs: portable
-    runs-on: self-hosted
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [self-hosted, macos-26]
+    runs-on: ${{ matrix.runner }}
+    continue-on-error: ${{ matrix.runner == 'self-hosted' }}
     env:
       HOMEBREW_NO_AUTO_UPDATE: '1'
       HOMEBREW_NO_INSTALL_CLEANUP: '1'
@@ -30,16 +34,32 @@ jobs:
           ref: ce54699322b49cb532c6ab3801e3179d02cc35b4
           path: build-${{ github.run_id }}-${{ github.run_attempt }}/engine
           persist-credentials: false
-      - name: Check self-hosted Mac toolchain
+      - name: Locate the iOS toolchain on this Mac
         run: |
           set -euo pipefail
           test "$(uname -s)" = Darwin
           test "$(uname -m)" = arm64
           echo /opt/homebrew/bin >> "$GITHUB_PATH"
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-          sdk=$(xcrun --sdk iphoneos --show-sdk-version)
-          test "${sdk%%.*}" -ge 26
-          echo "IOS_SDK_MAJOR=${sdk%%.*}" >> "$GITHUB_ENV"
+          for app in /Applications/Xcode*.app "$HOME"/Applications/Xcode*.app /Applications/*/Xcode*.app; do
+            dev="$app/Contents/Developer"
+            [[ -x "$dev/usr/bin/xcodebuild" ]] || continue
+            sdk=$(DEVELOPER_DIR="$dev" xcrun --sdk iphoneos --show-sdk-version 2>/dev/null) || continue
+            if (( ${sdk%%.*} > ${major:-0} )); then
+              major=${sdk%%.*}
+              selected=$dev
+            fi
+          done
+          if [[ -n "${selected:-}" ]]; then
+            echo "DEVELOPER_DIR=$selected" >> "$GITHUB_ENV"
+          elif /usr/bin/xcode-select -p >/dev/null 2>&1; then
+            sdk=$(xcrun --sdk iphoneos --show-sdk-version) && major=${sdk%%.*}
+          fi
+          if (( ${major:-0} < 26 )); then
+            echo "::error::No configured iPhoneOS 26+ SDK. This Mac needs a complete Xcode installation with iOS support."
+            exit 1
+          fi
+          echo "IOS_SDK_MAJOR=$major" >> "$GITHUB_ENV"
           mkdir ../output
       - name: Verify pristine iDream and ARM64 runner
         run: |
@@ -332,7 +352,7 @@ jobs:
           shasum -a 256 build.txt iDream-M4-Touch-Display-V2-B4.ipa baseline.txt efficiency.txt benchmarks.csv switches.csv remap.csv stress.txt sync.txt | tee SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
-          name: iDream-M4-Touch-Display-V2-B4-self-hosted
+          name: iDream-M4-Touch-Display-V2-B4-${{ matrix.runner }}
           path: |
             build-${{ github.run_id }}-${{ github.run_attempt }}/output/iDream-M4-Touch-Display-V2-B4.ipa
             build-${{ github.run_id }}-${{ github.run_attempt }}/output/SHA256SUMS
