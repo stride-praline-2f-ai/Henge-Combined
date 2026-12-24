@@ -1,23 +1,23 @@
-name: iDream M4 Touch Display V2 • Build 6
+name: iDream M4 Touch Display V2 • Build 6 · VM runner
 on:
   push:
-    branches: [codex/idream-m4-touch-reliability]
+    branches: [codex/idream-m4-touch-local-build]
   workflow_dispatch:
     inputs:
       runner:
         description: Mac with a configured iOS device SDK
         type: choice
         options: [macos-26, macos-15, self-hosted, xcode-27]
-        default: xcode-27
+        default: self-hosted
 concurrency:
-  group: clean-idream-b6-${{ inputs.runner || 'xcode-27' }}-${{ github.ref }}
+  group: clean-idream-b6-${{ inputs.runner || 'self-hosted' }}-${{ github.ref }}
   cancel-in-progress: true
 permissions:
   contents: read
 jobs:
   arm64:
-    if: github.ref == 'refs/heads/codex/idream-m4-touch-reliability'
-    runs-on: ${{ inputs.runner || 'xcode-27' }}
+    if: github.ref == 'refs/heads/codex/idream-m4-touch-local-build'
+    runs-on: ${{ inputs.runner || 'self-hosted' }}
     env:
       HOMEBREW_NO_AUTO_UPDATE: '1'
       HOMEBREW_NO_INSTALL_CLEANUP: '1'
@@ -27,6 +27,12 @@ jobs:
         working-directory: build-${{ github.run_id }}-${{ github.run_attempt }}/engine
         shell: bash
     steps:
+      - name: Mask local build paths
+        if: runner.environment == 'self-hosted'
+        working-directory: .
+        run: |
+          echo "::add-mask::$HOME"
+          echo "::add-mask::$GITHUB_WORKSPACE"
       - uses: actions/checkout@v5
         with:
           path: build-${{ github.run_id }}-${{ github.run_attempt }}/overlay
@@ -38,7 +44,7 @@ jobs:
           path: build-${{ github.run_id }}-${{ github.run_attempt }}/engine
           persist-credentials: false
       - name: Select the iOS 26 SDK on macOS 15
-        if: runner.environment == 'github-hosted' && (inputs.runner || 'xcode-27') == 'macos-15'
+        if: runner.environment == 'github-hosted' && (inputs.runner || 'self-hosted') == 'macos-15'
         run: echo "DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer" >> "$GITHUB_ENV"
       - name: Locate the iOS toolchain on this Mac
         run: |
@@ -48,10 +54,13 @@ jobs:
           echo /opt/homebrew/bin >> "$GITHUB_PATH"
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           if [[ "$RUNNER_ENVIRONMENT" == self-hosted ]]; then
-            if [[ -x /Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild ]]; then
-              export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
-              echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
-            fi
+            for xcode in /Applications/Xcode.app /Applications/Xcode*.app; do
+              if [[ -x "$xcode/Contents/Developer/usr/bin/xcodebuild" ]]; then
+                export DEVELOPER_DIR="$xcode/Contents/Developer"
+                echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+                break
+              fi
+            done
             export PATH="/opt/homebrew/bin:$HOME/.cargo/bin:$PATH"
             for tool in brew rustup; do
               if ! command -v "$tool" >/dev/null; then
@@ -371,7 +380,7 @@ jobs:
           shasum -a 256 build.txt iDream-M4-Touch-Display-V2-B6.ipa baseline.txt efficiency.txt benchmarks.csv switches.csv remap.csv stress.txt sync.txt | tee SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
-          name: iDream-M4-Touch-Display-V2-B6-${{ inputs.runner || 'xcode-27' }}
+          name: iDream-M4-Touch-Display-V2-B6-${{ inputs.runner || 'self-hosted' }}
           path: |
             build-${{ github.run_id }}-${{ github.run_attempt }}/output/iDream-M4-Touch-Display-V2-B6.ipa
             build-${{ github.run_id }}-${{ github.run_attempt }}/output/SHA256SUMS
