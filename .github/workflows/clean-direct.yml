@@ -7,13 +7,13 @@ on:
       runner:
         description: Apple Silicon runner
         type: choice
-        options: [macos-26, xcode-27]
+        options: [macos-26, xcode-27, macos-15]
         default: macos-26
 permissions:
   contents: read
 jobs:
   arm64:
-    runs-on: ${{ inputs.runner || 'macos-26' }}
+    runs-on: ${{ inputs.runner || 'macos-15' }}
     timeout-minutes: 90
     defaults:
       run:
@@ -30,6 +30,9 @@ jobs:
           ref: ce54699322b49cb532c6ab3801e3179d02cc35b4
           path: engine
           persist-credentials: false
+      - name: Select Xcode 26.3 on macOS 15
+        if: ${{ (inputs.runner || 'macos-15') == 'macos-15' }}
+        run: echo "DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer" >> "$GITHUB_ENV"
       - name: Verify pristine iDream and ARM64 runner
         run: |
           set -euo pipefail
@@ -206,3 +209,38 @@ jobs:
             overlay/README.md
           if-no-files-found: error
           retention-days: 14
+  portable:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: overlay
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          repository: JacobSalih/iDream
+          ref: ce54699322b49cb532c6ab3801e3179d02cc35b4
+          path: engine
+          persist-credentials: false
+      - name: Apply the same three patches to pristine iDream
+        working-directory: engine
+        run: |
+          set -euo pipefail
+          for p in direct selective touch; do git apply "../overlay/$p.patch"; done
+          git diff --check
+      - name: Linux alias and permission regression tests
+        working-directory: engine
+        run: |
+          set -euo pipefail
+          for test in tests/test_direct.c ../overlay/m4stress.c ../overlay/late_stress.c; do
+            gcc -std=gnu11 -O1 -g -I. -Icore -Ihost -Itests -ffunction-sections -fdata-sections -Wl,--gc-sections -fsanitize=address,undefined -fno-sanitize-recover=all -no-pie "$test" core/mmu.c -o "$RUNNER_TEMP/test"
+            for size in 64 256 512 1024; do HV_DIRECT_MB=$size "$RUNNER_TEMP/test"; done
+          done
+      - name: Swift gesture regression tests with Foundation geometry
+        working-directory: engine
+        run: |
+          set -euo pipefail
+          sed -i '/^import CoreGraphics$/d' ios/Henge/SillTouchEngine.swift tests/test_sill_controls.swift
+          swiftc -swift-version 5 -parse-as-library ios/Henge/{SillKeyboardModel,SillTouchEngine,SessionHUDPolicy}.swift tests/test_sill_controls.swift -o "$RUNNER_TEMP/gestures"
+          "$RUNNER_TEMP/gestures"
