@@ -235,10 +235,18 @@ index bad824054675cf6b8c407499b8c324caf714142e..98278d847d8e5fee0eb671ec12fed928
  /* The panel's physical size; 0, 0 for the default (a ~122 ppi, 1x screen). Before boot. */
  void henge_vm_set_display_mm(uint32_t width_mm, uint32_t height_mm);
 diff --git a/ios/Henge/NativeTouchSession.swift b/ios/Henge/NativeTouchSession.swift
-index 150403f04d262bea52d3e3042e6d0fd5fad584b2..63e0b1a2379a7c1939e40f683d2589bfcd64dc21 100644
+index 150403f04d262bea52d3e3042e6d0fd5fad584b2..16f36e19cc004cca12eeb1a0f7ffa8ccd809fc08 100644
 --- a/ios/Henge/NativeTouchSession.swift
 +++ b/ios/Henge/NativeTouchSession.swift
-@@ -61,6 +61,36 @@ final class NativeTouchSession {
+@@ -1,4 +1,7 @@
+ import Foundation
++#if canImport(CoreGraphics)
++import CoreGraphics
++#endif
+ import Observation
+ 
+ /// Negotiates the optional guest companion. Trackpad remains the default and fallback.
+@@ -61,6 +64,36 @@ final class NativeTouchSession {
      private var resuming = false
      private var activeConnection = false
  
@@ -275,7 +283,7 @@ index 150403f04d262bea52d3e3042e6d0fd5fad584b2..63e0b1a2379a7c1939e40f683d2589bf
      func suspendInput() {
          if parked { return }
          if attempted && direct && hv_native_touch_park() != 0 {
-@@ -204,9 +234,8 @@ final class NativeTouchSession {
+@@ -204,9 +237,8 @@ final class NativeTouchSession {
                  compatibility = true
                  HengeLog.log("input", "Retrying with the five-contact digitiser")
              }
@@ -374,6 +382,18 @@ index 4ca0ea054988264f87a7983fed03bed14136299e..ecd5618ea030059ac79e01cc10cfab26
  	<key>NSBonjourServices</key>
  	<array>
  		<string>_remotepairing._tcp</string>
+diff --git a/tests/test_native_touch_session.swift b/tests/test_native_touch_session.swift
+index c6f2c542c5dbd7d3da823b8999ba3534d4f7b306..ceefff63b9abfcb6c584699c4aa88b57662aa9df 100644
+--- a/tests/test_native_touch_session.swift
++++ b/tests/test_native_touch_session.swift
+@@ -1,4 +1,7 @@
+ import Foundation
++#if canImport(CoreGraphics)
++import CoreGraphics
++#endif
+ 
+ @main enum NativeTouchSessionTests {
+     @MainActor static func main() {
 diff --git a/tests/test_usb_touchscreen.c b/tests/test_usb_touchscreen.c
 index fd26d35e1ee38c44eeffef08cbe712d5e8ed7f91..634cc59be9d643325b752d405525e770fad18b8b 100644
 --- a/tests/test_usb_touchscreen.c
