@@ -1,0 +1,1174 @@
+diff --git a/host/dns_proxy.c b/host/dns_proxy.c
+index 299e7fb..ae374c0 100644
+--- a/host/dns_proxy.c
++++ b/host/dns_proxy.c
+@@ -47,7 +47,12 @@ typedef struct {
+ 
+ static atomic_int inflight, unanswered_in_a_row;
+ static atomic_ullong answered, handed_back, timed_out;
+-#define GIVE_UP 8 /* lookups in a row the resolver took but never answered: back to libslirp for the session */
++#define GIVE_UP 8
++#ifndef HV_DNS_RETRY_MS
++#define HV_DNS_RETRY_MS 30000
++#endif
++// A transient outage must not disable the system resolver for the whole VM.
++static atomic_llong retry_at_ms;
+ static atomic_int stopping;
+ static pthread_mutex_t lifecycle_mu = PTHREAD_MUTEX_INITIALIZER;
+ static pthread_cond_t lifecycle_cv = PTHREAD_COND_INITIALIZER;
+@@ -65,6 +70,7 @@ void hv_dns_proxy_start(void) {
+     atomic_store(&answered, 0);
+     atomic_store(&handed_back, 0);
+     atomic_store(&timed_out, 0);
++    atomic_store(&retry_at_ms, 0);
+     atomic_store(&unanswered_in_a_row, 0);
+     pthread_mutex_unlock(&lifecycle_mu);
+ }
+@@ -247,12 +253,13 @@ static void *lookup(void *arg) {
+         if (!atomic_load(&stopping)) {
+             if (!q->done || q->failed) {
+                 atomic_fetch_add(&timed_out, 1);
+-                if (atomic_fetch_add(&unanswered_in_a_row, 1) + 1 == GIVE_UP && hv_knob[HV_K_DNSPROXY]) {
+-                    hv_knob[HV_K_DNSPROXY] = 0; /* not hv_knob_set: no translation depends on it */
+-                    fprintf(stderr, "hengevm: dns: %d lookups in a row unanswered by the system resolver: libslirp answers from now on\n", GIVE_UP);
++                if (atomic_fetch_add(&unanswered_in_a_row, 1) + 1 == GIVE_UP) {
++                    atomic_store(&retry_at_ms, now_ms() + HV_DNS_RETRY_MS);
++                    fprintf(stderr, "hengevm: dns: temporarily falling back after %d unanswered lookups\n", GIVE_UP);
+                 }
+             } else {
+                 atomic_store(&unanswered_in_a_row, 0);
++                atomic_store(&retry_at_ms, 0);
+             }
+             reply(q, q->done && !q->failed ? 0 : 2); /* SERVFAIL when nothing came */
+             atomic_fetch_add(&answered, 1);
+@@ -264,11 +271,17 @@ static void *lookup(void *arg) {
+ }
+ 
+ int hv_dns_proxy_on(void) {
+-    return hv_knob[HV_K_DNSPROXY] != 0; /* HV_DNS_PROXY, on unless 0 (machine.c) */
++    if (!hv_knob[HV_K_DNSPROXY]) return 0;
++    long long retry = atomic_load(&retry_at_ms);
++    if (!retry) return 1;
++    if (now_ms() < retry) return 0;
++    if (atomic_compare_exchange_strong(&retry_at_ms, &retry, 0))
++        atomic_store(&unanswered_in_a_row, 0);
++    return atomic_load(&retry_at_ms) == 0;
+ }
+ 
+ int hv_dns_proxy_take(const uint8_t *p, uint32_t len, HvDnsSend send) {
+-    if (!hv_dns_proxy_on() || len < 14 + 20 + 8 + 12 || p[12] != 0x08 || p[13] != 0x00) return 0;
++    if (len < 14 + 20 + 8 + 12 || p[12] != 0x08 || p[13] != 0x00) return 0;
+     const uint8_t *ip = p + 14;
+     uint32_t ihl = (uint32_t)(ip[0] & 15) * 4;
+     if ((ip[0] >> 4) != 4 || ihl < 20 || ip[9] != 17) return 0;
+@@ -277,7 +290,7 @@ int hv_dns_proxy_take(const uint8_t *p, uint32_t len, HvDnsSend send) {
+     uint32_t iplen = rd16(ip + 2);
+     if (iplen > len - 14 || iplen < ihl + 8 + 12) return 0;
+     const uint8_t *udp = ip + ihl;
+-    if (rd16(udp + 2) != 53) return 0;
++    if (rd16(udp + 2) != 53 || !hv_dns_proxy_on()) return 0;
+     uint32_t udplen = rd16(udp + 4);
+     if (udplen < 8 + 12 || udplen > iplen - ihl || udplen - 8 > MAX_QUERY) return 0;
+     const uint8_t *dns = udp + 8;
+diff --git a/host/share.c b/host/share.c
+index 503e835..e262f78 100644
+--- a/host/share.c
++++ b/host/share.c
+@@ -663,7 +663,7 @@ static const char install_script[] =
+     "   cmp -s \"$P\" \"$T/new.plist\" && cmp -s \"$D/henge-agent\" \"$T/henge-agent\" &&\n"
+     "   diff -qr \"$D/$A\" \"$T/$A\" >/dev/null; then\n"
+     "    launchctl print \"$S\" >/dev/null 2>&1 || launchctl bootstrap \"$G\" \"$P\"\n"
+-    "    launchctl kickstart \"$S\"\n"
++    "    launchctl kickstart -k \"$S\"\n"
+     "    echo \"Current helper already installed. Check Session Details for the live connection.\"\n"
+     "    exit 0\n"
+     "fi\n"
+@@ -784,9 +784,6 @@ static int clipboard_get(Conn *c, Request *r, int is_idream) {
+     agent_seen = tnow;
+     if (is_idream) agent_idream_seen = tnow;
+     while (device_seq <= since && pthread_cond_timedwait(&clip_cond, &clip_mu, &until) != ETIMEDOUT) {}
+-    tnow = time(NULL);
+-    agent_seen = tnow;
+-    if (is_idream) agent_idream_seen = tnow;
+     unsigned long seq = device_seq;
+     char *text = seq > since && device_clip ? strdup(device_clip) : NULL;
+     pthread_mutex_unlock(&clip_mu);
+@@ -1047,7 +1044,14 @@ static void *listener(void *arg) {
+ 
+ int hv_share_start(const char *folder, const char *socket_path, const char *agent) {
+     static int started;
+-    if (started) return 0;
++    if (started) {
++        // The listener lives across VM boots. A previous user's heartbeat
++        // cannot establish that the new guest has a running helper.
++        pthread_mutex_lock(&clip_mu);
++        agent_seen = agent_idream_seen = 0;
++        pthread_mutex_unlock(&clip_mu);
++        return 0;
++    }
+     if (!realpath(folder, root)) return -1;
+     if (agent) snprintf(agent_path, sizeof agent_path, "%s", agent);
+     const char *leaf = agent ? strrchr(agent, '/') : NULL;
+diff --git a/ios/Henge/Info.plist b/ios/Henge/Info.plist
+index 4ec032c..f45d61b 100644
+--- a/ios/Henge/Info.plist
++++ b/ios/Henge/Info.plist
+@@ -41,7 +41,7 @@
+ 		</dict>
+ 	</array>
+ 	<key>CFBundleVersion</key>
+-	<string>8</string>
++	<string>9</string>
+ 	<key>GCSupportsGameMode</key>
+ 	<true/>
+ 	<key>LSApplicationCategoryType</key>
+diff --git a/ios/Henge/Installer.swift b/ios/Henge/Installer.swift
+index 5b3d17b..1de40c5 100644
+--- a/ios/Henge/Installer.swift
++++ b/ios/Henge/Installer.swift
+@@ -493,9 +493,11 @@ final class Installer: NSObject, ObservableObject {
+             try h.truncate(atOffset: UInt64(diskBytes))
+         }.value
+         guard henge_make_aux(auxDest.path) == 0 else { throw message("Could not create auxiliary storage file auxiliary.bin.") }
++        // Persist one identity before either the portable record or the catalog can use it.
++        mac.ensureHardwareIdentity()
+         Machines.writePortableManifest(for: mac, in: dir)
+         mac.diskBytes = diskBytes
+-        HengeLog.log("install", "new machine \(name): ECID \(ecid), \(safeDiskGB) GB disk (\(onExternal ? "external" : "internal"))")
++        HengeLog.log("install", "new machine \(name): \(safeDiskGB) GB disk (\(onExternal ? "external" : "internal"))")
+         prepared = true
+         return mac
+     }
+diff --git a/ios/Henge/MacSettingsView.swift b/ios/Henge/MacSettingsView.swift
+index 6f59d67..4472bcc 100644
+--- a/ios/Henge/MacSettingsView.swift
++++ b/ios/Henge/MacSettingsView.swift
+@@ -264,11 +264,8 @@ struct MacSettingsView: View {
+                                 mac.hardwareModelID = preset.modelID
+                                 mac.hardwareBoardID = preset.boardID
+                                 mac.hardwareChipName = preset.chipName
+-                                if (mac.hardwareSerial ?? "").isEmpty || (mac.hardwareMLB ?? "").isEmpty || (mac.hardwareMacAddress ?? "").isEmpty {
+-                                    mac.regenerateHardwareIdentity(resetECID: false)
+-                                } else {
+-                                    mac.hardwareMLB = MacHardwareIdentity.generateMLB(boardID: preset.boardID)
+-                                }
++                                // Changing the hardware profile must not rotate an existing identity.
++                                mac.ensureHardwareIdentity()
+                                 save()
+                             }
+                             .font(.system(size: 13, weight: .semibold))
+@@ -379,7 +376,7 @@ struct MacSettingsView: View {
+                             .foregroundStyle(Desk.dim)
+                     }
+ 
+-                    Text(L10n.text("Generates persistent Apple Silicon hardware identifiers (Model Name max 23 chars) and replaces virtual MAC addresses. ECID stays locked to your installed auxiliary storage so macOS continues booting normally."))
++                    Text(L10n.text("Keep the original identifiers and auxiliary storage with this Mac. Changing identifiers can interrupt sign-in and does not enable iCloud on unsupported devices."))
+                         .font(.system(size: 13))
+                         .foregroundStyle(Desk.dim)
+                 }
+diff --git a/ios/Henge/Machines.swift b/ios/Henge/Machines.swift
+index e8e110c..9fdaea7 100644
+--- a/ios/Henge/Machines.swift
++++ b/ios/Henge/Machines.swift
+@@ -122,26 +122,7 @@ final class Machines: ObservableObject {
+ 
+     nonisolated static func writePortableManifest(for mac: VirtualMac, in dir: URL) {
+         let fm = FileManager.default
+-        let info = MachineFile(
+-            id: mac.id,
+-            name: mac.name,
+-            ecid: mac.ecid,
+-            seed: mac.seed,
+-            ramMB: mac.ramMB,
+-            cpuCount: mac.cpuCount,
+-            diskBytes: mac.diskBytes,
+-            osName: mac.osName,
+-            lastUsed: mac.lastUsed,
+-            reportHostIdentity: mac.reportHostIdentity,
+-            portableAutoAdapt: mac.autoAdaptToHost,
+-            hardwareProductName: mac.hardwareProductName,
+-            hardwareModelID: mac.hardwareModelID,
+-            hardwareBoardID: mac.hardwareBoardID,
+-            hardwareChipName: mac.hardwareChipName,
+-            hardwareSerial: mac.hardwareSerial,
+-            hardwareMLB: mac.hardwareMLB,
+-            hardwareMacAddress: mac.hardwareMacAddress
+-        )
++        let info = mac.portableManifest
+         if let data = try? JSONEncoder().encode(info) {
+             try? data.write(to: dir.appendingPathComponent("machine.json"), options: .atomic)
+         }
+@@ -186,7 +167,8 @@ final class Machines: ObservableObject {
+                     ?? (64 << 30)
+                 var mac = VirtualMac(id: id, name: info.name ?? "Mac", ecid: info.ecid, seed: info.seed ?? 0,
+                                      ramMB: info.ramMB ?? Device.adaptiveGuestRAMMB, diskBytes: actualDisk,
+-                                     cpuCount: info.cpuCount,
++                                     osName: info.osName, reportHostIdentity: info.reportHostIdentity,
++                                     reportHostModelID: info.reportHostModelID, cpuCount: info.cpuCount,
+                                      hardwareProductName: info.hardwareProductName,
+                                      hardwareModelID: info.hardwareModelID,
+                                      hardwareBoardID: info.hardwareBoardID,
+@@ -196,7 +178,7 @@ final class Machines: ObservableObject {
+                                      hardwareMacAddress: info.hardwareMacAddress)
+                 _ = mac.ensureHardwareIdentity()
+                 let os = (try? String(contentsOf: marker, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+-                mac.osName = os.isEmpty ? nil : os
++                mac.osName = os.isEmpty ? info.osName : os
+                 (mac.screenWidth, mac.screenHeight) = Device.fittingScreen
+                 all.append(mac)
+                 save()
+@@ -309,7 +291,9 @@ final class Machines: ObservableObject {
+             let info = try JSONDecoder().decode(MachineFile.self, from: data)
+             guard info.hasValidRAM else { throw message("Invalid RAM configuration in machine.json; must be between 1024 and 16384 MB.") }
+             var mac = VirtualMac(name: info.name ?? folder.lastPathComponent, ecid: info.ecid, seed: info.seed ?? 0,
+-                                 ramMB: info.ramMB ?? 2048, diskBytes: 0, cpuCount: info.cpuCount,
++                                 ramMB: info.ramMB ?? 2048, diskBytes: 0, osName: info.osName,
++                                 reportHostIdentity: info.reportHostIdentity,
++                                 reportHostModelID: info.reportHostModelID, cpuCount: info.cpuCount,
+                                  hardwareProductName: info.hardwareProductName,
+                                  hardwareModelID: info.hardwareModelID,
+                                  hardwareBoardID: info.hardwareBoardID,
+@@ -357,7 +341,7 @@ final class Machines: ObservableObject {
+             mac.diskBytes = (try? fm.attributesOfItem(atPath: mac.disk.path)[.size] as? Int64) ?? 0
+             all.append(mac)
+             save()
+-            HengeLog.log("machines", "imported \(mac.name) (ECID \(mac.ecid), \(mac.diskBytes >> 30) GB disk)")
++            HengeLog.log("machines", "imported \(mac.name) (\(mac.diskBytes >> 30) GB disk)")
+         } catch {
+             if let createdDirectory {
+                 _ = try? Self.safelyDeleteMachineFiles(in: createdDirectory, allowRemovingDirectory: true, approvedRoot: Self.root)
+@@ -1369,6 +1353,8 @@ final class Machines: ObservableObject {
+             if let name = info.name, !name.isEmpty { all[idx].name = name }
+             if let resolvedOS { all[idx].osName = resolvedOS }
+             all[idx].diskBytes = diskSize
++            if let v = info.reportHostIdentity { all[idx].reportHostIdentity = v }
++            if let v = info.reportHostModelID { all[idx].reportHostModelID = v }
+             if let v = info.hardwareProductName { all[idx].hardwareProductName = v }
+             if let v = info.hardwareModelID { all[idx].hardwareModelID = v }
+             if let v = info.hardwareBoardID { all[idx].hardwareBoardID = v }
+@@ -1398,6 +1384,7 @@ final class Machines: ObservableObject {
+             osName: resolvedOS,
+             lastUsed: info.lastUsed,
+             reportHostIdentity: info.reportHostIdentity ?? true,
++            reportHostModelID: info.reportHostModelID,
+             externalFolderBookmark: bookmark,
+             externalDriveName: driveName,
+             autoAdaptToHost: info.portableAutoAdapt ?? true,
+diff --git a/ios/Henge/NativeTouchSession.swift b/ios/Henge/NativeTouchSession.swift
+index 52f54c3..4a38fec 100644
+--- a/ios/Henge/NativeTouchSession.swift
++++ b/ios/Henge/NativeTouchSession.swift
+@@ -4,7 +4,7 @@ import CoreGraphics
+ #endif
+ import Observation
+ 
+-/// Negotiates the optional guest companion. Trackpad remains the default and fallback.
++/// Negotiate at login. Keep pointer input available until the guest confirms its display.
+ @MainActor @Observable
+ final class NativeTouchSession {
+     var requested = false {
+@@ -84,6 +84,8 @@ final class NativeTouchSession {
+         parked = false
+         ready = false
+         retryAfter = nil
++        waitingForCompanion = false
++        lostCompanion = false
+         retries = 0
+         activeConnection = true
+         resuming = true
+@@ -119,6 +121,14 @@ final class NativeTouchSession {
+         }
+     }
+ 
++    func beginBoot() {
++        // A previous VM may have fallen back to the five-contact profile.
++        // Each boot negotiates from the saved preference, including after restart.
++        probePending = false
++        changedRequest()
++        lastCheck = ""
++    }
++
+     func reconnect() {
+         probePending = false
+         changedRequest()
+@@ -131,6 +141,8 @@ final class NativeTouchSession {
+     private var attempted = false
+     private var wasActive = false
+     private var retryAfter: TimeInterval?
++    private var waitingForCompanion = false
++    private var lostCompanion = false
+     private var retries = 0
+     /// What the log has already been told, so a status that does not change is said once.
+     private var toldStatus: Int32 = -1
+@@ -138,6 +150,9 @@ final class NativeTouchSession {
+ 
+     init(defaults: UserDefaults = .standard,
+          now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
++        // Match the SwiftUI defaults for a clean install and a restored VM.
++        // Registration does not overwrite choices saved by the user.
++        defaults.register(defaults: [Self.key: true, Self.directKey: true])
+         self.defaults = defaults
+         self.now = now
+         requested = defaults.bool(forKey: Self.key)
+@@ -188,6 +203,16 @@ final class NativeTouchSession {
+             stop()
+             wasActive = true
+         }
++        // A new login helper may follow an OS upgrade or an approved permission
++        // change. Recheck once when it returns, never loop on a live refusal.
++        if attempted && (status == 3 || status == 4) {
++            if hv_native_touch_agent_recent() == 0 {
++                lostCompanion = true
++            } else if lostCompanion {
++                changedRequest()
++                wasActive = true
++            }
++        }
+         // Only gate *starting* a direct attempt on helper presence. Clipboard
+         // timestamps can expire during a slow HID attach or a long suspension.
+         guard helperRunning || resuming || (direct && attempted && retryAfter == nil)
+@@ -200,7 +225,18 @@ final class NativeTouchSession {
+             return
+         }
+         if let retryAfter {
+-            guard now() >= retryAfter else { return }
++            // A returning touch agent can arrive during a long retry delay.
++            // Only a new poll after silence can shorten a timeout. Continuous
++            // polling, setup errors and denied permissions retain their policy.
++            let recent = hv_native_touch_agent_recent() != 0
++            if status == 6 && !recent { waitingForCompanion = true }
++            let returned = waitingForCompanion && recent
++            guard returned || now() >= retryAfter else { return }
++            if returned {
++                retries = 0
++                HengeLog.log("input", "Touch helper returned, retrying now")
++            }
++            waitingForCompanion = false
+             self.retryAfter = nil
+             attempted = false
+         }
+@@ -238,6 +274,7 @@ final class NativeTouchSession {
+                 compatibility = true
+                 HengeLog.log("input", "Retrying with the five-contact digitiser")
+             }
++            waitingForCompanion = status == 6 && hv_native_touch_agent_recent() == 0
+             let delay = min(30, (status == 6 ? 2 : 3) * (1 << (retries - 1)))
+             retryAfter = now() + (direct && activeConnection && retries == 1 ? 0.25 : Double(delay))
+         }
+@@ -254,6 +291,8 @@ final class NativeTouchSession {
+         attempted = false
+         wasActive = false
+         retryAfter = nil
++        waitingForCompanion = false
++        lostCompanion = false
+     }
+ 
+     /// The guest's helper is otherwise invisible: a status that never changes looks the
+diff --git a/ios/Henge/PortableMachineManifest.swift b/ios/Henge/PortableMachineManifest.swift
+index 2788836..f46ef33 100644
+--- a/ios/Henge/PortableMachineManifest.swift
++++ b/ios/Henge/PortableMachineManifest.swift
+@@ -12,6 +12,7 @@ struct PortableMachineManifest: Codable {
+     var osName: String?
+     var lastUsed: Date?
+     var reportHostIdentity: Bool?
++    var reportHostModelID: Bool?
+     var portableAutoAdapt: Bool?
+     var hardwareProductName: String?
+     var hardwareModelID: String?
+diff --git a/ios/Henge/SessionHUDPolicy.swift b/ios/Henge/SessionHUDPolicy.swift
+index aa3eb59..cffdabb 100644
+--- a/ios/Henge/SessionHUDPolicy.swift
++++ b/ios/Henge/SessionHUDPolicy.swift
+@@ -2,6 +2,8 @@ import Foundation
+ 
+ /// Policy for floating capsule HUD visibility and 4-finger toggle gestures.
+ enum SessionHUDPolicy {
++    static let initiallyHidden = true
++
+     enum KeyboardPresentation: Equatable {
+         case none
+         case sill
+@@ -17,25 +19,14 @@ enum SessionHUDPolicy {
+         keyboard = .none
+     }
+ 
+-    /// Reveals the HUD from a reveal gesture and clears the one-shot hint banner.
+-    static func revealControls(
+-        controlsHidden: inout Bool,
+-        showRevealHint: inout Bool
+-    ) {
+-        controlsHidden = false
+-        showRevealHint = false
+-    }
+-
+     /// Toggles HUD visibility (4-finger tap or 4-finger long press), dismissing any active virtual keyboard when hiding.
+     /// Returns the updated `controlsHidden` flag.
+     @discardableResult
+     static func toggleControls(
+         controlsHidden: inout Bool,
+-        keyboard: inout KeyboardPresentation,
+-        showRevealHint: inout Bool
++        keyboard: inout KeyboardPresentation
+     ) -> Bool {
+         controlsHidden.toggle()
+-        showRevealHint = false
+         if controlsHidden {
+             keyboard = .none
+         }
+diff --git a/ios/Henge/SessionView.swift b/ios/Henge/SessionView.swift
+index f58016d..84a7ef1 100644
+--- a/ios/Henge/SessionView.swift
++++ b/ios/Henge/SessionView.swift
+@@ -38,15 +38,13 @@ struct SessionView: View {
+     @AppStorage(HardwareMouse.speedKey) private var mouseSpeed = 1.0
+     @AppStorage(HardwareMouse.reverseKey) private var reverseScrolling = false
+     @AppStorage(HardwareMouse.scrollSpeedKey) private var scrollSpeed = 0.3
+-    @AppStorage(TrackpadTouchMode.storageKey) private var touchModeRaw = TrackpadTouchMode.trackpad.rawValue
++    @AppStorage(TrackpadTouchMode.storageKey) private var touchModeRaw = TrackpadTouchMode.directPointer.rawValue
+ 
+     @State private var keyboard: SessionHUDPolicy.KeyboardPresentation = .none
+     @StateObject private var sillKeyboard = SillKeyboardController()
+     @State private var zoomed = false
+     @State private var showDetails = false
+-    @State private var controlsHidden = false
+-    @State private var showRevealHint = false
+-    @AppStorage("henge.controls.hintsShown") private var revealHintsShown = 0
++    @State private var controlsHidden = SessionHUDPolicy.initiallyHidden
+     @State private var pointerRefused = false
+     @AppStorage(VolumeClicks.inputModeKey) private var inputMode = VolumeClicks.InputMode.touchscreen
+     @AppStorage(VolumeClicks.modeKey) private var volumeMode = VolumeClicks.Mode.delayHold
+@@ -59,8 +57,9 @@ struct SessionView: View {
+     @State private var map: UIImage?
+     @State private var zoomFollowing: Task<Void, Never>?
+     @State private var helperRunning = false
+-    @AppStorage(NativeTouchSession.key) private var nativeTouchEnabled = false
+-    @AppStorage(NativeTouchSession.directKey) private var directUSB = false
++    @State private var typingHelperCommand = false
++    @AppStorage(NativeTouchSession.key) private var nativeTouchEnabled = true
++    @AppStorage(NativeTouchSession.directKey) private var directUSB = true
+     @AppStorage(NativeTouchSession.integratedKey) private var tryIntegrated = true
+     @AppStorage(NativeTouchSession.enhancedKey) private var enhancedTouch = true
+     @AppStorage("nativeTouchV2Palm") private var rejectPalms = true
+@@ -71,6 +70,7 @@ struct SessionView: View {
+     @State private var resumeTicket: UInt64 = 0
+     @State private var nativeTouch = NativeTouchSession()
+     @State private var helperOutdated = false
++    @State private var dnsFailures: UInt64 = 0
+     @State private var shown = CGSize(width: 0.5, height: 0.5) // how much of the Mac's screen the zoomed view shows
+     @Environment(\.scenePhase) private var scenePhase
+ 
+@@ -89,11 +89,9 @@ struct SessionView: View {
+     private func toggleControlsFromGesture() {
+         var hidden = controlsHidden
+         var kb = keyboard
+-        var hint = showRevealHint
+-        SessionHUDPolicy.toggleControls(controlsHidden: &hidden, keyboard: &kb, showRevealHint: &hint)
++        SessionHUDPolicy.toggleControls(controlsHidden: &hidden, keyboard: &kb)
+         controlsHidden = hidden
+         keyboard = kb
+-        showRevealHint = hint
+         if hidden {
+             sillKeyboard.releaseAll()
+         }
+@@ -123,6 +121,7 @@ struct SessionView: View {
+                 landscape: landscape,
+                 zoomed: zoomed,
+                 typing: keyboard == .systemIME,
++                controlsHidden: controlsHidden,
+                 sillKeyboardOpen: false,
+                 centre: zoomCentre,
+                 aspect: mac.aspect
+@@ -208,31 +207,17 @@ struct SessionView: View {
+                             .padding().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+                             .allowsHitTesting(false).zIndex(12)
+                     }
+-                    if guestGestures && !pointerNeeded && controlsHidden && keyboard == .none {
++                    // Keep an accessible, unpainted target away from the guest menu bar.
++                    if controlsHidden && !pointerNeeded && keyboard == .none {
+                         Button(action: toggleControlsFromGesture) {
+-                            Image(systemName: "ellipsis").foregroundStyle(.white)
+-                                .frame(width: 38, height: 28).background(.black.opacity(0.45), in: Capsule())
+-                                .frame(width: 44, height: 44).contentShape(Rectangle())
++                            Color.clear.frame(width: 44, height: 44).contentShape(Rectangle())
+                         }
++                        .buttonStyle(.plain)
+                         .accessibilityLabel("Show iDream controls")
+-                        .position(x: full.width - insets.trailing - 30, y: full.height * 0.68)
++                        .position(x: full.width - insets.trailing - 22, y: full.height / 2)
+                         .zIndex(11)
+-                        if spotlightPull && v2Requested {
+-                            Capsule().fill(.white).frame(width: 48, height: 4)
+-                                .padding(6).background(.black.opacity(0.5), in: Capsule())
+-                                .contentShape(Rectangle())
+-                                .gesture(DragGesture(minimumDistance: 12).onEnded { value in
+-                                    if value.translation.height > max(40, abs(value.translation.width)) {
+-                                        HardwareKeys.showSpotlight()
+-                                    }
+-                                })
+-                                .accessibilityLabel("Pull for Spotlight")
+-                                .accessibilityAction { HardwareKeys.showSpotlight() }
+-                                .position(x: full.width / 2, y: insets.top + 10)
+-                                .zIndex(11)
+-                        }
+                     }
+-                    if pointerRefused && !showRevealHint {
++                    if pointerRefused {
+                         Label(L10n.text("Set iDream to full screen to pass trackpad or mouse input to the virtual Mac"), systemImage: "cursorarrow.rays")
+                             .font(.system(size: 15, weight: .medium))
+                             .foregroundStyle(.white)
+@@ -242,17 +227,7 @@ struct SessionView: View {
+                             .transition(.opacity)
+                             .allowsHitTesting(false)
+                     }
+-                    if showRevealHint {
+-                        Label(guestGestures ? "Tap … to show the toolbar" : L10n.text("Tap with four fingers to show the toolbar"), systemImage: "hand.tap")
+-                            .font(.system(size: 15, weight: .medium))
+-                            .foregroundStyle(.white)
+-                            .padding(.horizontal, 18).padding(.vertical, 12)
+-                            .deskGlass(in: Capsule())
+-                            .position(x: full.width / 2, y: insets.top + 40)
+-                            .transition(.opacity)
+-                            .allowsHitTesting(false)
+-                    }
+-                    if showWallpaperTip && !showRevealHint && !pointerRefused {
++                    if showWallpaperTip && !pointerRefused {
+                         Label(L10n.text("Tip: Switch to a solid static wallpaper and set Screen Saver to \"Never\" in macOS System Settings for noticeably smoother performance."), systemImage: "speedometer")
+                             .font(.system(size: 15, weight: .medium))
+                             .foregroundStyle(.white)
+@@ -284,7 +259,6 @@ struct SessionView: View {
+             .ignoresSafeArea()
+             .animation(.easeInOut(duration: 0.24), value: zoomed)
+             .animation(.easeInOut(duration: 0.22), value: controlsHidden)
+-            .animation(.easeInOut(duration: 0.25), value: showRevealHint)
+             .animation(.easeInOut(duration: 0.25), value: showWallpaperTip)
+             .onReceive(NotificationCenter.default.publisher(for: UIPointerLockState.didChangeNotification)) { _ in
+                 pointerRefused = PointerLock.refused
+@@ -298,7 +272,7 @@ struct SessionView: View {
+             .onAppear { shown = layout.shown }
+             .onChange(of: layout.shown) { shown = $0 }
+         }
+-        .statusBarHidden(zoomed || Device.isPad)
++        .statusBarHidden(controlsHidden || zoomed || Device.isPad)
+         .persistentSystemOverlays(.hidden)
+         .defersSystemGestures(on: sessionEdges ? .all : [])
+         .sheet(isPresented: $showDetails) { details }
+@@ -376,6 +350,7 @@ struct SessionView: View {
+             VolumeClicks.shared.start()
+         }
+         .onDisappear {
++            resumeTicket &+= 1
+             fallbackFour = false
+             UIApplication.shared.isIdleTimerDisabled = false
+             zoomFollowing?.cancel()
+@@ -445,7 +420,7 @@ struct SessionView: View {
+             CGSize(width: min(touch.width / max(screen.width, 1), 1), height: min(touch.height / max(screen.height, 1), 1))
+         }
+ 
+-        init(full: CGSize, insets: EdgeInsets, landscape: Bool, zoomed: Bool, typing: Bool, sillKeyboardOpen: Bool = false, centre: CGPoint, aspect: CGFloat) {
++        init(full: CGSize, insets: EdgeInsets, landscape: Bool, zoomed: Bool, typing: Bool, controlsHidden: Bool, sillKeyboardOpen: Bool = false, centre: CGPoint, aspect: CGFloat) {
+             self.full = full
+             self.insets = insets
+             let big = full.height >= 600 // an iPad on its side, or a window on one
+@@ -499,7 +474,7 @@ struct SessionView: View {
+                 touch = screen
+                 fillsPhone = false
+                 toolsY = screen.maxY + 10
+-                let top = typing ? screen.maxY + 8 : toolsY + 54 + 10
++                let top = (typing || controlsHidden) ? screen.maxY + 8 : toolsY + 54 + 10
+                 let bottom = full.height - insets.bottom - (typing ? 8 : 0)
+                 pad = CGRect(x: 8, y: top, width: width, height: max(bottom - top, 60))
+             }
+@@ -527,6 +502,7 @@ struct SessionView: View {
+             }
+             .padding(.horizontal, 14)
+             .frame(width: layout.pad.width, height: 54)
++            .simultaneousGesture(spotlightGesture, including: spotlightPull && v2Requested ? .all : .subviews)
+             .background(Desk.card, in: Capsule())
+             .overlay(Capsule().stroke(Desk.hairline, lineWidth: 0.5))
+             .position(x: layout.pad.midX, y: layout.toolsY + 27)
+@@ -589,7 +565,6 @@ struct SessionView: View {
+         .tint(Desk.raised)
+     }
+ 
+-    /// The ellipsis restores hidden controls on iPad.
+     private func hideControls() {
+         var hidden = controlsHidden
+         var kb = keyboard
+@@ -597,10 +572,25 @@ struct SessionView: View {
+         controlsHidden = hidden
+         keyboard = kb
+         sillKeyboard.releaseAll()
+-        guard revealHintsShown < 3 else { return }
+-        revealHintsShown += 1
+-        showRevealHint = true
+-        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { showRevealHint = false }
++    }
++
++    private func typeHelperCommand(_ command: String) {
++        guard !typingHelperCommand else { return }
++        typingHelperCommand = true
++        let ticket = resumeTicket
++        let boot = bootAttempt
++        showDetails = false
++        Task { @MainActor in
++            defer { typingHelperCommand = false }
++            try? await Task.sleep(nanoseconds: 600_000_000)
++            // The guest owns focus. Never press Return on the user's behalf.
++            for character in command {
++                guard !Task.isCancelled, ticket == resumeTicket, boot == bootAttempt, !pointerNeeded,
++                      !inputSuspended, henge_vm_state() == 1 else { return }
++                Keys.type(character)
++                try? await Task.sleep(nanoseconds: 25_000_000)
++            }
++        }
+     }
+ 
+     private func selectTouchMode(_ mode: TrackpadTouchMode) {
+@@ -669,6 +659,14 @@ struct SessionView: View {
+         .accessibilityAddTraits(active ? .isSelected : [])
+     }
+ 
++    private var spotlightGesture: some Gesture {
++        DragGesture(minimumDistance: 12).onEnded { value in
++            if spotlightPull && v2Requested && !controlsHidden && value.translation.height > max(40, abs(value.translation.width)) {
++                HardwareKeys.showSpotlight()
++            }
++        }
++    }
++
+     private func tool(_ symbol: String, _ label: String, tint: Color = Desk.text, highlighted: Bool = false, action: @escaping () -> Void) -> some View {
+         Button(action: action) {
+             Image(systemName: symbol)
+@@ -703,6 +701,7 @@ struct SessionView: View {
+         .padding(.horizontal, 8)
+         .frame(height: 50)
+         .deskGlass(in: Capsule())
++        .simultaneousGesture(spotlightGesture, including: spotlightPull && v2Requested ? .all : .subviews)
+         if !controlsHidden {
+             if let barY = layout.barY {
+                 pill.position(x: layout.touch.midX, y: barY)
+@@ -715,7 +714,7 @@ struct SessionView: View {
+                     .transition(.opacity)
+             }
+         }
+-        if zoomed { zoomMap(layout) }
++        if zoomed && !controlsHidden { zoomMap(layout) }
+     }
+ 
+     /// The whole screen, small, with where the zoomed view is on it.
+@@ -856,6 +855,8 @@ struct SessionView: View {
+                         .font(.footnote).foregroundStyle(.secondary)
+                 }
+                 Section(L10n.text("Display")) {
++                    Text("Controls start hidden. Tap halfway down the right edge to show them.")
++                        .font(.footnote).foregroundStyle(.secondary)
+                     Toggle(L10n.text("Match Screen Colors"), isOn: $matchScreenColors)
+                     LabeledContent(L10n.text("Brightness"), value: "\(Int(screenBrightness * 100))%")
+                     Slider(value: $screenBrightness, in: 0.4...1)
+@@ -863,15 +864,17 @@ struct SessionView: View {
+                         .font(.footnote).foregroundStyle(.secondary)
+                 }
+                 Section("Touch input") {
+-                    Toggle("Native Touch (macOS 27.2+)", isOn: $nativeTouchEnabled)
++                    Toggle("Start Native Touch automatically (macOS 27.2+)", isOn: $nativeTouchEnabled)
+                     if nativeTouchEnabled {
++                        Text("Pointer input stays available while the guest starts. Touch takes over after the Mac verifies the display.")
++                            .font(.footnote).foregroundStyle(.secondary)
+                         Toggle("Touch Display (experimental)", isOn: $directUSB)
+                         if directUSB {
+                             Toggle("Enhanced Touch V2", isOn: $enhancedTouch)
+                             if enhancedTouch {
+                                 Toggle("Ignore broad palm contacts", isOn: $rejectPalms)
+-                                Toggle("Pull down for Spotlight", isOn: $spotlightPull)
+-                                Text("Up to ten touches. Use … to restore controls. If a pinch opens the iPad Home Screen, turn off Four & Five Finger App Switching in iPad Settings → Multitasking & Gestures.")
++                                Toggle("Pull down on the visible toolbar for Spotlight", isOn: $spotlightPull)
++                                Text("Up to ten touches. Tap the middle of the right edge to show controls. Use Command-Space for Spotlight. If a pinch opens the iPad Home Screen, turn off Four & Five Finger App Switching in iPad Settings → Multitasking & Gestures.")
+                                     .font(.footnote).foregroundStyle(.secondary)
+                                 if nativeTouch.compatibility {
+                                     Text("Using the five-contact profile after setup failed. Toggle Native Touch to retry V2.")
+@@ -895,7 +898,7 @@ struct SessionView: View {
+                             Text("Tap the test window with a finger within 30 seconds. Then check Finder menus, window controls and System Settings → Touch Display.")
+                                 .font(.footnote).foregroundStyle(.secondary)
+                         }
+-                        Text("Setup is once per Mac user. After login, the helper reconnects automatically. To restart it without reinstalling, open Terminal and use Clipboard & Folder Sharing below. Review the command and press Return.")
++                        Text("Setup is once per Mac user. Keep the login item enabled. After login or a connection loss, the touch helper reconnects automatically.")
+                             .font(.footnote).foregroundStyle(.secondary)
+                         Button("Reconnect touch helper") {
+                             nativeTouch.reconnect()
+@@ -903,14 +906,14 @@ struct SessionView: View {
+                         }
+                         .disabled(display.isExternal)
+                         if !nativeTouch.ready && !Sharing.helperRunning && hv_native_touch_agent_recent() == 0 {
+-                            Text("Waiting for the login helper. After signing in, try Restart Installed Helper before running setup again.")
++                            Text("Waiting for the login helper. Sign in to the Mac. If setup is needed, see Clipboard & Folder Sharing below.")
+                         } else if !nativeTouch.lastFailure.isEmpty {
+                             Text(nativeTouch.lastFailure)
+                         } else if nativeTouch.enhanced && !nativeTouch.ready && nativeTouch.status == 1 {
+                             Text("Checking display association and USB reader. Input resumes after verification.")
+                                 .font(.footnote)
+                         } else {
+-                            Text(nativeTouch.ready ? "Digitiser connected. Close Details to try touch." : "Waiting for the touch helper. Reconnect to retry immediately.")
++                            Text(nativeTouch.ready ? "Digitiser connected. Close Details to try touch." : "Waiting for the touch helper. Reconnection is automatic.")
+                                 .font(.footnote)
+                         }
+                     }
+@@ -929,6 +932,26 @@ struct SessionView: View {
+                     Text(L10n.text("macOS provides low-resolution cursor bitmaps; 1× looks sharpest on iPad. Scroll speed applies immediately."))
+                         .font(.footnote).foregroundStyle(.secondary)
+                 }
++                Section("Apple Account") {
++                    Text("For “Unable to verify”, check automatic date and time in the Mac, then open account.apple.com in Safari.")
++                    LabeledContent("DNS failures this session", value: String(dnsFailures))
++                    Text("This count covers all apps. For a direct check, open Terminal in the Mac, tap below, review the command and press Return.")
++                        .font(.footnote).foregroundStyle(.secondary)
++                    Button("Type date and HTTPS checks in Terminal") {
++                        typeHelperCommand(Sharing.accountCheck)
++                    }
++                    Text("Compare UTC with the server dates. Any HTTP status confirms a server response. Code 000 means the check failed. No credentials are used.")
++                        .font(.footnote).foregroundStyle(.secondary)
++                    Text("If you see iCloud_unsupported_device, this iPad or iPhone cannot supply the Mac host identity required for native iCloud sync. Keep the VM identifiers and account data intact.")
++                        .font(.footnote).foregroundStyle(.secondary)
++                    Button("Copy iCloud web address for Safari") {
++                        UIPasteboard.general.string = "https://www.icloud.com/"
++                        copiedTerminalTag = "icloud"
++                    }
++                    if copiedTerminalTag == "icloud" {
++                        Text("Copied. Paste the address in Safari for web access.").font(.footnote)
++                    }
++                }
+                 Section(L10n.text("Terminal Commands")) {
+                     Button {
+                         UIPasteboard.general.string = "sudo defaults write /Library/Preferences/com.apple.SoftwareUpdate AutomaticCheckEnabled -bool false; sudo defaults write /Library/Preferences/com.apple.SoftwareUpdate AutomaticDownload -bool false; sudo defaults write /Library/Preferences/com.apple.SoftwareUpdate AutomaticallyInstallMacOSUpdates -bool false; sudo defaults write /Library/Preferences/com.apple.SoftwareUpdate ConfigDataInstall -bool false; sudo defaults write /Library/Preferences/com.apple.SoftwareUpdate CriticalUpdateInstall -bool false; sudo defaults write /Library/Preferences/com.apple.commerce AutoUpdate -bool false; echo \"Auto-updates disabled\""
+@@ -966,24 +989,6 @@ struct SessionView: View {
+                         }
+                     }
+ 
+-                    Button {
+-                        UIPasteboard.general.string = "sudo sh -c 'rm -rf \"/var/root/Library/Application Support/com.apple.adid\"/* /var/db/adi/* /var/db/fpsd/adi/* /Users/Shared/adi/* 2>/dev/null'; rm -rf ~/Library/Caches/com.apple.akd* ~/Library/Caches/com.apple.authkit* ~/Library/Caches/com.apple.AppleMediaServices* ~/Library/Caches/CloudKit/com.apple.akd* 2>/dev/null; sudo killall -9 adid akd accountsd appleaccountd followupd apsd cloudd 2>/dev/null; echo \"done\""
+-                        copiedTerminalTag = "appleid"
+-                    } label: {
+-                        HStack {
+-                            VStack(alignment: .leading, spacing: 2) {
+-                                Text(copiedTerminalTag == "appleid" ? L10n.text("Copied: Delete Apple ID Cache") : L10n.text("Delete Apple ID Cache"))
+-                                    .font(.system(size: 15, weight: .medium))
+-                                Text(L10n.text("Clears stuck AuthKit & iCloud cache on sign-in errors"))
+-                                    .font(.caption)
+-                                    .foregroundStyle(.secondary)
+-                            }
+-                            Spacer()
+-                            Image(systemName: copiedTerminalTag == "appleid" ? "checkmark.circle.fill" : "doc.on.doc")
+-                                .foregroundStyle(copiedTerminalTag == "appleid" ? Color.green : Color.accentColor)
+-                        }
+-                    }
+-
+                     Button {
+                         UIPasteboard.general.string = "printf \"Drag game folder and press Enter: \"; IFS= read -r s; s=$(printf '%s' \"$s\" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e \"s/^'\\(.*\\)'$/\\1/\" -e 's/^\"\\(.*\\)\"$/\\1/' -e 's/\\\\\\(.\\)/\\1/g'); s=\"${s%/}\"; if [ -d \"$s\" ]; then r=\"\"; if mount | grep -Fq \" on $HOME/iDream (\"; then r=\"$HOME/iDream\"; elif mount | grep -Fq \" on $HOME/Henge (\"; then r=\"$HOME/Henge\"; else mkdir -p \"$HOME/iDream\" && /sbin/mount_webdav -S -v iDream http://10.0.2.4/ \"$HOME/iDream\" && mount | grep -Fq \" on $HOME/iDream (\" && r=\"$HOME/iDream\"; fi; if [ -z \"$r\" ]; then echo \"ERROR: iDream share is not mounted (refusing to write to local disk). Run: curl -s http://10.0.2.4/.idream/install | sh\"; else dst=\"$r/$(basename \"$s\")\"; if mkdir -p \"$dst\"; then ok=1; for item in \"$s\"/*; do [ -e \"$item\" ] || continue; b=$(basename \"$item\"); case \"$b\" in *.app) echo \"tar $b\"; COPYFILE_DISABLE=1 tar -cf \"$dst/${b%.app}.tar\" -C \"$s\" \"$b\" || ok=0 ;; *) echo \"cp $b\"; COPYFILE_DISABLE=1 cp -Rp \"$item\" \"$dst/\" || ok=0 ;; esac; done; if [ \"$ok\" = 1 ]; then echo \"Done -> $dst\"; else echo \"Finished with errors -> $dst\"; fi; else echo \"ERROR: could not create $dst\"; fi; fi; else echo \"Not a folder: $s\"; fi"
+                         copiedTerminalTag = "packgame"
+@@ -1004,30 +1009,23 @@ struct SessionView: View {
+                 }
+                 Section(L10n.text("Clipboard & Folder Sharing")) {
+                     LabeledContent(L10n.text("Status"), value: !helperRunning ? "Waiting for clipboard helper" : (helperOutdated ? L10n.text("Update Required") : L10n.text("Active")))
+-                    if nativeTouchEnabled || !helperRunning {
+-                        Button("Restart Installed Helper in Terminal") {
+-                            showDetails = false
+-                            Task {
+-                                try? await Task.sleep(nanoseconds: 600_000_000)
+-                                guard !Task.isCancelled, henge_vm_state() == 1 else { return }
+-                                await Keys.typeSlowly(Sharing.restartCommand)
+-                            }
+-                        }
++                    if nativeTouchEnabled {
++                        LabeledContent("Touch helper", value: nativeTouch.ready ? "Connected" :
++                            (hv_native_touch_agent_recent() != 0 ? "Checking display" : "Waiting for login helper"))
+                     }
+-                    if !helperRunning || helperOutdated || nativeTouchEnabled {
+-                        Button(helperOutdated || helperRunning ? L10n.text("Auto-Type Update Command") : L10n.text("Auto-Type Setup Command")) {
+-                            showDetails = false
+-                            Task {
+-                                try? await Task.sleep(nanoseconds: 600_000_000)
+-                                await Sharing.typeSetUpCommand()
+-                            }
++                    Text("The helper starts at login. Keep its background item enabled. For first use or repair, open Terminal inside the Mac, tap below, review the command and press Return.")
++                        .font(.footnote).foregroundStyle(.secondary)
++                    Button("Type Setup or Repair in Terminal") {
++                        typeHelperCommand(Sharing.setUpCommand)
++                    }
++                    DisclosureGroup("Offline recovery") {
++                        Button("Restart Installed Helper in Terminal") {
++                            typeHelperCommand(Sharing.restartCommand)
+                         }
++                        Text("Reuses installed files if the shared folder service is unavailable.")
++                            .font(.footnote).foregroundStyle(.secondary)
+                     }
+-                    Text(!helperRunning
+-                         ? L10n.text("Sign in first. If already installed, try Restart Installed Helper. For a new Mac user choose Setup. Both buttons type into Terminal and wait for Return.")
+-                         : (helperOutdated
+-                            ? L10n.text("Legacy Henge agent detected (still mounting ~/Henge). Open Terminal in macOS, tap the button above, and press Return to switch to ~/iDream.")
+-                            : L10n.text("Place files in \"Files › iDream › Shared\" to access them in your Mac home directory's \"iDream\" folder. Plain text copied on Mac syncs automatically; tap the Paste button on the toolbar to send iPad clipboard text to Mac.")))
++                    Text("Files in iDream › Shared appear in the Mac’s iDream folder. Use Paste on the toolbar to send clipboard text to the Mac.")
+                         .font(.footnote).foregroundStyle(.secondary)
+                 }
+                 Section(L10n.text("Lightweight macOS")) {
+@@ -1100,10 +1098,9 @@ struct SessionView: View {
+         framesOut = 0
+         framesIn = 0
+         zoomed = false
+-        controlsHidden = false
++        controlsHidden = SessionHUDPolicy.initiallyHidden
+         keyboard = .none
+         sillKeyboard.releaseAll()
+-        showRevealHint = false
+         zoomCentre = CGPoint(x: 0.5, y: 0.5)
+         map = nil
+         showWallpaperTip = false
+@@ -1111,6 +1108,7 @@ struct SessionView: View {
+             try? await Task.sleep(nanoseconds: 100_000_000)
+         }
+         guard !Task.isCancelled else { return }
++        nativeTouch.beginBoot()
+         let liveMac = Machines.shared.all.first(where: { $0.id == mac.id }) ?? mac
+         runningMac = liveMac
+         requestedRAMMB = liveMac.effectiveRAMMB
+@@ -1157,10 +1155,6 @@ struct SessionView: View {
+             configuredMac.resolvedMacAddress,
+             configuredMac.resolvedMLB
+         )
+-        HengeLog.log(
+-            "session",
+-            "Hardware identity: \(configuredMac.resolvedProductName) (\(configuredMac.resolvedModelID), \(configuredMac.resolvedBoardID), \(configuredMac.resolvedChipName)), SN \(configuredMac.resolvedSerial), MLB \(configuredMac.resolvedMLB), MAC \(configuredMac.resolvedMacAddress)"
+-        )
+         let activeCPUs = configuredMac.effectiveCPUs
+         if activeCPUs != configuredMac.configuredCPUs {
+             HengeLog.log("session", "adaptive CPU count: \(activeCPUs) of configured \(configuredMac.configuredCPUs) for host")
+@@ -1281,6 +1275,7 @@ struct SessionView: View {
+                     framesIn = rx
+                     helperRunning = Sharing.helperRunning
+                     helperOutdated = Sharing.helperOutdated
++                    dnsFailures = henge_vm_dns(2)
+                     log = HengeLog.recentLines(30)
+                 }
+                 if report {
+diff --git a/ios/Henge/SettingsView.swift b/ios/Henge/SettingsView.swift
+index 7fd131b..1c7b861 100644
+--- a/ios/Henge/SettingsView.swift
++++ b/ios/Henge/SettingsView.swift
+@@ -20,7 +20,7 @@ struct SettingsView: View {
+     @AppStorage(VolumeClicks.modeKey) private var volumeMode = VolumeClicks.Mode.delayHold
+     @AppStorage(VolumeClicks.swapKey) private var swapButtons = false
+     @AppStorage(PhysicalMouseButtons.swapKey) private var swapMouseButtons = false
+-    @AppStorage(TrackpadTouchMode.storageKey) private var sillTouchMode = TrackpadTouchMode.trackpad.rawValue
++    @AppStorage(TrackpadTouchMode.storageKey) private var sillTouchMode = TrackpadTouchMode.directPointer.rawValue
+     @AppStorage(EngineTuning.adaptiveKey) private var adaptiveHeat = true
+     @AppStorage(EngineTuning.heatTraceKey) private var heatTrace = false
+     @AppStorage(EngineTuning.refreshKey) private var refreshRate = 60
+@@ -109,7 +109,7 @@ struct SettingsView: View {
+                             Text(L10n.text("Direct Touch Pointer")).tag(TrackpadTouchMode.directPointer.rawValue)
+                         }
+                         .pickerStyle(.segmented)
+-                        Text(Device.isPad ? "Use … to restore the toolbar. Four fingers go to the Mac. For pinches and swipes, turn off Four & Five Finger App Switching in iPad Settings → Multitasking & Gestures." : L10n.text("Four-finger tap shows/hides the toolbar. Sill Trackpad supports two-finger scroll/zoom and three-finger drag; Direct Pointer moves the cursor with one finger and scrolls with two."))
++                        Text(Device.isPad ? "Tap halfway down the right edge to show the toolbar. Four fingers go to the Mac. For pinches and swipes, turn off Four & Five Finger App Switching in iPad Settings → Multitasking & Gestures." : L10n.text("Tap halfway down the right edge to show the toolbar. A four-finger tap also toggles it in pointer mode. Sill Trackpad supports two-finger scroll/zoom and three-finger drag; Direct Pointer moves the cursor with one finger and scrolls with two."))
+                             .font(.footnote).foregroundStyle(.secondary)
+                         VStack(alignment: .leading, spacing: 4) {
+                             Text(L10n.text("Cursor Speed"))
+diff --git a/ios/Henge/Sharing.swift b/ios/Henge/Sharing.swift
+index 179c491..fbe3e47 100644
+--- a/ios/Henge/Sharing.swift
++++ b/ios/Henge/Sharing.swift
+@@ -13,6 +13,8 @@ enum Sharing {
+         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("Shared", isDirectory: true)
+     }
+ 
++    // Public HTTPS headers only. Ignore curl configuration and keep TLS verification on.
++    static let accountCheck = #"date -u; for h in account.apple.com idmsa.apple.com; do echo "$h"; /usr/bin/curl -q -sSI --max-time 12 -w "HTTP %{http_code}\n" "https://$h/" | grep -iE "^(date:|HTTP )"; done"#
+     static let setUpCommand = "curl -fsS http://10.0.2.4/.idream/install | sh"
+     // Reuse the signed pair already installed for this guest user.
+     static let restartCommand = #"g=gui/$(id -u); s=$g/com.henge.agent; (launchctl print "$s" >/dev/null 2>&1 || launchctl bootstrap "$g" "$HOME/Library/LaunchAgents/com.henge.agent.plist") && launchctl kickstart -k "$s""#
+@@ -63,15 +65,6 @@ enum Sharing {
+         }
+     }
+ 
+-    /// Types the set up command at the Mac's cursor, and stops there: the person using the Mac presses Return.
+-    /// Henge can't see what has the keyboard, so it must not submit anything by itself. Opening Terminal for them
+-    /// through Spotlight was tried: when Spotlight was slow the text went to a web search, and it could as easily
+-    /// have gone to a chat.
+-    static var setUpCommandText: String { setUpCommand }
+-
+-    static func typeSetUpCommand() async {
+-        await Keys.typeSlowly(setUpCommand)
+-    }
+ }
+ 
+ 
+diff --git a/ios/Henge/SillTouchEngine.swift b/ios/Henge/SillTouchEngine.swift
+index 330b7f8..43ad99c 100644
+--- a/ios/Henge/SillTouchEngine.swift
++++ b/ios/Henge/SillTouchEngine.swift
+@@ -92,7 +92,7 @@ final class SillTouchEngine {
+     private(set) var threeFingerTracking = false
+     private(set) var threeFingerDragActive = false
+     private var threeFingerTravel: CGFloat = 0
+-    // iPad sessions reserve the HUD for the ellipsis. In fallback mode
++    // iPad sessions reveal controls from the right edge. In fallback mode
+     // send real contacts to the existing USB trackpad instead of shortcuts.
+     var forwardFour = false
+     private(set) var forwardingFour = false
+diff --git a/ios/Henge/VirtualMac.swift b/ios/Henge/VirtualMac.swift
+index a2bdd70..d4a6a00 100644
+--- a/ios/Henge/VirtualMac.swift
++++ b/ios/Henge/VirtualMac.swift
+@@ -145,6 +145,30 @@ struct VirtualMac: Identifiable, Codable, Hashable {
+     var hardwareMLB: String?
+     var hardwareMacAddress: String?
+ 
++    var portableManifest: PortableMachineManifest {
++        PortableMachineManifest(
++            id: self.id,
++            name: self.name,
++            ecid: self.ecid,
++            seed: self.seed,
++            ramMB: self.ramMB,
++            cpuCount: self.cpuCount,
++            diskBytes: self.diskBytes,
++            osName: self.osName,
++            lastUsed: self.lastUsed,
++            reportHostIdentity: self.reportHostIdentity,
++            reportHostModelID: self.reportHostModelID,
++            portableAutoAdapt: self.autoAdaptToHost,
++            hardwareProductName: self.hardwareProductName,
++            hardwareModelID: self.hardwareModelID,
++            hardwareBoardID: self.hardwareBoardID,
++            hardwareChipName: self.hardwareChipName,
++            hardwareSerial: self.hardwareSerial,
++            hardwareMLB: self.hardwareMLB,
++            hardwareMacAddress: self.hardwareMacAddress
++        )
++    }
++
+     var isExternal: Bool { externalFolderBookmark != nil }
+     var adaptsToHost: Bool { autoAdaptToHost ?? isExternal }
+     var effectiveRAMMB: Int { adaptsToHost ? Device.adaptiveGuestRAMMB : ramMB }
+diff --git a/ios/HengeJITHelper/Info.plist b/ios/HengeJITHelper/Info.plist
+index 799a642..bf9ac19 100644
+--- a/ios/HengeJITHelper/Info.plist
++++ b/ios/HengeJITHelper/Info.plist
+@@ -23,7 +23,7 @@
+ 	<key>CFBundleShortVersionString</key>
+ 	<string>0.0.2</string>
+ 	<key>CFBundleVersion</key>
+-	<string>8</string>
++	<string>9</string>
+ 	<key>NSBonjourServices</key>
+ 	<array>
+ 		<string>_remotepairing._tcp</string>
+diff --git a/tests/test_dns_lifecycle.c b/tests/test_dns_lifecycle.c
+index 18f0c34..09fa0ce 100644
+--- a/tests/test_dns_lifecycle.c
++++ b/tests/test_dns_lifecycle.c
+@@ -139,6 +139,19 @@ int main(void) {
+     query_reply(packet, 14 + iplen);
+     check("resolver falls back after consecutive failures", !hv_dns_proxy_on());
+     check("fallback passes queries to libslirp", !hv_dns_proxy_take(packet, 14 + iplen, send_frame));
++    check("temporary fallback preserves configured resolver", hv_knob[HV_K_DNSPROXY] == 1);
++#if defined(HV_DNS_RETRY_MS) && HV_DNS_RETRY_MS <= 500
++    usleep((HV_DNS_RETRY_MS + 50) * 1000);
++    hv_knob[HV_K_DNSPROXY] = 0;
++    check("manual disable survives cooldown", !hv_dns_proxy_on());
++    hv_knob[HV_K_DNSPROXY] = 1;
++    check("resolver retries automatically", hv_dns_proxy_on());
++    atomic_store(&fail_lookup, 0);
++    query_reply(packet, 14 + iplen);
++    atomic_store(&fail_lookup, 1);
++    for (int i = 0; i < 8; i++) query_reply(packet, 14 + iplen);
++    check("repeated outage gets another cooldown", !hv_dns_proxy_on());
++#endif
+     hv_dns_proxy_stop();
+ 
+     /* Machine initialization restores the configured knob before network attach. */
+diff --git a/tests/test_helper_install.py b/tests/test_helper_install.py
+index 0d87c54..a5c2c48 100644
+--- a/tests/test_helper_install.py
++++ b/tests/test_helper_install.py
+@@ -45,6 +45,7 @@ fi
+ """)
+     mock("launchctl", """
+ echo "$1" >>calls
++if [ "$1" = kickstart ]; then test "$2" = -k && test "$3" = "gui/$(id -u)/com.henge.agent" || exit 1; fi
+ case "$1" in
+     print|kickstart) test -f live ;;
+     bootout) rm live ;;
+@@ -77,6 +78,10 @@ esac
+     assert job["KeepAlive"] and job["RunAtLoad"] and job["ProgramArguments"] == [str(agent)]
+     run(script)
+     assert "bootout" not in (tmp / "calls").read_text()
++    assert (tmp / "calls").read_text().endswith("kickstart\n")
++    (tmp / "live").unlink()
++    run(script)
++    assert (tmp / "calls").read_text().endswith("bootstrap\nkickstart\n")
+     package(b"new")
+     for error in ("download", "verify", "bootstrap"):
+         run(script, error)
+diff --git a/tests/test_native_touch_session.swift b/tests/test_native_touch_session.swift
+index f18aa70..2945e2b 100644
+--- a/tests/test_native_touch_session.swift
++++ b/tests/test_native_touch_session.swift
+@@ -23,6 +23,25 @@ import CoreGraphics
+         defer { defaults.removePersistentDomain(forName: suite) }
+         var time: TimeInterval = 0
+         let session = NativeTouchSession(defaults: defaults, now: { time })
++        session.beginBoot()
++        session.poll(active: true, helperRunning: false)
++        precondition(session.requested && session.direct && !session.ready && hv_native_touch_status() == 0)
++        var firstPoll = [CChar](repeating: 0, count: 1024)
++        precondition(hv_native_touch_next(&firstPoll, 1024) > 0)
++        session.poll(active: true, helperRunning: false, maxHz: 120)
++        precondition(session.enhanced && session.status == 1 && hv_native_touch_stats().hz == 120)
++        let startup = hv_native_touch_epoch()
++        session.poll(active: true, helperRunning: true)
++        precondition(hv_native_touch_epoch() == startup, "Clipboard startup cannot interrupt display verification")
++        session.stop()
++        hv_native_touch_set_usb(nil)
++        defaults.set(false, forKey: NativeTouchSession.key)
++        defaults.set(false, forKey: NativeTouchSession.directKey)
++        let optedOut = NativeTouchSession(defaults: defaults)
++        precondition(!optedOut.requested)
++        optedOut.beginBoot()
++        optedOut.poll(active: true, helperRunning: true)
++        precondition(!optedOut.direct && hv_native_touch_status() == 0)
+         session.poll(active: true, helperRunning: true)
+         precondition(!session.ready && hv_native_touch_status() == 0)
+         session.requested = true
+@@ -47,6 +66,15 @@ import CoreGraphics
+         time = 100
+         session.poll(active: true, helperRunning: true)
+         precondition(hv_native_touch_epoch() == failed, "Failures must not cause a retry loop")
++        precondition(hv_native_touch_next(&firstPoll, 1024) > 0)
++        session.poll(active: true, helperRunning: true)
++        precondition(session.status == 1 && hv_native_touch_epoch() != failed)
++        hv_native_touch_report(hv_native_touch_epoch(), 4)
++        session.poll(active: true, helperRunning: true)
++        let denied = hv_native_touch_epoch()
++        session.poll(active: true, helperRunning: true)
++        precondition(hv_native_touch_epoch() == denied, "Do not loop after a permission refusal")
++        hv_native_touch_set_usb(nil)
+         // The Mac's own sentence about which phase gave up travels with the failure.
+         // The failed status above disabled the session, so a fresh enable first.
+         let reported = hv_native_touch_enable(1)
+@@ -144,6 +172,9 @@ import CoreGraphics
+             session.poll(active: true, helperRunning: true)
+         }
+         precondition(session.compatibility && !session.enhanced)
++        session.beginBoot()
++        session.poll(active: true, helperRunning: true)
++        precondition(!session.compatibility && session.enhanced)
+         session.reconnect()
+         session.poll(active: true, helperRunning: true)
+         precondition(!session.compatibility && session.enhanced)
+@@ -157,6 +188,27 @@ import CoreGraphics
+         session.poll(active: true, helperRunning: true)
+         precondition(session.ready && session.lastFailure.isEmpty)
+         session.stop()
++        // A fresh companion heartbeat should interrupt a timeout delay even
++        // if the clipboard service hasn't returned. An old one must not.
++        hv_native_touch_set_usb(nil)
++        session.poll(active: true, helperRunning: true)
++        hv_native_touch_report(hv_native_touch_epoch(), 2)
++        Thread.sleep(forTimeInterval: 0.8)
++        session.poll(active: true, helperRunning: true)
++        let absent = hv_native_touch_epoch()
++        session.poll(active: true, helperRunning: true)
++        precondition(hv_native_touch_epoch() == absent && session.status == 6)
++        precondition(hv_native_touch_next(&json, 1024) > 0)
++        session.poll(active: true, helperRunning: false)
++        precondition(hv_native_touch_epoch() != absent && session.status == 1)
++        let returned = hv_native_touch_epoch()
++        hv_native_touch_report(returned, 2)
++        Thread.sleep(forTimeInterval: 0.8)
++        session.poll(active: true, helperRunning: true)
++        let secondTimeout = hv_native_touch_epoch()
++        session.poll(active: true, helperRunning: true)
++        precondition(hv_native_touch_epoch() == secondTimeout && session.status == 6)
++        session.stop()
+         print("native touch session: persistence, delayed helper, suspend, fallback and automatic retry passed")
+     }
+ }
+diff --git a/tests/test_session_identity.swift b/tests/test_session_identity.swift
+new file mode 100644
+index 0000000..d54bd1d
+--- /dev/null
++++ b/tests/test_session_identity.swift
+@@ -0,0 +1,38 @@
++import Foundation
++
++// Minimal host dependencies for exercising the real manifest and VM codecs.
++enum Device {
++    static let maxCPUCount = 8, maxEngineCPUs = 8, maxSafeCPUs = 4
++    static let adaptiveGuestRAMMB = 8192, name = "fixture", isPad = true
++    static let marketingName = "Test host", chipName: String? = "test"
++    static let fittingScreen = (width: 1920, height: 1080)
++    static let retinaScreen = fittingScreen
++    static func snappedModelIdentifier(forOS: String?) -> String { "test" }
++}
++enum GuestRAMBudget {
++    static func isValidPortableRAMMB(_ value: Int) -> Bool { (1024...16384).contains(value) }
++}
++enum Machines {
++    static func isAvailable(_ mac: VirtualMac) -> Bool { true }
++    static func directory(for mac: VirtualMac) -> URL { FileManager.default.temporaryDirectory }
++}
++@main enum SessionIdentityTests {
++    static func main() throws {
++        let read = JSONDecoder(), write = JSONEncoder()
++        let old = try read.decode(PortableMachineManifest.self, from: Data(#"{"ecid":42}"#.utf8))
++        precondition(old.reportHostModelID == nil)
++        var mac = VirtualMac(name: "Test", ecid: old.ecid, seed: 77, ramMB: 4096, diskBytes: 64 << 30,
++                             reportHostIdentity: true, reportHostModelID: false)
++        precondition(mac.ensureHardwareIdentity())
++        let record = try read.decode(PortableMachineManifest.self, from: write.encode(mac.portableManifest))
++        precondition(record.reportHostModelID == false && record.reportHostIdentity == true)
++        precondition(record.ecid == 42 && record.seed == 77 && record.hardwareSerial != nil)
++        precondition(record.hardwareMLB != nil && record.hardwareMacAddress != nil)
++        var restored = try read.decode(VirtualMac.self, from: write.encode(mac))
++        restored.hardwareProductName = "Changed profile"
++        precondition(!restored.ensureHardwareIdentity())
++        precondition(restored.hardwareSerial == record.hardwareSerial && restored.hardwareMLB == record.hardwareMLB)
++        precondition(restored.hardwareMacAddress == record.hardwareMacAddress)
++        print("VM identity survived catalog reload, portable encoding and profile changes")
++    }
++}
+diff --git a/tests/test_sill_controls.swift b/tests/test_sill_controls.swift
+index 489cf81..179ff41 100644
+--- a/tests/test_sill_controls.swift
++++ b/tests/test_sill_controls.swift
+@@ -379,20 +379,21 @@ struct SillControlsTests {
+                "2-finger tap in direct mode right-clicks at midpoint")
+ 
+         // 5. SessionHUDPolicy hide, reveal, and 4-finger toggle rules.
+-        var hidden = false
+-        var kb: SessionHUDPolicy.KeyboardPresentation = .sill
++        var hidden = SessionHUDPolicy.initiallyHidden
++        expect(hidden, "Each boot starts without controls")
++        var kb: SessionHUDPolicy.KeyboardPresentation = .none
++        SessionHUDPolicy.toggleControls(controlsHidden: &hidden, keyboard: &kb)
++        expect(!hidden && kb == .none, "Edge tap reveals controls without a keyboard")
++        kb = .sill
+         SessionHUDPolicy.hideControls(controlsHidden: &hidden, keyboard: &kb)
+         expect(hidden && kb == .none, "Hiding controls dismisses active Sill keyboard")
+ 
+-        var revealHint = true
+-        SessionHUDPolicy.revealControls(controlsHidden: &hidden, showRevealHint: &revealHint)
+-        expect(!hidden && !revealHint, "Reveal shows HUD and clears the reveal hint banner")
+-
++        SessionHUDPolicy.toggleControls(controlsHidden: &hidden, keyboard: &kb)
++        expect(!hidden, "Hidden controls can be revealed again")
+         kb = .sill
+-        revealHint = true
+-        let hidByToggle = SessionHUDPolicy.toggleControls(controlsHidden: &hidden, keyboard: &kb, showRevealHint: &revealHint)
+-        expect(hidByToggle && kb == .none && !revealHint, "4-finger toggle hides visible HUD and dismisses keyboard")
+-        let shownByToggle = SessionHUDPolicy.toggleControls(controlsHidden: &hidden, keyboard: &kb, showRevealHint: &revealHint)
++        let hidByToggle = SessionHUDPolicy.toggleControls(controlsHidden: &hidden, keyboard: &kb)
++        expect(hidByToggle && kb == .none, "4-finger toggle hides visible HUD and dismisses keyboard")
++        let shownByToggle = SessionHUDPolicy.toggleControls(controlsHidden: &hidden, keyboard: &kb)
+         expect(!shownByToggle && !hidden, "Second 4-finger toggle reveals hidden HUD")
+ 
+         print("Sill controls: \(checks) checks passed")

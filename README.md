@@ -2,7 +2,9 @@
 
 # iDream Efficiency M4
 
-This branch builds pristine JacobSalih/iDream at ce54699322b49cb532c6ab3801e3179d02cc35b4 with direct.patch, selective.patch, touch.patch, hybrid.patch, sustained.patch, efficiency.patch, touch-display.patch and touch-v2.patch applied in that order. The previous Direct Touch IPA remains on experiment/idream-direct-touch. This branch adds no app entitlements. Sign the IPA as usual and use the normal iDream JIT setup. Back up existing disks and shut down macOS completely before changing builds or strategies. The app identifier stays the same.
+**Touch Display V2 Build 9** starts with controls hidden. Tap halfway down the right edge to reveal them. [Automatic touch, helper setup and Apple Account checks](TOUCH-V2.md#build-9--automatic-touch-and-session-recovery).
+
+This branch builds pristine JacobSalih/iDream at ce54699322b49cb532c6ab3801e3179d02cc35b4 with direct.patch, selective.patch, touch.patch, hybrid.patch, sustained.patch, efficiency.patch, touch-display.patch, touch-v2.patch, touch-reliability.patch, touch-restore.patch, touch-priority.patch, helper-recovery.patch, touch-idle.patch and session-start.patch applied in that order. The previous Direct Touch IPA remains on experiment/idream-direct-touch. This branch adds no app entitlements. Sign the IPA as usual and use the normal iDream JIT setup. Back up existing disks and shut down macOS completely before changing builds or strategies. The app identifier stays the same.
 
 ## Changes from Sustained M4
 

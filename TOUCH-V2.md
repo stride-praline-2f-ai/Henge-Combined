@@ -1,10 +1,26 @@
 # iDream Efficiency M4 · Touch Display V2
 
-V2 is based on the working [V1 revision](https://github.com/stride-praline-2f-ai/Henge-Combined/commit/2cb6e0d0ad1081eb3f5ff6f86fdb1884e6c8a8fd). The workflow applies the original seven patches byte for byte and then applies `touch-v2.patch`, `touch-reliability.patch`, `touch-restore.patch`, `touch-priority.patch`, `helper-recovery.patch` and `touch-idle.patch`. The app and JIT helper are version 0.0.2, build 8. The bundle identifier and signing requirements stay the same.
+V2 is based on the working [V1 revision](https://github.com/stride-praline-2f-ai/Henge-Combined/commit/2cb6e0d0ad1081eb3f5ff6f86fdb1884e6c8a8fd). The workflow applies the original seven patches byte for byte and then applies `touch-v2.patch`, `touch-reliability.patch`, `touch-restore.patch`, `touch-priority.patch`, `helper-recovery.patch`, `touch-idle.patch` and `session-start.patch`. The app and JIT helper are version 0.0.2, build 9. The bundle identifier and signing requirements stay the same.
 
 **Fully shut down macOS and back up your VM folder before installing or rolling back.** The virtual USB controller has a new memory layout. Suspended sessions are incompatible across versions. Keep the working V1 IPA. Replacing the app can affect the existing local VM, and deleting it can remove local files. Use the same signing identity and ordinary JIT setup.
 
 The Xcode 26 compatibility build also applies `sdk26.patch`. It uses the same touch and Efficiency M4 code. Xcode 26 cannot compile the iOS 27 external screen accessory or query the newer NSScreen touch capability diagnostic. Use the Xcode 27 build for those features. The local iPad display, helper association and direct AppKit tap check remain available in both builds.
+
+## Build 9 · automatic touch and session recovery
+
+**Tap halfway down the right edge** to show controls. The toolbar starts hidden on every boot. The transparent button occupies 44 × 44 points just inside the right safe area. It has a VoiceOver label. Four-finger gestures on iPad still go to the Mac. The optional Spotlight pull now starts on the visible toolbar. System controls belong to iPadOS.
+
+Native Touch, USB Touch Display and Enhanced V2 start enabled on a fresh configuration. Existing choices take priority. Direct Pointer is the default while waiting for the signed-in guest. After the companion connects, the host checks the display association and actual USB reader before switching. A returned companion can interrupt the timeout delay. A new boot retries the requested profile even if the previous boot needed the five-contact fallback.
+
+Keep a working Build 6 or 8 helper installed. For a new user or broken installation, open Terminal in the trusted Mac and choose **Session Details → Clipboard & Folder Sharing → Type Setup or Repair in Terminal**. Review the command, then press Return. This installs both components or restarts the matching pair. Allow Local Network if prompted and keep the background item enabled. Offline recovery can restart already-installed files. Guest login and permission prompts remain user-controlled.
+
+### Apple Account verification
+
+This branch uses [iDream main at ce54699](https://github.com/JacobSalih/iDream/tree/ce54699322b49cb532c6ab3801e3179d02cc35b4). The installer saves one identity for the catalog and portable manifest. Keep the existing VM, disk and auxiliary storage together. Switching a profile no longer regenerates the board serial. Do not clear account storage or rotate identifiers to troubleshoot verification.
+
+For “Unable to verify”, enable automatic time in the Mac. Open Terminal and use **Session Details → Apple Account → Type date and HTTPS checks in Terminal**. Review and press Return. The command prints UTC and requests only public headers from account.apple.com and idmsa.apple.com, without credentials. Compare the server dates against UTC. HTTP errors such as 403 still confirm a response. A 000 with a curl error points to a failed request. Check for DNS errors, a timeout or certificate validation errors. The session DNS counter covers every app. After eight consecutive failures, the resolver now falls back for 30 seconds and retries automatically. An explicit DNS proxy opt-out is preserved.
+
+Connectivity checks cannot confirm sign-in. [Apple documents iCloud support](https://developer.apple.com/documentation/virtualization/using-icloud-with-macos-virtual-machines) for eligible VMs created on a Mac using the Virtualization framework. If the Mac reports an unsupported device, [iCloud.com](https://www.icloud.com/) provides web access to supported services.
 
 ## Build 8 · first press after idle
 
@@ -22,7 +38,7 @@ The verified V2 panel is owned by the running VM. A clipboard timeout, network s
 
 ## Returning to iDream
 
-On iPad, the session requests every screen edge even in trackpad mode, during setup and while reconnecting. Use the ellipsis to restore hidden controls. To stop Home and App Switcher taking over a pinch, turn off **Four & Five Finger App Switching** in **iPad Settings → Multitasking & Gestures**. This affects all apps. [Apple’s iPad guide](https://support.apple.com/guide/ipad/ipad2q9j404h2/ipados) describes the setting. Apps can request screen edges, but cannot change this switch.
+On iPad, the session requests every screen edge even in trackpad mode, during setup and while reconnecting. Tap the middle of the right edge to restore hidden controls. To stop Home and App Switcher taking over a pinch, turn off **Four & Five Finger App Switching** in **iPad Settings → Multitasking & Gestures**. This affects all apps. [Apple’s iPad guide](https://support.apple.com/guide/ipad/ipad2q9j404h2/ipados) describes the setting. Apps can request screen edges, but cannot change this switch.
 
 The native screen forwards contacts directly when ready. Without a native panel, iDream sends four fingers to the emulated USB trackpad until lift. Check **Trackpad** settings for fallback gestures and **Touch Display** for native gestures. Releasing a finger retires the four-finger chord without a toolbar toggle. Check pinch, spread and app switching both before and after connecting the helper.
 
@@ -31,9 +47,9 @@ During a background save, wait for “Resuming Mac…” to clear. A verified V2
 ## First run
 
 1. Start macOS 27.2 or later. Use the trackpad or pointer to sign in. The user-session helper handles the display association.
-2. In Session Details → Touch input, enable Native Touch, Touch Display and Enhanced Touch V2. Keep Try integrated digitiser on initially. Update the bundled helper from Clipboard & Folder Sharing inside a trusted VM as described in the [setup guide](TOUCH-DISPLAY.md). The helper also provides clipboard and file sharing.
+2. In Session Details → Touch input, check that Native Touch, Touch Display and Enhanced Touch V2 are enabled if you previously turned them off. Keep Try integrated digitiser on initially. Update the bundled helper from Clipboard & Folder Sharing inside a trusted VM as described in the [setup guide](TOUCH-DISPLAY.md). The helper also provides clipboard and file sharing.
 3. Choose **Test direct touch in macOS** and tap inside the test window within 30 seconds. Reopen Details to read the AppKit result. Opening Details during a ready V2 session releases touches while keeping the virtual device attached. Running the probe starts a fresh association.
-4. V2 requests priority at all four edges even with the toolbar visible or while the helper reconnects. Hide controls to remove their hit areas. Only a swipe entering the image from a black bar counts as a contact. Tap the floating ellipsis to reveal it. An optional small top handle sends Command-Space when pulled down. Leave this off to keep the full top edge available. Use full screen with a trackpad. iPadOS can still retain system gestures.
+4. V2 requests priority at all four edges even with the toolbar visible or while the helper reconnects. Tap halfway down the right edge to restore the toolbar. Use full screen with a trackpad. iPadOS can still retain system gestures.
 5. For a 120 Hz guest, select 120 Hz in the existing display refresh preference on a compatible device and cold boot. Input pacing and guest display refresh are separate. Low Power Mode, thermal limits, frame scheduling and guest load can reduce throughput.
 6. Disable Enhanced Touch V2 for the original five-contact pipeline. Two device setup errors trigger a five-contact retry. Switch off Touch Display to test the original relay, or disable Native Touch for pointer input. For a complete rollback, shut down fully, sign and reinstall V1 and update its helper from that build.
 
@@ -73,7 +89,7 @@ The controller now waits up to 750 ms of running time before answering the repor
 - The optional broad-contact filter applies at touch-down when the lower estimate of the radius is at least 45 points. Pencil bypasses this heuristic. Disable it for missed touches. Live contacts re-anchor on image layout changes. A new guest epoch still cancels stale input.
 - A [display link](https://developer.apple.com/documentation/quartzcore/cadisplaylink/preferredframeraterange) runs only while touching. The HID feature reports the negotiated maximum of 60 or 120 Hz. The motion target adapts to actual display intervals and power or thermal constraints. The existing M4 performance preferences stay in force.
 - **Measure touch timing** is opt-in. Close Details, use touch, then reopen it to see sample-to-USB-read and sample-to-next-[Metal presentation](https://developer.apple.com/documentation/metal/mtldrawable/presentedtime) means and maxima. The latter uses the newest consumed sample per frame. Neither metric proves that frame contains the guest's response. Use a high-speed camera for actual finger-to-visible-response measurements.
-- The virtual device still uses USB. No physical XDR descriptor was available to establish the internal bus, matching rules or true contact limit. Ten is the virtual capacity. Hardware and iPadOS decide how many contacts arrive. The optional top handle is a Spotlight shortcut. It cannot provide the hardware Dynamic Island, Live Activities, pre-login touch or wake from a suspended VM.
+- The virtual device still uses USB. No physical XDR descriptor was available to establish the internal bus, matching rules or true contact limit. Ten is the virtual capacity. Hardware and iPadOS decide how many contacts arrive. The optional pull on the visible toolbar is a Spotlight shortcut. It cannot provide the hardware Dynamic Island, Live Activities, pre-login touch or wake from a suspended VM.
 
 ## Comparison checklist
 

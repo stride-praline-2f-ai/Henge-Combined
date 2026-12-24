@@ -1,7 +1,7 @@
-name: iDream M4 Touch Display V2 • Build 8 · idle reader
+name: iDream M4 Touch Display V2 • Build 9 · automatic touch and session recovery
 on:
   push:
-    branches: [codex/idream-m4-touch-reliability]
+    branches: [codex/idream-m4-touch-session]
   workflow_dispatch:
     inputs:
       runner:
@@ -10,13 +10,13 @@ on:
         options: [macos-26, macos-15, self-hosted, xcode-27]
         default: xcode-27
 concurrency:
-  group: clean-idream-b8-${{ inputs.runner || 'xcode-27' }}-${{ github.ref }}
+  group: clean-idream-b9-${{ inputs.runner || 'xcode-27' }}-${{ github.ref }}
   cancel-in-progress: true
 permissions:
   contents: read
 jobs:
   arm64:
-    if: github.ref == 'refs/heads/codex/idream-m4-touch-reliability'
+    if: github.ref == 'refs/heads/codex/idream-m4-touch-session'
     runs-on: ${{ inputs.runner || 'xcode-27' }}
     env:
       HOMEBREW_NO_AUTO_UPDATE: '1'
@@ -139,7 +139,12 @@ jobs:
           git apply --whitespace=error ../overlay/touch-priority.patch
           git apply --whitespace=error ../overlay/helper-recovery.patch
           git apply --whitespace=error ../overlay/touch-idle.patch
+          git apply --whitespace=error ../overlay/session-start.patch
           python3 tests/test_helper_install.py
+          swiftc -parse-as-library tests/test_session_identity.swift ios/Henge/{VirtualMac,PortableMachineManifest}.swift -o "$RUNNER_TEMP/identity"
+          "$RUNNER_TEMP/identity"
+          clang -Icore -Ihost -pthread -DHV_DNS_RETRY_MS=300 tests/test_dns_lifecycle.c host/dns_proxy.c -o "$RUNNER_TEMP/dns"
+          "$RUNNER_TEMP/dns"
           if [[ "$IOS_SDK_MAJOR" -lt 27 ]]; then
             git apply --whitespace=error ../overlay/sdk26.patch
           fi
@@ -320,7 +325,7 @@ jobs:
           export HUSK="$GITHUB_WORKSPACE/build-${{ github.run_id }}-${{ github.run_attempt }}/Husk"
           export IOS_DEPS="$HUSK/build/ios-arm64/sysroot"
           export HENGE_RELEASE_ROOT="$GITHUB_WORKSPACE/build-${{ github.run_id }}-${{ github.run_attempt }}/output"
-          export HENGE_IPA_OUT="$HENGE_RELEASE_ROOT/iDream-M4-Touch-Display-V2-B8.ipa"
+          export HENGE_IPA_OUT="$HENGE_RELEASE_ROOT/iDream-M4-Touch-Display-V2-B9.ipa"
           mkdir -p "$HENGE_RELEASE_ROOT"
           find . -name '*.sh' -exec chmod +x {} +
           zsh ios/scripts/fetch_deps.sh
@@ -332,8 +337,8 @@ jobs:
         run: |
           set -euo pipefail
           cd "$GITHUB_WORKSPACE/build-${{ github.run_id }}-${{ github.run_attempt }}/output"
-          unzip -tq iDream-M4-Touch-Display-V2-B8.ipa
-          unzip -q iDream-M4-Touch-Display-V2-B8.ipa -d "$RUNNER_TEMP/verify"
+          unzip -tq iDream-M4-Touch-Display-V2-B9.ipa
+          unzip -q iDream-M4-Touch-Display-V2-B9.ipa -d "$RUNNER_TEMP/verify"
           app="$RUNNER_TEMP/verify/Payload/Henge.app"
           exe=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")
           gzip -t "$app/henge-agent.gz"
@@ -362,7 +367,7 @@ jobs:
           grep -F 'Reconnect touch helper' "$RUNNER_TEMP/strings"
           grep -F 'nativeTouchEnhancedV2' "$RUNNER_TEMP/strings"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Info.plist")" = 0.0.2
-          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Info.plist")" = 8
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Info.plist")" = 9
           grep -F 'retaining verified USB' "$RUNNER_TEMP/strings"
           grep -F 'reader verified' "$RUNNER_TEMP/strings"
           grep -F 'idle reader stopped' "$RUNNER_TEMP/strings"
@@ -370,12 +375,12 @@ jobs:
           grep -F 'HV_RX_BATCH' "$RUNNER_TEMP/strings"
           printf 'overlay=%s\nengine=%s\nrun=%s/%s/actions/runs/%s\n' "$GITHUB_SHA" "$(git -C ../engine rev-parse HEAD)" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" > build.txt
           xcodebuild -version >> build.txt
-          shasum -a 256 build.txt iDream-M4-Touch-Display-V2-B8.ipa baseline.txt efficiency.txt benchmarks.csv switches.csv remap.csv stress.txt sync.txt | tee SHA256SUMS
+          shasum -a 256 build.txt iDream-M4-Touch-Display-V2-B9.ipa baseline.txt efficiency.txt benchmarks.csv switches.csv remap.csv stress.txt sync.txt | tee SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
-          name: iDream-M4-Touch-Display-V2-B8-${{ inputs.runner || 'xcode-27' }}
+          name: iDream-M4-Touch-Display-V2-B9-${{ inputs.runner || 'xcode-27' }}
           path: |
-            build-${{ github.run_id }}-${{ github.run_attempt }}/output/iDream-M4-Touch-Display-V2-B8.ipa
+            build-${{ github.run_id }}-${{ github.run_attempt }}/output/iDream-M4-Touch-Display-V2-B9.ipa
             build-${{ github.run_id }}-${{ github.run_attempt }}/output/SHA256SUMS
             build-${{ github.run_id }}-${{ github.run_attempt }}/output/build.txt
             build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/stamp_build.py
@@ -406,6 +411,7 @@ jobs:
             build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/touch-priority.patch
             build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/helper-recovery.patch
             build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/touch-idle.patch
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/session-start.patch
             build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/sdk26.patch
             build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/TOUCH-V2.md
             build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/TOUCH-DISPLAY.md
@@ -440,7 +446,10 @@ jobs:
           git apply --whitespace=error ../overlay/touch-priority.patch
           git apply --whitespace=error ../overlay/helper-recovery.patch
           git apply --whitespace=error ../overlay/touch-idle.patch
+          git apply --whitespace=error ../overlay/session-start.patch
           python3 tests/test_helper_install.py
+          swiftc -parse-as-library tests/test_session_identity.swift ios/Henge/{VirtualMac,PortableMachineManifest}.swift -o "$RUNNER_TEMP/identity"
+          "$RUNNER_TEMP/identity"
           git apply --whitespace=error ../overlay/sdk26.patch
           bash ../overlay/eff_check.sh efficiency
           python3 ../overlay/stamp_build.py "$GITHUB_SHA"
@@ -457,7 +466,7 @@ jobs:
           clang -Ihost -DHV_TOUCH_READY_SECONDS=0.3 -c host/native_touch.c -o "$RUNNER_TEMP/touch.o"
           swiftc -parse-as-library -import-objc-header host/native_touch.h tests/test_native_touch_session.swift tests/native_touch_session_stub.swift ios/Henge/NativeTouchSession.swift "$RUNNER_TEMP/touch.o" -o "$RUNNER_TEMP/session"
           "$RUNNER_TEMP/session"
-          swiftc -frontend -parse ios/Henge/{SessionView,NativeTouchSession,NativeTouchSurface,InstantResume,Hardware}.swift tools/henge-touch-agent.swift tools/native-touch/*.swift
+          swiftc -frontend -parse ios/Henge/{SessionView,NativeTouchSession,NativeTouchSurface,InstantResume,Hardware,Installer,MacSettingsView,Machines,SettingsView,Sharing}.swift tools/henge-touch-agent.swift tools/native-touch/*.swift
           gcc -std=gnu11 -O1 -g -Ihost -Icore -Idevices -ffunction-sections -fdata-sections -Wl,--gc-sections -fsanitize=undefined,address -fno-sanitize-recover=all -no-pie -pthread tests/test_usb_touchscreen.c devices/{xhci,pcie}.c host/native_touch.c tests/usb_linux_bus.c -o "$RUNNER_TEMP/usb"
           ASAN_OPTIONS=detect_leaks=0 "$RUNNER_TEMP/usb"
       - name: Linux alias and permission regression tests
