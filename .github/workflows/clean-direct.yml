@@ -2,6 +2,13 @@ name: iDream M4 Touch Display V2 • Build 4
 on:
   push:
     branches: [codex/idream-m4-touch-reliability]
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: Mac with a configured iOS device SDK
+        type: choice
+        options: [macos-26, self-hosted, xcode-27]
+        default: macos-26
 concurrency:
   group: clean-idream-b4-${{ github.ref }}
   cancel-in-progress: true
@@ -9,12 +16,8 @@ permissions:
   contents: read
 jobs:
   arm64:
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [self-hosted, macos-26]
-    runs-on: ${{ matrix.runner }}
-    continue-on-error: ${{ matrix.runner == 'self-hosted' }}
+    if: github.ref == 'refs/heads/codex/idream-m4-touch-reliability'
+    runs-on: ${{ inputs.runner || 'macos-26' }}
     env:
       HOMEBREW_NO_AUTO_UPDATE: '1'
       HOMEBREW_NO_INSTALL_CLEANUP: '1'
@@ -41,25 +44,13 @@ jobs:
           test "$(uname -m)" = arm64
           echo /opt/homebrew/bin >> "$GITHUB_PATH"
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-          for app in /Applications/Xcode*.app "$HOME"/Applications/Xcode*.app /Applications/*/Xcode*.app; do
-            dev="$app/Contents/Developer"
-            [[ -x "$dev/usr/bin/xcodebuild" ]] || continue
-            sdk=$(DEVELOPER_DIR="$dev" xcrun --sdk iphoneos --show-sdk-version 2>/dev/null) || continue
-            if (( ${sdk%%.*} > ${major:-0} )); then
-              major=${sdk%%.*}
-              selected=$dev
-            fi
-          done
-          if [[ -n "${selected:-}" ]]; then
-            echo "DEVELOPER_DIR=$selected" >> "$GITHUB_ENV"
-          elif /usr/bin/xcode-select -p >/dev/null 2>&1; then
-            sdk=$(xcrun --sdk iphoneos --show-sdk-version) && major=${sdk%%.*}
-          fi
-          if (( ${major:-0} < 26 )); then
-            echo "::error::No configured iPhoneOS 26+ SDK. This Mac needs a complete Xcode installation with iOS support."
-            exit 1
-          fi
-          echo "IOS_SDK_MAJOR=$major" >> "$GITHUB_ENV"
+          xcode-select -p
+          xcodebuild -version -sdk iphoneos
+          sdk=$(xcrun --sdk iphoneos --show-sdk-version)
+          test "${sdk%%.*}" -ge 26
+          echo "IOS_SDK_MAJOR=${sdk%%.*}" >> "$GITHUB_ENV"
+          echo 'import UIKit' > "$RUNNER_TEMP/check.swift"
+          xcrun --sdk iphoneos swiftc -typecheck -target arm64-apple-ios18.0 -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" "$RUNNER_TEMP/check.swift"
           mkdir ../output
       - name: Verify pristine iDream and ARM64 runner
         run: |
@@ -352,7 +343,7 @@ jobs:
           shasum -a 256 build.txt iDream-M4-Touch-Display-V2-B4.ipa baseline.txt efficiency.txt benchmarks.csv switches.csv remap.csv stress.txt sync.txt | tee SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
-          name: iDream-M4-Touch-Display-V2-B4-${{ matrix.runner }}
+          name: iDream-M4-Touch-Display-V2-B4-${{ inputs.runner || 'macos-26' }}
           path: |
             build-${{ github.run_id }}-${{ github.run_attempt }}/output/iDream-M4-Touch-Display-V2-B4.ipa
             build-${{ github.run_id }}-${{ github.run_attempt }}/output/SHA256SUMS
