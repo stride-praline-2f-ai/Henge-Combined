@@ -46,4 +46,4 @@ The portable job runs 200,000 seeded alias, privilege and TLB collision trials w
 
 The pinned upstream Swift test references zhuyinMap, zhuyinLegend and SillKeyboardInputMode, absent from its keyboard model. The test patch checks the three corresponding shipped keys and shifted legends. Keyboard behaviour is unchanged.
 
-The trackpad hold test asserts that the upstream HID contact begins at the anchor before the button press and haptic.
+The trackpad hold test asserts that the upstream HID contact begins at the anchor before the button press and haptic. Both scroll contacts must lift at the last reported position with a closing HID frame and no stray click.
