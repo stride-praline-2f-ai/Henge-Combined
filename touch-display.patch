@@ -3082,10 +3082,11 @@ index 0000000000000000000000000000000000000000..ce7d4dfa207b6839d688beb9a11ccdab
 +}
 diff --git a/tools/native-touch/TouchInspection.swift b/tools/native-touch/TouchInspection.swift
 new file mode 100644
-index 0000000000000000000000000000000000000000..1655a329b472d5763fea852e3bbbe0ff3d9c3cae
+index 0000000000000000000000000000000000000000..de004b7600d71f7627fab1485183833a87c85c25
 --- /dev/null
 +++ b/tools/native-touch/TouchInspection.swift
-@@ -0,0 +1,58 @@
+@@ -0,0 +1,59 @@
++import ColorSync
 +import CoreGraphics
 +import Foundation
 +import IOKit
@@ -3146,10 +3147,11 @@ index 0000000000000000000000000000000000000000..1655a329b472d5763fea852e3bbbe0ff
 +}
 diff --git a/tools/native-touch/USBTouchTransport.swift b/tools/native-touch/USBTouchTransport.swift
 new file mode 100644
-index 0000000000000000000000000000000000000000..1ce0905aad8e4e6d3c73de801cc5f40e4aa0d042
+index 0000000000000000000000000000000000000000..a0e35d4f9f6b4531f13868bbe053896a8a46e3a0
 --- /dev/null
 +++ b/tools/native-touch/USBTouchTransport.swift
-@@ -0,0 +1,340 @@
+@@ -0,0 +1,341 @@
++import ColorSync
 +import AppKit
 +import Foundation
 +import IOKit
