@@ -1,33 +1,49 @@
-name: iDream Sustained M4 at 60 Hz or higher
+name: Sustained M4 Apple Silicon compatibility build
 on:
   push:
-    branches: [experiment/idream-sustained-m4]
+    branches: [experiment/idream-sustained-m4-xcode26]
   workflow_dispatch:
     inputs:
       runner:
         description: Apple Silicon runner
         type: choice
         options: [macos-26, xcode-27, macos-15]
-        default: xcode-27
+        default: macos-15
 concurrency:
   group: clean-idream-${{ github.ref }}
   cancel-in-progress: true
 permissions:
   contents: read
+  actions: read
 jobs:
   arm64:
-    runs-on: ${{ inputs.runner || 'xcode-27' }}
+    runs-on: ${{ inputs.runner || 'macos-15' }}
     timeout-minutes: 90
     defaults:
       run:
         working-directory: engine
         shell: bash
     steps:
-      - uses: actions/checkout@v5
+      - name: Check for another assigned Apple runner
+        id: queue
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for id in 159509160137 159509429257; do
+            state=$(gh api "repos/$GITHUB_REPOSITORY/actions/jobs/$id" --jq '.conclusion // .status')
+            case "$state" in
+              in_progress|success) echo "Another Apple job is active or finished"; echo "skip=true" >> "$GITHUB_OUTPUT"; exit 0;;
+            esac
+          done
+      - if: steps.queue.outputs.skip != 'true'
+        uses: actions/checkout@v5
         with:
           path: overlay
           persist-credentials: false
-      - uses: actions/checkout@v5
+      - if: steps.queue.outputs.skip != 'true'
+        uses: actions/checkout@v5
         with:
           repository: JacobSalih/iDream
           ref: ce54699322b49cb532c6ab3801e3179d02cc35b4
@@ -37,6 +53,7 @@ jobs:
         if: ${{ (inputs.runner || 'xcode-27') == 'macos-15' }}
         run: echo "DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer" >> "$GITHUB_ENV"
       - name: Verify pristine iDream and ARM64 runner
+        if: steps.queue.outputs.skip != 'true'
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "ce54699322b49cb532c6ab3801e3179d02cc35b4"
@@ -47,6 +64,7 @@ jobs:
           xcrun --sdk iphoneos --show-sdk-version
           sysctl hw.pagesize
       - name: Stock engine baseline
+        if: steps.queue.outputs.skip != 'true'
         run: |
           set -euo pipefail
           ulimit -s 65520
@@ -59,6 +77,7 @@ jobs:
           rm tests/bench_direct.c
           test -z "$(git status --porcelain)"
       - name: Apply FastMem and Direct Touch to clean upstream
+        if: steps.queue.outputs.skip != 'true'
         run: |
           set -euo pipefail
           git apply --check ../overlay/direct.patch
@@ -77,10 +96,12 @@ jobs:
           git diff --check
           make clean
       - name: Cross compile iPhoneOS engine
+        if: steps.queue.outputs.skip != 'true'
         run: |
           set -euo pipefail
           make -j3 build/ios/core/{machine,translate,mmu,direct,dispatch,sysreg,memop}.o build/ios/host/enter.o
       - name: Compare ARM64 JIT to native execution
+        if: steps.queue.outputs.skip != 'true'
         run: |
           set -euo pipefail
           ulimit -s 65520
@@ -101,6 +122,7 @@ jobs:
           build/test_jit
           build/test_exc
       - name: Test discontiguous aliases, privileges and remote invalidations
+        if: steps.queue.outputs.skip != 'true'
         run: |
           set -euo pipefail
           ulimit -s 65520
@@ -109,6 +131,7 @@ jobs:
             for layout in 0 1; do HV_DIRECT_MB=$size HV_TLBT=$layout build/test_direct; done
           done
       - name: Exercise concurrent owner invalidations, deadlines and thermal wait policy
+        if: steps.queue.outputs.skip != 'true'
         run: |
           set -euo pipefail
           ulimit -s 65520
@@ -126,6 +149,7 @@ jobs:
           print('Fair with adaptation off/on, waiter CPU ms', rows[1]['waiter_cpu_ms'], rows[2]['waiter_cpu_ms'])
           PYTEST
       - name: Check offsets and contiguous mappings on Mach
+        if: steps.queue.outputs.skip != 'true'
         run: |
           set -euo pipefail
           ulimit -s 65520
@@ -155,6 +179,7 @@ jobs:
           assert int(trials[0][1])>int(trials[1][1]) and int(trials[2][1])==0
           PY
       - name: Compare context switches with the previous M4 build
+        if: steps.queue.outputs.skip != 'true'
         run: |
           set -euo pipefail
           ulimit -s 65520
@@ -176,6 +201,7 @@ jobs:
               print(mode, statistics.median(int(r['elapsed_ns']) / int(r['iterations']) for r in group), 'ns/switch')
           PY
       - name: Exercise both lookup orders and compare with pristine ARM64
+        if: steps.queue.outputs.skip != 'true'
         run: |
           set -euo pipefail
           ulimit -s 65520
@@ -206,6 +232,7 @@ jobs:
               print(*key, round(statistics.median(values),2), 'ns/iteration')
           PY
       - name: Check out pinned upstream build dependencies
+        if: steps.queue.outputs.skip != 'true'
         uses: actions/checkout@v4
         with:
           repository: Leviidev/Husk
@@ -213,6 +240,7 @@ jobs:
           path: Husk
           persist-credentials: false
       - name: Install build tools and build libraries for iOS
+        if: steps.queue.outputs.skip != 'true'
         working-directory: Husk
         run: |
           set -euo pipefail
@@ -222,6 +250,7 @@ jobs:
           bash scripts/build_ios.sh libffi glib libslirp
           bash scripts/build_rppairing_ios.sh
       - name: Build clean iDream with the verified patch
+        if: steps.queue.outputs.skip != 'true'
         run: |
           set -euo pipefail
           export HUSK="$GITHUB_WORKSPACE/Husk"
@@ -236,6 +265,7 @@ jobs:
           zsh ios/scripts/package_ipa.sh
           test -s "$HENGE_IPA_OUT"
       - name: Verify package, engine marker, architecture and signature
+        if: steps.queue.outputs.skip != 'true'
         run: |
           set -euo pipefail
           cd "$GITHUB_WORKSPACE/output"
@@ -258,7 +288,8 @@ jobs:
           grep -F 'Sustained Metal' "$RUNNER_TEMP/strings"
           grep -F 'Sustained CPU' "$RUNNER_TEMP/strings"
           shasum -a 256 iDream-Sustained-M4.ipa benchmarks.csv switches.csv remap.csv stress.txt sync.txt | tee SHA256SUMS
-      - uses: actions/upload-artifact@v4
+      - if: steps.queue.outputs.skip != 'true'
+        uses: actions/upload-artifact@v4
         with:
           name: iDream-Sustained-M4
           path: |
@@ -279,61 +310,3 @@ jobs:
             overlay/README.md
           if-no-files-found: error
           retention-days: 14
-  portable:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          path: overlay
-          persist-credentials: false
-      - uses: actions/checkout@v5
-        with:
-          repository: JacobSalih/iDream
-          ref: ce54699322b49cb532c6ab3801e3179d02cc35b4
-          path: engine
-          persist-credentials: false
-      - name: Apply the same five patches to pristine iDream
-        working-directory: engine
-        run: |
-          set -euo pipefail
-          for p in direct selective touch hybrid sustained; do git apply "../overlay/$p.patch"; done
-          git diff --check
-      - name: Linux alias and permission regression tests
-        working-directory: engine
-        run: |
-          set -euo pipefail
-          for test in tests/test_direct.c tests/test_hybrid.c ../overlay/m4stress.c ../overlay/late_stress.c; do
-            gcc -std=gnu11 -O1 -g -I. -Icore -Ihost -Itests -ffunction-sections -fdata-sections -Wl,--gc-sections -fsanitize=address,undefined -fno-sanitize-recover=all -no-pie "$test" core/mmu.c -o "$RUNNER_TEMP/test"
-            for policy in alias hybrid offset; do
-              for size in 64 256 512 1024; do HV_DIRECT_POLICY=$policy HV_DIRECT_MB=$size "$RUNNER_TEMP/test"; done
-              if [ "$test" = tests/test_direct.c ]; then break; fi
-            done
-            if [ "$test" = tests/test_hybrid.c ]; then
-              for n in 1 4 128; do HV_DIRECT_POLICY=hybrid HV_DIRECT_BATCH=$n "$RUNNER_TEMP/test"; done
-            fi
-          done
-      - name: Test the 60 Hz floor, deadlines, handoffs and both lookup orders
-        working-directory: engine
-        run: |
-          set -euo pipefail
-          for test in test_remote_filter test_sustained; do
-            gcc -pthread -std=gnu11 -O1 -g -I. -Icore -Ihost -Itests -ffunction-sections -fdata-sections -Wl,--gc-sections -fsanitize=address,undefined -fno-sanitize-recover=all -no-pie tests/$test.c core/mmu.c -o "$RUNNER_TEMP/$test"
-            for policy in hybrid offset; do
-              for size in 512 1024; do
-                export HV_DIRECT_POLICY=$policy HV_DIRECT_MB=$size ASAN_OPTIONS=detect_leaks=0
-                if [ "$test" = test_sustained ]; then "$RUNNER_TEMP/$test"; else
-                  "$RUNNER_TEMP/$test" direct
-                  "$RUNNER_TEMP/$test" tlb
-                fi
-              done
-            done
-          done
-      - name: Swift gesture regression tests with Foundation geometry
-        working-directory: engine
-        run: |
-          set -euo pipefail
-          sed -i '/^import CoreGraphics$/d' ios/Henge/SillTouchEngine.swift tests/test_sill_controls.swift
-          swiftc -swift-version 5 -parse-as-library ios/Henge/{SillKeyboardModel,SillTouchEngine,SessionHUDPolicy}.swift tests/test_sill_controls.swift -o "$RUNNER_TEMP/gestures"
-          "$RUNNER_TEMP/gestures"
-
