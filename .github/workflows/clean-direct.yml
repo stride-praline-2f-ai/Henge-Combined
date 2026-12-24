@@ -1,7 +1,7 @@
-name: iDream Sustained M4 at 60 Hz or higher
+name: iDream Efficiency M4 at 60 Hz or higher
 on:
   push:
-    branches: [experiment/idream-sustained-m4]
+    branches: [experiment/idream-efficiency-m4]
   workflow_dispatch:
     inputs:
       runner:
@@ -61,6 +61,13 @@ jobs:
       - name: Apply FastMem and Direct Touch to clean upstream
         run: |
           set -euo pipefail
+          shasum -a 256 -c <<'HASHES'
+          078e7265eef66f575c0a2045ad6a06e452f199d0a49f74e4ccd8e1b4117e614d  ../overlay/direct.patch
+          edba9d5a2fba3f15f7e401125ce868123eb400edcca9e9c5e4ecf7dc737e0ccb  ../overlay/selective.patch
+          326ee87ca0cc161fc8e8cd2b0ef7f46405ecf345fd778a8d1044d90d2166bb10  ../overlay/touch.patch
+          dd348ea31f33a4e02d2331d9b1737eb2f8d35a9aee833f8ee58a24052a2ea63c  ../overlay/hybrid.patch
+          16fe90ff4a4c787797ce99be4179df3c58b279bc0278b63e85a3b7c52a51d529  ../overlay/sustained.patch
+          HASHES
           git apply --check ../overlay/direct.patch
           git apply ../overlay/direct.patch
           make clean
@@ -75,6 +82,28 @@ jobs:
           git apply --check ../overlay/sustained.patch
           git apply ../overlay/sustained.patch
           git diff --check
+          make clean
+      - name: Compare device behaviour and page boundaries against Sustained M4
+        run: |
+          set -euo pipefail
+          mkdir -p ../output
+          bash ../overlay/eff_arm.sh sustained | tee ../output/baseline.txt
+          git apply --check ../overlay/efficiency.patch
+          git apply ../overlay/efficiency.patch
+          git diff --check
+          make clean
+          bash ../overlay/eff_arm.sh efficiency | tee ../output/efficiency.txt
+          python3 - <<'PYTEST'
+          from pathlib import Path
+          def rows(name):
+              return [dict(x.split('=') for x in line.split()[1:]) for line in Path('../output/'+name+'.txt').read_text().splitlines() if line.startswith('JIT ')]
+          a,b=rows('baseline'),rows('efficiency')
+          assert len(a)==len(b)==12
+          for before,after in zip(a,b):
+              old,new=int(before.pop('words')),int(after.pop('words'))
+              assert before==after and int(before['cases'])==400
+              assert new < old if before['recheck']=='1' else new == old
+          PYTEST
           make clean
       - name: Cross compile iPhoneOS engine
         run: |
@@ -227,7 +256,7 @@ jobs:
           export HUSK="$GITHUB_WORKSPACE/Husk"
           export IOS_DEPS="$HUSK/build/ios-arm64/sysroot"
           export HENGE_RELEASE_ROOT="$GITHUB_WORKSPACE/output"
-          export HENGE_IPA_OUT="$HENGE_RELEASE_ROOT/iDream-Sustained-M4.ipa"
+          export HENGE_IPA_OUT="$HENGE_RELEASE_ROOT/iDream-Efficiency-M4.ipa"
           mkdir -p "$HENGE_RELEASE_ROOT"
           find . -name '*.sh' -exec chmod +x {} +
           zsh ios/scripts/fetch_deps.sh
@@ -239,8 +268,8 @@ jobs:
         run: |
           set -euo pipefail
           cd "$GITHUB_WORKSPACE/output"
-          unzip -tq iDream-Sustained-M4.ipa
-          unzip -q iDream-Sustained-M4.ipa -d "$RUNNER_TEMP/verify"
+          unzip -tq iDream-Efficiency-M4.ipa
+          unzip -q iDream-Efficiency-M4.ipa -d "$RUNNER_TEMP/verify"
           app="$RUNNER_TEMP/verify/Payload/Henge.app"
           exe=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")
           xcrun lipo -verify_arch arm64 "$app/$exe"
@@ -257,18 +286,25 @@ jobs:
           grep -F 'HV_ADAPTIVE_HEAT' "$RUNNER_TEMP/strings"
           grep -F 'Sustained Metal' "$RUNNER_TEMP/strings"
           grep -F 'Sustained CPU' "$RUNNER_TEMP/strings"
-          shasum -a 256 iDream-Sustained-M4.ipa benchmarks.csv switches.csv remap.csv stress.txt sync.txt | tee SHA256SUMS
+          grep -F 'HV_RX_BATCH' "$RUNNER_TEMP/strings"
+          shasum -a 256 iDream-Efficiency-M4.ipa baseline.txt efficiency.txt benchmarks.csv switches.csv remap.csv stress.txt sync.txt | tee SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
-          name: iDream-Sustained-M4
+          name: iDream-Efficiency-M4
           path: |
-            output/iDream-Sustained-M4.ipa
+            output/iDream-Efficiency-M4.ipa
             output/SHA256SUMS
             output/benchmarks.csv
             output/switches.csv
             output/remap.csv
             output/stress.txt
             output/sync.txt
+            output/baseline.txt
+            output/efficiency.txt
+            overlay/efficiency.patch
+            overlay/eff*.c
+            overlay/eff*.sh
+            overlay/eff.mk
             overlay/sustained.patch
             overlay/hybrid.patch
             overlay/selective.patch
@@ -293,11 +329,14 @@ jobs:
           ref: ce54699322b49cb532c6ab3801e3179d02cc35b4
           path: engine
           persist-credentials: false
-      - name: Apply the same five patches to pristine iDream
+      - name: Compare GIC and RX on Sustained M4 and Efficiency M4 under ASan and UBSan
         working-directory: engine
         run: |
           set -euo pipefail
           for p in direct selective touch hybrid sustained; do git apply "../overlay/$p.patch"; done
+          bash ../overlay/eff_check.sh sustained
+          git apply ../overlay/efficiency.patch
+          bash ../overlay/eff_check.sh efficiency
           git diff --check
       - name: Linux alias and permission regression tests
         working-directory: engine

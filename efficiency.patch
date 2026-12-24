@@ -1,0 +1,429 @@
+diff --git a/core/machine.h b/core/machine.h
+index ae0d6b1..5d07da2 100644
+--- a/core/machine.h
++++ b/core/machine.h
+@@ -47,23 +47,26 @@ typedef struct HvMmio {
+ } HvMmio;
+ 
+ typedef struct HvBlock {
+-    uint32_t jit_gen; /* full flushes when it was made */
+     uint64_t va, pa;
+-    uint32_t flags;      /* HV_BLOCK_* state the translation depends on */
+-    uint32_t ninsns;
++    uint16_t flags;      /* HV_BLOCK_* state the translation depends on */
++    uint16_t maker;      /* the CPU that translated it (index + 1; 0: not a CPU, as in tests) */
+     uint32_t gen;        /* page_gen of its page when translated */
++    uint32_t ninsns;
++    uint32_t jit_gen;    /* full flushes when it was made */
+     struct HvRam *ram;   /* where its page lives, for a quick staleness check */
+     uint64_t pg;
+     uint32_t *code;
+     struct HvBlock *next;
+-    uint32_t maker;      /* the CPU that translated it (index + 1; 0: not a CPU, as in tests) */
+ } HvBlock;
++_Static_assert(sizeof(HvBlock) == 64, "unexpected HvBlock layout");
+ 
+ #define HV_BLOCK_EL1   1u        /* translated for EL1 (selects tlb[1]) */
+ #define HV_BLOCK_FPOFF 2u        /* CPACR_EL1.FPEN traps FP/SIMD at this EL */
+ #define HV_BLOCK_SPX   4u        /* EL1 with SPSel = 1 (SP_EL1 in use, SP_EL0 banked) */
+ #define HV_BLOCK_PAN   8u        /* EL1 with PSTATE.PAN set (selects TLB table 2) */
+ 
++_Static_assert((HV_BLOCK_EL1 | HV_BLOCK_FPOFF | HV_BLOCK_SPX | HV_BLOCK_PAN) <= UINT16_MAX, "HvBlock.flags width");
++
+ #define HV_MAX_RAM 8
+ #define HV_MAX_MMIO 48
+ #define HV_BLOCK_HASH (1 << 21) /* one bucket per block: chains are walked on every front-cache miss */
+@@ -137,6 +140,7 @@ typedef struct HvStats {
+ } HvStats;
+ 
+ #define HV_MAX_CPUS 8
++_Static_assert(HV_MAX_CPUS <= UINT16_MAX, "HvBlock.maker width");
+ #define HV_WHINT_MANY (1ull << 63) /* whint: more than three; else up to three TLB codes + 1, 16 bits each */
+ 
+ /* What each CPU has to itself and keeps across hv_cpu_reset (tests copy HvCpu
+diff --git a/core/translate.c b/core/translate.c
+index 6dcea42..4e4dbbc 100644
+--- a/core/translate.c
++++ b/core/translate.c
+@@ -27,6 +27,11 @@
+ #define MAX_RELS 8192
+ #define JIT_CHUNK_WORDS (256u * 1024) /* 1 MB: CBZ, B.cond and LDR (literal) reach both ways from anywhere in it */
+ 
++/* Both parts are in one chunk. Even the last word can reach the first
++   with a signed imm19 displacement, including when test padding is on. */
++_Static_assert(JIT_CHUNK_WORDS <= (1u << 18), "CBZ must reach across the chunk");
++_Static_assert(2 * MAX_WORDS <= JIT_CHUNK_WORDS, "one block must fit");
++
+ enum { FIX_LDR, FIX_ADR };
+ 
+ typedef struct {
+@@ -1149,9 +1154,8 @@ static void translate_mem(Emit *e, uint32_t insn, uint64_t pc) {
+     /* hv_tlb_refill's flags: bit 9 set (so never 0), bit 0 write, bits 2..1 the table, 8..3 bytes - 1 */
+     uint32_t rflags = can_refill ? 1u << 9 | (uint32_t)(op.store ? 1 : 0) | (uint32_t)el_idx << 1 | (op.bytes - 1) << 3 : 0;
+     put_ool(e, (Ool){.kind = OOL_SLOW, .pc = pc, .insn = insn, .nrestore = 3, .restore = {A, T, U},
+-                     /* The exact recheck for a page's last 15 bytes costs 6 words in every access's slow path (on by default,
+-                        see machine.c); with HV_RECHECK=0 such an access takes the refill, which sends it to the helper. */
+-                     .recheck = hv_knob[HV_K_RECHECK] && !(op.align && op.bytes > 1) && op.bytes <= HV_TLB_ADJ + 1, .addr = (uint8_t)addr,
++                     /* The tag already covers a full 16 bytes. Only narrower accesses can be rescued. */
++                     .recheck = hv_knob[HV_K_RECHECK] && !(op.align && op.bytes > 1) && op.bytes <= HV_TLB_ADJ, .addr = (uint8_t)addr,
+                      .t = (uint8_t)T, .u = (uint8_t)U, .bytes = (uint8_t)op.bytes,
+                      .dm_late = eligible && e->m->direct_late, .dm_store = op.store, .dm_table = el_idx,
+                      .tag_off = tlb + (op.store ? 8 : 0), .retry = retry, .rflags = rflags});
+@@ -1847,8 +1851,7 @@ static void emit_ool(Emit *e) {
+             put(e, SUB_X(o->u, o->addr, o->u));
+             put_add_imm(e, o->u, o->u, (int64_t)o->bytes - 1 - HV_TLB_ADJ);
+             put(e, UBFM_X(o->u, o->u, HV_TLB_PAGE_BITS, 63));
+-            put(e, CBNZ_X(o->u) | 2u << 5); /* cbnz u, +2: a real miss */
+-            put(e, B_OP);
++            put(e, CBZ_X(o->u));
+             plink(e, e->n - 1, 1, o->at + 1, 0);
+         }
+         if (o->dm_late) {
+@@ -2141,6 +2144,8 @@ static int chunk_take(HvMachine *m, uint32_t hot, uint32_t cold, uint32_t **hot_
+ int hv_translate_place(HvMachine *m, HvBlock *b) {
+     Emit *e = &E;
+     uint32_t pad = hv_knob[HV_K_TEST1] & ~1u; /* HV_K1: words of nothing after each block's hot part, to see what density is worth */
++    /* A very large HV_K1 could otherwise force an oversize chunk and wrap imm19. */
++    if (pad > JIT_CHUNK_WORDS - e->nhot - e->ncold) pad = 0;
+     uint32_t *dst, *cold;
+     if (chunk_take(m, e->nhot + pad, e->ncold, &dst, &cold) != 0) return -1;
+     for (uint32_t k = 0; k < e->nrel; k++) {
+diff --git a/devices/gicv3.c b/devices/gicv3.c
+index 01e6ef1..e5b9bc4 100644
+--- a/devices/gicv3.c
++++ b/devices/gicv3.c
+@@ -74,16 +74,23 @@ static int hppi(HvGic *g, int c, int masked) {
+     return best;
+ }
+ 
++static void update_cpu(HvGic *g, int c) {
++    int i = hppi(g, c, 1);
++    HvPerCpu *p = &g->m->percpu[c];
++    int irq = i != SPURIOUS && F(g, c, group, i) == 1, fiq = i != SPURIOUS && F(g, c, group, i) == 0;
++    int raised = (irq && !p->irq_line) || (fiq && !p->fiq_line);
++    p->irq_line = irq;
++    p->fiq_line = fiq;
++    if (raised && g->m->cpus[c] && g->m->ncpus > 1) hv_cpu_wake(g->m->cpus[c]); /* it may be asleep in WFI, or running */
++}
++
+ static void hv_gicv3_update_body(HvGic *g) {
+-    for (int c = 0; c < ncpus(g); c++) {
+-        int i = hppi(g, c, 1);
+-        HvPerCpu *p = &g->m->percpu[c];
+-        int irq = i != SPURIOUS && F(g, c, group, i) == 1, fiq = i != SPURIOUS && F(g, c, group, i) == 0;
+-        int raised = (irq && !p->irq_line) || (fiq && !p->fiq_line);
+-        p->irq_line = irq;
+-        p->fiq_line = fiq;
+-        if (raised && g->m->cpus[c] && g->m->ncpus > 1) hv_cpu_wake(g->m->cpus[c]); /* it may be asleep in WFI, or running */
+-    }
++    for (int c = 0; c < ncpus(g); c++) update_cpu(g, c);
++}
++
++static void update_intid(HvGic *g, int c, int intid) {
++    if (intid >= 32) hv_gicv3_update_body(g);
++    else if (c < ncpus(g)) update_cpu(g, c);
+ }
+ 
+ static void hv_gicv3_set_irq_body(HvGic *g, int intid, int level) {
+@@ -96,13 +103,13 @@ static void hv_gicv3_set_irq_body(HvGic *g, int intid, int level) {
+ }
+ 
+ static void hv_gicv3_set_ppi_body(HvGic *g, int c, int intid, int level) {
+-    if (intid < 16 || intid >= 32 || c >= HV_MAX_CPUS) return;
++    if (intid < 16 || intid >= 32 || (unsigned)c >= HV_MAX_CPUS) return;
+     HvGicCpu *k = &g->cpu[c];
+     level = level != 0;
+     if (k->level[intid] == level) return; /* the timer re-asserts every tick */
+     if (k->edge[intid] && level) k->latch[intid] = 1;
+     k->level[intid] = (uint8_t)level;
+-    hv_gicv3_update(g);
++    update_intid(g, c, intid);
+ }
+ 
+ static void hv_gicv3_pend_body(HvGic *g, int intid) {
+@@ -120,7 +127,7 @@ static uint64_t acknowledge(HvGic *g, int c, int grp) {
+     F(g, c, latch, i) = 0;
+     HvGicCpu *k = &g->cpu[c];
+     if (k->depth < 32) k->stack[k->depth++] = (HvGicActive){(uint16_t)i, F(g, c, priority, i), (uint8_t)grp};
+-    hv_gicv3_update(g);
++    update_intid(g, c, i);
+     return (uint64_t)i;
+ }
+ 
+@@ -129,7 +136,7 @@ static void end_of_interrupt(HvGic *g, int c, int intid) {
+     HvGicCpu *k = &g->cpu[c];
+     if (k->depth) k->depth--; /* priority drop: the most recent acknowledge */
+     if (!(k->icc_ctlr & 2)) F(g, c, active, intid) = 0; /* EOImode 0 also deactivates */
+-    hv_gicv3_update(g);
++    update_intid(g, c, intid);
+ }
+ 
+ static uint64_t icc_read_body(HvMachine *m, HvCpu *cpu, uint32_t reg) {
+@@ -166,7 +173,7 @@ static void icc_write_body(HvMachine *m, HvCpu *cpu, uint32_t reg, uint64_t v) {
+     HvGicCpu *k = &g->cpu[c];
+     switch (reg) {
+     case R(3, 0, 4, 6, 0): k->pmr = v & 0xff; break;
+-    case R(3, 0, 12, 12, 1): case R(3, 0, 12, 8, 1): end_of_interrupt(g, c, (int)(v & 0xffffff)); break; /* EOIR1/0 */
++    case R(3, 0, 12, 12, 1): case R(3, 0, 12, 8, 1): end_of_interrupt(g, c, (int)(v & 0xffffff)); return; /* EOIR1/0 */
+     case R(3, 0, 12, 11, 1):                                           /* DIR */
+         if ((v & 0xffffff) < HV_GIC_NUM_IRQS) F(g, c, active, (int)(v & 0xffffff)) = 0;
+         break;
+@@ -296,7 +303,7 @@ static int bank0(uint32_t a) {
+ 
+ static uint64_t dist_read_body(void *opaque, uint64_t off, unsigned size) {
+     HvGic *g = opaque;
+-    if (off >= 0x6100 && off < 0x6100 + 8 * HV_GIC_NUM_IRQS) { /* IROUTER<n>, n >= 32 */
++    if (off >= 0x6100 && off < 0x6000 + 8 * HV_GIC_NUM_IRQS) { /* IROUTER<n>, n >= 32 */
+         uint64_t v = g->route[(off - 0x6000) / 8];
+         return size == 8 ? v : (uint32_t)(v >> ((off & 4) * 8));
+     }
+@@ -315,11 +322,13 @@ static uint64_t dist_read_body(void *opaque, uint64_t off, unsigned size) {
+ 
+ static void dist_write_body(void *opaque, uint64_t off, uint64_t v, unsigned size) {
+     HvGic *g = opaque;
+-    if (off >= 0x6100 && off < 0x6100 + 8 * HV_GIC_NUM_IRQS) {
++    if (off >= 0x6100 && off < 0x6000 + 8 * HV_GIC_NUM_IRQS) {
+         uint64_t *r = &g->route[(off - 0x6000) / 8];
++        uint64_t old = *r;
+         if (size == 8) *r = v;
+         else if (off & 4) *r = (*r & 0xffffffffull) | v << 32;
+         else *r = (*r & ~0xffffffffull) | (uint32_t)v;
++        if (*r != old) hv_gicv3_update_body(g);
+         return;
+     }
+     uint32_t a = (uint32_t)off & ~3u, mask = size_mask(off, size);
+@@ -395,7 +404,7 @@ void hv_gicv3_set_irq(HvGic *g, int intid, int level) {
+ void hv_gicv3_set_ppi(HvGic *g, int c, int intid, int level) {
+     /* The timer re-asserts its level at every tick, and only CPU c sets its own
+        PPIs: an unchanged level needs no lock (the GIC's is shared by all). */
+-    if (intid >= 16 && intid < 32 && c < HV_MAX_CPUS &&
++    if (intid >= 16 && intid < 32 && (unsigned)c < HV_MAX_CPUS &&
+         __atomic_load_n(&g->cpu[c].level[intid], __ATOMIC_RELAXED) == (level != 0))
+         return;
+     pthread_mutex_lock(&g->mu);
+diff --git a/devices/virtio_net.c b/devices/virtio_net.c
+index b4c02a2..61e42c6 100644
+--- a/devices/virtio_net.c
++++ b/devices/virtio_net.c
+@@ -26,13 +26,12 @@ static void notify(HvVirtio *v, int q) {
+     if (any) hv_virtio_interrupt(v);
+ }
+ 
+-int hv_virtio_net_receive(HvVirtioNet *n, const uint8_t *frame, uint32_t len) {
++static int push_rx(HvVirtioNet *n, const uint8_t *frame, uint32_t len) {
+     HvVirtio *v = &n->vio;
+     static HvVirtqElem e;
+     if (!(v->status & 4) || !v->q[RXQ].enabled || hv_virtq_pop(v, RXQ, &e) <= 0) return 0;
+     if (hv_virtq_writable(&e) < HDR_LEN + len) { /* too small for it: drop the frame, return the buffer */
+         hv_virtq_push(v, RXQ, &e, 0);
+-        hv_virtio_interrupt(v);
+         n->rx_dropped++;
+         return 1;
+     }
+@@ -41,11 +40,24 @@ int hv_virtio_net_receive(HvVirtioNet *n, const uint8_t *frame, uint32_t len) {
+     hv_virtq_write(v, &e, 0, hdr, HDR_LEN);
+     hv_virtq_write(v, &e, HDR_LEN, frame, len);
+     hv_virtq_push(v, RXQ, &e, HDR_LEN + len);
+-    hv_virtio_interrupt(v);
+     n->rx_frames++;
+     return 1;
+ }
+ 
++int hv_virtio_net_receive(HvVirtioNet *n, const uint8_t *frame, uint32_t len) {
++    int ok = push_rx(n, frame, len);
++    if (ok) hv_virtio_interrupt(&n->vio);
++    return ok;
++}
++
++int hv_virtio_net_receive_batch(HvVirtioNet *n, const uint8_t *const *frames,
++                                const uint32_t *lens, int count) {
++    int sent = 0;
++    while (sent < count && push_rx(n, frames[sent], lens[sent])) sent++;
++    if (sent) hv_virtio_interrupt(&n->vio);
++    return sent;
++}
++
+ HvVirtioNet *hv_virtio_net_create(HvMachine *m, HvPcie *bus, const uint8_t mac[6]) {
+     HvVirtioNet *n = calloc(1, sizeof *n);
+     HvVirtio *v = &n->vio;
+diff --git a/devices/virtio_net.h b/devices/virtio_net.h
+index f18f4e2..2deffe9 100644
+--- a/devices/virtio_net.h
++++ b/devices/virtio_net.h
+@@ -16,6 +16,8 @@ typedef struct HvVirtioNet {
+ HvVirtioNet *hv_virtio_net_create(HvMachine *m, HvPcie *bus, const uint8_t mac[6]);
+ /* Returns 0 if the guest had no receive buffer posted (the caller keeps the frame for later). */
+ int hv_virtio_net_receive(HvVirtioNet *n, const uint8_t *frame, uint32_t len);
++int hv_virtio_net_receive_batch(HvVirtioNet *n, const uint8_t *const *frames,
++                                const uint32_t *lens, int count);
+ void hv_virtio_net_set_link(HvVirtioNet *n, int up);
+ 
+ #endif
+diff --git a/host/net_rx.h b/host/net_rx.h
+new file mode 100644
+index 0000000..7e45545
+--- /dev/null
++++ b/host/net_rx.h
+@@ -0,0 +1,68 @@
++#ifndef IDREAM_NET_RX_H
++#define IDREAM_NET_RX_H
++#include "virtio_net.h"
++#include <pthread.h>
++#include <stdlib.h>
++#include <string.h>
++
++#define QUEUE 512
++#define RX_BATCH_MAX 32u
++typedef struct Frame {
++    uint32_t len;
++    uint8_t *data;
++} Frame;
++
++typedef struct Queue {
++    Frame f[QUEUE];
++    uint32_t head, tail;
++    pthread_mutex_t mu;
++} Queue;
++
++static int push(Queue *q, const uint8_t *data, uint32_t len) {
++    pthread_mutex_lock(&q->mu);
++    int ok = q->tail - q->head < QUEUE;
++    if (ok) {
++        Frame *f = &q->f[q->tail % QUEUE];
++        f->data = malloc(len);
++        if (!f->data) { pthread_mutex_unlock(&q->mu); return 0; }
++        memcpy(f->data, data, len);
++        f->len = len;
++        __atomic_store_n(&q->tail, q->tail + 1, __ATOMIC_RELEASE);
++    }
++    pthread_mutex_unlock(&q->mu);
++    return ok;
++}
++
++/* CPU 0 is the only consumer. Producers cannot recycle a slot until
++   head advances. Never hold the queue lock across guest memory or PCI.
++   Return only the prefix that the device took, including short-buffer drops. */
++static inline void drain_rx(Queue *q, HvVirtioNet *dev, uint64_t *total, unsigned limit) {
++    if (!dev || __atomic_load_n(&q->head, __ATOMIC_RELAXED) == __atomic_load_n(&q->tail, __ATOMIC_ACQUIRE)) return;
++    const uint8_t *frames[RX_BATCH_MAX];
++    uint32_t lens[RX_BATCH_MAX];
++    if (!limit || limit > RX_BATCH_MAX) limit = 1;
++    for (;;) {
++        pthread_mutex_lock(&q->mu);
++        unsigned count = q->tail - q->head;
++        /* Release slots promptly if producers are close to filling the ring. */
++        if (count > QUEUE - RX_BATCH_MAX) count = 1;
++        if (count > limit) count = limit;
++        for (unsigned i = 0; i < count; i++) {
++            Frame f = q->f[(q->head + i) % QUEUE];
++            frames[i] = f.data;
++            lens[i] = f.len;
++        }
++        pthread_mutex_unlock(&q->mu);
++        if (!count) return;
++        unsigned sent = count == 1 ? hv_virtio_net_receive(dev, frames[0], lens[0])
++                                   : hv_virtio_net_receive_batch(dev, frames, lens, (int)count);
++        if (!sent) return;
++        *total += sent;
++        pthread_mutex_lock(&q->mu);
++        __atomic_store_n(&q->head, q->head + sent, __ATOMIC_RELEASE);
++        pthread_mutex_unlock(&q->mu);
++        for (unsigned i = 0; i < sent; i++) free((void *)frames[i]);
++        if (sent < count) return;
++    }
++}
++#endif
+diff --git a/host/net_slirp.c b/host/net_slirp.c
+index 83d8924..fc2690a 100644
+--- a/host/net_slirp.c
++++ b/host/net_slirp.c
+@@ -24,22 +24,11 @@
+ #include <time.h>
+ #include <unistd.h>
+ 
+-#define QUEUE 512
++#include "net_rx.h"
+ #define MAX_FRAME 65550
+ #define MAX_TIMERS 64
+ #define MAX_POLL 1024
+ 
+-typedef struct Frame {
+-    uint32_t len;
+-    uint8_t *data;
+-} Frame;
+-
+-typedef struct Queue {
+-    Frame f[QUEUE];
+-    uint32_t head, tail;
+-    pthread_mutex_t mu;
+-} Queue;
+-
+ typedef struct Timer {
+     int used;
+     SlirpTimerId id;
+@@ -66,20 +55,6 @@ void hv_net_set_share_socket(const char *path) {
+     snprintf(share_socket, sizeof share_socket, "%s", path ? path : "");
+ }
+ 
+-static int push(Queue *q, const uint8_t *data, uint32_t len) {
+-    pthread_mutex_lock(&q->mu);
+-    int ok = q->tail - q->head < QUEUE;
+-    if (ok) {
+-        Frame *f = &q->f[q->tail % QUEUE];
+-        f->data = malloc(len);
+-        memcpy(f->data, data, len);
+-        f->len = len;
+-        __atomic_store_n(&q->tail, q->tail + 1, __ATOMIC_RELEASE);
+-    }
+-    pthread_mutex_unlock(&q->mu);
+-    return ok;
+-}
+-
+ /* HV_NET_LOG: one line per frame (ethertype, IP protocol, ports). */
+ static void log_frame(const char *dir, const uint8_t *p, uint32_t len) {
+     static int on = -1;
+@@ -360,27 +335,17 @@ static void transmit(void *opaque, const uint8_t *frame, uint32_t len) {
+     }
+ }
+ 
++static unsigned rx_limit;
++
+ void hv_net_poll(void) {
+-    if (!net) return;
+-    if (__atomic_load_n(&to_guest.head, __ATOMIC_RELAXED) == __atomic_load_n(&to_guest.tail, __ATOMIC_ACQUIRE)) return;
+-    for (;;) {
+-        pthread_mutex_lock(&to_guest.mu);
+-        Frame f = {0, NULL};
+-        if (to_guest.head != to_guest.tail) f = to_guest.f[to_guest.head % QUEUE];
+-        pthread_mutex_unlock(&to_guest.mu);
+-        if (!f.data) return;
+-        if (!hv_virtio_net_receive(net, f.data, f.len)) return; /* no buffer posted yet: try again later */
+-        hv_net_rx_frames++;
+-        pthread_mutex_lock(&to_guest.mu);
+-        to_guest.head++;
+-        pthread_mutex_unlock(&to_guest.mu);
+-        free(f.data);
+-    }
++    drain_rx(&to_guest, net, &hv_net_rx_frames, rx_limit);
+ }
+ 
+ int hv_net_attach(HvMachine *m, HvVirtioNet *n) {
+     if (machine) return -1;
+     machine = m;
++    const char *batch = getenv("HV_RX_BATCH");
++    rx_limit = batch && !strcmp(batch, "1") ? 1 : RX_BATCH_MAX;
+     atomic_store(&stopping, 0);
+     hv_dns_proxy_start();
+     hv_net_tx_frames = hv_net_rx_frames = 0;
+diff --git a/ios/Henge/EngineTuning.swift b/ios/Henge/EngineTuning.swift
+index e719800..a141a1a 100644
+--- a/ios/Henge/EngineTuning.swift
++++ b/ios/Henge/EngineTuning.swift
+@@ -27,6 +27,7 @@ enum EngineTuning {
+         "HV_SYNC_WAIT": "2",   // park long inter-CPU waits at Fair with adaptation, otherwise Serious
+         "HV_FLUSH": "2",       // disk flush: F_BARRIERFSYNC, ordered but without a full fsync
+         "HV_QOS": "init",      // leave interactive priority to input and presentation by default
++        "HV_RX_BATCH": "32",  // 1 restores immediate per-frame notifications
+         "HV_STATS": "0",       // detailed CPU/MMU profiling adds work per event; opt in via henge-env.txt
+     ]
+ 

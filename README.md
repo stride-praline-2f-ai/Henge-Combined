@@ -1,6 +1,14 @@
-# iDream Sustained M4
+# iDream Efficiency M4
 
-This branch builds pristine JacobSalih/iDream at ce54699322b49cb532c6ab3801e3179d02cc35b4 with direct.patch, selective.patch, touch.patch, hybrid.patch and sustained.patch applied in that order. The previous Direct Touch IPA remains on experiment/idream-direct-touch. This branch adds no app entitlements. Sign the IPA as usual and use the normal iDream JIT setup. Back up existing disks and shut down macOS completely before changing builds or strategies. The app identifier stays the same.
+This branch builds pristine JacobSalih/iDream at ce54699322b49cb532c6ab3801e3179d02cc35b4 with direct.patch, selective.patch, touch.patch, hybrid.patch, sustained.patch and efficiency.patch applied in that order. The previous Direct Touch IPA remains on experiment/idream-direct-touch. This branch adds no app entitlements. Sign the IPA as usual and use the normal iDream JIT setup. Back up existing disks and shut down macOS completely before changing builds or strategies. The app identifier stays the same.
+
+## Changes from Sustained M4
+
+The parent is [32db060](https://github.com/stride-praline-2f-ai/Henge-Combined/commit/32db060a7ff49e9f099c9c1a365caa46b0aaab15). CI verifies the original five patch hashes against the Sustained M4 artifact. Use that build to roll back after a clean guest shutdown.
+
+* Adapted from [oliverames, Henge #176](https://github.com/Leviidev/Henge/pull/176) at 2e3b79c. CPU 0 drains up to 32 already waiting RX frames per batch. Single frames need no timer. When fewer than 32 slots are free, the consumer releases each one immediately. The first unaccepted frame stays queued. Set HV_RX_BATCH=1 in Documents/henge-env.txt and restart the VM for per-frame delivery. This is independent of the FastMem batch control. The PCI layer already filters repeated level assertions, so the test counts requests to assert INTx. Socket buffers, compiler flags, Metal retry, TX, DNS and discovery stay as on Sustained.
+* Adapted from [Leviidev, Henge #250](https://github.com/Leviidev/Henge/pull/250) at ba06f2a. Private interrupt changes can refresh a single CPU. Shared interrupts retain global refreshes, including an immediate refresh when routing changes. Block records occupy 64 bytes with full generation counters. The narrow page-end recheck uses a single conditional branch. A 16-byte access already has an exact tag test. The late FastMem probe, permission checks, retry targets and CPU ownership rules are preserved.
+* Both versions run the same device and memory boundary cases. Test-only code counts priority scans and emitted words. The release has no new performance logging. Results measure synthetic work. Compare the same web workload, network, settings, charge state and initial thermal state on the device before drawing conclusions. Check for missed input, network stalls, frame pacing and thermal transitions over 20 minutes. Use separate cold starts for each build.
 
 ## Sustained performance
 
