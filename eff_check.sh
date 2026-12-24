@@ -10,6 +10,7 @@ else
     flags+=(-Wl,--gc-sections -fsanitize=address,undefined -fno-sanitize-recover=all -no-pie)
 fi
 echo "Testing $1"
+if [[ $1 == draft ]]; then flags+=(-DDRAFT); fi
 if [[ $1 == sustained ]]; then
     flags+=(-DORIGINAL)
     sed -n '/^typedef struct Frame {/,/^} Queue;/p; /^static int push(/,/^}/p' host/net_slirp.c > "$tmp/original_queue.h"

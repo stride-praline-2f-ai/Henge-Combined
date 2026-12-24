@@ -67,8 +67,32 @@ int main(void) {
         }
     }
     assert(cases==400 && words && machine.nblocks>=10);
-    printf("JIT direct=%d late=%d recheck=%d tlbt=%d cases=%u words=%u\n",
-        machine.direct_enabled,machine.direct_late,hv_knob[HV_K_RECHECK],hv_knob[HV_K_TLBT],cases,words);
+    assert(machine.compact_jit_metadata == atoi(getenv("HV_COMPACT_JIT_METADATA")));
+    if (machine.direct_enabled) {
+        assert(guest.dm && guest.dm_slots && !guest.dm->failures);
+        assert(guest.dm_mask+1 == machine.direct_start*DM_MIB);
+    }
+    printf("JIT window=%u compact=%d direct=%d late=%d recheck=%d tlbt=%d cases=%u words=%u\n",
+        machine.direct_start,machine.compact_jit_metadata,machine.direct_enabled,machine.direct_late,hv_knob[HV_K_RECHECK],hv_knob[HV_K_TLBT],cases,words);
+#ifdef EFFICIENCY_BUILD
+    /* Two failed reservations before one stop-the-world flush constitute
+       a single overflow. An ordinary coherency reset counts separately. */
+    assert(!machine.jit_overflows);
+    hv_flush_blocks(&machine);
+    assert(!machine.jit_overflows && !machine.nblocks);
+    machine.jit.limit=16;
+    assert(hv_jit_reserve(&machine.jit,16));
+    assert(!hv_jit_reserve(&machine.jit,2));
+    assert(!hv_jit_reserve(&machine.jit,2));
+    hv_flush_blocks(&machine);
+    assert(machine.jit_overflows==1 && !machine.jit.used);
+    hv_flush_blocks(&machine);
+    assert(machine.jit_overflows==1);
+    guest.pc=0x100000;
+    machine.stop_pc=guest.pc+4;
+    guest.x[0]=0x2000000+16383;
+    assert(hv_run(&guest)==HV_EXIT_HALT && guest.pc==machine.stop_pc && guest.x[3]==data[16383]);
+#endif
     hv_machine_free(&machine);
     free(data);free(pt);free(code);
     return 0;

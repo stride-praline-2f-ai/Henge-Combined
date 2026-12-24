@@ -66,6 +66,36 @@ static void run(int n) {
     hv_gicv3_set_ppi(g,-1,27,1);
     hv_gicv3_set_ppi(g,HV_MAX_CPUS,27,1);
 #endif
+    /* A split EOI keeps the interrupt active until a private DIR. Re-enable
+       a pending PPI through the target's redistributor and change PMR. */
+    scans=0;
+    for (int j=0;j<1000;j++) {
+        int c=j%n;
+        uint64_t addr=((uint64_t)c<<17)+0x10000;
+        HvCpu *cpu=&cores[c];
+        icc_write(&vm,cpu,R(3,0,12,12,4),2);
+        redist_write(g,addr+0x180,1u<<27,4);
+        hv_gicv3_set_ppi(g,c,27,1);
+        assert(!vm.percpu[c].irq_line);
+        redist_write(g,addr+0x100,1u<<27,4);
+        assert(vm.percpu[c].irq_line);
+        icc_write(&vm,cpu,R(3,0,4,6,0),0);
+        assert(!vm.percpu[c].irq_line);
+        icc_write(&vm,cpu,R(3,0,4,6,0),255);
+        assert(vm.percpu[c].irq_line);
+        assert(icc_read(&vm,cpu,R(3,0,12,12,0))==27);
+        icc_write(&vm,cpu,R(3,0,12,12,1),27);
+        assert(g->cpu[c].active[27] && !vm.percpu[c].irq_line);
+        icc_write(&vm,cpu,R(3,0,12,11,1),27);
+        assert(!g->cpu[c].active[27] && vm.percpu[c].irq_line);
+        hv_gicv3_set_ppi(g,c,27,0);
+        icc_write(&vm,cpu,R(3,0,12,12,4),0);
+        assert(!vm.percpu[c].irq_line);
+    }
+    printf("GIC cpus=%d split_cycles=1000 priority_scans=%u\n",n,scans);
+#if !defined(ORIGINAL) && !defined(DRAFT)
+    assert(scans==12000);
+#endif
     for (int i=32;i<40;i++) {
         g->group[i]=i&1;
         g->priority[i]=24+i;
@@ -93,6 +123,22 @@ static void run(int n) {
     assert(dist_read(g,end,8)==0);
 #endif
     hv_gicv3_set_irq(g,33,0);
+    /* A shared interrupt acknowledged before rerouting must become visible
+       on the new target only when the original CPU deactivates it. */
+    icc_write(&vm,&cores[0],R(3,0,12,12,4),2);
+    dist_write(g,reg,0,8);
+    hv_gicv3_set_irq(g,33,1);
+    assert(icc_read(&vm,&cores[0],R(3,0,12,12,0))==33);
+    icc_write(&vm,&cores[0],R(3,0,12,12,1),33);
+    dist_write(g,reg,n-1,8);
+    assert(!vm.percpu[n-1].irq_line);
+    icc_write(&vm,&cores[0],R(3,0,12,11,1),33);
+    assert(vm.percpu[n-1].irq_line);
+    hv_gicv3_set_irq(g,33,0);
+    icc_write(&vm,&cores[0],R(3,0,12,12,4),0);
+    icc_write(&vm,&cores[0],R(3,0,12,11,5),(1ull<<40)|(3ull<<24));
+    for(int i=0;i<n;i++) assert(vm.percpu[i].irq_line==(i!=0));
+    check_lines(g);
     uint32_t seed=17;
     for(int j=0;j<50000;j++) {
         seed=seed*1664525u+1013904223u;

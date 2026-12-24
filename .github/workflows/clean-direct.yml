@@ -8,7 +8,7 @@ on:
         description: Apple Silicon runner
         type: choice
         options: [macos-26, xcode-27, macos-15]
-        default: xcode-27
+        default: macos-26
 concurrency:
   group: clean-idream-${{ github.ref }}
   cancel-in-progress: true
@@ -16,7 +16,7 @@ permissions:
   contents: read
 jobs:
   arm64:
-    runs-on: ${{ inputs.runner || 'xcode-27' }}
+    runs-on: ${{ inputs.runner || 'macos-26' }}
     timeout-minutes: 90
     defaults:
       run:
@@ -34,7 +34,7 @@ jobs:
           path: engine
           persist-credentials: false
       - name: Select Xcode 26.3 on macOS 15
-        if: ${{ (inputs.runner || 'xcode-27') == 'macos-15' }}
+        if: ${{ (inputs.runner || 'macos-26') == 'macos-15' }}
         run: echo "DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer" >> "$GITHUB_ENV"
       - name: Verify pristine iDream and ARM64 runner
         run: |
@@ -98,7 +98,7 @@ jobs:
           def rows(name):
               return [dict(x.split('=') for x in line.split()[1:]) for line in Path('../output/'+name+'.txt').read_text().splitlines() if line.startswith('JIT ')]
           a,b=rows('baseline'),rows('efficiency')
-          assert len(a)==len(b)==12
+          assert len(a)==len(b)==40
           for before,after in zip(a,b):
               old,new=int(before.pop('words')),int(after.pop('words'))
               assert before==after and int(before['cases'])==400
@@ -285,6 +285,7 @@ jobs:
           grep -F 'FastMem routes CPU' "$RUNNER_TEMP/strings"
           grep -F 'HV_ADAPTIVE_HEAT' "$RUNNER_TEMP/strings"
           grep -F 'Sustained Metal' "$RUNNER_TEMP/strings"
+          grep -F 'Sustained JIT' "$RUNNER_TEMP/strings"
           grep -F 'Sustained CPU' "$RUNNER_TEMP/strings"
           grep -F 'HV_RX_BATCH' "$RUNNER_TEMP/strings"
           shasum -a 256 iDream-Efficiency-M4.ipa baseline.txt efficiency.txt benchmarks.csv switches.csv remap.csv stress.txt sync.txt | tee SHA256SUMS

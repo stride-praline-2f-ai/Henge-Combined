@@ -1,5 +1,42 @@
+diff --git a/core/dispatch.c b/core/dispatch.c
+index 052a20c..8af0912 100644
+--- a/core/dispatch.c
++++ b/core/dispatch.c
+@@ -43,6 +43,11 @@ void hv_flush_blocks(HvMachine *m) {
+     m->nslots = 0;
+     m->nxchained = 0;
+     for (int i = 0; i < m->nram; i++) memset(m->ram[i].xhead, 0, m->ram[i].npages * sizeof *m->ram[i].xhead); /* slots restart from 0 */
++    /* A failed hv_jit_reserve increments used beyond the limit. Count
++       once here with peer CPUs parked, even when multiple requests failed. */
++    size_t cap = m->jit.capacity;
++    if (m->jit.limit && m->jit.limit < cap) cap = m->jit.limit;
++    if (m->jit.used > cap) m->jit_overflows++;
+     hv_jit_reset(&m->jit);
+     m->jit.limit = hv_knob[HV_K_JITCAP] > 0 ? ((size_t)hv_knob[HV_K_JITCAP] << 20) / sizeof(uint32_t) : 0; /* MB of it to use (testing) */
+     /* HV_JIT_POISON: nothing old is left to run, so a stale pointer faults where it is used. */
+@@ -955,6 +960,20 @@ static void report_sustained(HvCpu *cpu, uint64_t now) {
+             p->posted, p->fallback, p->syncs, p->sync_ticks, p->parks, p->idle, p->polls,
+             p->sleeps, p->expired, p->elapsed);
+     }
++    /* CPU 0 only, with tracing enabled. Skip a busy sample. Reservations
++       are concurrent, and include padding and unused space in 1 MiB chunks. */
++    HvMachine *m = cpu->m;
++    if (!cpu->index && !pthread_mutex_trylock(&m->tr_mu)) {
++        int held = m->nblocks;
++        uint64_t published = m->stats.translations, resets = m->stats.block_flushes;
++        uint64_t overflows = m->jit_overflows;
++        size_t words = __atomic_load_n(&m->jit.used, __ATOMIC_RELAXED);
++        size_t cap = m->jit.capacity;
++        if (m->jit.limit && m->jit.limit < cap) cap = m->jit.limit;
++        pthread_mutex_unlock(&m->tr_mu);
++        fprintf(stderr, "Sustained JIT endTicks=%llu held=%d recordBytes=%zu slotBytes=%zu reservedWords=%zu capacityWords=%zu published=%llu resets=%llu overflows=%llu\n",
++                now, held, sizeof(HvBlock), hv_jit_metadata_entry_bytes(m), words, cap, published, resets, overflows);
++    }
+     *p = (HvSustainedSample){.start=now, .thread_ns=thread};
+ }
+ 
 diff --git a/core/machine.h b/core/machine.h
-index ae0d6b1..5d07da2 100644
+index ae0d6b1..e89139a 100644
 --- a/core/machine.h
 +++ b/core/machine.h
 @@ -47,23 +47,26 @@ typedef struct HvMmio {
@@ -41,6 +78,14 @@ index ae0d6b1..5d07da2 100644
  #define HV_WHINT_MANY (1ull << 63) /* whint: more than three; else up to three TLB codes + 1, 16 bits each */
  
  /* What each CPU has to itself and keeps across hv_cpu_reset (tests copy HvCpu
+@@ -320,6 +324,7 @@ typedef struct HvMachine {
+        count (days of uptime) macOS 12 took the user as idle for that long and put itself to sleep while
+        still starting up: its window server never drew. */
+     uint64_t cntvoff;
++    uint64_t jit_overflows; /* resets with an over-capacity reservation, counted once per reset */
+ } HvMachine;
+ 
+ static inline int hv_jit_metadata_compact_supported(const HvJitRegion *jit) {
 diff --git a/core/translate.c b/core/translate.c
 index 6dcea42..4e4dbbc 100644
 --- a/core/translate.c
@@ -89,7 +134,7 @@ index 6dcea42..4e4dbbc 100644
      if (chunk_take(m, e->nhot + pad, e->ncold, &dst, &cold) != 0) return -1;
      for (uint32_t k = 0; k < e->nrel; k++) {
 diff --git a/devices/gicv3.c b/devices/gicv3.c
-index 01e6ef1..e5b9bc4 100644
+index 01e6ef1..87bec95 100644
 --- a/devices/gicv3.c
 +++ b/devices/gicv3.c
 @@ -74,16 +74,23 @@ static int hppi(HvGic *g, int c, int masked) {
@@ -159,16 +204,46 @@ index 01e6ef1..e5b9bc4 100644
  }
  
  static uint64_t icc_read_body(HvMachine *m, HvCpu *cpu, uint32_t reg) {
-@@ -166,7 +173,7 @@ static void icc_write_body(HvMachine *m, HvCpu *cpu, uint32_t reg, uint64_t v) {
+@@ -166,10 +173,15 @@ static void icc_write_body(HvMachine *m, HvCpu *cpu, uint32_t reg, uint64_t v) {
      HvGicCpu *k = &g->cpu[c];
      switch (reg) {
      case R(3, 0, 4, 6, 0): k->pmr = v & 0xff; break;
 -    case R(3, 0, 12, 12, 1): case R(3, 0, 12, 8, 1): end_of_interrupt(g, c, (int)(v & 0xffffff)); break; /* EOIR1/0 */
+-    case R(3, 0, 12, 11, 1):                                           /* DIR */
+-        if ((v & 0xffffff) < HV_GIC_NUM_IRQS) F(g, c, active, (int)(v & 0xffffff)) = 0;
+-        break;
 +    case R(3, 0, 12, 12, 1): case R(3, 0, 12, 8, 1): end_of_interrupt(g, c, (int)(v & 0xffffff)); return; /* EOIR1/0 */
-     case R(3, 0, 12, 11, 1):                                           /* DIR */
-         if ((v & 0xffffff) < HV_GIC_NUM_IRQS) F(g, c, active, (int)(v & 0xffffff)) = 0;
-         break;
-@@ -296,7 +303,7 @@ static int bank0(uint32_t a) {
++    case R(3, 0, 12, 11, 1): { /* DIR in split EOI mode */
++        int id = (int)(v & 0xffffff);
++        if (id < HV_GIC_NUM_IRQS) {
++            F(g, c, active, id) = 0;
++            update_intid(g, c, id);
++        }
++        return;
++    }
+     case R(3, 0, 12, 8, 3): k->bpr0 = v & 7; break;
+     case R(3, 0, 12, 12, 3): k->bpr1 = v & 7; break;
+     case R(3, 0, 12, 12, 4): k->icc_ctlr = v & 3; break;              /* CBPR, EOImode */
+@@ -187,11 +199,15 @@ static void icc_write_body(HvMachine *m, HvCpu *cpu, uint32_t reg, uint64_t v) {
+             int hit = irm ? t != c : aff == (mp >> 8) && rs == (mp & 0xff) >> 4 && ((v >> (mp & 0xf)) & 1);
+             if (hit) g->cpu[t].latch[intid] = 1;
+         }
+-        break;
++        /* SGIs can target another CPU or a group. Publish every latch first. */
++        hv_gicv3_update_body(g);
++        return;
+     }
+-    default: break;
++    default: return;
+     }
+-    hv_gicv3_update(g);
++    /* Remaining writes affect the issuing CPU only, including its local
++       view of shared interrupts after a priority mask change. */
++    update_cpu(g, c);
+ }
+ 
+ /* ---- MMIO: bitmap, byte and route registers shared by GICD and GICR ---- */
+@@ -296,7 +312,7 @@ static int bank0(uint32_t a) {
  
  static uint64_t dist_read_body(void *opaque, uint64_t off, unsigned size) {
      HvGic *g = opaque;
@@ -177,7 +252,7 @@ index 01e6ef1..e5b9bc4 100644
          uint64_t v = g->route[(off - 0x6000) / 8];
          return size == 8 ? v : (uint32_t)(v >> ((off & 4) * 8));
      }
-@@ -315,11 +322,13 @@ static uint64_t dist_read_body(void *opaque, uint64_t off, unsigned size) {
+@@ -315,11 +331,13 @@ static uint64_t dist_read_body(void *opaque, uint64_t off, unsigned size) {
  
  static void dist_write_body(void *opaque, uint64_t off, uint64_t v, unsigned size) {
      HvGic *g = opaque;
@@ -192,7 +267,22 @@ index 01e6ef1..e5b9bc4 100644
          return;
      }
      uint32_t a = (uint32_t)off & ~3u, mask = size_mask(off, size);
-@@ -395,7 +404,7 @@ void hv_gicv3_set_irq(HvGic *g, int intid, int level) {
+@@ -374,8 +392,12 @@ static void redist_write_body(void *opaque, uint64_t off, uint64_t v, unsigned s
+     }
+     uint32_t a = (uint32_t)(off - 0x10000) & ~3u, mask = size_mask(off, size);
+     uint32_t word = (uint32_t)(v << ((off & 3) * 8));
+-    if (a >= 0x80 && a < 0x1000 && bank0(a)) bank_write(g, c, a, word, mask, 0, 32, 1);
+-    hv_gicv3_update(g);
++    if (a >= 0x80 && a < 0x1000 && bank0(a)) {
++        bank_write(g, c, a, word, mask, 0, 32, 1);
++        /* Use the CPU selected by the redistributor address, even when
++           another CPU issued the MMIO write. This bank contains IDs 0..31. */
++        update_cpu(g, c);
++    }
+ }
+ 
+ /* Every way in takes the GIC's own lock (recursive: the bodies call hv_gicv3_update).
+@@ -395,7 +417,7 @@ void hv_gicv3_set_irq(HvGic *g, int intid, int level) {
  void hv_gicv3_set_ppi(HvGic *g, int c, int intid, int level) {
      /* The timer re-asserts its level at every tick, and only CPU c sets its own
         PPIs: an unchanged level needs no lock (the GIC's is shared by all). */
