@@ -10,14 +10,14 @@ on:
         options: [macos-26, macos-15, self-hosted, xcode-27]
         default: xcode-27
 concurrency:
-  group: clean-idream-b4-${{ inputs.runner || 'xcode-27' }}-${{ github.ref }}
+  group: clean-idream-b4-${{ inputs.runner || 'self-hosted' }}-${{ github.ref }}
   cancel-in-progress: true
 permissions:
   contents: read
 jobs:
   arm64:
     if: github.ref == 'refs/heads/codex/idream-m4-touch-reliability'
-    runs-on: ${{ inputs.runner || 'xcode-27' }}
+    runs-on: ${{ inputs.runner || 'self-hosted' }}
     env:
       HOMEBREW_NO_AUTO_UPDATE: '1'
       HOMEBREW_NO_INSTALL_CLEANUP: '1'
@@ -38,7 +38,7 @@ jobs:
           path: build-${{ github.run_id }}-${{ github.run_attempt }}/engine
           persist-credentials: false
       - name: Select the iOS 26 SDK on macOS 15
-        if: runner.environment == 'github-hosted' && (inputs.runner || 'xcode-27') == 'macos-15'
+        if: runner.environment == 'github-hosted' && (inputs.runner || 'self-hosted') == 'macos-15'
         run: echo "DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer" >> "$GITHUB_ENV"
       - name: Locate the iOS toolchain on this Mac
         run: |
@@ -47,6 +47,18 @@ jobs:
           test "$(uname -m)" = arm64
           echo /opt/homebrew/bin >> "$GITHUB_PATH"
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          if [[ "$RUNNER_ENVIRONMENT" == self-hosted ]]; then
+            if [[ -x /Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild ]]; then
+              export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+              echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+            fi
+            export PATH="/opt/homebrew/bin:$HOME/.cargo/bin:$PATH"
+            for tool in brew rustup; do
+              if ! command -v "$tool" >/dev/null; then
+                echo "::warning::Missing $tool for the library build"
+              fi
+            done
+          fi
           xcode-select -p
           xcodebuild -version -sdk iphoneos
           sdk=$(xcrun --sdk iphoneos --show-sdk-version)
@@ -55,6 +67,14 @@ jobs:
           echo 'import UIKit' > "$RUNNER_TEMP/check.swift"
           xcrun --sdk iphoneos swiftc -typecheck -target arm64-apple-ios18.0 -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" "$RUNNER_TEMP/check.swift"
           mkdir ../output
+          if [[ "$RUNNER_ENVIRONMENT" == self-hosted ]]; then
+            for tool in brew rustup; do
+              if ! command -v "$tool" >/dev/null; then
+                echo "::error::The iOS library build needs Homebrew and rustup."
+                exit 1
+              fi
+            done
+          fi
       - name: Verify pristine iDream and ARM64 runner
         run: |
           set -euo pipefail
@@ -346,7 +366,7 @@ jobs:
           shasum -a 256 build.txt iDream-M4-Touch-Display-V2-B4.ipa baseline.txt efficiency.txt benchmarks.csv switches.csv remap.csv stress.txt sync.txt | tee SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
-          name: iDream-M4-Touch-Display-V2-B4-${{ inputs.runner || 'xcode-27' }}
+          name: iDream-M4-Touch-Display-V2-B4-${{ inputs.runner || 'self-hosted' }}
           path: |
             build-${{ github.run_id }}-${{ github.run_attempt }}/output/iDream-M4-Touch-Display-V2-B4.ipa
             build-${{ github.run_id }}-${{ github.run_attempt }}/output/SHA256SUMS
