@@ -1,0 +1,385 @@
+diff --git a/core/direct.c b/core/direct.c
+index 5581f60fa35373d140e60e7aa869be223734429f..a5224c22f83c6b0854992533c7a4665f476b5c66 100644
+--- a/core/direct.c
++++ b/core/direct.c
+@@ -73,7 +73,7 @@ static void bind_window(HvCpu *cpu, HvDirect *d) {
+ static void resize_window(HvCpu *cpu, unsigned mb) {
+     HvDirect *d = cpu->pc_state->direct;
+     dm_detach(cpu);
+-    dm_reset_filter(cpu, d);
++    if (d->slots) dm_clear(cpu, d, 0);
+     release_window(d);
+     d->healthy = d->busy = 0;
+     while (mb && !reserve(d, mb)) {
+@@ -141,12 +141,22 @@ void hv_direct_adjust(HvCpu *cpu, uint64_t available) {
+         resize_window(cpu, next);
+ }
+ 
++void hv_direct_report(const HvDirect *d, unsigned index) {
++    double ms = d->interval ? 1000.0 / d->interval : 0;
++    fprintf(stderr, "FastMem costs CPU %u full=%llu user=%llu empty=%llu ranges=%llu revoked=%llu "
++            "kernelKept=%llu fullMs=%.3f userMs=%.3f rangeMs=%.3f mapMs=%.3f\n",
++            index, (unsigned long long)d->clears, (unsigned long long)d->user_clears,
++            (unsigned long long)d->empty_clears, (unsigned long long)d->ranges,
++            (unsigned long long)d->revoked, (unsigned long long)d->retained,
++            d->full_ticks * ms, d->user_ticks * ms, d->range_ticks * ms, d->map_ticks * ms);
++}
++
+ void hv_direct_poll(HvCpu *cpu, uint64_t now) {
+     HvDirect *d = cpu->pc_state->direct;
+     d->next_check = now + d->interval;
+     uint64_t available = available_mb();
+     hv_direct_adjust(cpu, available);
+-    if (cpu->m->direct_stats && (++d->polls % 10 == 0 || d->stopped))
++    if (cpu->m->direct_stats && (++d->polls % 10 == 0 || d->stopped)) {
+         fprintf(stderr, "FastMem CPU %u MiB=%llu availableMiB=%llu probes=%llu loads=%llu stores=%llu "
+                 "fills=%llu skipped=%llu maps=%llu conflicts=%llu deferred=%llu evictions=%llu failures=%llu\n",
+                 cpu->index, d->size / DM_MIB, (unsigned long long)available,
+@@ -155,16 +165,21 @@ void hv_direct_poll(HvCpu *cpu, uint64_t now) {
+                 (unsigned long long)d->skipped, (unsigned long long)d->maps, (unsigned long long)d->conflicts,
+                 (unsigned long long)d->deferred, (unsigned long long)d->evictions,
+                 (unsigned long long)d->failures);
++        hv_direct_report(d, cpu->index);
++    }
+ }
+ 
+ /* Called only via the vector-preserving bridge in enter.S. The destination
+    is a single aligned slot wholly within our own reservation. copy=FALSE is
+    essential: DMA, the normal TLB and all CPUs must see the same bytes. */
+-int hv_direct_alias_host(uintptr_t dst, uintptr_t src) {
++int hv_direct_alias_host(uintptr_t dst, uintptr_t src, uint64_t *ticks) {
+     vm_address_t address = dst;
+     vm_prot_t cur = VM_PROT_NONE, max = VM_PROT_NONE;
+     mach_port_t task = mach_task_self();
+-    if (vm_remap(task, &address, DM_PAGE, 0, VM_FLAGS_FIXED | VM_FLAGS_OVERWRITE,
+-                 task, src, FALSE, &cur, &max, VM_INHERIT_NONE) != KERN_SUCCESS) return 0;
++    uint64_t start = ticks ? mach_absolute_time() : 0;
++    kern_return_t kr = vm_remap(task, &address, DM_PAGE, 0, VM_FLAGS_FIXED | VM_FLAGS_OVERWRITE,
++                                task, src, FALSE, &cur, &max, VM_INHERIT_NONE);
++    if (ticks) *ticks += mach_absolute_time() - start;
++    if (kr != KERN_SUCCESS) return 0;
+     return address == dst && cur == (VM_PROT_READ | VM_PROT_WRITE);
+ }
+diff --git a/core/direct.h b/core/direct.h
+index 6c5cdffa221aed794a5b192b491e832237b6bd1a..4fd3d0379d4c0ea83ba4d3dbdab5e9d0270ff209 100644
+--- a/core/direct.h
++++ b/core/direct.h
+@@ -3,6 +3,9 @@
+ 
+ #include "machine.h"
+ #include "mmu.h"
++#ifdef __APPLE__
++#include <mach/mach_time.h>
++#endif
+ 
+ /* One bounded, non-executable data aperture per CPU. A guest page's address
+    within the aperture is fixed by its low bits, even for discontiguous RAM.
+@@ -26,7 +29,11 @@ typedef struct HvDirect {
+     uint64_t maps, failures, clears, fills, conflicts, deferred, evictions;
+     uint16_t displaced[HV_TLB_SIZE]; /* TLB-first admission hints, no permissions */
+     uint64_t skipped;
+-    unsigned marked;
++    /* Top / mid / leaf indexes for live pages. A 1 GiB window has
++       65536 slots. The user index is a subset of the all-pages index. */
++    uint64_t user[1024], mid[2][16], top[2];
++    uint64_t user_clears, empty_clears, revoked, retained, live[2];
++    uint64_t full_ticks, user_ticks, range_ticks, map_ticks, ranges;
+     uint64_t last_conflicts, last_fills, next_check, interval;
+     unsigned healthy, busy, polls, ceiling;
+     int stopped;
+@@ -40,8 +47,9 @@ _Static_assert(offsetof(HvCpu, dm_hits) == 0x528, "diagnostic counters");
+ 
+ /* All slot edits run on the owner, including invalidation via posted TLBIs.
+    No SIMD or libc here: a light refill still has live guest vector state. */
+-int hv_direct_alias(uintptr_t dst, uintptr_t src);
++int hv_direct_alias(uintptr_t dst, uintptr_t src, uint64_t *ticks);
+ void hv_direct_configure(HvMachine *m);
++void hv_direct_report(const HvDirect *dm, unsigned index);
+ void hv_direct_poll(HvCpu *cpu, uint64_t now);
+ void hv_direct_adjust(HvCpu *cpu, uint64_t available_mb);
+ void hv_direct_attach(HvCpu *cpu);
+@@ -65,48 +73,110 @@ static inline void dm_invalidate_slot(HvDirectSlot *s) {
+         tags[0] = tags[1] = 0;
+     }
+ }
+-/* A positive bit may be stale. A negative bit, checked inside walk_seq,
+-   proves that no alias in this TLB bucket needs a posted invalidation.
+-   A full clear revokes all permissions before clearing any bits. */
+-static inline void dm_reset_filter(HvCpu *cpu, HvDirect *d) {
+-    if (!d->marked) return;
+-    for (unsigned i = 0; i < HV_TLB_SIZE / 64; i++)
+-        __atomic_store_n(&cpu->pc_state->direct_used[i], 0, __ATOMIC_RELEASE);
+-    d->marked = 0;
+-}
++/* Every active slot has just one address half, selected as in hv_mmu_walk.
++   The remote index is stable across resizes. Each bucket covers at most 16
++   slots even at 1 GiB. Only the owning CPU writes its counts. */
++static inline unsigned dm_kernel(uint64_t va) { return (va >> 55) & 1; }
+ static inline int dm_needs_owner(HvCpu *cpu, uint64_t va, uint64_t pages) {
+     if (!cpu->m || !cpu->m->direct_enabled) return 0;
+     if (!cpu->m->direct_late || pages > 64) return 1;
+-    for (uint64_t i = 0; i < pages; i++) {
+-        unsigned k = ((va >> HV_TLB_PAGE_BITS) + i) & (HV_TLB_SIZE - 1);
+-        uint64_t bits = __atomic_load_n(&cpu->pc_state->direct_used[k / 64], __ATOMIC_ACQUIRE);
+-        if (bits & (1ull << (k % 64))) return 1;
++    for (uint64_t i = 0; i < pages; i++, va += DM_PAGE) {
++        unsigned k = (va >> HV_TLB_PAGE_BITS) & 4095;
++        if (__atomic_load_n(&cpu->pc_state->direct_used[dm_kernel(va)][k], __ATOMIC_ACQUIRE)) return 1;
+     }
+     return 0;
+ }
++static inline void dm_index(HvDirect *d, unsigned k, unsigned users, int add) {
++    unsigned leaf = k >> 6, mid = leaf >> 6;
++    uint64_t *word = &(users ? d->user : d->used)[leaf];
++    uint64_t bit = 1ull << (k & 63), group = 1ull << (leaf & 63);
++    if (add) {
++        *word |= bit;
++        d->mid[users][mid] |= group;
++        d->top[users] |= 1ull << mid;
++    } else {
++        *word &= ~bit;
++        if (!*word) {
++            d->mid[users][mid] &= ~group;
++            if (!d->mid[users][mid]) d->top[users] &= ~(1ull << mid);
++        }
++    }
++}
++static inline void dm_account(HvCpu *cpu, HvDirect *d, unsigned k, unsigned kernel, int delta) {
++    d->live[kernel] += delta;
++    if (!cpu->m->direct_late) return;
++    uint8_t *n = &cpu->pc_state->direct_used[kernel][k & 4095];
++    __atomic_store_n(n, __atomic_load_n(n, __ATOMIC_RELAXED) + delta, __ATOMIC_RELEASE);
++}
++static inline int dm_active(HvDirect *d, unsigned k) {
++    return (d->used[k >> 6] >> (k & 63)) & 1;
++}
++static inline unsigned dm_is_kernel(HvDirect *d, unsigned k) {
++    return !((d->user[k >> 6] >> (k & 63)) & 1);
++}
++static inline void dm_revoke(HvCpu *cpu, HvDirect *d, unsigned k) {
++    unsigned kernel = dm_is_kernel(d, k);
++    dm_invalidate_slot(&d->slots[k]);
++    dm_index(d, k, 0, 0);
++    if (!kernel) dm_index(d, k, 1, 0);
++    dm_account(cpu, d, k, kernel, -1);
++    d->revoked++;
++}
++static inline uint64_t dm_clock(void) {
++#ifdef __APPLE__
++    return mach_absolute_time();
++#else
++    return 0;
++#endif
++}
++/* Never walk the whole reservation to clear a few permissions. Retain
++   underlying aliases for reuse only after another successful guest walk. */
++static inline void dm_clear(HvCpu *cpu, HvDirect *d, unsigned users) {
++    int stats = cpu->m->direct_stats;
++    uint64_t start = stats ? dm_clock() : 0;
++    if (users) {
++        d->user_clears++;
++        d->retained += d->live[1];
++    } else d->clears++;
++    if (!d->top[users]) d->empty_clears++;
++    for (uint64_t top = d->top[users]; top; top &= top - 1) {
++        unsigned i = __builtin_ctzll(top);
++        for (uint64_t mid = d->mid[users][i]; mid; mid &= mid - 1) {
++            unsigned j = i * 64 + __builtin_ctzll(mid);
++            uint64_t mask = users ? d->user[j] : d->used[j];
++            for (; mask; mask &= mask - 1)
++                dm_revoke(cpu, d, j * 64 + __builtin_ctzll(mask));
++        }
++    }
++    if (stats) {
++        uint64_t elapsed = dm_clock() - start;
++        if (users) d->user_ticks += elapsed;
++        else d->full_ticks += elapsed;
++    }
++}
++static inline void dm_drop_user(HvCpu *cpu) {
++    if (cpu->dm) dm_clear(cpu, cpu->dm, 1);
++}
+ static inline void dm_drop(HvCpu *cpu, uint64_t va, uint64_t len) {
+     HvDirect *d = cpu->dm;
+     if (!d || !len) return;
+     uint64_t off = va & (DM_PAGE - 1);
+     uint64_t n = len >= d->size ? d->count : (off + len + DM_PAGE - 1) >> HV_TLB_PAGE_BITS;
+     if (n >= d->count) {
+-        d->clears++;
+-        if (!d->marked) return;
+-        for (size_t i = 0; i < d->count / 64; i++) {
+-            uint64_t used = d->used[i];
+-            if (!used) continue;
+-            d->used[i] = 0;
+-            for (; used; used &= used - 1)
+-                dm_invalidate_slot(&d->slots[i * 64 + __builtin_ctzll(used)]);
+-        }
+-        dm_reset_filter(cpu, d);
++        int user_range = len != UINT64_MAX && !dm_kernel(va) && len <= (1ull << 55) - (va & ((1ull << 55) - 1));
++        dm_clear(cpu, d, user_range);
+         return;
+     }
+-    for (uint64_t i = 0; i < n; i++) {
+-        unsigned k = DM_SLOT(d, va + i * DM_PAGE);
+-        dm_invalidate_slot(&d->slots[k]);
+-        d->used[k / 64] &= ~(1ull << (k % 64));
++    int stats = cpu->m->direct_stats;
++    uint64_t start = stats ? dm_clock() : 0;
++    d->ranges++;
++    for (uint64_t i = 0; i < n && d->top[0]; i++) {
++        uint64_t page = va + i * DM_PAGE;
++        unsigned k = DM_SLOT(d, page);
++        if (dm_active(d, k) && dm_is_kernel(d, k) == dm_kernel(page))
++            dm_revoke(cpu, d, k);
+     }
++    if (stats) d->range_ticks += dm_clock() - start;
+ }
+ 
+ static inline uint16_t dm_fingerprint(uint64_t page) {
+@@ -163,11 +233,16 @@ static inline void dm_fill(HvCpu *cpu, uint64_t va, int el, const HvWalk *w, HvR
+             d->evictions++;
+         }
+     }
++    /* Never let the same backing page share tags between TTBR0 and
++       TTBR1. A later user-only flush must cover all three privilege rows. */
++    unsigned kernel = dm_kernel(va);
++    if (dm_active(d, k) && dm_is_kernel(d, k) != kernel)
++        dm_revoke(cpu, d, k);
+     if (s->source != source || s->code != ram->code_pages + pg) {
+         d->challenger[k] = 0;
+         dm_invalidate_slot(s);
+         s->source = 0;
+-        if (!hv_direct_alias(d->base + k * DM_PAGE, source)) {
++        if (!hv_direct_alias(d->base + k * DM_PAGE, source, cpu->m->direct_stats ? &d->map_ticks : NULL)) {
+             d->failures++;
+             d->stopped = 1;
+             /* Mapping unavailable on this OS or memory type. Every future
+@@ -179,13 +254,11 @@ static inline void dm_fill(HvCpu *cpu, uint64_t va, int el, const HvWalk *w, HvR
+         s->source = source;
+         s->code = ram->code_pages + pg;
+     }
+-    d->marked = 1;
+-    if (cpu->m->direct_late) {
+-        uint64_t *bits = &cpu->pc_state->direct_used[idx / 64];
+-        uint64_t old = __atomic_load_n(bits, __ATOMIC_RELAXED);
+-        __atomic_store_n(bits, old | (1ull << (idx % 64)), __ATOMIC_RELEASE);
++    if (!dm_active(d, k)) {
++        dm_index(d, k, 0, 1);
++        if (!kernel) dm_index(d, k, 1, 1);
++        dm_account(cpu, d, k, kernel, 1);
+     }
+-    d->used[k / 64] |= 1ull << (k % 64);
+     if (e->read_tag == tag) s->tag[table][0] = tag;
+     if (w->w && e->write_tag == tag && !cpu->m->watch_va && !cpu->m->watch_pa)
+         s->tag[table][1] = tag; /* JIT also checks live code_pages on stores */
+diff --git a/core/machine.c b/core/machine.c
+index a57bf98c6168cb0d1fb93a814ddeda7132bfdf7f..837c12388bd76658bc7ff489860303d603558928 100644
+--- a/core/machine.c
++++ b/core/machine.c
+@@ -412,6 +412,7 @@ void hv_machine_free(HvMachine *m) {
+         if (dm && m->direct_stats)
+             fprintf(stderr, "direct CPU %d maps=%llu failures=%llu clears=%llu\n", i,
+                     (unsigned long long)dm->maps, (unsigned long long)dm->failures, (unsigned long long)dm->clears);
++        if (dm && m->direct_stats) hv_direct_report(dm, i);
+         hv_direct_destroy(dm);
+         free(m->percpu[i].ijc);
+         free(m->percpu[i].ucode);
+diff --git a/core/machine.h b/core/machine.h
+index e521e30b68d10bedf98d545ed1ee9f1495db2261..ffccfba4103e5064305cc24f5d74ad0d9c68f94f 100644
+--- a/core/machine.h
++++ b/core/machine.h
+@@ -164,7 +164,7 @@ typedef struct HvPerCpu {
+        translated code reads both with one load (HvCpu.lines_ptr). */
+     int irq_line, fiq_line;
+     /* Stable during resizing. Only the owner writes these conservative bits. */
+-    uint64_t direct_used[HV_TLB_SIZE / 64];
++    uint8_t direct_used[2][4096]; /* live slots by address half and low page bits */
+     struct HvDirect *direct; /* owned across resets, never serialized */
+     uint64_t *ijc;           /* indirect-branch cache tables (cpu->ijc points here) */
+     uint64_t ijc_pages[2][1024]; /* hashed bitmap of the user pages any process cached targets in (for all-ASID TLBIs) */
+diff --git a/core/mmu.c b/core/mmu.c
+index cc7290d02fbdbd82a35a32c908dacc64ce660544..0b3b9ecdf7867fa76c8dc1ad5897c1ea603037dc 100644
+--- a/core/mmu.c
++++ b/core/mmu.c
+@@ -314,7 +314,7 @@ void hv_ijc_reset(HvCpu *cpu, int kernel) {
+ /* TTBR0 changed or an ASID was dropped: only user-half (TTBR0) translations go;
+    the kernel's TTBR1 entries stay. */
+ void hv_tlb_flush_user(HvCpu *cpu) {
+-    dm_drop(cpu, 0, UINT64_MAX);
++    dm_drop_user(cpu);
+     if (cpu->m) cpu->m->stats.tlb_flushes++;
+     uint32_t n = cpu->nuser_fills;
+     cpu->nuser_fills = 0;
+@@ -1234,7 +1234,6 @@ int hv_tlb_check_all(HvCpu *cpu) {
+    aside, drop them from the TLB, and bring back now's if they were kept and no
+    TLBI touched them since. */
+ void hv_tlb_switch_user(HvCpu *cpu, uint64_t old, uint64_t now) {
+-    if (old != now) dm_drop(cpu, 0, UINT64_MAX);
+     HvPerCpu *p = cpu->pc_state;
+     HvMachine *m = cpu->m;
+     if (old == now) return; /* the same address space: a TLB tagged by ASID would keep everything too */
+@@ -1244,6 +1243,7 @@ void hv_tlb_switch_user(HvCpu *cpu, uint64_t old, uint64_t now) {
+         hv_tlb_flush_user(cpu);
+         return;
+     }
++    dm_drop_user(cpu);
+     walk_begin(cpu, HV_WALK_ANY);
+     m->stats.tlb_flushes++;
+     uint32_t n = cpu->nuser_fills;
+diff --git a/tests/test_direct.c b/tests/test_direct.c
+index 2a79a44273da20590e67e16784d874ac15c7634d..554f6344a819c62c9f0aafb10e967a23d0b6d926 100644
+--- a/tests/test_direct.c
++++ b/tests/test_direct.c
+@@ -28,7 +28,8 @@ static int reject;
+ int hv_knob[HV_K_COUNT];
+ void hv_ret_clear(HvCpu *c) { memset(c->ret_tab, 0, sizeof c->ret_tab); }
+ void hv_cpu_kick(HvCpu *c) { c->exit_req = 1; }
+-int hv_direct_alias(uintptr_t dst, uintptr_t src) {
++int hv_direct_alias(uintptr_t dst, uintptr_t src, uint64_t *ticks) {
++    (void)ticks;
+     assert(dst >= mem.base && dst - mem.base <= DM_SIZE - DM_PAGE);
+     assert(src >= (uintptr_t)ram && src - (uintptr_t)ram <= BYTES - DM_PAGE);
+     return !reject && mmap((void *)dst, DM_PAGE, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED,
+@@ -137,6 +138,10 @@ int main(void) {
+     assert(hv_tlbi_drop_remote_range(&cpu, K - DM_PAGE, 2, -1) == -1);
+     assert(!dm_needs_owner(&cpu, K + DM_PAGE, 1));
+     assert(hv_tlbi_drop_remote_va(&cpu, K + DM_PAGE, -1) == 1);
++    /* A process change leaves the kernel bucket visible to remote TLBIs. */
++    hv_tlb_flush_user(&cpu);
++    assert(cpu.dm->live[1] == 1 && dm_needs_owner(&cpu, K, 1));
++    assert(probe(&cpu, K, 1, 0) && !dm_needs_owner(&cpu, K & 0xfffffff, 1));
+     hv_tlb_flush(&cpu);
+     assert(!dm_needs_owner(&cpu, K, 1) && !probe(&cpu, K, 1, 0));
+     m.direct_late = 0;
+@@ -189,6 +194,7 @@ int main(void) {
+     m.watch_pa = 0;
+     hv_tlb_flush_kernel_range(&cpu, K, 2 * DM_PAGE);
+     assert(!probe(&cpu, K, 1, 0) && !probe(&cpu, K + DM_PAGE, 1, 0));
++    read_ok(&cpu, K, 1, 9);
+     map_page(U, 10, 1, 0);
+     read_ok(&cpu, U, 0, 10);
+     cpu.pstate_extra = HV_PSTATE_PAN;
+@@ -196,6 +202,23 @@ int main(void) {
+     cpu.pstate_extra = 0;
+     hv_tlb_switch_user(&cpu, cpu.ttbr0_el1, cpu.ttbr0_el1 | (1ull << 48));
+     assert(!probe(&cpu, U, 0, 0));
++    assert(probe(&cpu, K, 1, 0) && cpu.dm->live[0] == 0 && cpu.dm->live[1] == 1);
++    assert(cpu.dm->retained >= 1 && cpu.dm->user_clears >= 2);
++    /* EL1 access to a lower-half VA is still a user mapping. */
++    assert(!hv_tlb_refill(&cpu, U, 514) && probe(&cpu, U, 1, 0));
++    hv_tlb_flush_user(&cpu);
++    assert(!probe(&cpu, U, 1, 0) && probe(&cpu, K, 1, 0));
++    /* Identical slot and backing across halves must not retain old tags. */
++    uint64_t low = K & (DM_SIZE - 1);
++    map_page(low, 9, 1, 0);
++    read_ok(&cpu, low, 0, 9);
++    assert(!probe(&cpu, K, 1, 0) && cpu.dm->live[1] == 0);
++    assert(!hv_tlb_refill(&cpu, K, 514) && probe(&cpu, K, 1, 0));
++    assert(!probe(&cpu, low, 0, 0) && cpu.dm->live[0] == 0);
++    hv_tlb_flush_user_range(&cpu, 0, DM_SIZE);
++    assert(probe(&cpu, K, 1, 0));
++    hv_tlb_flush(&cpu);
++    assert(!probe(&cpu, K, 1, 0) && !cpu.dm->top[0] && !cpu.dm->top[1]);
+     assert(hv_tlbi_drop_remote_va(&cpu, K, -1) == -1);
+     assert(hv_tlbi_drop_remote_range(&cpu, U, 2, -1) == -1);
+     for (unsigned i = 0; i < 512; i++) {

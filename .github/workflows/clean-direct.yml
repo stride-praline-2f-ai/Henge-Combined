@@ -1,4 +1,4 @@
-name: iDream FastMem and Direct Touch
+name: iDream selective FastMem and Direct Touch
 on:
   push:
     branches: [experiment/idream-direct-touch]
@@ -51,6 +51,11 @@ jobs:
           set -euo pipefail
           git apply --check ../overlay/direct.patch
           git apply ../overlay/direct.patch
+          make clean
+          make -j3 -f Makefile -f ../overlay/switch.mk build/bench_switch
+          cp build/bench_switch "$RUNNER_TEMP/previous-m4"
+          git apply --check ../overlay/selective.patch
+          git apply ../overlay/selective.patch
           git apply --check ../overlay/touch.patch
           git apply ../overlay/touch.patch
           git diff --check
@@ -83,6 +88,27 @@ jobs:
           for size in 64 256 512 1024; do
             for layout in 0 1; do HV_DIRECT_MB=$size HV_TLBT=$layout build/test_direct; done
           done
+      - name: Compare context switches with the previous M4 build
+        run: |
+          set -euo pipefail
+          ulimit -s 65520
+          make -f Makefile -f ../overlay/switch.mk build/bench_switch
+          mkdir -p ../output
+          export HV_DIRECT_MB=512 HV_DIRECT_STATS=0
+          csv=../output/switches.csv
+          echo mode,sample,iterations,kernel_retained,elapsed_ns > "$csv"
+          "$RUNNER_TEMP/previous-m4" previous >> "$csv"
+          build/bench_switch selective >> "$csv"
+          python3 - "$csv" <<'PY'
+          import csv, sys, statistics
+          rows = list(csv.DictReader(open(sys.argv[1])))
+          for mode in ['previous','selective']:
+              group = [r for r in rows if r['mode'] == mode]
+              assert len(group) == 7
+              for r in group:
+                  assert int(r['kernel_retained']) == (0 if mode == 'previous' else int(r['iterations']))
+              print(mode, statistics.median(int(r['elapsed_ns']) / int(r['iterations']) for r in group), 'ns/switch')
+          PY
       - name: Exercise both lookup orders and compare with pristine ARM64
         run: |
           set -euo pipefail
@@ -132,7 +158,7 @@ jobs:
           export HUSK="$GITHUB_WORKSPACE/Husk"
           export IOS_DEPS="$HUSK/build/ios-arm64/sysroot"
           export HENGE_RELEASE_ROOT="$GITHUB_WORKSPACE/output"
-          export HENGE_IPA_OUT="$HENGE_RELEASE_ROOT/iDream-Touch-Slider.ipa"
+          export HENGE_IPA_OUT="$HENGE_RELEASE_ROOT/iDream-FastMem-Touch.ipa"
           mkdir -p "$HENGE_RELEASE_ROOT"
           find . -name '*.sh' -exec chmod +x {} +
           zsh ios/scripts/fetch_deps.sh
@@ -144,8 +170,8 @@ jobs:
         run: |
           set -euo pipefail
           cd "$GITHUB_WORKSPACE/output"
-          unzip -tq iDream-Touch-Slider.ipa
-          unzip -q iDream-Touch-Slider.ipa -d "$RUNNER_TEMP/verify"
+          unzip -tq iDream-FastMem-Touch.ipa
+          unzip -q iDream-FastMem-Touch.ipa -d "$RUNNER_TEMP/verify"
           app="$RUNNER_TEMP/verify/Payload/Henge.app"
           exe=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")
           xcrun lipo -verify_arch arm64 "$app/$exe"
@@ -156,14 +182,19 @@ jobs:
           grep -F 'HV_DIRECT_MB' "$RUNNER_TEMP/strings"
           grep -F 'HV_DIRECT_ORDER' "$RUNNER_TEMP/strings"
           grep -F 'idream.directTouch.dragHoldMilliseconds' "$RUNNER_TEMP/strings"
-          shasum -a 256 iDream-Touch-Slider.ipa benchmarks.csv | tee SHA256SUMS
+          grep -F 'FastMem costs CPU' "$RUNNER_TEMP/strings"
+          shasum -a 256 iDream-FastMem-Touch.ipa benchmarks.csv switches.csv | tee SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
-          name: iDream-Touch-Slider
+          name: iDream-FastMem-Touch
           path: |
-            output/iDream-Touch-Slider.ipa
+            output/iDream-FastMem-Touch.ipa
             output/SHA256SUMS
             output/benchmarks.csv
+            output/switches.csv
+            overlay/selective.patch
+            overlay/switch.c
+            overlay/switch.mk
             overlay/direct.patch
             overlay/touch.patch
             overlay/README.md
