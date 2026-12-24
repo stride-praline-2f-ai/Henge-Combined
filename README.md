@@ -43,3 +43,5 @@ The benchmark CSV reports wall time for a warm translated loop with two reads an
 CI compares native ARM64 results and requires genuine direct load and store hits. The Linux test uses file-backed aliases and injects remap rejection. It cannot verify Mach behavior. Neither test proves improved performance, stock iOS mapping availability, or macOS guest boot reliability. The host mapping operations and cross-CPU waits can cost more than the existing software TLB. Compare matched cold boots, workloads, memory pressure and power on a real device with counters disabled before adopting this mode.
 
 The portable job runs 200,000 seeded alias, privilege and TLB collision trials with sanitizers and exercises the Swift gesture state machine using Foundation geometry. The separate Apple Silicon job runs the native suite, benchmarks, iOS build and package verification.
+
+The pinned upstream Swift test references zhuyinMap, zhuyinLegend and SillKeyboardInputMode, absent from its keyboard model. The test patch checks the three corresponding shipped keys and shifted legends. Keyboard behaviour is unchanged.

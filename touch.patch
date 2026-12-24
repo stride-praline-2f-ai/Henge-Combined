@@ -261,10 +261,28 @@ index 19b63c60c46bd66c832a10170e8247cc4c4e6722..9cc49f7369b57e408cb3beb96aeb0c93
  
          private func endTouches(_ touches: Set<UITouch>) {
 diff --git a/tests/test_sill_controls.swift b/tests/test_sill_controls.swift
-index 06b2102e8952552f83285d361be5c6e327b9c1a7..e1fa96bbaefea1757ee464c021293cb39ae2dc0f 100644
+index 06b2102e8952552f83285d361be5c6e327b9c1a7..c2fb7bfa885e339ae9823b6fdd409f6bb0ddbcdc 100644
 --- a/tests/test_sill_controls.swift
 +++ b/tests/test_sill_controls.swift
-@@ -209,6 +209,59 @@ struct SillControlsTests {
+@@ -29,12 +29,11 @@ struct SillControlsTests {
+                 expect(code > 0 && code < 256, "Shortcut code \(code) valid")
+             }
+         }
+-        expect(SillKeyboardLayout.zhuyinMap.count == 41, "All 41 standard Taiwan Zhuyin keys mapped")
+-        expect(SillKeyboardLayout.zhuyinLegend(for: SillLinuxKey.q) == "ㄆ"
+-               && SillKeyboardLayout.zhuyinLegend(for: SillLinuxKey.one) == "ㄅ"
+-               && SillKeyboardLayout.zhuyinLegend(for: SillLinuxKey.slash) == "ㄥ",
+-               "Zhuyin legends match standard Apple Taiwan keyboard")
+-        expect(SillKeyboardInputMode.zhuyin != SillKeyboardInputMode.english, "Input modes distinguish Zhuyin and English")
++        // Check the physical legends supplied by this upstream keyboard.
++        let keySpecs = SillKeyboardLayout.rows.flatMap { $0 }
++        expect(keySpecs.contains { $0.code == SillLinuxKey.one && $0.label == "1" && $0.shiftedLabel == "!" }, "Number legend")
++        expect(keySpecs.contains { $0.code == SillLinuxKey.q && $0.label == "q" && $0.isLetter }, "Letter legend")
++        expect(keySpecs.contains { $0.code == SillLinuxKey.slash && $0.label == "/" && $0.shiftedLabel == "?" }, "Slash legend")
+ 
+         // 2. Sticky modifiers, Caps Lock, hold-repeat, shortcut isolation, and releaseAll.
+         var keyEvents: [(UInt16, Bool)] = []
+@@ -209,6 +208,59 @@ struct SillControlsTests {
          let mappedMid = SillTouchEngine.absolutePoint(location: CGPoint(x: 500, y: 350), in: screenRect, fallbackSize: viewSize)
          expect(mappedMid.x == 16384 && mappedMid.y == 16384, "screenRect center maps accurately to 0...32767 midpoint")
  
