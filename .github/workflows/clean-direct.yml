@@ -348,7 +348,7 @@ jobs:
           grep -F 'iDream Touch V2 resume supervision' "$RUNNER_TEMP/share-agent-strings"
           gzip -t "$app/henge-touch-agent.tar.gz"
           tar -tzf "$app/henge-touch-agent.tar.gz" | grep -Fx 'Henge Touch Agent.app/Contents/MacOS/henge-touch-agent'
-          xcrun lipo -verify_arch arm64 "$app/$exe"
+          xcrun lipo "$app/$exe" -verify_arch arm64
           codesign --verify --deep --strict "$app"
           strings "$app/$exe" > "$RUNNER_TEMP/strings"
           grep -F "henge: Efficiency M4 revision=$GITHUB_SHA" "$RUNNER_TEMP/strings"
