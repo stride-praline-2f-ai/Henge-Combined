@@ -1,8 +1,8 @@
-> [Experimental Touch Display setup, testing and rollback](TOUCH-DISPLAY.md) · This branch contains source changes. Earlier IPA downloads do not include them.
+> [Touch Display V2 setup, tests and rollback](TOUCH-V2.md) · [V1 notes](TOUCH-DISPLAY.md)
 
 # iDream Efficiency M4
 
-This branch builds pristine JacobSalih/iDream at ce54699322b49cb532c6ab3801e3179d02cc35b4 with direct.patch, selective.patch, touch.patch, hybrid.patch, sustained.patch, efficiency.patch and touch-display.patch applied in that order. The previous Direct Touch IPA remains on experiment/idream-direct-touch. This branch adds no app entitlements. Sign the IPA as usual and use the normal iDream JIT setup. Back up existing disks and shut down macOS completely before changing builds or strategies. The app identifier stays the same.
+This branch builds pristine JacobSalih/iDream at ce54699322b49cb532c6ab3801e3179d02cc35b4 with direct.patch, selective.patch, touch.patch, hybrid.patch, sustained.patch, efficiency.patch, touch-display.patch and touch-v2.patch applied in that order. The previous Direct Touch IPA remains on experiment/idream-direct-touch. This branch adds no app entitlements. Sign the IPA as usual and use the normal iDream JIT setup. Back up existing disks and shut down macOS completely before changing builds or strategies. The app identifier stays the same.
 
 ## Changes from Sustained M4
 

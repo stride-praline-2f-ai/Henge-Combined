@@ -1,0 +1,43 @@
+# iDream Efficiency M4 · Touch Display V2
+
+V2 is based on the working [V1 revision](https://github.com/stride-praline-2f-ai/Henge-Combined/commit/2cb6e0d0ad1081eb3f5ff6f86fdb1884e6c8a8fd). The workflow applies the original seven patches byte for byte and then applies `touch-v2.patch`. The app and JIT helper are version 0.0.2, build 2. The bundle identifier and signing requirements stay the same.
+
+**Fully shut down macOS and back up your VM folder before installing or rolling back.** The virtual USB controller has a new memory layout. Suspended sessions are incompatible across versions. Keep the working V1 IPA. Replacing the app can affect the existing local VM, and deleting it can remove local files. Use the same signing identity and ordinary JIT setup.
+
+## First run
+
+1. Start macOS 27.2 or later. Use the trackpad or pointer to sign in. The user-session helper handles the display association.
+2. In Session Details → Touch input, enable Native Touch, Touch Display and Enhanced Touch V2. Keep Try integrated digitiser on initially. Update the bundled helper from Clipboard & Folder Sharing inside a trusted VM as described in the [setup guide](TOUCH-DISPLAY.md). The helper also provides clipboard and file sharing.
+3. Choose **Test direct touch in macOS** and tap inside the test window within 30 seconds. Reopen Details to read the AppKit result. Opening Details during a ready V2 session releases touches while keeping the virtual device attached. Running the probe starts a fresh association.
+4. Hide the toolbar for edge and four-finger gestures. Tap the floating ellipsis to reveal it. An optional small top handle sends Command-Space when pulled down. Leave this off to keep the full top edge available. Use full screen with a trackpad. iPadOS can still retain system gestures.
+5. For a 120 Hz guest, select 120 Hz in the existing display refresh preference on a compatible device and cold boot. Input pacing and guest display refresh are separate. Low Power Mode, thermal limits, frame scheduling and guest load can reduce throughput.
+6. Disable Enhanced Touch V2 for the original five-contact pipeline. Two device setup errors trigger a five-contact retry. Switch off Touch Display to test the original relay, or disable Native Touch for pointer input. For a complete rollback, shut down fully, sign and reinstall V1 and update its helper from that build.
+
+## Changes and evidence
+
+- The high-speed USB touchscreen on port 5 can now use an 84-byte input report. Ten 8-byte records follow the report ID, then the contact count and a 16-bit scan time in 100 microsecond units. Width and height estimate contact diameter in each guest axis from UIKit's major radius and the mapped display rectangle. This is a radius estimate. Finger pressure is never fabricated. Pencil force keeps its original six-bit path.
+- The host consumes up to eight [coalesced samples](https://developer.apple.com/documentation/uikit/uievent/coalescedtouches(for:)) per moving touch per event. Equal timestamps form one snapshot. Motion between contact transitions is replaceable under backpressure. One report can be outstanding. A lift has its own retirement report. Only that ID has a 60 ms reuse delay. Rolling IDs let a new contact start without waiting for the old ID.
+- The optional broad-contact filter applies at touch-down when the lower estimate of the radius is at least 45 points. Pencil bypasses this heuristic. Disable it for missed touches. Live contacts re-anchor on image layout changes. A new guest epoch still cancels stale input.
+- A [display link](https://developer.apple.com/documentation/quartzcore/cadisplaylink/preferredframeraterange) runs only while touching. The HID feature reports the negotiated maximum of 60 or 120 Hz. The motion target adapts to actual display intervals and power or thermal constraints. The existing M4 performance preferences stay in force.
+- **Measure touch timing** is opt-in. Close Details, use touch, then reopen it to see sample-to-USB-read and sample-to-next-[Metal presentation](https://developer.apple.com/documentation/metal/mtldrawable/presentedtime) means and maxima. The latter uses the newest consumed sample per frame. Neither metric proves that frame contains the guest's response. Use a high-speed camera for actual finger-to-visible-response measurements.
+- The virtual device still uses USB. No physical XDR descriptor was available to establish the internal bus, matching rules or true contact limit. Ten is the virtual capacity. Hardware and iPadOS decide how many contacts arrive. The optional top handle is a Spotlight shortcut. It cannot provide the hardware Dynamic Island, Live Activities, pre-login touch or wake from a suspended VM.
+
+## Comparison checklist
+
+Run the following command in the guest after updating the helper. For a physical comparison use the same read-only inspection mode on the reference Mac. Compare the reported built-in and integrated flags, grouping, main-display association, report rate, size and descriptor bytes where published. The dump is limited to the first 4096 bytes per visible touchscreen descriptor. Missing fields mean unavailable. The inspection does not register or reconfigure a device.
+
+```sh
+"$HOME/Library/Application Support/Henge/Henge Touch Agent.app/Contents/MacOS/henge-touch-agent" --inspect
+```
+
+| Test | Expected behaviour to check on device |
+| --- | --- |
+| Finder, Safari and Preview | Compare menu spacing and traffic lights after touch and trackpad input. Try long press, text selection, pinch and rotation. |
+| Window management | Drag title bars, resize from a corner, flick to tile and reveal the menu bar in full screen. |
+| Multitouch | Swipe three fingers for Mission Control, App Exposé and Spaces. Use four fingers to pinch or spread. Lift one finger and keep dragging another. |
+| Edges | Test Dock, Notification Centre and Control Centre. Repeat with the toolbar hidden. |
+| Keyboard and mouse | Hold Shift while selecting, alternate physical pointer movement with taps and verify that no mouse button or modifier sticks. |
+| Lifecycle | Repeat the direct tap test after changing orientation, opening Details, locking and unlocking, guest display changes and host background/return. A new session waits for the guest helper. |
+| Accessibility | Check System Settings → Touch Display and Accessibility → Touch. Try hold duration, ignore repeat and Ignore Touch Gestures with a working pointer available. Restore the settings after testing. |
+
+Apple's references cover [PROLED XDR gestures](https://support.apple.com/guide/macbook-pro-proled-xdr/use-touch-gestures-wv2xzgrweunx/mac), [Touch Display](https://support.apple.com/guide/mac-help/change-touch-display-settings-mchlp1226tds/mac) and [Touch Accommodations](https://support.apple.com/guide/mac-help/use-touch-accommodations-h1jq0r998tz6/mac). The guest interprets these contacts and owns its menus and settings. Automated tests exercise transport and policy. Physical behaviour needs a running guest and reference hardware.

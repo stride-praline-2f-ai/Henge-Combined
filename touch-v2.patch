@@ -1,0 +1,1784 @@
+diff --git a/devices/pvg_metal.m b/devices/pvg_metal.m
+index 65928efc06289eca213b38c417f2822183d9c840..a1d8515cbe0bd1cfcbe285077c19d4702b852bdd 100644
+--- a/devices/pvg_metal.m
++++ b/devices/pvg_metal.m
+@@ -14,6 +14,9 @@
+ #import <objc/runtime.h>
+ #import <objc/message.h>
+ #import <TargetConditionals.h>
++#if TARGET_OS_IOS
++#include "../host/native_touch.h"
++#endif
+ #import <IOSurface/IOSurfaceRef.h>
+ #include <string.h>
+ #include <math.h>
+@@ -2797,6 +2800,14 @@ static NSString *const screen_shaders = @"#include <metal_stdlib>\n"
+                     [owner recordPresentation:item.presentedTime generation:generation];
+                 }];
+             }
++#if TARGET_OS_IOS
++            HvTouchMarker touch = hv_native_touch_take_marker();
++            if (touch.sample) {
++                [drawable addPresentedHandler:^(id<MTLDrawable> item) {
++                    hv_native_touch_presented(touch, item.presentedTime);
++                }];
++            }
++#endif
+             [cb presentDrawable:drawable];
+             [cb commit];
+             gpu_frames++;
+diff --git a/devices/xhci.c b/devices/xhci.c
+index 1ec738f9b287a399ba4f7923bde728b632c1b241..df624a6b109207e97f3a809a1d783f07992acbfe 100644
+--- a/devices/xhci.c
++++ b/devices/xhci.c
+@@ -129,7 +129,7 @@ static const char *const tp_strings[] = {NULL, "Apple Inc.", "Magic Trackpad 2",
+ /* IOHIDEventDriver recognises Untouch in a finger collection as a
+    request for grouped dispatch. IDs occupy seven bits. Keep Henge's
+    internal 32-byte format and encode the lift only at the USB boundary. */
+-#define TS_FINGER \
++#define TS_FIELDS \
+     0x05,0x0d,0x09,0x22,0xa1,0x02, \
+     0x09,0x42,0x09,0x47,0x15,0,0x25,1,0x75,1,0x95,2,0x81,2, \
+     0x09,0x30,0x25,63,0x75,6,0x95,1,0x81,2, \
+@@ -137,7 +137,12 @@ static const char *const tp_strings[] = {NULL, "Apple Inc.", "Magic Trackpad 2",
+     0x09,0x34,0x25,1,0x75,1,0x81,2, \
+     0xa4,0x05,1,0x26,0xff,0x7f,0x75,16,0x55,0x0f,0x65,0x11, \
+     0x09,0x30,0x46,0,0,0x81,2, \
+-    0x09,0x31,0x46,0,0,0x81,2,0xb4,0xc0
++    0x09,0x31,0x46,0,0,0x81,2,0xb4
++#define TS_FINGER TS_FIELDS,0xc0
++/* Width/height use the same mm scale as the absolute axes. Push/pop
++   keeps the following contact's switch and ID unitless. */
++#define TS_EXTENDED TS_FIELDS,0xa4,0x09,0x48,0x09,0x49,0x25,64,0x45,64, \
++    0x55,0x0f,0x65,0x11,0x75,8,0x95,2,0x81,2,0xb4,0xc0
+ static const uint8_t ts_report_desc[] = {
+     0x05,0x0d,0x09,4,0xa1,1,0x85,1,
+     TS_FINGER,TS_FINGER,TS_FINGER,TS_FINGER,TS_FINGER,
+@@ -145,6 +150,19 @@ static const uint8_t ts_report_desc[] = {
+     0x85,2,0x09,0x55,0x75,8,0x95,1,0xb1,2,
+     0x85,3,0x09,0xa1,0x16,0,0,0x26,0xe8,3,0x75,16,0x95,1,0xb1,2,0xc0
+ };
++static const uint8_t ts_v2_desc[] = {
++    0x05,0x0d,0x09,4,0xa1,1,0x85,1,
++    TS_EXTENDED,TS_EXTENDED,TS_EXTENDED,TS_EXTENDED,TS_EXTENDED,
++    TS_EXTENDED,TS_EXTENDED,TS_EXTENDED,TS_EXTENDED,TS_EXTENDED,
++    0x05,0x0d,0x09,0x54,0x15,0,0x25,HV_V2_CONTACTS,0x75,8,0x95,1,0x81,2,
++    /* Scan Time in 100 microsecond units, wrapping at 65536. */
++    0xa4,0x09,0x56,0x27,0xff,0xff,0,0,0x55,0x0c,0x66,1,0x10,0x75,16,0x81,2,0xb4,
++    0x85,2,0x09,0x55,0x75,8,0x95,1,0xb1,2,
++    0x85,3,0x09,0xa1,0x16,0,0,0x26,0xe8,3,0x75,16,0x95,1,0xb1,2,0xc0
++};
++_Static_assert(sizeof ts_v2_desc <= 2048, "touch descriptor exceeds EP0");
++#undef TS_EXTENDED
++#undef TS_FIELDS
+ #undef TS_FINGER
+
+ /* Set once at VM setup alongside the single PVG display configuration.
+@@ -155,24 +173,38 @@ void hv_xhci_set_touchscreen_mm(uint32_t mm) {
+     ts_panel_mm = w && h && w <= 32767 && h <= 32767 ? mm : (225u << 16) | 400;
+ }
+
+-static void ts_descriptor(uint8_t *out) {
++static void ts_descriptor(uint8_t *out, const uint8_t *source, size_t size) {
+     uint32_t mm = ts_panel_mm;
+-    memcpy(out, ts_report_desc, sizeof ts_report_desc);
+-    for (size_t i = 0; i + 4 < sizeof ts_report_desc; ++i) {
+-        if (ts_report_desc[i] != 9 || ts_report_desc[i+2] != 0x46) continue;
+-        unsigned axis = ts_report_desc[i+1] == 0x30 ? mm & 65535 : mm >> 16;
++    memcpy(out, source, size);
++    for (size_t i = 0; i + 4 < size; ++i) {
++        if (source[i] != 9 || source[i+2] != 0x46) continue;
++        unsigned axis = source[i+1] == 0x30 ? mm & 65535 : mm >> 16;
+         out[i+3] = (uint8_t)axis;
+         out[i+4] = (uint8_t)(axis >> 8);
+     }
+ }
+
+-static void ts_wire(uint8_t *out, const uint8_t *frame) {
+-    memcpy(out, frame, HV_TS_REPORT_LEN);
+-    for (unsigned i = 0; i < HV_TS_FINGERS && i < frame[31]; i++)
+-        if (frame[1 + 6*i] == 2) out[2 + 6*i] |= 0x80;
++static unsigned ts_size(const HvXhci *x) { return x->ts_hz ? HV_V2_BYTES : HV_TS_REPORT_LEN; }
++static unsigned ts_count(const HvXhci *x) { return x->ts_hz ? HV_V2_COUNT : 31; }
++static unsigned ts_stride(const HvXhci *x) { return x->ts_hz ? HV_V2_STRIDE : 6; }
++static unsigned ts_limit(const HvXhci *x) { return x->ts_hz ? HV_V2_CONTACTS : HV_TS_FINGERS; }
++
++static void ts_wire(const HvXhci *x, uint8_t *out, const uint8_t *frame) {
++    memcpy(out, frame, ts_size(x));
++    for (unsigned i = 0; i < ts_limit(x) && i < frame[ts_count(x)]; i++) {
++        unsigned at = 1 + ts_stride(x)*i;
++        if (frame[at] == 2) out[at+1] |= 0x80;
++    }
+ }
+ static const uint8_t ts_device_desc[18] = {18,1,0,2,0,0,0,64, 0x09,0x12,0x07,0xd0, 0,1,1,2,3,1};
+ static const uint8_t ts_config_desc[34] = {9,2,34,0,1,1,0,0x80,50, 9,4,0,0,1,3,0,0,0, 9,0x21,0x11,1,0,1,0x22,sizeof ts_report_desc & 0xff,sizeof ts_report_desc >> 8, 7,5,0x81,3,HV_TS_REPORT_LEN,0,4};
++/* Port 5 is a USB 2 high-speed device. Interrupt IN carries one
++   complete snapshot, including all ten contacts, in a single transfer. */
++static const uint8_t ts_v2_config[34] = {
++    9,2,34,0,1,1,0,0x80,50, 9,4,0,0,1,3,0,0,0,
++    9,0x21,0x11,1,0,1,0x22,sizeof ts_v2_desc & 255,sizeof ts_v2_desc >> 8,
++    7,5,0x81,3,HV_V2_BYTES,0,4
++};
+ static const char *const ts_strings[] = {NULL, "Henge", "Henge touchscreen", "HengeTouch1"};
+
+
+@@ -325,6 +357,7 @@ static const struct HvXhciDev trackpad_dev = {tp_strings, tp_device_desc, tp_con
+ static const struct HvXhciDev abs_dev = {abs_strings, abs_device_desc, abs_config_desc, sizeof abs_config_desc, abs_report_desc, sizeof abs_report_desc};
+ static const struct HvXhciDev cam_dev = {cam_strings, cam_device_desc, cam_config_desc, sizeof cam_config_desc, NULL, 0};
+ static const struct HvXhciDev port5_ts_dev = {ts_strings, ts_device_desc, ts_config_desc, sizeof ts_config_desc, ts_report_desc, sizeof ts_report_desc};
++static const struct HvXhciDev port5_v2_dev = {ts_strings, ts_device_desc, ts_v2_config, sizeof ts_v2_config, ts_v2_desc, sizeof ts_v2_desc};
+ #define HV_XHCI_REPLY_MAX 2048
+ static const struct HvXhciDev *device(int dev) {
+     if (dev == 0) return &kbd_dev;
+@@ -515,6 +548,7 @@ static void tp_select(HvXhci *x, int reg) {
+    requests), or -1 to stall. */
+ static int control(HvXhci *x, int slot, const uint8_t setup[8], uint8_t *out, int max) {
+     const struct HvXhciDev *d = device(x->slots[slot].dev);
++    if (d == &port5_ts_dev && x->ts_hz) d = &port5_v2_dev;
+     uint8_t type = setup[0], req = setup[1];
+     uint16_t value = (uint16_t)(setup[2] | setup[3] << 8);
+     if (xlog()) fprintf(stderr, "xhci: request %02x %02x value %04x len %u\n", type, req, value, setup[6] | setup[7] << 8);
+@@ -525,7 +559,7 @@ static int control(HvXhci *x, int slot, const uint8_t setup[8], uint8_t *out, in
+     }
+     const uint8_t *src = NULL;
+     int len = 0;
+-    uint8_t tmp[HV_TP_REPORT_LEN + 8 + sizeof ts_report_desc];
++    uint8_t tmp[HV_XHCI_REPLY_MAX];
+     if (type == 0x80 && req == 6) { /* GET_DESCRIPTOR (device) */
+         uint8_t dt = value >> 8, idx = value & 0xff;
+         if (dt == 1) src = d->device_desc, len = 18;
+@@ -548,7 +582,7 @@ static int control(HvXhci *x, int slot, const uint8_t setup[8], uint8_t *out, in
+         if ((value >> 8) == 0x22) {
+             src = d->report_desc;
+             len = (int)d->report_desc_len;
+-            if (d == &port5_ts_dev) { ts_descriptor(tmp); src = tmp; }
++            if (d == &port5_ts_dev || d == &port5_v2_dev) { ts_descriptor(tmp, src, (size_t)len); src = tmp; }
+         }
+         else if ((value >> 8) == 0x21) src = d->config_desc + 18, len = 9;
+         else return -1;
+@@ -602,9 +636,9 @@ static int control(HvXhci *x, int slot, const uint8_t setup[8], uint8_t *out, in
+                 src = tmp; len = 3;
+             } else return -1;
+         } else if (x->slots[slot].dev == 4) {
+-            if (value == 0x0302) { tmp[0] = 2; tmp[1] = HV_TS_FINGERS; src = tmp; len = 2; }
+-            else if (value == 0x0303) { pthread_mutex_lock(&x->mu); int m = x->ts_mapped; pthread_mutex_unlock(&x->mu); if (!m) return -2; tmp[0] = 3; tmp[1] = 60; tmp[2] = 0; src = tmp; len = 3; }
+-            else if (value == 0x0101) { pthread_mutex_lock(&x->mu); ts_wire(tmp, x->ts_state); pthread_mutex_unlock(&x->mu); src = tmp; len = HV_TS_REPORT_LEN; }
++            if (value == 0x0302) { tmp[0] = 2; tmp[1] = ts_limit(x); src = tmp; len = 2; }
++            else if (value == 0x0303) { pthread_mutex_lock(&x->mu); int m = x->ts_mapped; pthread_mutex_unlock(&x->mu); if (!m) return -2; tmp[0] = 3; tmp[1] = x->ts_hz ? x->ts_hz : 60; tmp[2] = 0; src = tmp; len = 3; }
++            else if (value == 0x0101) { pthread_mutex_lock(&x->mu); ts_wire(x, tmp, x->ts_state); len = ts_size(x); pthread_mutex_unlock(&x->mu); src = tmp; }
+             else return -1;
+         } else {
+             int rtype = value >> 8, rid = value & 0xff;
+@@ -850,12 +884,12 @@ static void run_ep_in(HvXhci *x, int slot) {
+             if (((trb[3] >> 10) & 0x3f) != TRB_NORMAL) continue;
+             uint64_t buf = (uint64_t)trb[1] << 32 | trb[0];
+             uint32_t want = trb[2] & 0x1ffff;
+-            uint32_t n = want < HV_TS_REPORT_LEN ? want : HV_TS_REPORT_LEN;
++            uint32_t n = want < ts_size(x) ? want : ts_size(x);
+             const uint8_t *report = x->ts_reports[x->ts_rhead++ % HV_TS_REPORTS];
+-            uint8_t wire[HV_TS_REPORT_LEN];
+-            ts_wire(wire, report);
++            uint8_t wire[HV_V2_BYTES];
++            ts_wire(x, wire, report);
+             wr(x, buf, wire, n);
+-            if (n == HV_TS_REPORT_LEN) memcpy(x->ts_device_state, report, n);
++            if (n == ts_size(x)) memcpy(x->ts_device_state, report, n);
+             x->ts_delivered++;
+             transfer_event(x, at, n < want ? CC_SHORT_PACKET : CC_SUCCESS, want - n, slot, dci);
+         }
+@@ -1306,25 +1340,56 @@ static void bar_write(HvPciDev *d, int bar, uint64_t off, uint64_t v, unsigned s
+
+ static uint64_t touchscreen_now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec; }
+ #define TS_WATCHDOG_NS 3000000000ull
+-int hv_xhci_touchscreen_report(HvXhci *x, const uint8_t report[HV_TS_REPORT_LEN]) {
+-    if (!x || !x->ts_enabled || !report || report[0] != 1 || report[31] > HV_TS_FINGERS) return 0;
+-    unsigned count = report[31];
+-    for (unsigned i = 0; i < HV_TS_FINGERS; i++) {
+-        const uint8_t *f = report + 1 + 6 * i;
+-        if (i >= count) { for (int j = 0; j < 6; j++) if (f[j]) return 0; continue; }
++/* Change descriptor only in the gap between unplug and enumeration. */
++int hv_xhci_touchscreen_profile(HvXhci *x, unsigned hz) {
++    if (!x || (hz && hz != 60 && hz != 120)) return 0;
++    pthread_mutex_lock(&x->mu);
++    int ok = !x->ts_connected && !x->ts_release_phase;
++    if (ok) x->ts_hz = hz;
++    pthread_mutex_unlock(&x->mu);
++    return ok;
++}
++
++static int ts_valid(const uint8_t *report, int extended) {
++    unsigned count = report[extended ? HV_V2_COUNT : 31];
++    unsigned limit = extended ? HV_V2_CONTACTS : HV_TS_FINGERS;
++    unsigned stride = extended ? HV_V2_STRIDE : 6;
++    if (report[0] != 1 || count > limit) return 0;
++    for (unsigned i = 0; i < limit; i++) {
++        const uint8_t *f = report + 1 + stride * i;
++        if (i >= count) { for (unsigned j = 0; j < stride; j++) if (f[j]) return 0; continue; }
+         if ((f[0] != 2 && (f[0] & 3) != 3) || !f[1] || f[1] > 127 || f[3] > 127 || f[5] > 127) return 0;
+-        for (unsigned j = 0; j < i; j++) if (report[2 + 6 * j] == f[1]) return 0;
++        if (extended && (f[6] > 64 || f[7] > 64)) return 0;
++        for (unsigned j = 0; j < i; j++) if (report[2 + stride * j] == f[1]) return 0;
+     }
++    return 1;
++}
++
++static int ts_submit(HvXhci *x, const uint8_t *report, int extended) {
++    if (!x || !x->ts_enabled || !report || !ts_valid(report, extended)) return 0;
+     pthread_mutex_lock(&x->mu);
+-    if (!x->ts_connected || x->ts_release_phase || (x->ts_connection_pending && !x->ts_wanted)) { pthread_mutex_unlock(&x->mu); return 0; }
++    if (!!x->ts_hz != extended || !x->ts_connected || x->ts_release_phase || (x->ts_connection_pending && !x->ts_wanted)) {
++        pthread_mutex_unlock(&x->mu);
++        return 0;
++    }
+     int accepted = x->ts_rtail - x->ts_rhead < HV_TS_REPORTS;
+-    if (accepted) { memcpy(x->ts_state, report, HV_TS_REPORT_LEN); memcpy(x->ts_reports[x->ts_rtail++ % HV_TS_REPORTS], report, HV_TS_REPORT_LEN); }
++    if (accepted) {
++        memcpy(x->ts_state, report, ts_size(x));
++        memcpy(x->ts_reports[x->ts_rtail++ % HV_TS_REPORTS], report, ts_size(x));
++    }
+     else { x->ts_rhead = x->ts_rtail = 0; x->ts_wanted = 0; x->ts_connection_pending = 1; }
+     x->ts_deadline_ns = touchscreen_now() + TS_WATCHDOG_NS;
+     pthread_mutex_unlock(&x->mu);
+     hv_machine_wake(x->m);
+     return accepted;
+ }
++int hv_xhci_touchscreen_report(HvXhci *x, const uint8_t report[HV_TS_REPORT_LEN]) {
++    return ts_submit(x, report, 0);
++}
++int hv_xhci_touchscreen_v2(HvXhci *x, const uint8_t report[HV_V2_BYTES]) {
++    return ts_submit(x, report, 1);
++}
++
+ int hv_xhci_touchscreen_connect(HvXhci *x, int connected) {
+     if (!x || !x->ts_enabled || (connected != 0 && connected != 1)) return 0;
+     pthread_mutex_lock(&x->mu); x->ts_wanted = connected; x->ts_connection_pending = 1; pthread_mutex_unlock(&x->mu);
+@@ -1416,6 +1481,10 @@ int hv_xhci_input_state_valid(const HvXhci *x) {
+     if (x->rtail - x->rhead > HV_XHCI_REPORTS || x->abs_tail - x->abs_head > HV_XHCI_REPORTS ||
+         x->tp_rtail - x->tp_rhead > HV_TP_REPORTS || x->ts_rtail - x->ts_rhead > HV_TS_REPORTS ||
+         x->tp_f1_len < 0 || (size_t)x->tp_f1_len > sizeof x->tp_f1) return 0;
++    if (x->ts_hz && x->ts_hz != 60 && x->ts_hz != 120) return 0;
++    if (x->ts_connected && (!ts_valid(x->ts_state, !!x->ts_hz) || !ts_valid(x->ts_device_state, !!x->ts_hz))) return 0;
++    for (uint32_t i = x->ts_rhead; i != x->ts_rtail; i++)
++        if (!ts_valid(x->ts_reports[i % HV_TS_REPORTS], !!x->ts_hz)) return 0;
+     for (uint32_t i = x->tp_rhead; i != x->tp_rtail; i++) {
+         unsigned len = x->tp_rlen[i % HV_TP_REPORTS];
+         if (len < 12 || len > HV_TP_REPORT_LEN || (len - 12) % 9 != 0) return 0;
+@@ -1729,16 +1798,16 @@ void hv_xhci_poll(HvXhci *x) {
+     if (!x) return;
+     int changed = 0; pthread_mutex_lock(&x->mu); uint64_t now = touchscreen_now();
+     if (x->ts_connected && !x->ts_release_phase && x->ts_deadline_ns && now >= x->ts_deadline_ns) {
+-        for (unsigned i = 0; i < HV_TS_FINGERS; i++) {
+-            if (!(x->ts_state[1 + 6*i] & 1) && !(x->ts_device_state[1 + 6*i] & 1)) continue;
++        for (unsigned i = 0; i < ts_limit(x); i++) {
++            if (!(x->ts_state[1 + ts_stride(x)*i] & 1) && !(x->ts_device_state[1 + ts_stride(x)*i] & 1)) continue;
+             x->ts_wanted = 0; x->ts_connection_pending = 1; break;
+         }
+     }
+     if (x->ts_connection_pending && !x->ts_release_phase) {
+-        if (x->ts_connected && !x->ts_wanted && x->ts_device_state[31]) {
++        if (x->ts_connected && !x->ts_wanted && x->ts_device_state[ts_count(x)]) {
+             x->ts_rhead = x->ts_rtail = 0; memcpy(x->ts_state, x->ts_device_state, sizeof x->ts_state);
+-            for (unsigned i = 0; i < x->ts_state[31]; i++) x->ts_state[1 + 6*i] = 2;
+-            memcpy(x->ts_reports[x->ts_rtail++ % HV_TS_REPORTS], x->ts_state, HV_TS_REPORT_LEN);
++            for (unsigned i = 0; i < x->ts_state[ts_count(x)] && i < ts_limit(x); i++) x->ts_state[1 + ts_stride(x)*i] = 2;
++            memcpy(x->ts_reports[x->ts_rtail++ % HV_TS_REPORTS], x->ts_state, ts_size(x));
+             x->ts_release_phase = 1; x->ts_release_at_ns = now + 60000000ull; x->ts_release_limit_ns = now + 500000000ull;
+         } else {
+             x->ts_connection_pending = 0;
+@@ -1753,7 +1822,7 @@ void hv_xhci_poll(HvXhci *x) {
+     if (x->ts_release_phase && ((now >= x->ts_release_at_ns && x->ts_rhead == x->ts_rtail) || now >= x->ts_release_limit_ns)) {
+         if (x->ts_release_phase == 1 && now < x->ts_release_limit_ns) {
+             memset(x->ts_state, 0, sizeof x->ts_state); x->ts_state[0] = 1;
+-            memcpy(x->ts_reports[x->ts_rtail++ % HV_TS_REPORTS], x->ts_state, HV_TS_REPORT_LEN);
++            memcpy(x->ts_reports[x->ts_rtail++ % HV_TS_REPORTS], x->ts_state, ts_size(x));
+             x->ts_release_phase = 2; x->ts_release_at_ns = now + 60000000ull;
+         } else {
+             x->ts_release_phase = 0; x->ts_connected = 0; x->ts_mapped = 0; x->ts_ep0_waiting = 0;
+diff --git a/devices/xhci.h b/devices/xhci.h
+index af5f5e6350c5054e7d03977dd66efea681e83122..77664a3a29eb7649ccd1d6936761a600cb38909b 100644
+--- a/devices/xhci.h
++++ b/devices/xhci.h
+@@ -23,6 +23,7 @@
+    hv_xhci_touch takes coordinates in these ranges. */
+ #define HV_TP_SENSOR_X 8134
+ #define HV_TP_SENSOR_Y 5206
++#include "touch_report.h"
+ #define HV_TS_FINGERS 5
+ #define HV_TS_REPORT_LEN 32
+ #define HV_TS_REPORTS 64
+@@ -96,9 +97,10 @@ typedef struct HvXhci {
+     uint64_t ts_deadline_ns;
+     uint64_t ts_release_at_ns, ts_release_limit_ns;
+     int ts_release_phase;
+-    uint8_t ts_reports[HV_TS_REPORTS][HV_TS_REPORT_LEN];
+-    uint8_t ts_state[HV_TS_REPORT_LEN];
+-    uint8_t ts_device_state[HV_TS_REPORT_LEN];
++    _Atomic unsigned ts_hz; /* zero selects the original 5-contact descriptor */
++    uint8_t ts_reports[HV_TS_REPORTS][HV_V2_BYTES];
++    uint8_t ts_state[HV_V2_BYTES];
++    uint8_t ts_device_state[HV_V2_BYTES];
+     uint32_t ts_rhead, ts_rtail, ts_reqs;
+     uint64_t ts_delivered;
+     /* UVC 1.1 front camera (port 4, bulk IN MJPEG 640x480) */
+@@ -141,6 +143,8 @@ void hv_xhci_touch_button(HvXhci *x, int down);
+ /* Any thread: absolute USB HID pointer (0..32767 x 0..32767, button bitmask). */
+ int hv_xhci_absolute(HvXhci *x, int px, int py, unsigned buttons);
+ void hv_xhci_absolute_cancel(HvXhci *x);
++int hv_xhci_touchscreen_profile(HvXhci *x, unsigned hz);
++int hv_xhci_touchscreen_v2(HvXhci *x, const uint8_t report[HV_V2_BYTES]);
+ int hv_xhci_touchscreen_report(HvXhci *x, const uint8_t report[HV_TS_REPORT_LEN]);
+ int hv_xhci_touchscreen_connect(HvXhci *x, int connected);
+ int hv_xhci_touchscreen_connected(HvXhci *x);
+diff --git a/host/native_touch.c b/host/native_touch.c
+index aaa0826cb301852de3bf610d0c181b298dbfaca9..19db48231f5daebaa649a31794815e5c59cf4e52 100644
+--- a/host/native_touch.c
++++ b/host/native_touch.c
+@@ -7,8 +7,12 @@
+ #include <time.h>
+
+ #define QUEUE_SIZE 64
+-#define MAX_CONTACTS 5
+-typedef struct { size_t count; uint8_t ids[5], pressure[5]; double x[5], y[5]; } Frame;
++#define MAX_CONTACTS HV_V2_CONTACTS
++typedef struct {
++    size_t count;
++    uint8_t ids[MAX_CONTACTS], pressure[MAX_CONTACTS], width[MAX_CONTACTS], height[MAX_CONTACTS];
++    double x[MAX_CONTACTS], y[MAX_CONTACTS], stamp;
++} Frame;
+ static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
+ static pthread_cond_t changed = PTHREAD_COND_INITIALIZER;
+ static Frame queue[QUEUE_SIZE], current;
+@@ -42,17 +46,79 @@ static double env_seconds(const char *name, double fallback) {
+ /* In direct mode the companion still associates port 5 with the guest
+    display and renews its lease. Only the host writes contact reports.
+    All state below is protected by mutex and belongs to one epoch. */
+-enum { DIRECT_USB = 1, TRY_INTEGRATED = 2, TEST_APPKIT = 4 };
++enum { DIRECT_USB = 1, TRY_INTEGRATED = 2, TEST_APPKIT = 4, ENHANCED = 8, PROMOTION = 16 };
+ static int direct;
+ static struct {
+     Frame down;
+     int mapped, retiring, in_flight;
+     uint32_t evidence;
+     double sent_at, resume_at, last_input;
++    double reuse_after[128], sample;
++    unsigned hz;
++    uint64_t scan;
+ } panel;
++static _Atomic uint32_t panel_mm = (225u << 16) | 400;
++void hv_native_touch_set_mm(uint32_t mm) {
++    unsigned w = mm & 65535, h = mm >> 16;
++    panel_mm = w && h && w <= 32767 && h <= 32767 ? mm : (225u << 16) | 400;
++}
++uint32_t hv_native_touch_panel_mm(void) { return panel_mm; }
++static double uptime(void) {
++#ifdef __APPLE__
++    struct timespec t;
++    clock_gettime(CLOCK_UPTIME_RAW, &t);
++    return t.tv_sec + t.tv_nsec / 1e9;
++#else
++    return now();
++#endif
++}
++static _Atomic int measuring;
++static uint32_t session;
++static HvTouchStats stats;
++static HvTouchMarker marker;
++void hv_native_touch_measure(int on) {
++    pthread_mutex_lock(&mutex);
++    measuring = !!on;
++    session++;
++    stats = (HvTouchStats){0};
++    panel.sample = marker.sample = 0;
++    pthread_mutex_unlock(&mutex);
++}
++HvTouchStats hv_native_touch_stats(void) {
++    pthread_mutex_lock(&mutex);
++    HvTouchStats v = stats;
++    v.hz = panel.hz;
++    pthread_mutex_unlock(&mutex);
++    return v;
++}
++/* Never block the Metal submission thread on the virtual controller. */
++HvTouchMarker hv_native_touch_take_marker(void) {
++    if (!measuring || pthread_mutex_trylock(&mutex)) return (HvTouchMarker){0};
++    HvTouchMarker m = marker;
++    marker.sample = 0;
++    pthread_mutex_unlock(&mutex);
++    return m;
++}
++void hv_native_touch_presented(HvTouchMarker m, double t) {
++    if (!m.sample || !isfinite(t) || t < m.sample || t - m.sample > 10) return;
++    pthread_mutex_lock(&mutex);
++    if (measuring && m.generation == epoch && m.session == session) {
++        double ms = (t - m.sample)*1000;
++        stats.display_ms += (ms - stats.display_ms) / ++stats.presentations;
++        if (ms > stats.max_display_ms) stats.max_display_ms = ms;
++    }
++    pthread_mutex_unlock(&mutex);
++}
++void hv_native_touch_refresh(unsigned hz) {
++    pthread_mutex_lock(&mutex);
++    if (direct & ENHANCED) panel.hz = hz >= 120 && (direct & PROMOTION) ? 120 : 60;
++    pthread_mutex_unlock(&mutex);
++}
+
+ static void reset_locked(void) {
+     memset(&panel, 0, sizeof panel);
++    panel.hz = direct & PROMOTION ? 120 : 60;
++    marker.sample = 0;
+     if (usb.connect) usb.connect(usb.context, 0);
+     if (++epoch == 0) epoch = 1;
+     queued = 0; memset(&current, 0, sizeof current);
+@@ -98,7 +164,8 @@ static void pump_locked(void) {
+         return;
+     }
+     if (!panel.in_flight && !queued && !panel.retiring) return;
+-    if (t < panel.resume_at) return;
++    int v2 = direct & ENHANCED;
++    if (!v2 && t < panel.resume_at) return;
+     int drained = usb.drained(usb.context);
+     if (drained < 0 || (!drained && t - panel.sent_at > 1.0)) {
+         fail_direct_locked("USB touchscreen disconnected or stalled");
+@@ -107,14 +174,26 @@ static void pump_locked(void) {
+     if (!drained) return;
+     if (panel.in_flight) {
+         panel.in_flight = 0;
+-        if (panel.retiring) {
++        if (measuring && panel.sample > 0) {
++            double ms = (uptime() - panel.sample)*1000;
++            if (ms >= 0 && ms < 10000) {
++                stats.usb_ms += (ms - stats.usb_ms) / ++stats.deliveries;
++                if (ms > stats.max_usb_ms) stats.max_usb_ms = ms;
++                marker = (HvTouchMarker){panel.sample, epoch, session};
++            }
++        }
++        panel.sample = 0;
++        if (!v2 && panel.retiring) {
+             panel.resume_at = t + 0.060;
+             return;
+         }
+     }
+     if (!queued && !panel.retiring) return;
+
+-    uint8_t report[32] = {1};
++    unsigned stride = v2 ? HV_V2_STRIDE : 6;
++    unsigned count_at = v2 ? HV_V2_COUNT : 31;
++    uint8_t report[HV_V2_BYTES] = {1};
++    double stamp = panel.retiring ? 0 : queue[0].stamp;
+     Frame next = {0};
+     int lifting = 0;
+     if (panel.retiring) {
+@@ -124,22 +203,34 @@ static void pump_locked(void) {
+         for (size_t i = 0; i < panel.down.count; ++i) {
+             if (index_of(want, panel.down.ids[i]) < 0) lifting = 1;
+         }
++        if (v2 && !lifting) {
++            /* Changes in contact membership bypass the movement rate limiter. */
++            if (same_ids(want, &panel.down) && t < panel.sent_at + 1.0/panel.hz) return;
++            for (size_t i = 0; i < want->count; i++)
++                if (t < panel.reuse_after[want->ids[i]]) return;
++        }
+         if (lifting) {
+             // Keep old positions for lifts. A replacement for a full hand
+             // must wait until all old IDs have been retired.
+             for (size_t i = 0; i < panel.down.count; ++i) {
+                 int k = index_of(want, panel.down.ids[i]);
+-                uint8_t *out = report + 1 + 6*i;
++                uint8_t *out = report + 1 + stride*i;
+                 if (k < 0) {
+                     pack_contact(out, &panel.down, i, 0);
++                    if (v2) {
++                        panel.reuse_after[panel.down.ids[i]] = t + 0.060;
++                        out[6] = panel.down.width[i]; out[7] = panel.down.height[i];
++                    }
+                 } else {
+                     pack_contact(out, want, k, 1);
+                     size_t j = next.count++;
+                     next.ids[j] = want->ids[k]; next.pressure[j] = want->pressure[k];
++                    next.width[j] = want->width[k]; next.height[j] = want->height[k];
++                    if (v2) { out[6] = next.width[j]; out[7] = next.height[j]; }
+                     next.x[j] = want->x[k]; next.y[j] = want->y[k];
+                 }
+             }
+-            report[31] = (uint8_t)panel.down.count;
++            report[count_at] = (uint8_t)panel.down.count;
+         } else {
+             next = *want;
+         }
+@@ -152,12 +243,24 @@ static void pump_locked(void) {
+         if (!panel.retiring && same_ids(&panel.down, &next) &&
+             !memcmp(panel.down.x, next.x, next.count * sizeof(double)) &&
+             !memcmp(panel.down.y, next.y, next.count * sizeof(double)) &&
++            !memcmp(panel.down.width, next.width, next.count) &&
++            !memcmp(panel.down.height, next.height, next.count) &&
+             !memcmp(panel.down.pressure, next.pressure, next.count)) return;
+-        for (size_t i = 0; i < next.count; ++i)
+-            pack_contact(report + 1 + 6*i, &next, i, 1);
+-        report[31] = (uint8_t)next.count;
++        for (size_t i = 0; i < next.count; ++i) {
++            uint8_t *out = report + 1 + stride*i;
++            pack_contact(out, &next, i, 1);
++            if (v2) { out[6] = next.width[i]; out[7] = next.height[i]; }
++        }
++        report[count_at] = (uint8_t)next.count;
++    }
++    if (v2) {
++        uint64_t ticks = stamp > 0 ? (uint64_t)(stamp * 10000) : panel.scan + 1;
++        panel.scan = ticks > panel.scan ? ticks : panel.scan + 1;
++        report[HV_V2_SCAN] = (uint8_t)panel.scan;
++        report[HV_V2_SCAN+1] = (uint8_t)(panel.scan >> 8);
++        if (measuring) panel.sample = stamp;
+     }
+-    if (!usb.report(usb.context, report)) {
++    if (!(v2 ? usb.v2(usb.context, report) : usb.report(usb.context, report))) {
+         fail_direct_locked("USB touchscreen rejected the report");
+         return;
+     }
+@@ -233,6 +336,10 @@ uint32_t hv_native_touch_enable(int on) { return enable_mode(on, 0); }
+ uint32_t hv_native_touch_enable_display(int integrated, int probe) {
+     return enable_mode(1, DIRECT_USB | (integrated ? TRY_INTEGRATED : 0) | (probe ? TEST_APPKIT : 0));
+ }
++uint32_t hv_native_touch_enable_v2(int integrated, int probe, unsigned hz) {
++    return enable_mode(1, DIRECT_USB | ENHANCED | (hz >= 120 ? PROMOTION : 0) |
++        (integrated ? TRY_INTEGRATED : 0) | (probe ? TEST_APPKIT : 0));
++}
+ uint32_t hv_native_touch_enable_direct(void) { return hv_native_touch_enable_display(0, 0); }
+ uint32_t hv_native_touch_evidence(void) {
+     pthread_mutex_lock(&mutex);
+@@ -265,26 +372,43 @@ int hv_native_touch_submit(uint32_t generation, const uint8_t *ids, const double
+     return hv_native_touch_pressure(generation, ids, x, y, NULL, count);
+ }
+ int hv_native_touch_pressure(uint32_t generation, const uint8_t *ids, const double *x, const double *y, const uint8_t *pressure, size_t count) {
++    if (count > 5) return 0;
++    return hv_native_touch_sample(generation, ids, x, y, pressure, NULL, NULL, count, 0);
++}
++int hv_native_touch_sample(uint32_t generation, const uint8_t *ids, const double *x, const double *y,
++        const uint8_t *pressure, const uint8_t *width, const uint8_t *height, size_t count, double stamp) {
++    if (!isfinite(stamp) || stamp < 0 || stamp > 1e11) return 0;
+     if (count > MAX_CONTACTS || (count && (!ids || !x || !y))) return 0;
+-    Frame frame = {.count = count};
++    if (count > 5) {
++        pthread_mutex_lock(&mutex);
++        int allowed = enabled && (direct & ENHANCED) && generation == epoch;
++        pthread_mutex_unlock(&mutex);
++        if (!allowed) return 0;
++    }
++    Frame frame = {.count = count, .stamp = stamp};
+     for (size_t i = 0; i < count; i++) {
+         if (!ids[i] || ids[i] > 127 || !isfinite(x[i]) || !isfinite(y[i]) || x[i] < 0 || x[i] > 1 || y[i] < 0 || y[i] > 1) return 0;
+         for (size_t j = 0; j < i; j++) if (ids[j] == ids[i]) return 0;
++        frame.width[i] = width ? width[i] : 0;
++        frame.height[i] = height ? height[i] : 0;
++        if (frame.width[i] > 64 || frame.height[i] > 64) return 0;
+         frame.pressure[i] = pressure ? pressure[i] : 0;
+         if (frame.pressure[i] > 63) return 0;
+         frame.ids[i] = ids[i]; frame.x[i] = x[i]; frame.y[i] = y[i];
+     }
+     pthread_mutex_lock(&mutex); expire_locked();
+-    if (!enabled || status != HV_TOUCH_READY || generation != epoch) { pthread_mutex_unlock(&mutex); return 0; }
++    if (!enabled || status != HV_TOUCH_READY || generation != epoch || (!(direct & ENHANCED) && count > 5)) { pthread_mutex_unlock(&mutex); return 0; }
+     if (direct) {
+         pump_locked();
+         if (status != HV_TOUCH_READY) { pthread_mutex_unlock(&mutex); return 0; }
+         panel.last_input = now();
++        if ((direct & ENHANCED) && !frame.stamp) frame.stamp = uptime();
+         const Frame *last = queued ? &queue[queued-1] : &panel.down;
+         const Frame *prior = queued >= 2 ? &queue[queued-2] : &panel.down;
+         if (same_ids(last, &frame) && !count) {
+             // Idle UI updates and duplicate lifts need no USB traffic.
+         } else if (queued && same_ids(last, &frame) && same_ids(prior, last)) {
++            if (measuring) stats.replaced++;
+             queue[queued-1] = frame;
+         } else if (queued < QUEUE_SIZE) {
+             queue[queued++] = frame;
+@@ -313,7 +437,7 @@ void hv_native_touch_report(uint32_t generation, int value) {
+ void hv_native_touch_report_info(uint32_t generation, int value, uint32_t evidence) {
+     pthread_mutex_lock(&mutex); expire_locked();
+     if (enabled && generation == epoch && value >= HV_TOUCH_READY && value <= HV_TOUCH_DEVICE) {
+-        if (direct && value == HV_TOUCH_READY && (!panel.mapped || !usb.report || !usb.drained)) {
++        if (direct && value == HV_TOUCH_READY && (!panel.mapped || !usb.report || !usb.drained || ((direct & ENHANCED) && !usb.v2))) {
+             fail_direct_locked("touchscreen did not confirm display mapping");
+             pthread_mutex_unlock(&mutex);
+             return;
+@@ -424,7 +548,12 @@ size_t hv_native_touch_usb_state(char *json, size_t capacity) {
+ int hv_native_touch_usb_connect(uint32_t generation, int connected) {
+     if (connected != 0 && connected != 1) return 0;
+     pthread_mutex_lock(&mutex); expire_locked();
+-    int accepted = enabled && generation == epoch && usb.connect && usb.connect(usb.context, connected);
++    int accepted = enabled && generation == epoch && usb.connect;
++    if (accepted && connected && (usb.profile || (direct & ENHANCED))) {
++        unsigned hz = (direct & ENHANCED) ? ((direct & PROMOTION) ? 120 : 60) : 0;
++        accepted = usb.profile && usb.profile(usb.context, hz);
++    }
++    if (accepted) accepted = usb.connect(usb.context, connected);
+     if (accepted && !connected) {
+         panel.mapped = 0;
+         if (direct && status == HV_TOUCH_READY) fail_direct_locked("guest disconnected the touchscreen");
+@@ -438,7 +567,10 @@ int hv_native_touch_usb_report(uint32_t generation, const uint8_t report[32]) {
+     /* The startup dispatch is neutral. Contacts cannot precede readiness. */
+     int accepted = enabled && generation == epoch && usb.report &&
+                    ((status == HV_TOUCH_READY && !direct) || (status == HV_TOUCH_WAITING && report[31] == 0)) &&
+-                   usb.report(usb.context, report);
++                   ((direct & ENHANCED)
++                      ? (usb.v2 && !memcmp(report, (uint8_t[32]){1}, 32) &&
++                         usb.v2(usb.context, (uint8_t[HV_V2_BYTES]){1}))
++                      : usb.report(usb.context, report));
+     pthread_mutex_unlock(&mutex); return accepted;
+ }
+
+diff --git a/host/native_touch.h b/host/native_touch.h
+index 78cb3d935a3699b24cb79da69b964420045270e0..9a7d335f3c20abb02f97e16a09c3fde23b738893 100644
+--- a/host/native_touch.h
++++ b/host/native_touch.h
+@@ -2,6 +2,22 @@
+ #define HENGE_NATIVE_TOUCH_H
+ #include <stddef.h>
+ #include <stdint.h>
++#include "touch_report.h"
++uint32_t hv_native_touch_enable_v2(int integrated, int probe, unsigned hz);
++void hv_native_touch_refresh(unsigned hz);
++void hv_native_touch_set_mm(uint32_t mm);
++uint32_t hv_native_touch_panel_mm(void);
++int hv_native_touch_sample(uint32_t epoch, const uint8_t *ids, const double *x, const double *y,
++    const uint8_t *pressure, const uint8_t *width, const uint8_t *height, size_t count, double uptime);
++typedef struct {
++    unsigned deliveries, presentations, hz, replaced;
++    double usb_ms, max_usb_ms, display_ms, max_display_ms;
++} HvTouchStats;
++typedef struct { double sample; uint32_t generation, session; } HvTouchMarker;
++void hv_native_touch_measure(int on);
++HvTouchStats hv_native_touch_stats(void);
++HvTouchMarker hv_native_touch_take_marker(void);
++void hv_native_touch_presented(HvTouchMarker marker, double uptime);
+ /* Prototype protocol v1. Contacts are normalized to the guest display, not the host view. */
+ enum { HV_TOUCH_OFF, HV_TOUCH_WAITING, HV_TOUCH_READY, HV_TOUCH_VERSION,
+        HV_TOUCH_PERMISSION, HV_TOUCH_DEVICE, HV_TOUCH_TIMEOUT };
+@@ -38,6 +54,8 @@ typedef struct HvNativeTouchUSB {
+     int (*mapped)(void *context);
+     /* 1 when the IN ring is clear, 0 for backpressure, -1 on detach. */
+     int (*drained)(void *context);
++    int (*profile)(void *, unsigned hz);
++    int (*v2)(void *, const uint8_t report[HV_V2_BYTES]);
+ } HvNativeTouchUSB;
+ void hv_native_touch_set_usb(const HvNativeTouchUSB *transport);
+ size_t hv_native_touch_usb_state(char *json, size_t capacity);
+diff --git a/host/touch_report.h b/host/touch_report.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..bf39de3e588c4733e21d71fe6cc118611b7d1705
+--- /dev/null
++++ b/host/touch_report.h
+@@ -0,0 +1,10 @@
++#ifndef HENGE_TOUCH_REPORT_H
++#define HENGE_TOUCH_REPORT_H
++/* The companion still sends only the original 32-byte format. The host
++   and the high-speed interrupt endpoint share this second layout. */
++#define HV_V2_CONTACTS 10
++#define HV_V2_STRIDE 8
++#define HV_V2_COUNT (1 + HV_V2_CONTACTS * HV_V2_STRIDE)
++#define HV_V2_SCAN (HV_V2_COUNT + 1)
++#define HV_V2_BYTES (HV_V2_SCAN + 2)
++#endif
+diff --git a/host/vm.c b/host/vm.c
+index be77333175eb302ef01a82f56f9e3c37dc940f89..d99e184821f38a9df6f59384c100e9241a4ce8cc 100644
+--- a/host/vm.c
++++ b/host/vm.c
+@@ -139,6 +139,8 @@ static int tu_q(void *c){return hv_xhci_touchscreen_connected(c);}
+ static int tu_r(void *c,const uint8_t r[32]){return hv_xhci_touchscreen_report(c,r);}
+ static void tu_k(void *c){hv_xhci_touchscreen_keepalive(c);}
+ static int tu_m(void *c){return hv_xhci_touchscreen_mapped(c);}
++static int tu_profile(void *c, unsigned hz){return hv_xhci_touchscreen_profile(c,hz);}
++static int tu_v2(void *c,const uint8_t r[HV_V2_BYTES]){return hv_xhci_touchscreen_v2(c,r);}
+ static int tu_d(void *c){return hv_xhci_touchscreen_drained(c);}
+ static void board_poll(void) {
+     hv_native_touch_poll();
+@@ -342,7 +344,8 @@ int hv_vm_create(const HvVmConfig *c, char *err, size_t errlen) {
+     board.poll = board_poll;
+     if (board.usb) {
+         hv_xhci_set_touchscreen_mm(hv_pvg_lite_panel_mm());
+-        HvNativeTouchUSB t = {board.usb, tu_c, tu_q, tu_r, tu_k, tu_m, tu_d};
++        hv_native_touch_set_mm(hv_pvg_lite_panel_mm());
++        HvNativeTouchUSB t = {board.usb, tu_c, tu_q, tu_r, tu_k, tu_m, tu_d, tu_profile, tu_v2};
+         hv_native_touch_set_usb(&t);
+     }
+     if (board.vusb && getenv("HV_VUSB_PROBE")) hv_usb_probe_start(board.vusb);
+diff --git a/ios/Henge/Hardware.swift b/ios/Henge/Hardware.swift
+index 0339d987fa4bd10f18fa8a95b80ede0fc4cb3d25..bcedc0df41f2c144abbffb3c30a994c9a251cef1 100644
+--- a/ios/Henge/Hardware.swift
++++ b/ios/Henge/Hardware.swift
+@@ -124,6 +124,11 @@ enum Device {
+ /// which is what the Mac's USB keyboard sends, so every key and modifier goes straight across.
+ enum HardwareKeys {
+     private static var held: Set<UInt8> = []
++    static func showSpotlight() {
++        // A shortcut must never release a modifier owned by the physical keyboard.
++        guard held.isEmpty else { return }
++        Keys.chord(Keys.command, " ")
++    }
+     private static var lastKey: CFTimeInterval = 0
+
+     /// With the on-screen keyboard's view holding the keyboard, iOS may also offer a hardware key as
+diff --git a/ios/Henge/NativeTouchSession.swift b/ios/Henge/NativeTouchSession.swift
+index 0852f2e37b0029da98bce4eee6b8df0350206774..c421f99eb100ef4dfa60610d8a401d1c9affa1f9 100644
+--- a/ios/Henge/NativeTouchSession.swift
++++ b/ios/Henge/NativeTouchSession.swift
+@@ -15,6 +15,10 @@ final class NativeTouchSession {
+     /// The switch's key, also read directly by Settings's toggle.
+     static let key = "nativeTouchRequested"
+     static let directKey = "nativeTouchDirectUSB"
++    static let enhancedKey = "nativeTouchEnhancedV2"
++    private(set) var enhanced = false
++    private(set) var compatibility = false
++    private var wantsEnhanced = false
+     static let integratedKey = "nativeTouchIntegratedPanel"
+     private(set) var direct = false
+     private var integrated = false
+@@ -80,13 +84,14 @@ final class NativeTouchSession {
+
+     func changedRequest() {
+         stop()
++        compatibility = false
+         status = 0
+         lastFailure = ""
+         retries = 0
+         HengeLog.log("input", "native touch: \(requested ? "on" : "off")")
+     }
+
+-    func poll(active: Bool, helperRunning: Bool) {
++    func poll(active: Bool, helperRunning: Bool, maxHz: Int = 60) {
+         // The switch now lives in Settings, not beside this session: read what it stored, and
+         // a change made while the Mac runs acts like a toggle here.
+         if defaults.bool(forKey: Self.key) != requested {
+@@ -95,7 +100,9 @@ final class NativeTouchSession {
+         }
+         let useDisplay = defaults.bool(forKey: Self.directKey)
+         let tryPanel = useDisplay && (defaults.object(forKey: Self.integratedKey) as? Bool ?? true)
+-        if direct != useDisplay || integrated != tryPanel {
++        let v2 = useDisplay && (defaults.object(forKey: Self.enhancedKey) as? Bool ?? true)
++        if direct != useDisplay || integrated != tryPanel || wantsEnhanced != v2 {
++            wantsEnhanced = v2
+             changedRequest()
+             direct = useDisplay
+             integrated = tryPanel
+@@ -124,11 +131,18 @@ final class NativeTouchSession {
+         }
+         if !attempted {
+             attempted = true
+-            let epoch = direct ? hv_native_touch_enable_display(integrated ? 1 : 0, probePending ? 1 : 0)
+-                               : hv_native_touch_enable(1)
++            enhanced = direct && wantsEnhanced && !compatibility
++            let epoch: UInt32
++            if enhanced {
++                epoch = hv_native_touch_enable_v2(integrated ? 1 : 0, probePending ? 1 : 0, maxHz >= 120 ? 120 : 60)
++            } else if direct {
++                epoch = hv_native_touch_enable_display(integrated ? 1 : 0, probePending ? 1 : 0)
++            } else {
++                epoch = hv_native_touch_enable(1)
++            }
+             probePending = false
+             lastCheck = ""
+-            HengeLog.log("input", direct ? "Touch Display: direct USB" : "Native Touch: helper relay")
++            HengeLog.log("input", enhanced ? "Touch Display V2" : (direct ? "Touch Display V1" : "Native Touch relay"))
+             HengeLog.log("input", "Asked the Mac's helper, epoch \(epoch)")
+         }
+         status = hv_native_touch_status()
+@@ -139,6 +153,10 @@ final class NativeTouchSession {
+         if status == 6 { retryAfter = now() + 2 }
+         if status == 5, retries < Self.setupRetries {
+             retries += 1
++            if enhanced && retries >= 2 {
++                compatibility = true
++                HengeLog.log("input", "Retrying with the five-contact digitiser")
++            }
+             retryAfter = now() + 3
+         }
+         logStatus(status)
+@@ -178,3 +196,16 @@ final class NativeTouchSession {
+         }
+     }
+ }
++
++enum TouchV2Policy {
++    static func diameter(radius: Double, points: Double, mm: Int) -> UInt8 {
++        guard radius.isFinite, radius > 0, points.isFinite, points > 0 else { return 0 }
++        return UInt8(min(64, max(1, (2 * radius * Double(mm) / points).rounded())))
++    }
++    static func broad(radius: Double, tolerance: Double) -> Bool {
++        radius.isFinite && tolerance.isFinite && radius - max(0, tolerance) >= 45
++    }
++    static func rate(maxHz: Int, limited: Bool, interval: Double) -> Int {
++        maxHz >= 120 && !limited && (interval <= 0 || interval < 1.0 / 90) ? 120 : 60
++    }
++}
+diff --git a/ios/Henge/NativeTouchSurface.swift b/ios/Henge/NativeTouchSurface.swift
+index 6826cd230739e47eb6e160a4d11e1a612477be0c..f2a4670b481c6cd1ff6d9cffcbcae8e6717f45c8 100644
+--- a/ios/Henge/NativeTouchSurface.swift
++++ b/ios/Henge/NativeTouchSurface.swift
+@@ -1,15 +1,17 @@
+ import SwiftUI
+ import UIKit
+
+-/// Sends full snapshots of up to five contacts in the displayed Mac image.
++/// Sends full snapshots of up to ten contacts in the displayed Mac image.
+ /// The supplied rectangle is relative to this overlay, including zoom and letterboxing.
+ struct NativeTouchSurface: UIViewRepresentable {
+     let imageRect: CGRect
+     let revealsControls: Bool
+     let directUSB: Bool
++    let enhanced: Bool
++    let rejectPalms: Bool
+
+     func makeUIView(context: Context) -> Surface { Surface() }
+-    func updateUIView(_ view: Surface, context: Context) { view.configure(imageRect, revealsControls: revealsControls, directUSB: directUSB) }
++    func updateUIView(_ view: Surface, context: Context) { view.configure(imageRect, revealsControls: revealsControls, directUSB: directUSB, enhanced: enhanced, rejectPalms: rejectPalms) }
+     static func dismantleUIView(_ view: Surface, coordinator: ()) { view.cancel() }
+
+     final class Surface: UIView {
+@@ -18,6 +20,17 @@ struct NativeTouchSurface: UIViewRepresentable {
+             let id: UInt8
+             var point: CGPoint
+             let start: CGPoint
++            var offset = CGPoint.zero
++            var radius: CGFloat = 0
++            var pressure: UInt8 = 0
++            mutating func update(_ sample: UITouch, in view: UIView) {
++                let p = sample.location(in: view)
++                point = CGPoint(x: p.x + offset.x, y: p.y + offset.y)
++                radius = sample.majorRadius
++                if sample.type == .pencil && sample.maximumPossibleForce > 0 && sample.force.isFinite {
++                    pressure = UInt8((min(1, max(0, sample.force / sample.maximumPossibleForce)) * 63).rounded())
++                }
++            }
+         }
+         private var fingers: [Finger] = []
+         private var imageRect = CGRect.zero
+@@ -32,6 +45,40 @@ struct NativeTouchSurface: UIViewRepresentable {
+         private static let ghostTravel: CGFloat = 24
+         private var unghosted = false
+         private var directUSB = false
++        private var enhanced = false
++        private var rejectPalms = true
++        private var sequence: UInt8 = 0
++        private var link: CADisplayLink?
++        private var requestedRate = 0
++        private var activeRate = 0
++        private var lastBeat: TimeInterval = 0
++
++        private func pace(interval: TimeInterval) {
++            let process = ProcessInfo.processInfo
++            let hot = process.thermalState == .serious || process.thermalState == .critical
++            let maximum = window?.windowScene?.screen.maximumFramesPerSecond ?? 60
++            let target = TouchV2Policy.rate(maxHz: maximum, limited: hot || process.isLowPowerModeEnabled, interval: 0)
++            if requestedRate != target {
++                requestedRate = target
++                link?.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: Float(target), preferred: Float(target))
++            }
++            let effective = TouchV2Policy.rate(maxHz: target, limited: false, interval: interval)
++            if activeRate != effective {
++                activeRate = effective
++                hv_native_touch_refresh(UInt32(effective))
++            }
++        }
++
++        @objc private func tick(_ sender: CADisplayLink) {
++            pace(interval: sender.targetTimestamp - sender.timestamp)
++            if sender.timestamp - lastBeat >= 0.1 { send() }
++        }
++
++        private func stopBeats() {
++            heartbeat?.invalidate(); heartbeat = nil
++            link?.invalidate(); link = nil
++            activeRate = 0; requestedRate = 0
++        }
+         private let controlsTap = UITapGestureRecognizer()
+
+         override init(frame: CGRect) {
+@@ -50,20 +97,33 @@ struct NativeTouchSurface: UIViewRepresentable {
+         }
+         required init?(coder: NSCoder) { fatalError("made in code") }
+
+-        func configure(_ rect: CGRect, revealsControls: Bool, directUSB: Bool) {
++        func configure(_ rect: CGRect, revealsControls: Bool, directUSB: Bool, enhanced: Bool, rejectPalms: Bool) {
++            if enhanced != self.enhanced { cancel() }
++            self.enhanced = enhanced
++            self.rejectPalms = rejectPalms
+             self.directUSB = directUSB
+             if controlsTap.isEnabled != revealsControls {
+                 controlsTap.isEnabled = revealsControls
+             }
+             if imageRect != rect {
+-                cancel()
+-                // The guest geometry acknowledgement owns USB resets. Host
+-                // zoom, rotation and letterboxing only change this transform.
++                if enhanced && !fingers.isEmpty && generation == hv_native_touch_epoch() &&
++                    !rect.isEmpty && !imageRect.isEmpty {
++                    // Re-anchor the live touches so a layout change cannot move a held object.
++                    for i in fingers.indices {
++                        let p = fingers[i].point
++                        let q = CGPoint(x: rect.minX + (p.x - imageRect.minX) / imageRect.width * rect.width,
++                                        y: rect.minY + (p.y - imageRect.minY) / imageRect.height * rect.height)
++                        let at = fingers[i].touch.location(in: self)
++                        fingers[i].point = q
++                        fingers[i].offset = CGPoint(x: q.x - at.x, y: q.y - at.y)
++                    }
++                } else {
++                    cancel()
++                    generation = hv_native_touch_epoch()
++                }
+                 imageRect = rect
+-                generation = hv_native_touch_epoch()
+-                waitForLift = !held.isEmpty
+             }
+-            send()
++            if generation != hv_native_touch_epoch() { send() }
+         }
+
+         @objc private func hoverPencil(_ gesture: UIHoverGestureRecognizer) {
+@@ -89,7 +149,7 @@ struct NativeTouchSurface: UIViewRepresentable {
+         }
+
+         func cancel() {
+-            heartbeat?.invalidate(); heartbeat = nil
++            stopBeats()
+             fingers.removeAll()
+             _ = hv_native_touch_submit(generation, nil, nil, nil, 0)
+             waitForLift = !held.isEmpty
+@@ -99,24 +159,51 @@ struct NativeTouchSurface: UIViewRepresentable {
+             let direct = touches.filter { $0.type == .direct || $0.type == .pencil }
+             guard !direct.isEmpty else { return }
+             held.formUnion(direct)
+-            henge_vm_touch_cursor(1)
+             guard !waitForLift, hv_native_touch_status() == 2 else { waitForLift = true; return }
+             // Preserve a pinch or rotation's original separation. Only the
+             // compatibility relay uses the old two-finger pointer workaround.
+             if fingers.isEmpty { unghosted = directUSB }
+-            for touch in direct where fingers.count < 5 {
++            let oldCount = fingers.count
++            for touch in direct where fingers.count < (enhanced ? 10 : 5) {
+                 let point = touch.location(in: self)
+                 guard imageRect.contains(point) else { continue }
+-                let id = (UInt8(1)...UInt8(127)).first { candidate in !fingers.contains { $0.id == candidate } }!
+-                fingers.append(Finger(touch: touch, id: id, point: point, start: point))
++                if enhanced && rejectPalms && touch.type == .direct &&
++                    TouchV2Policy.broad(radius: Double(touch.majorRadius), tolerance: Double(touch.majorRadiusTolerance)) { continue }
++                if !enhanced { sequence = 0 }
++                repeat { sequence = sequence == 127 ? 1 : sequence + 1 }
++                while fingers.contains(where: { $0.id == sequence })
++                var finger = Finger(touch: touch, id: sequence, point: point, start: point)
++                finger.update(touch, in: self)
++                fingers.append(finger)
++            }
++            if fingers.count != oldCount {
++                henge_vm_touch_cursor(1)
++                send(event?.timestamp)
+             }
+-            send()
+         }
+
+         override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+             guard !waitForLift else { return }
++            if enhanced {
++                // Each timestamp is one contact snapshot. Never feed predicted points to macOS.
++                var batch: [(TimeInterval, Int, UITouch)] = []
++                for i in fingers.indices where touches.contains(fingers[i].touch) {
++                    let original = fingers[i].touch
++                    let samples = event?.coalescedTouches(for: original) ?? []
++                    if samples.isEmpty { batch.append((original.timestamp, i, original)) }
++                    for point in samples.suffix(8) { batch.append((point.timestamp, i, point)) }
++                }
++                batch.sort { $0.0 < $1.0 }
++                for i in batch.indices {
++                    let (time, index, sample) = batch[i]
++                    fingers[index].update(sample, in: self)
++                    if i + 1 == batch.count || batch[i+1].0 != time { send(time) }
++                }
++                return
++            }
+             for index in fingers.indices where touches.contains(fingers[index].touch) {
+-                fingers[index].point = fingers[index].touch.location(in: self)
++                let sample = fingers[index].touch
++                fingers[index].update(sample, in: self)
+                 let dx = fingers[index].point.x - fingers[index].start.x
+                 let dy = fingers[index].point.y - fingers[index].start.y
+                 if abs(dx) + abs(dy) > Self.ghostTravel { unghosted = true }
+@@ -129,32 +216,42 @@ struct NativeTouchSurface: UIViewRepresentable {
+             if directUSB, !waitForLift {
+                 var moved = false
+                 for i in fingers.indices where touches.contains(fingers[i].touch) {
+-                    let point = fingers[i].touch.location(in: self)
+-                    if point != fingers[i].point { fingers[i].point = point; moved = true }
++                    let old = fingers[i].point
++                    let touch = fingers[i].touch
++                    fingers[i].update(touch, in: self)
++                    if old != fingers[i].point { moved = true }
+                 }
+-                if moved { send() }
++                if moved { send(event?.timestamp) }
+             }
+-            lift(touches)
++            lift(touches, stamp: event?.timestamp)
+         }
+         override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+             guard !held.isDisjoint(with: touches) else { return }
+-            cancel()
+-            lift(touches)
++            if !enhanced { cancel() }
++            lift(touches, stamp: event?.timestamp)
+         }
+-        private func lift(_ touches: Set<UITouch>) {
++        private func lift(_ touches: Set<UITouch>, stamp: TimeInterval?) {
+             held.subtract(touches)
+             fingers.removeAll { touches.contains($0.touch) }
+             if held.isEmpty { waitForLift = false }
+-            send()
++            send(stamp)
+         }
+-        private func send() {
++        private func send(_ stamp: TimeInterval? = nil) {
+             guard imageRect.width > 0, imageRect.height > 0 else { return }
+             if generation != hv_native_touch_epoch() {
+                 fingers.removeAll(); waitForLift = !held.isEmpty
+                 generation = hv_native_touch_epoch()
+             }
+-            if fingers.isEmpty { heartbeat?.invalidate(); heartbeat = nil }
+-            if !fingers.isEmpty, heartbeat == nil {
++            if fingers.isEmpty { stopBeats() }
++            if enhanced && !fingers.isEmpty {
++                lastBeat = CACurrentMediaTime()
++                if link == nil {
++                    let display = CADisplayLink(target: self, selector: #selector(tick(_:)))
++                    link = display
++                    pace(interval: 0)
++                    display.add(to: .main, forMode: .common)
++                }
++            } else if !fingers.isEmpty, heartbeat == nil {
+                 let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in self?.send() }
+                 RunLoop.main.add(timer, forMode: .common)
+                 heartbeat = timer
+@@ -168,10 +265,13 @@ struct NativeTouchSurface: UIViewRepresentable {
+             }
+             let x = points.map { min(1, max(0, Double(($0.x-imageRect.minX)/imageRect.width))) }
+             let y = points.map { min(1, max(0, Double(($0.y-imageRect.minY)/imageRect.height))) }
+-            let pressure = fingers.map { finger -> UInt8 in
+-                let t = finger.touch
+-                guard t.type == .pencil, t.maximumPossibleForce > 0, t.force.isFinite else { return 0 }
+-                return UInt8((min(1, max(0, t.force / t.maximumPossibleForce)) * 63).rounded())
++            let pressure = fingers.map(\.pressure)
++            if enhanced {
++                let mm = Int(hv_native_touch_panel_mm())
++                let widths = fingers.map { TouchV2Policy.diameter(radius: Double($0.radius), points: Double(imageRect.width), mm: mm & 65535) }
++                let heights = fingers.map { TouchV2Policy.diameter(radius: Double($0.radius), points: Double(imageRect.height), mm: mm >> 16) }
++                _ = hv_native_touch_sample(generation, ids, x, y, pressure, widths, heights, ids.count, stamp ?? CACurrentMediaTime())
++                return
+             }
+             _ = hv_native_touch_pressure(generation, ids, x, y, pressure, ids.count)
+         }
+diff --git a/ios/Henge/SessionView.swift b/ios/Henge/SessionView.swift
+index dc77f3436275c61a961ff2b32adee87ec32d0ef2..395a3097911a786554daad2998c14ff6b98d85d1 100644
+--- a/ios/Henge/SessionView.swift
++++ b/ios/Henge/SessionView.swift
+@@ -62,6 +62,10 @@ struct SessionView: View {
+     @AppStorage(NativeTouchSession.key) private var nativeTouchEnabled = false
+     @AppStorage(NativeTouchSession.directKey) private var directUSB = false
+     @AppStorage(NativeTouchSession.integratedKey) private var tryIntegrated = true
++    @AppStorage(NativeTouchSession.enhancedKey) private var enhancedTouch = true
++    @AppStorage("nativeTouchV2Palm") private var rejectPalms = true
++    @AppStorage("nativeTouchV2Spotlight") private var spotlightPull = false
++    @State private var measuringTouch = false
+     @State private var nativeTouch = NativeTouchSession()
+     @State private var helperOutdated = false
+     @State private var shown = CGSize(width: 0.5, height: 0.5) // how much of the Mac's screen the zoomed view shows
+@@ -148,8 +152,11 @@ struct SessionView: View {
+                     }
+                     .position(x: layout.screen.midX, y: layout.screen.midY)
+                 if state != 2 {
+-                    if nativeTouch.ready && !display.isExternal {
+-                        NativeTouchSurface(imageRect: layout.screen.offsetBy(dx: -layout.touch.minX, dy: -layout.touch.minY), revealsControls: controlsHidden, directUSB: nativeTouch.direct).frame(width: layout.touch.width, height: layout.touch.height).position(x: layout.touch.midX, y: layout.touch.midY)
++                    if keepPanelInDetails {
++                        Color.clear.allowsHitTesting(false)
++                    } else if nativeTouch.ready && !display.isExternal {
++                        NativeTouchSurface(imageRect: layout.screen.offsetBy(dx: -layout.touch.minX, dy: -layout.touch.minY), revealsControls: controlsHidden && !v2Active, directUSB: nativeTouch.direct,
++                                           enhanced: nativeTouch.enhanced, rejectPalms: rejectPalms).frame(width: layout.touch.width, height: layout.touch.height).position(x: layout.touch.midX, y: layout.touch.midY)
+                     } else {
+                     Trackpad(
+                         touchMode: touchMode,
+@@ -192,6 +199,30 @@ struct SessionView: View {
+                         floatingControls(layout)
+                             .zIndex(10)
+                     }
++                    if v2Active && controlsHidden && keyboard == .none {
++                        Button(action: toggleControlsFromGesture) {
++                            Image(systemName: "ellipsis").foregroundStyle(.white)
++                                .frame(width: 38, height: 28).background(.black.opacity(0.45), in: Capsule())
++                                .frame(width: 44, height: 44).contentShape(Rectangle())
++                        }
++                        .accessibilityLabel("Show iDream controls")
++                        .position(x: full.width - insets.trailing - 30, y: full.height * 0.68)
++                        .zIndex(11)
++                        if spotlightPull {
++                            Capsule().fill(.white).frame(width: 48, height: 4)
++                                .padding(6).background(.black.opacity(0.5), in: Capsule())
++                                .contentShape(Rectangle())
++                                .gesture(DragGesture(minimumDistance: 12).onEnded { value in
++                                    if value.translation.height > max(40, abs(value.translation.width)) {
++                                        HardwareKeys.showSpotlight()
++                                    }
++                                })
++                                .accessibilityLabel("Pull for Spotlight")
++                                .accessibilityAction { HardwareKeys.showSpotlight() }
++                                .position(x: full.width / 2, y: insets.top + 10)
++                                .zIndex(11)
++                        }
++                    }
+                     if pointerRefused && !showRevealHint {
+                         Label(L10n.text("Set iDream to full screen to pass trackpad or mouse input to the virtual Mac"), systemImage: "cursorarrow.rays")
+                             .font(.system(size: 15, weight: .medium))
+@@ -203,7 +234,7 @@ struct SessionView: View {
+                             .allowsHitTesting(false)
+                     }
+                     if showRevealHint {
+-                        Label(L10n.text("Tap with four fingers to show the toolbar"), systemImage: "hand.tap")
++                        Label(v2Active ? "Tap … to show the toolbar" : L10n.text("Tap with four fingers to show the toolbar"), systemImage: "hand.tap")
+                             .font(.system(size: 15, weight: .medium))
+                             .foregroundStyle(.white)
+                             .padding(.horizontal, 18).padding(.vertical, 12)
+@@ -260,6 +291,7 @@ struct SessionView: View {
+         }
+         .statusBarHidden(zoomed || Device.isPad)
+         .persistentSystemOverlays(.hidden)
++        .defersSystemGestures(on: v2Active && controlsHidden && keyboard == .none ? .all : [])
+         .sheet(isPresented: $showDetails) { details }
+         .confirmationDialog(L10n.format("Force shut down \"%@\"?", String(describing: mac.name)), isPresented: $confirmStop, titleVisibility: .visible) {
+             Button(L10n.text("Force Shut Down"), role: .destructive) { finish() }
+@@ -270,8 +302,11 @@ struct SessionView: View {
+             zoomFollowing?.cancel()
+             zoomFollowing = on ? Task { await followPointer() } : nil
+         }
+-        .onChange(of: pointerNeeded) { PointerLock.set(!$0); if $0 { nativeTouch.stop() } }
++        .onChange(of: pointerNeeded) { PointerLock.set(!$0); if $0 && !keepPanelInDetails { nativeTouch.stop() } }
+         .onChange(of: display.isExternal) { if $0 { nativeTouch.stop() } }
++        .onChange(of: enhancedTouch && directUSB && nativeTouchEnabled) { on in
++            if !on && measuringTouch { hv_native_touch_measure(0); measuringTouch = false }
++        }
+         .onChange(of: nativeTouch.ready) { if !$0 { henge_vm_touch_cursor(0) } }
+         .onReceive(NotificationCenter.default.publisher(for: ProcessInfo.thermalStateDidChangeNotification)
+             .receive(on: RunLoop.main)) { _ in
+@@ -323,6 +358,8 @@ struct SessionView: View {
+             MdnsBridge.shared.stop()
+             MicForwarder.shared.unregister()
+             CameraForwarder.shared.unregister()
++            hv_native_touch_measure(0)
++            measuringTouch = false
+             nativeTouch.stop()
+         }
+         .modifier(ExternalMacDisplayModifier(presentation: MacPresentation(display: display, aspect: mac.aspect)))
+@@ -332,14 +369,21 @@ struct SessionView: View {
+             guard nativeTouchEnabled else { nativeTouch.stop(); return }
+             defer { nativeTouch.stop() }
+             while !Task.isCancelled {
+-                nativeTouch.poll(active: state == 1 && scenePhase == .active && !pointerNeeded && !display.isExternal,
+-                                 helperRunning: Sharing.helperRunning)
++                nativeTouch.poll(active: state == 1 && scenePhase == .active && (!pointerNeeded || keepPanelInDetails) && !display.isExternal,
++                                 helperRunning: Sharing.helperRunning, maxHz: Int(Device.maxDisplayRefreshHz))
+                 try? await Task.sleep(for: .milliseconds(nativeTouch.ready ? 1000 : 500))
+             }
+         }
+     }
+
+     /// When there is something of the app's to point at, iPadOS gets its own pointer back.
++    private var v2Active: Bool {
++        nativeTouch.ready && nativeTouch.enhanced && !pointerNeeded && !display.isExternal && scenePhase == .active
++    }
++    private var keepPanelInDetails: Bool {
++        showDetails && nativeTouch.ready && nativeTouch.enhanced && !confirmStop && error == nil && state == 1
++    }
++
+     private var pointerNeeded: Bool { state == 2 || showDetails || confirmStop || error != nil }
+
+     // MARK: Layout
+@@ -781,6 +825,17 @@ struct SessionView: View {
+                     if nativeTouchEnabled {
+                         Toggle("Touch Display (experimental)", isOn: $directUSB)
+                         if directUSB {
++                            Toggle("Enhanced Touch V2", isOn: $enhancedTouch)
++                            if enhancedTouch {
++                                Toggle("Ignore broad palm contacts", isOn: $rejectPalms)
++                                Toggle("Pull down for Spotlight", isOn: $spotlightPull)
++                                Text("Up to ten touches. Hide the toolbar to defer edge gestures to macOS. Use … to bring it back. The optional top handle sends Command-Space.")
++                                    .font(.footnote).foregroundStyle(.secondary)
++                                if nativeTouch.compatibility {
++                                    Text("Using the five-contact profile after setup failed. Toggle Native Touch to retry V2.")
++                                }
++                                TouchTimingView(enabled: $measuringTouch)
++                            }
+                             Toggle("Try integrated digitiser", isOn: $tryIntegrated)
+                             Text("If macOS declines the integrated profile, iDream retries as a standard USB touchscreen. Turn this off to test USB alone.")
+                                 .font(.footnote).foregroundStyle(.secondary)
+@@ -1208,3 +1263,26 @@ private struct DirectTouchDelayControl: View {
+             .font(.footnote).foregroundStyle(.secondary)
+     }
+ }
++
++private struct TouchTimingView: View {
++    @Binding var enabled: Bool
++    @State private var summary = ""
++    private func readTiming() {
++        let v = hv_native_touch_stats()
++        summary = String(format: "Motion target %u Hz · %u samples replaced\nUSB read (%u)  %.1f ms avg, %.1f ms max\nNext frame (%u)  %.1f ms avg, %.1f ms max",
++                         v.hz, v.replaced, v.deliveries, v.usb_ms, v.max_usb_ms, v.presentations, v.display_ms, v.max_display_ms)
++    }
++    var body: some View {
++        Toggle("Measure touch timing", isOn: $enabled)
++            .onChange(of: enabled) { on in
++                hv_native_touch_measure(on ? 1 : 0)
++                readTiming()
++            }
++        if enabled {
++            Text(summary).font(.footnote.monospacedDigit()).onAppear { readTiming() }
++            Text("Close Details, use touch and reopen to see the results. The next frame may precede the Mac’s response.")
++                .font(.footnote).foregroundStyle(.secondary)
++            Button("Reset timing") { hv_native_touch_measure(1); readTiming() }
++        }
++    }
++}
+diff --git a/tests/test_native_touch_session.swift b/tests/test_native_touch_session.swift
+index 0fc324cce701c589a3d4d4951c49b6969ded453d..8b1703eaa0e3fe70b923fde4d3dd0b5d088fa28c 100644
+--- a/tests/test_native_touch_session.swift
++++ b/tests/test_native_touch_session.swift
+@@ -74,6 +74,21 @@ import Foundation
+         precondition(NativeTouchSession(defaults: defaults).requested, "Stopping must preserve the choice")
+         defaults.set(true, forKey: NativeTouchSession.directKey)
+         session.poll(active: true, helperRunning: true)
++        precondition(session.enhanced)
++        precondition(TouchV2Policy.diameter(radius: 12, points: 1000, mm: 250) == 6)
++        precondition(TouchV2Policy.diameter(radius: .nan, points: 1000, mm: 250) == 0)
++        precondition(TouchV2Policy.diameter(radius: 500, points: 90, mm: 250) == 64)
++        precondition(TouchV2Policy.broad(radius: 68, tolerance: 10))
++        precondition(!TouchV2Policy.broad(radius: 50, tolerance: 12))
++        precondition(TouchV2Policy.rate(maxHz: 120, limited: false, interval: 1.0 / 120) == 120)
++        precondition(TouchV2Policy.rate(maxHz: 120, limited: true, interval: 1.0 / 120) == 60)
++        precondition(TouchV2Policy.rate(maxHz: 120, limited: false, interval: 1.0 / 60) == 60)
++        defaults.set(false, forKey: NativeTouchSession.enhancedKey)
++        session.poll(active: true, helperRunning: true)
++        precondition(!session.enhanced && session.direct)
++        defaults.set(true, forKey: NativeTouchSession.enhancedKey)
++        session.poll(active: true, helperRunning: true, maxHz: 120)
++        precondition(session.enhanced && hv_native_touch_stats().hz == 120)
+         precondition(NativeTouchSession.describeEvidence(15).contains("device only"))
+         precondition(NativeTouchSession.describeEvidence(31).contains("untested"))
+         precondition(NativeTouchSession.describeEvidence(63).contains("received a direct tap"))
+diff --git a/tests/test_usb_touchscreen.c b/tests/test_usb_touchscreen.c
+index 37167548282ae7680c7aa297ce06eea1d07b23b3..c9b6ca628ab5136b8586c36c79c9148d6f6b5cfd 100644
+--- a/tests/test_usb_touchscreen.c
++++ b/tests/test_usb_touchscreen.c
+@@ -210,6 +210,110 @@ static void test_direct(HvXhci *x) {
+     puts("Touch Display: mapping, direct USB, backpressure, five contacts, pressure, lifts and reset passed");
+ }
+
++static int profile(void *ctx, unsigned hz) { return hv_xhci_touchscreen_profile(ctx, hz); }
++static int send_v2(void *ctx, const uint8_t *r) { return hv_xhci_touchscreen_v2(ctx, r); }
++static uint8_t *read_v2(HvXhci *x, unsigned count) {
++    assert(drained(x) == 0 || x->ts_release_phase);
++    prepare_slot(x, 4);
++    memset(x->slots[3].ep_running, 0, sizeof x->slots[3].ep_running);
++    x->slots[3].ep[3] = (HvXhciRing){RING, 1};
++    write_trb(RING, DATA, HV_V2_BYTES, 1u << 10);
++    x->pci.bar_write(&x->pci, 0, 0x2000 + 3 * 4, 3, 4);
++    uint8_t *p = memory + 0x5000;
++    assert(p[0] == 1 && p[HV_V2_COUNT] == count && p[HV_V2_BYTES] == 0xcc);
++    return p;
++}
++static void test_v2(HvXhci *x) {
++    hv_xhci_poll(x);
++    HvNativeTouchUSB usb = {x, attach, connected, send_report, keepalive, mapped, drained, profile, send_v2};
++    hv_native_touch_set_usb(&usb);
++    assert(!profile(x, 240));
++    uint32_t e = hv_native_touch_enable_v2(1, 0, 120);
++    assert(hv_native_touch_usb_connect(e, 1)); hv_xhci_poll(x);
++    assert(!profile(x, 0) && connected(x));
++    uint8_t *p = memory + 0x5000;
++    control(x, 0x80, 6, 0x0200, 34);
++    unsigned length = p[25] + 256*p[26];
++    assert(length > 900 && length < 2048 && p[31] == 84 && p[32] == 0);
++    control(x, 0x81, 6, 0x2200, length);
++    assert(p[length-1] == 0xc0);
++    unsigned widths = 0, heights = 0, scan = 0, fingers = 0;
++    for (unsigned i = 0; i+1 < length; ++i) if (p[i] == 9) {
++        widths += p[i+1] == 0x48; heights += p[i+1] == 0x49;
++        scan += p[i+1] == 0x56; fingers += p[i+1] == 0x22;
++    }
++    assert(widths == 10 && heights == 10 && fingers == 10 && scan == 1);
++    assert(hv_native_touch_usb_mapped(e));
++    control(x, 0xa1, 1, 0x0302, 2);
++    assert(p[0] == 2 && p[1] == 10);
++    control(x, 0xa1, 1, 0x0303, 3);
++    assert(p[0] == 3 && p[1] == 120 && !p[2]);
++    uint8_t idle[32] = {1}, bad[HV_V2_BYTES] = {1};
++    assert(!send_report(x, idle));
++    bad[HV_V2_COUNT] = 11;
++    assert(!send_v2(x, bad));
++    idle[10] = 1; assert(!hv_native_touch_usb_report(e, idle));
++    idle[10] = 0; assert(hv_native_touch_usb_report(e, idle));
++    read_v2(x, 0);
++    hv_native_touch_report_info(e, HV_TOUCH_READY, 31);
++    assert(hv_native_touch_status() == HV_TOUCH_READY);
++    hv_native_touch_refresh(60); assert(hv_native_touch_stats().hz == 60);
++    hv_native_touch_refresh(120); assert(hv_native_touch_stats().hz == 120);
++    uint8_t id[10], w[10], h[10];
++    double a[10] = {0};
++    for (unsigned i = 0; i < 10; i++) { id[i] = i+1; w[i] = i+4; h[i] = i+5; }
++    w[9] = 65;
++    assert(!hv_native_touch_sample(e,id,a,a,NULL,w,h,10,6.55351));
++    w[9] = 13;
++    assert(!hv_native_touch_sample(e,id,a,a,NULL,w,h,11,6.55351));
++    assert(hv_native_touch_sample(e,id,a,a,NULL,w,h,10,6.55351));
++    assert(hv_xhci_input_state_valid(x));
++    control(x, 0xa1, 1, 0x0101, 84);
++    assert(p[81] == 10 && p[82] == 255 && p[83] == 255);
++    read_v2(x, 10);
++    for (int i=0;i<10;i++) {
++        assert(p[2+8*i] == id[i] && p[7+8*i] == w[i] && p[8+8*i] == h[i]);
++    }
++    assert(hv_native_touch_sample(e,id,a,a,NULL,w,h,9,6.55361));
++    read_v2(x, 10);
++    assert(p[73] == 2 && p[74] == (128|10) && !p[82] && !p[83]);
++    assert(hv_native_touch_poll() == HV_TOUCH_READY);
++    read_v2(x, 9); // retirement on the next poll, without a global delay
++    assert(p[82] == 1 && p[83] == 0);
++    id[9] = 11;
++    hv_native_touch_measure(1);
++    assert(hv_native_touch_sample(e,id,a,a,NULL,w,h,10,0));
++    for (int i=0; i<256; i++) {
++        a[9] = i/255.0;
++        assert(hv_native_touch_sample(e,id,a,a,NULL,w,h,10,0));
++    }
++    read_v2(x, 10);
++    assert(p[74] == 11 && !p[75]);
++    assert(hv_native_touch_poll() == HV_TOUCH_READY);
++    HvTouchMarker m = hv_native_touch_take_marker();
++    assert(m.sample && !hv_native_touch_take_marker().sample);
++    hv_native_touch_presented(m, m.sample + 0.025);
++    HvTouchStats st = hv_native_touch_stats();
++    assert(st.deliveries && st.replaced && st.presentations == 1 && st.display_ms > 24.9 && st.display_ms < 25.1);
++    hv_native_touch_measure(0);
++    hv_native_touch_presented(m, m.sample + 0.035);
++    assert(!hv_native_touch_stats().presentations);
++    struct timespec pause = {0, 22000000}; nanosleep(&pause, NULL);
++    assert(hv_native_touch_poll() == HV_TOUCH_READY);
++    read_v2(x, 10);
++    assert(p[75] == 255 && p[76] == 127);
++    x->ts_deadline_ns = 1; hv_xhci_poll(x);
++    read_v2(x, 10); assert(p[74] == (128|11));
++    x->ts_release_at_ns = 1; hv_xhci_poll(x); read_v2(x, 0);
++    x->ts_release_at_ns = 1; hv_xhci_poll(x); assert(!connected(x));
++    e = hv_native_touch_enable_direct();
++    assert(hv_native_touch_usb_connect(e, 1)); hv_xhci_poll(x);
++    control(x, 0xa1, 1, 0x0302, 2);
++    assert(p[0] == 2 && p[1] == 5);
++    hv_native_touch_set_usb(NULL); hv_xhci_poll(x);
++    puts("V2: descriptor, ten contacts, geometry, scan wrap, replacement, timing, watchdog and V1 fallback passed");
++}
++
+ int main(void) {
+     assert(hv_machine_init(&machine, 1 << 20) == 0);
+     assert(hv_machine_add_ram(&machine, BASE, sizeof memory, memory, 0) == 0);
+@@ -348,6 +452,7 @@ int main(void) {
+     assert(normal && normal->ts_enabled && !normal->ts_connected);
+     assert((normal->pci.bar_read(&normal->pci, 0, 4, 4) >> 24) == 5);
+     test_direct(normal);
++    test_v2(normal);
+     puts("USB touchscreen: descriptors, transfers, lifts, validation, overflow, reset, hot-plug and watchdog passed");
+     return 0;
+ }
+diff --git a/tools/native-touch/TouchInspection.swift b/tools/native-touch/TouchInspection.swift
+index de004b7600d71f7627fab1485183833a87c85c25..76ab42ac31d64111cb7bf321e5dc73d4d3c54384 100644
+--- a/tools/native-touch/TouchInspection.swift
++++ b/tools/native-touch/TouchInspection.swift
+@@ -16,6 +16,9 @@ enum TouchInspection {
+         let mm = CGDisplayScreenSize(display)
+         print(ProcessInfo.processInfo.operatingSystemVersionString)
+         print("Main display  built-in=\(CGDisplayIsBuiltin(display))  mm=\(Int(mm.width))×\(Int(mm.height))")
++        if let mode = CGDisplayCopyDisplayMode(display) {
++            print("Display pixels=\(mode.pixelWidth)×\(mode.pixelHeight) reportedHz=\(mode.refreshRate)")
++        }
+         for kind in ["IOHIDDevice", "IOHIDEventService", "IOFramebuffer", "IOMobileFramebuffer"] {
+             guard let match = IOServiceMatching(kind) else { continue }
+             var iterator: io_iterator_t = 0
+@@ -47,6 +50,16 @@ enum TouchInspection {
+                 for flag in ["Transport", "Built-In", "DisplayIntegrated", "DigitizerCollectionDispatch"] {
+                     if let v = value(flag) { items.append("\(flag)=\(v)") }
+                 }
++                if hid {
++                    for key in ["ReportInterval", "ReportRate", "MaxInputReportSize", "MaxFeatureReportSize",
++                                "ContactCountMaximum", "DeviceUsagePairs", "DigitizerSurfaceDimensions"] {
++                        if let v = value(key) { items.append("\(key)=\(v)") }
++                    }
++                    if let bytes = value("ReportDescriptor") as? Data {
++                        let hex = bytes.prefix(4096).map { String(format: "%02x", $0) }.joined()
++                        items.append("descriptorBytes=\(bytes.count) first4096=\(hex)")
++                    } else { items.append("descriptor=unavailable") }
++                }
+                 if let digitizer = value("Digitizer") as? [String: Any],
+                    let grouped = digitizer["collectionDispatch"] {
+                     items.append("collectionDispatch=\(grouped)")
+diff --git a/ios/Henge/Info.plist b/ios/Henge/Info.plist
+index d534b994654975f78cd5a7c5935021fe00c7d47e..c2bfd7d4b5253c77101aba5aa17df5bb8936e315 100644
+--- a/ios/Henge/Info.plist
++++ b/ios/Henge/Info.plist
+@@ -1,123 +1,123 @@
+ <?xml version="1.0" encoding="UTF-8"?>
+ <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+ <plist version="1.0">
+ <dict>
+-	<key>BGTaskSchedulerPermittedIdentifiers</key>
++	<key>BGTaskSchedulerPermittedIdentifiers</key>
+-	<array>
++	<array>
+-		<string>$(PRODUCT_BUNDLE_IDENTIFIER).pairing.*</string>
++		<string>$(PRODUCT_BUNDLE_IDENTIFIER).pairing.*</string>
+-		<string>$(PRODUCT_BUNDLE_IDENTIFIER).*</string>
++		<string>$(PRODUCT_BUNDLE_IDENTIFIER).*</string>
+-	</array>
++	</array>
+-	<key>CADisableMinimumFrameDurationOnPhone</key>
++	<key>CADisableMinimumFrameDurationOnPhone</key>
+-	<true/>
++	<true/>
+-	<key>CFBundleDevelopmentRegion</key>
++	<key>CFBundleDevelopmentRegion</key>
+-	<string>en</string>
++	<string>en</string>
+-	<key>CFBundleDisplayName</key>
++	<key>CFBundleDisplayName</key>
+-	<string>iDream</string>
++	<string>iDream</string>
+-	<key>CFBundleExecutable</key>
++	<key>CFBundleExecutable</key>
+-	<string>$(EXECUTABLE_NAME)</string>
++	<string>$(EXECUTABLE_NAME)</string>
+-	<key>CFBundleIdentifier</key>
++	<key>CFBundleIdentifier</key>
+-	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
++	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+-	<key>CFBundleInfoDictionaryVersion</key>
++	<key>CFBundleInfoDictionaryVersion</key>
+-	<string>6.0</string>
++	<string>6.0</string>
+-	<key>CFBundleLocalizations</key>
++	<key>CFBundleLocalizations</key>
+-	<array>
++	<array>
+-		<string>en</string>
++		<string>en</string>
+-	</array>
++	</array>
+-	<key>CFBundleName</key>
++	<key>CFBundleName</key>
+-	<string>$(PRODUCT_NAME)</string>
++	<string>$(PRODUCT_NAME)</string>
+-	<key>CFBundlePackageType</key>
++	<key>CFBundlePackageType</key>
+-	<string>APPL</string>
++	<string>APPL</string>
+-	<key>CFBundleShortVersionString</key>
++	<key>CFBundleShortVersionString</key>
+-	<string>0.0.1</string>
++	<string>0.0.2</string>
+-	<key>CFBundleURLTypes</key>
++	<key>CFBundleURLTypes</key>
+-	<array>
++	<array>
+-		<dict>
++		<dict>
+-			<key>CFBundleURLName</key>
++			<key>CFBundleURLName</key>
+-			<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
++			<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+-			<key>CFBundleURLSchemes</key>
++			<key>CFBundleURLSchemes</key>
+-			<array>
++			<array>
+-				<string>henge</string>
++				<string>henge</string>
+-			</array>
++			</array>
+-		</dict>
++		</dict>
+-	</array>
++	</array>
+-	<key>CFBundleVersion</key>
++	<key>CFBundleVersion</key>
+-	<string>1</string>
++	<string>2</string>
+-	<key>GCSupportsGameMode</key>
++	<key>GCSupportsGameMode</key>
+-	<true/>
++	<true/>
+-	<key>LSApplicationCategoryType</key>
++	<key>LSApplicationCategoryType</key>
+-	<string>public.app-category.games</string>
++	<string>public.app-category.games</string>
+-	<key>LSApplicationQueriesSchemes</key>
++	<key>LSApplicationQueriesSchemes</key>
+-	<array>
++	<array>
+-		<string>stikjit</string>
++		<string>stikjit</string>
+-		<string>stikdebug</string>
++		<string>stikdebug</string>
+-		<string>stosdebug</string>
++		<string>stosdebug</string>
+-		<string>apple-magnifier</string>
++		<string>apple-magnifier</string>
+-		<string>localdevvpn</string>
++		<string>localdevvpn</string>
+-		<string>sidestore</string>
++		<string>sidestore</string>
+-		<string>altstore</string>
++		<string>altstore</string>
+-	</array>
++	</array>
+-	<key>LSRequiresIPhoneOS</key>
++	<key>LSRequiresIPhoneOS</key>
+-	<true/>
++	<true/>
+-	<key>LSSupportsGameMode</key>
++	<key>LSSupportsGameMode</key>
+-	<true/>
++	<true/>
+-	<key>LSSupportsOpeningDocumentsInPlace</key>
++	<key>LSSupportsOpeningDocumentsInPlace</key>
+-	<true/>
++	<true/>
+-	<key>NSBonjourServices</key>
++	<key>NSBonjourServices</key>
+-	<array>
++	<array>
+-		<string>_remotepairing-pairable-host._tcp</string>
++		<string>_remotepairing-pairable-host._tcp</string>
+-		<string>_remotepairing._tcp</string>
++		<string>_remotepairing._tcp</string>
+-	</array>
++	</array>
+-	<key>NSCameraUsageDescription</key>
++	<key>NSCameraUsageDescription</key>
+-	<string>iDream uses the front camera to forward video into your virtual Mac and can also intercept volume buttons as mouse clicks.</string>
++	<string>iDream uses the front camera to forward video into your virtual Mac and can also intercept volume buttons as mouse clicks.</string>
+-	<key>NSLocalNetworkUsageDescription</key>
++	<key>NSLocalNetworkUsageDescription</key>
+-	<string>iDream needs Local Network access to pair with this device and enable computer-free JIT acceleration.</string>
++	<string>iDream needs Local Network access to pair with this device and enable computer-free JIT acceleration.</string>
+-	<key>NSLocationWhenInUseUsageDescription</key>
++	<key>NSLocationWhenInUseUsageDescription</key>
+-	<string>iDream needs Location access to forward your iPad GPS coordinates to Find My and Maps in your virtual Mac.</string>
++	<string>iDream needs Location access to forward your iPad GPS coordinates to Find My and Maps in your virtual Mac.</string>
+-	<key>NSMicrophoneUsageDescription</key>
++	<key>NSMicrophoneUsageDescription</key>
+-	<string>iDream needs Microphone access to pass live audio input into your virtual Mac.</string>
++	<string>iDream needs Microphone access to pass live audio input into your virtual Mac.</string>
+-	<key>UIApplicationSceneManifest</key>
++	<key>UIApplicationSceneManifest</key>
+-	<dict>
++	<dict>
+-		<key>UIApplicationSupportsMultipleScenes</key>
++		<key>UIApplicationSupportsMultipleScenes</key>
+-		<false/>
++		<false/>
+-		<key>UISceneConfigurations</key>
++		<key>UISceneConfigurations</key>
+-		<dict>
++		<dict>
+-			<key>UIWindowSceneSessionRoleExternalDisplayNonInteractive</key>
++			<key>UIWindowSceneSessionRoleExternalDisplayNonInteractive</key>
+-			<array>
++			<array>
+-				<dict>
++				<dict>
+-					<key>UISceneConfigurationName</key>
++					<key>UISceneConfigurationName</key>
+-					<string>External Display</string>
++					<string>External Display</string>
+-					<key>UISceneDelegateClassName</key>
++					<key>UISceneDelegateClassName</key>
+-					<string>$(PRODUCT_MODULE_NAME).ExternalDisplaySceneDelegate</string>
++					<string>$(PRODUCT_MODULE_NAME).ExternalDisplaySceneDelegate</string>
+-				</dict>
++				</dict>
+-			</array>
++			</array>
+-		</dict>
++		</dict>
+-	</dict>
++	</dict>
+-	<key>UIApplicationSupportsIndirectInputEvents</key>
++	<key>UIApplicationSupportsIndirectInputEvents</key>
+-	<true/>
++	<true/>
+-	<key>UIBackgroundModes</key>
++	<key>UIBackgroundModes</key>
+-	<array>
++	<array>
+-		<string>audio</string>
++		<string>audio</string>
+-	</array>
++	</array>
+-	<key>UIFileSharingEnabled</key>
++	<key>UIFileSharingEnabled</key>
+-	<true/>
++	<true/>
+-	<key>UILaunchScreen</key>
++	<key>UILaunchScreen</key>
+-	<dict/>
++	<dict/>
+-	<key>UIRequiredDeviceCapabilities</key>
++	<key>UIRequiredDeviceCapabilities</key>
+-	<array>
++	<array>
+-		<string>arm64</string>
++		<string>arm64</string>
+-	</array>
++	</array>
+-	<key>UISupportedInterfaceOrientations</key>
++	<key>UISupportedInterfaceOrientations</key>
+-	<array>
++	<array>
+-		<string>UIInterfaceOrientationPortrait</string>
++		<string>UIInterfaceOrientationPortrait</string>
+-		<string>UIInterfaceOrientationLandscapeLeft</string>
++		<string>UIInterfaceOrientationLandscapeLeft</string>
+-		<string>UIInterfaceOrientationLandscapeRight</string>
++		<string>UIInterfaceOrientationLandscapeRight</string>
+-	</array>
++	</array>
+-	<key>UISupportedInterfaceOrientations~ipad</key>
++	<key>UISupportedInterfaceOrientations~ipad</key>
+-	<array>
++	<array>
+-		<string>UIInterfaceOrientationPortrait</string>
++		<string>UIInterfaceOrientationPortrait</string>
+-		<string>UIInterfaceOrientationPortraitUpsideDown</string>
++		<string>UIInterfaceOrientationPortraitUpsideDown</string>
+-		<string>UIInterfaceOrientationLandscapeLeft</string>
++		<string>UIInterfaceOrientationLandscapeLeft</string>
+-		<string>UIInterfaceOrientationLandscapeRight</string>
++		<string>UIInterfaceOrientationLandscapeRight</string>
+-	</array>
++	</array>
+ </dict>
+ </plist>
+diff --git a/ios/HengeJITHelper/Info.plist b/ios/HengeJITHelper/Info.plist
+index 94e76481e5a44086f82624399b2f10a90452b198..7c1bf45166dd31ba9a8c694a29f68b8b5b6b762d 100644
+--- a/ios/HengeJITHelper/Info.plist
++++ b/ios/HengeJITHelper/Info.plist
+@@ -1,59 +1,59 @@
+ <?xml version="1.0" encoding="UTF-8"?>
+ <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+ <plist version="1.0">
+ <dict>
+-	<key>CFBundleDevelopmentRegion</key>
++	<key>CFBundleDevelopmentRegion</key>
+-	<string>en</string>
++	<string>en</string>
+-	<key>CFBundleLocalizations</key>
++	<key>CFBundleLocalizations</key>
+-	<array>
++	<array>
+-		<string>en</string>
++		<string>en</string>
+-	</array>
++	</array>
+-	<key>CFBundleDisplayName</key>
++	<key>CFBundleDisplayName</key>
+-	<string>iDream JIT Helper</string>
++	<string>iDream JIT Helper</string>
+-	<key>CFBundleExecutable</key>
++	<key>CFBundleExecutable</key>
+-	<string>$(EXECUTABLE_NAME)</string>
++	<string>$(EXECUTABLE_NAME)</string>
+-	<key>CFBundleIdentifier</key>
++	<key>CFBundleIdentifier</key>
+-	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
++	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+-	<key>CFBundleInfoDictionaryVersion</key>
++	<key>CFBundleInfoDictionaryVersion</key>
+-	<string>6.0</string>
++	<string>6.0</string>
+-	<key>CFBundleName</key>
++	<key>CFBundleName</key>
+-	<string>$(PRODUCT_NAME)</string>
++	<string>$(PRODUCT_NAME)</string>
+-	<key>CFBundlePackageType</key>
++	<key>CFBundlePackageType</key>
+-	<string>XPC!</string>
++	<string>XPC!</string>
+-	<key>CFBundleShortVersionString</key>
++	<key>CFBundleShortVersionString</key>
+-	<string>0.0.1</string>
++	<string>0.0.2</string>
+-	<key>CFBundleVersion</key>
++	<key>CFBundleVersion</key>
+-	<string>1</string>
++	<string>2</string>
+-	<key>NSBonjourServices</key>
++	<key>NSBonjourServices</key>
+-	<array>
++	<array>
+-		<string>_remotepairing._tcp</string>
++		<string>_remotepairing._tcp</string>
+-	</array>
++	</array>
+-	<key>NSExtension</key>
++	<key>NSExtension</key>
+-	<dict>
++	<dict>
+-		<key>NSExtensionAttributes</key>
++		<key>NSExtensionAttributes</key>
+-		<dict>
++		<dict>
+-			<key>NSExtensionActivationRule</key>
++			<key>NSExtensionActivationRule</key>
+-			<string>FALSEPREDICATE</string>
++			<string>FALSEPREDICATE</string>
+-		</dict>
++		</dict>
+-		<key>NSExtensionContextClass</key>
++		<key>NSExtensionContextClass</key>
+-		<string>NSExtensionContext</string>
++		<string>NSExtensionContext</string>
+-		<key>NSExtensionContextHostClass</key>
++		<key>NSExtensionContextHostClass</key>
+-		<string>NSExtensionContext</string>
++		<string>NSExtensionContext</string>
+-		<key>NSExtensionPointIdentifier</key>
++		<key>NSExtensionPointIdentifier</key>
+-		<string>com.apple.ar.viewer</string>
++		<string>com.apple.ar.viewer</string>
+-		<key>NSExtensionPrincipalClass</key>
++		<key>NSExtensionPrincipalClass</key>
+-		<string>HengeJITHelperHandler</string>
++		<string>HengeJITHelperHandler</string>
+-	</dict>
++	</dict>
+-	<key>NSLocalNetworkUsageDescription</key>
++	<key>NSLocalNetworkUsageDescription</key>
+-	<string>iDream JIT Helper needs local network access to find the pairing service port on this device.</string>
++	<string>iDream JIT Helper needs local network access to find the pairing service port on this device.</string>
+-	<key>XPCService</key>
++	<key>XPCService</key>
+-	<dict>
++	<dict>
+-		<key>ServiceType</key>
++		<key>ServiceType</key>
+-		<string>Application</string>
++		<string>Application</string>
+-		<key>_MultipleInstances</key>
++		<key>_MultipleInstances</key>
+-		<true/>
++		<true/>
+-		<key>_ProcessType</key>
++		<key>_ProcessType</key>
+-		<string>App</string>
++		<string>App</string>
+-	</dict>
++	</dict>
+ </dict>
+ </plist>
