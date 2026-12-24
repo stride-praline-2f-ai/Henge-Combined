@@ -42,7 +42,7 @@ jobs:
           for t in test_mmu test_mem test_jit test_exc; do build/$t > "$RUNNER_TEMP/$t.log" || { tail -80 "$RUNNER_TEMP/$t.log"; exit 1; }; tail -2 "$RUNNER_TEMP/$t.log"; done
           git apply --include=tests/bench_direct.c ../overlay/direct.patch
           printf '%s\n' 'stock-bench: $(ENGINE)' > "$RUNNER_TEMP/stock.mk"
-          printf '\t%s\n' '$(CC) $(CFLAGS) -Itests tests/bench_direct.c tests/mem_programs.S tests/harness.S $(ENGINE) -o "$RUNNER_TEMP/stock-bench"' >> "$RUNNER_TEMP/stock.mk"
+          printf '\t%s\n' '$(CC) $(CFLAGS) -Itests tests/bench_direct.c tests/mem_programs.S tests/harness.S $(ENGINE) -o "$(RUNNER_TEMP)/stock-bench"' >> "$RUNNER_TEMP/stock.mk"
           make -f Makefile -f "$RUNNER_TEMP/stock.mk" stock-bench
           rm tests/bench_direct.c
           test -z "$(git status --porcelain)"
