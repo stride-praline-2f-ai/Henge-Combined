@@ -4,6 +4,8 @@ V2 is based on the working [V1 revision](https://github.com/stride-praline-2f-ai
 
 **Fully shut down macOS and back up your VM folder before installing or rolling back.** The virtual USB controller has a new memory layout. Suspended sessions are incompatible across versions. Keep the working V1 IPA. Replacing the app can affect the existing local VM, and deleting it can remove local files. Use the same signing identity and ordinary JIT setup.
 
+The macOS 26 compatibility build also applies `sdk26.patch`. It uses the same touch and Efficiency M4 code. Xcode 26 cannot compile the iOS 27 external screen accessory or query the newer NSScreen touch capability diagnostic. Use the Xcode 27 build for those features. The local iPad display, helper association and direct AppKit tap check remain available in both builds.
+
 ## First run
 
 1. Start macOS 27.2 or later. Use the trackpad or pointer to sign in. The user-session helper handles the display association.

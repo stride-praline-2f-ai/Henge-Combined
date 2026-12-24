@@ -1,0 +1,21 @@
+diff --git a/ios/Henge/ExternalMacDisplay.swift b/ios/Henge/ExternalMacDisplay.swift
+index bfbbb90cfb7934861ece09ee78f834165792c74a..4aa33846470b01caf88fe54d5c1e1caed197a04d 100644
+--- a/ios/Henge/ExternalMacDisplay.swift
++++ b/ios/Henge/ExternalMacDisplay.swift
+@@ -33,6 +33,7 @@ struct ExternalMacDisplayModifier: ViewModifier {
+         let session = content
+             .onAppear { LegacyExternalDisplay.shared.begin(presentation) }
+             .onDisappear { LegacyExternalDisplay.shared.end(presentation) }
++        #if compiler(>=6.4)
+         if #available(iOS 27.0, *) { // the compiler requires this to call the iOS 27 sceneAccessory API
+             session.sceneAccessory {
+                 ExternalNonInteractiveAccessory {
+@@ -42,5 +43,8 @@ struct ExternalMacDisplayModifier: ViewModifier {
+         } else {
+             session
+         }
++        #else
++        session
++        #endif
+     }
+ }
