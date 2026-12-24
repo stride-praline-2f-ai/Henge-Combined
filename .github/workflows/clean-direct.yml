@@ -40,6 +40,12 @@ jobs:
           ulimit -s 65520
           make -j3 build/test_mem build/test_mmu build/test_jit build/test_exc
           for t in test_mmu test_mem test_jit test_exc; do build/$t > "$RUNNER_TEMP/$t.log" || { tail -80 "$RUNNER_TEMP/$t.log"; exit 1; }; tail -2 "$RUNNER_TEMP/$t.log"; done
+          git apply --include=tests/bench_direct.c ../overlay/direct.patch
+          printf '%s\n' 'stock-bench: $(ENGINE)' > "$RUNNER_TEMP/stock.mk"
+          printf '\t%s\n' '$(CC) $(CFLAGS) -Itests tests/bench_direct.c tests/mem_programs.S tests/harness.S $(ENGINE) -o "$RUNNER_TEMP/stock-bench"' >> "$RUNNER_TEMP/stock.mk"
+          make -f Makefile -f "$RUNNER_TEMP/stock.mk" stock-bench
+          rm tests/bench_direct.c
+          test -z "$(git status --porcelain)"
       - name: Apply only the direct mapping change
         run: |
           set -euo pipefail
@@ -57,10 +63,12 @@ jobs:
           ulimit -s 65520
           make -j3 build/test_mem build/test_mmu build/test_jit build/test_exc
           for t in test_mmu test_mem test_jit test_exc; do build/$t > "$RUNNER_TEMP/patched-$t.log" || { tail -80 "$RUNNER_TEMP/patched-$t.log"; exit 1; }; tail -2 "$RUNNER_TEMP/patched-$t.log"; done
-          export HV_DIRECT=1 HV_DIRECT_STATS=1
+          make test-engine-tuning
+          export HV_DIRECT=1 HV_DIRECT_STATS=1 HV_DIRECT_ORDER=direct HV_DIRECT_MB=512
           for layout in 0 1; do
             for group in 0 1; do
               HV_TLBT=$layout HV_GROUPS=$group build/test_mem
+              HV_TLBT=$layout HV_GROUPS=$group HV_DIRECT_ORDER=tlb HV_DIRECT_STATS=0 build/test_mem
             done
           done
           build/test_jit
@@ -70,7 +78,36 @@ jobs:
           set -euo pipefail
           ulimit -s 65520
           make -j3 build/test_direct
-          for layout in 0 1; do HV_TLBT=$layout build/test_direct; done
+          for size in 64 256 512 1024; do
+            for layout in 0 1; do HV_DIRECT_MB=$size HV_TLBT=$layout build/test_direct; done
+          done
+      - name: Exercise both lookup orders and compare with pristine ARM64
+        run: |
+          set -euo pipefail
+          ulimit -s 65520
+          make -j3 build/bench_direct
+          export HV_GROUPS=0
+          mkdir -p ../output
+          csv=../output/benchmarks.csv
+          echo mode,stride_bytes,sample,iterations,elapsed_ns > "$csv"
+          "$RUNNER_TEMP/stock-bench" stock >> "$csv"
+          HV_DIRECT=0 build/bench_direct disabled >> "$csv"
+          for order in tlb direct; do
+            export HV_DIRECT=1 HV_DIRECT_ORDER=$order
+            HV_DIRECT_MB=512 HV_DIRECT_STATS=1 build/bench_direct "check-$order" >/dev/null
+            for size in 64 256 512 1024; do
+              HV_DIRECT_MB=$size build/bench_direct "$order-$size" >> "$csv"
+            done
+          done
+          python3 - "$csv" <<'PY'
+          import csv, sys, statistics, collections
+          rows=collections.defaultdict(list)
+          for r in csv.DictReader(open(sys.argv[1])):
+              rows[r['mode'],r['stride_bytes']].append(int(r['elapsed_ns'])/int(r['iterations']))
+          assert len(rows)==30 and all(len(x)==5 for x in rows.values())
+          for key, values in rows.items():
+              print(*key, round(statistics.median(values),2), 'ns/iteration')
+          PY
       - name: Check out pinned upstream build dependencies
         uses: actions/checkout@v4
         with:
@@ -93,7 +130,7 @@ jobs:
           export HUSK="$GITHUB_WORKSPACE/Husk"
           export IOS_DEPS="$HUSK/build/ios-arm64/sysroot"
           export HENGE_RELEASE_ROOT="$GITHUB_WORKSPACE/output"
-          export HENGE_IPA_OUT="$HENGE_RELEASE_ROOT/iDream-Direct.ipa"
+          export HENGE_IPA_OUT="$HENGE_RELEASE_ROOT/iDream-Direct-M4.ipa"
           mkdir -p "$HENGE_RELEASE_ROOT"
           find . -name '*.sh' -exec chmod +x {} +
           zsh ios/scripts/fetch_deps.sh
@@ -105,8 +142,8 @@ jobs:
         run: |
           set -euo pipefail
           cd "$GITHUB_WORKSPACE/output"
-          unzip -tq iDream-Direct.ipa
-          unzip -q iDream-Direct.ipa -d "$RUNNER_TEMP/verify"
+          unzip -tq iDream-Direct-M4.ipa
+          unzip -q iDream-Direct-M4.ipa -d "$RUNNER_TEMP/verify"
           app="$RUNNER_TEMP/verify/Payload/Henge.app"
           exe=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")
           xcrun lipo -verify_arch arm64 "$app/$exe"
@@ -114,13 +151,16 @@ jobs:
           strings "$app/$exe" > "$RUNNER_TEMP/strings"
           grep -F 'iDream direct RAM requested' "$RUNNER_TEMP/strings"
           grep -F 'Direct FastMem (Experimental)' "$RUNNER_TEMP/strings"
-          shasum -a 256 iDream-Direct.ipa | tee SHA256SUMS
+          grep -F 'HV_DIRECT_MB' "$RUNNER_TEMP/strings"
+          grep -F 'HV_DIRECT_ORDER' "$RUNNER_TEMP/strings"
+          shasum -a 256 iDream-Direct-M4.ipa benchmarks.csv | tee SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
-          name: iDream-Direct
+          name: iDream-Direct-M4
           path: |
-            output/iDream-Direct.ipa
+            output/iDream-Direct-M4.ipa
             output/SHA256SUMS
+            output/benchmarks.csv
             overlay/direct.patch
             overlay/README.md
           if-no-files-found: error
