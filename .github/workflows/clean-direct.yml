@@ -1,7 +1,7 @@
-name: iDream selective FastMem and Direct Touch
+name: iDream Hybrid M4 FastMem and Direct Touch
 on:
   push:
-    branches: [experiment/idream-direct-touch]
+    branches: [experiment/idream-hybrid-m4]
   workflow_dispatch:
     inputs:
       runner:
@@ -70,6 +70,8 @@ jobs:
           git apply ../overlay/selective.patch
           git apply --check ../overlay/touch.patch
           git apply ../overlay/touch.patch
+          git apply --check ../overlay/hybrid.patch
+          git apply ../overlay/hybrid.patch
           git diff --check
           make clean
       - name: Cross compile iPhoneOS engine
@@ -90,6 +92,10 @@ jobs:
               HV_TLBT=$layout HV_GROUPS=$group HV_DIRECT_ORDER=tlb HV_DIRECT_STATS=0 build/test_mem
             done
           done
+          for policy in alias offset; do
+            HV_DIRECT_POLICY=$policy build/test_mem
+            HV_DIRECT_POLICY=$policy HV_DIRECT_ORDER=tlb HV_DIRECT_STATS=0 build/test_mem
+          done
           build/test_jit
           build/test_exc
       - name: Test discontiguous aliases, privileges and remote invalidations
@@ -100,6 +106,35 @@ jobs:
           for size in 64 256 512 1024; do
             for layout in 0 1; do HV_DIRECT_MB=$size HV_TLBT=$layout build/test_direct; done
           done
+      - name: Check offsets and contiguous mappings on Mach
+        run: |
+          set -euo pipefail
+          ulimit -s 65520
+          make -j3 build/test_hybrid
+          printf '%s\n' 'late-test: $(ENGINE)' > "$RUNNER_TEMP/late.mk"
+          printf '\t%s\n' '$(CC) $(CFLAGS) -I. ../overlay/late_stress.c $(ENGINE) -o build/late-test' >> "$RUNNER_TEMP/late.mk"
+          make -f Makefile -f "$RUNNER_TEMP/late.mk" late-test
+          mkdir -p ../output
+          export HV_DIRECT_MB=1024
+          csv=../output/remap.csv
+          echo case,policy,batch_or_sample,calls,pages_or_ns > "$csv"
+          for policy in alias hybrid offset; do
+            HV_DIRECT_POLICY=$policy build/test_hybrid >> "$csv"
+            HV_DIRECT_POLICY=$policy build/late-test | tee -a ../output/stress.txt
+          done
+          for n in 1 4 128; do HV_DIRECT_POLICY=hybrid HV_DIRECT_BATCH=$n build/test_hybrid | grep '^stable,' >> "$csv"; done
+          cat "$csv"
+          python3 - <<'PY'
+          import statistics, csv, re
+          rows=list(csv.DictReader(open('../output/remap.csv')))
+          for mode in ('0','1','2'):
+              group = [r for r in rows if r['case']=='churn' and r['policy']==mode]
+              assert len(group)==7
+              print(mode,statistics.median(int(r['pages_or_ns'])/2048 for r in group),'ns/refill')
+          trials=re.findall(r'hits=(\d+), maps=(\d+)',open('../output/stress.txt').read())
+          assert len(trials)==3 and len({r[0] for r in trials})==1
+          assert int(trials[0][1])>int(trials[1][1]) and int(trials[2][1])==0
+          PY
       - name: Compare context switches with the previous M4 build
         run: |
           set -euo pipefail
@@ -132,19 +167,22 @@ jobs:
           echo mode,stride_bytes,sample,iterations,elapsed_ns > "$csv"
           "$RUNNER_TEMP/stock-bench" stock >> "$csv"
           HV_DIRECT=0 build/bench_direct disabled >> "$csv"
+          for policy in alias hybrid offset; do
+            export HV_DIRECT_POLICY=$policy
           for order in tlb direct; do
             export HV_DIRECT=1 HV_DIRECT_ORDER=$order
             HV_DIRECT_MB=512 HV_DIRECT_STATS=1 build/bench_direct "check-$order" >/dev/null
             for size in 64 256 512 1024; do
-              HV_DIRECT_MB=$size build/bench_direct "$order-$size" >> "$csv"
+              HV_DIRECT_MB=$size build/bench_direct "$policy-$order-$size" >> "$csv"
             done
+          done
           done
           python3 - "$csv" <<'PY'
           import csv, sys, statistics, collections
           rows=collections.defaultdict(list)
           for r in csv.DictReader(open(sys.argv[1])):
               rows[r['mode'],r['stride_bytes']].append(int(r['elapsed_ns'])/int(r['iterations']))
-          assert len(rows)==30 and all(len(x)==5 for x in rows.values())
+          assert len(rows)==78 and all(len(x)==5 for x in rows.values())
           for key, values in rows.items():
               print(*key, round(statistics.median(values),2), 'ns/iteration')
           PY
@@ -170,7 +208,7 @@ jobs:
           export HUSK="$GITHUB_WORKSPACE/Husk"
           export IOS_DEPS="$HUSK/build/ios-arm64/sysroot"
           export HENGE_RELEASE_ROOT="$GITHUB_WORKSPACE/output"
-          export HENGE_IPA_OUT="$HENGE_RELEASE_ROOT/iDream-FastMem-Touch.ipa"
+          export HENGE_IPA_OUT="$HENGE_RELEASE_ROOT/iDream-Hybrid-M4.ipa"
           mkdir -p "$HENGE_RELEASE_ROOT"
           find . -name '*.sh' -exec chmod +x {} +
           zsh ios/scripts/fetch_deps.sh
@@ -182,8 +220,8 @@ jobs:
         run: |
           set -euo pipefail
           cd "$GITHUB_WORKSPACE/output"
-          unzip -tq iDream-FastMem-Touch.ipa
-          unzip -q iDream-FastMem-Touch.ipa -d "$RUNNER_TEMP/verify"
+          unzip -tq iDream-Hybrid-M4.ipa
+          unzip -q iDream-Hybrid-M4.ipa -d "$RUNNER_TEMP/verify"
           app="$RUNNER_TEMP/verify/Payload/Henge.app"
           exe=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")
           xcrun lipo -verify_arch arm64 "$app/$exe"
@@ -195,15 +233,20 @@ jobs:
           grep -F 'HV_DIRECT_ORDER' "$RUNNER_TEMP/strings"
           grep -F 'idream.directTouch.dragHoldMilliseconds' "$RUNNER_TEMP/strings"
           grep -F 'FastMem costs CPU' "$RUNNER_TEMP/strings"
-          shasum -a 256 iDream-FastMem-Touch.ipa benchmarks.csv switches.csv | tee SHA256SUMS
+          grep -F 'HV_DIRECT_POLICY' "$RUNNER_TEMP/strings"
+          grep -F 'FastMem routes CPU' "$RUNNER_TEMP/strings"
+          shasum -a 256 iDream-Hybrid-M4.ipa benchmarks.csv switches.csv remap.csv stress.txt | tee SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
-          name: iDream-FastMem-Touch
+          name: iDream-Hybrid-M4
           path: |
-            output/iDream-FastMem-Touch.ipa
+            output/iDream-Hybrid-M4.ipa
             output/SHA256SUMS
             output/benchmarks.csv
             output/switches.csv
+            output/remap.csv
+            output/stress.txt
+            overlay/hybrid.patch
             overlay/selective.patch
             overlay/switch.c
             overlay/switch.mk
@@ -226,19 +269,25 @@ jobs:
           ref: ce54699322b49cb532c6ab3801e3179d02cc35b4
           path: engine
           persist-credentials: false
-      - name: Apply the same three patches to pristine iDream
+      - name: Apply the same four patches to pristine iDream
         working-directory: engine
         run: |
           set -euo pipefail
-          for p in direct selective touch; do git apply "../overlay/$p.patch"; done
+          for p in direct selective touch hybrid; do git apply "../overlay/$p.patch"; done
           git diff --check
       - name: Linux alias and permission regression tests
         working-directory: engine
         run: |
           set -euo pipefail
-          for test in tests/test_direct.c ../overlay/m4stress.c ../overlay/late_stress.c; do
+          for test in tests/test_direct.c tests/test_hybrid.c ../overlay/m4stress.c ../overlay/late_stress.c; do
             gcc -std=gnu11 -O1 -g -I. -Icore -Ihost -Itests -ffunction-sections -fdata-sections -Wl,--gc-sections -fsanitize=address,undefined -fno-sanitize-recover=all -no-pie "$test" core/mmu.c -o "$RUNNER_TEMP/test"
-            for size in 64 256 512 1024; do HV_DIRECT_MB=$size "$RUNNER_TEMP/test"; done
+            for policy in alias hybrid offset; do
+              for size in 64 256 512 1024; do HV_DIRECT_POLICY=$policy HV_DIRECT_MB=$size "$RUNNER_TEMP/test"; done
+              if [ "$test" = tests/test_direct.c ]; then break; fi
+            done
+            if [ "$test" = tests/test_hybrid.c ]; then
+              for n in 1 4 128; do HV_DIRECT_POLICY=hybrid HV_DIRECT_BATCH=$n "$RUNNER_TEMP/test"; done
+            fi
           done
       - name: Swift gesture regression tests with Foundation geometry
         working-directory: engine

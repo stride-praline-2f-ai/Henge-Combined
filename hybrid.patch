@@ -1,0 +1,736 @@
+diff --git a/Makefile b/Makefile
+index 6664ba592f80d17b962777a12346e7a726bab4ec..e18e30a4ab7f3d24d90ce952bff262882f704740 100644
+--- a/Makefile
++++ b/Makefile
+@@ -434,6 +434,9 @@ test-ios-jit-availability:
+ 	python3 -B tests/test_ios_jit_availability.py
+ .PHONY: test-ios-jit-availability
+ 
++$(B)/test_hybrid: tests/test_hybrid.c tests/test_direct.c $(ENGINE)
++	$(CC) $(CFLAGS) tests/test_hybrid.c $(ENGINE) -o $@
++
+ $(B)/test_direct: tests/test_direct.c $(ENGINE)
+ 	$(CC) $(CFLAGS) $^ -o $@
+ 
+diff --git a/core/direct.c b/core/direct.c
+index a5224c22f83c6b0854992533c7a4665f476b5c66..1573bcbcb843e30b7f0c7fc59056b60172209ab1 100644
+--- a/core/direct.c
++++ b/core/direct.c
+@@ -25,7 +25,16 @@ void hv_direct_configure(HvMachine *m) {
+     const char *v = getenv("HV_DIRECT_MB"), *order = getenv("HV_DIRECT_ORDER");
+     m->direct_mb = !v ? 0 : !strcmp(v,"64") ? 64 : !strcmp(v,"256") ? 256 :
+                    !strcmp(v,"512") ? 512 : !strcmp(v,"1024") ? 1024 : 0;
+-    m->direct_start = m->direct_mb ? m->direct_mb : dm_start_mb(physical / DM_MIB);
++    const char *policy = getenv("HV_DIRECT_POLICY"), *batch = getenv("HV_DIRECT_BATCH");
++    m->direct_policy = policy && !strcmp(policy, "alias") ? DM_ALIAS :
++                       policy && !strcmp(policy, "offset") ? DM_OFFSET : DM_HYBRID;
++    m->direct_batch = batch && !strcmp(batch, "1") ? 1 : batch && !strcmp(batch, "4") ? 4 :
++                      batch && !strcmp(batch, "128") ? 128 : 16;
++    m->direct_start = m->direct_mb ? m->direct_mb :
++        dm_auto_mb(physical / DM_MIB, available_mb(), m->direct_policy);
++    fprintf(stderr, "FastMem strategy=%s maxBatchPages=%u\n",
++            m->direct_policy == DM_ALIAS ? "alias" : m->direct_policy == DM_OFFSET ? "offset" : "hybrid",
++            m->direct_batch);
+     m->direct_late = !order || strcmp(order, "direct") != 0;
+     fprintf(stderr, "iDream direct RAM requested, start=%u MiB auto=%d order=%s diagnostics=%d\n",
+             m->direct_start, !m->direct_mb, m->direct_late ? "tlb" : "direct", m->direct_stats);
+@@ -35,6 +44,8 @@ void hv_direct_configure(HvMachine *m) {
+    in cached translations. An allocation failure leaves the TLB usable. */
+ static void release_window(HvDirect *d) {
+     if (d->base) vm_deallocate(mach_task_self(), d->base, d->size);
++    free(d->route);
++    d->route = NULL;
+     free(d->slots);
+     free(d->used);
+     free(d->challenger);
+@@ -49,13 +60,23 @@ void hv_direct_destroy(HvDirect *d) {
+     free(d);
+ }
+ 
+-static int reserve(HvDirect *d, unsigned mb) {
++static int reserve(HvDirect *d, unsigned mb, unsigned policy) {
+     vm_address_t addr = 0;
+     d->size = mb * DM_MIB;
+     d->count = d->size / DM_PAGE;
+-    if (vm_allocate(mach_task_self(), &addr, d->size, VM_FLAGS_ANYWHERE) != KERN_SUCCESS) return 0;
+-    d->base = addr;
+-    if (!addr || vm_protect(mach_task_self(), addr, d->size, FALSE, VM_PROT_NONE) != KERN_SUCCESS) return 0;
++    if (policy != DM_OFFSET) {
++        if (vm_allocate(mach_task_self(), &addr, d->size, VM_FLAGS_ANYWHERE) == KERN_SUCCESS) {
++            if (addr && vm_protect(mach_task_self(), addr, d->size, FALSE, VM_PROT_NONE) == KERN_SUCCESS)
++                d->base = addr;
++            else vm_deallocate(mach_task_self(), addr, d->size);
++        }
++        if (!d->base && policy == DM_ALIAS) return 0;
++        if (!d->base) d->failures++;
++    }
++    if (policy != DM_ALIAS) {
++        d->route = calloc(d->count, sizeof *d->route);
++        if (!d->route) return 0;
++    }
+     d->slots = calloc(d->count, sizeof *d->slots);
+     d->used = calloc(d->count / 64, sizeof *d->used);
+     d->challenger = calloc(d->count, sizeof *d->challenger);
+@@ -76,7 +97,7 @@ static void resize_window(HvCpu *cpu, unsigned mb) {
+     if (d->slots) dm_clear(cpu, d, 0);
+     release_window(d);
+     d->healthy = d->busy = 0;
+-    while (mb && !reserve(d, mb)) {
++    while (mb && !reserve(d, mb, cpu->m->direct_policy)) {
+         release_window(d);
+         d->failures++;
+         mb = mb <= 64 ? 0 : mb <= 256 ? 64 : mb / 2;
+@@ -104,7 +125,7 @@ void hv_direct_attach(HvCpu *cpu) {
+     d->interval = 1000000000ull * t.denom / t.numer;
+     d->next_check = mach_absolute_time() + d->interval;
+     unsigned start = cpu->m->direct_start;
+-    d->ceiling = cpu->m->direct_mb || start == 64 ? start : start * 2;
++    d->ceiling = cpu->m->direct_mb || start == 64 || start >= 1024 ? start : start * 2;
+     unsigned limit = dm_limit_mb(available_mb());
+     resize_window(cpu, start < limit ? start : limit);
+ }
+@@ -115,7 +136,7 @@ void hv_direct_attach(HvCpu *cpu) {
+ void hv_direct_adjust(HvCpu *cpu, uint64_t available) {
+     HvDirect *d = cpu->pc_state->direct;
+     if (d->stopped) {
+-        if (d->base) resize_window(cpu, 0);
++        if (d->slots) resize_window(cpu, 0);
+         d->next_check = UINT64_MAX;
+         return;
+     }
+@@ -142,6 +163,12 @@ void hv_direct_adjust(HvCpu *cpu, uint64_t available) {
+ }
+ 
+ void hv_direct_report(const HvDirect *d, unsigned index) {
++    if (d->route || d->pointer_fills)
++        fprintf(stderr, "FastMem routes CPU %u offsets=%llu aliases=%llu reused=%llu promotedPages=%llu "
++                "batches=%llu batchPages=%llu changes=%llu batchDisabled=%u singleFailures=%u\n", index,
++                (unsigned long long)d->pointer_fills, (unsigned long long)d->alias_fills,
++                (unsigned long long)d->reuses, (unsigned long long)d->promoted, (unsigned long long)d->batches,
++                (unsigned long long)d->batch_pages, (unsigned long long)d->changed, d->batch_failed, d->blocked);
+     double ms = d->interval ? 1000.0 / d->interval : 0;
+     fprintf(stderr, "FastMem costs CPU %u full=%llu user=%llu empty=%llu ranges=%llu revoked=%llu "
+             "kernelKept=%llu fullMs=%.3f userMs=%.3f rangeMs=%.3f mapMs=%.3f\n",
+@@ -170,14 +197,15 @@ void hv_direct_poll(HvCpu *cpu, uint64_t now) {
+ }
+ 
+ /* Called only via the vector-preserving bridge in enter.S. The destination
+-   is a single aligned slot wholly within our own reservation. copy=FALSE is
++   is a bounded run of aligned slots wholly within our own reservation. copy=FALSE is
+    essential: DMA, the normal TLB and all CPUs must see the same bytes. */
+-int hv_direct_alias_host(uintptr_t dst, uintptr_t src, uint64_t *ticks) {
++int hv_direct_alias_host(uintptr_t dst, uintptr_t src, uint64_t *ticks, unsigned pages) {
++    if (!pages || pages > DM_BATCH_MAX) return 0;
+     vm_address_t address = dst;
+     vm_prot_t cur = VM_PROT_NONE, max = VM_PROT_NONE;
+     mach_port_t task = mach_task_self();
+     uint64_t start = ticks ? mach_absolute_time() : 0;
+-    kern_return_t kr = vm_remap(task, &address, DM_PAGE, 0, VM_FLAGS_FIXED | VM_FLAGS_OVERWRITE,
++    kern_return_t kr = vm_remap(task, &address, pages * DM_PAGE, 0, VM_FLAGS_FIXED | VM_FLAGS_OVERWRITE,
+                                 task, src, FALSE, &cur, &max, VM_INHERIT_NONE);
+     if (ticks) *ticks += mach_absolute_time() - start;
+     if (kr != KERN_SUCCESS) return 0;
+diff --git a/core/direct.h b/core/direct.h
+index 4fd3d0379d4c0ea83ba4d3dbdab5e9d0270ff209..220f6930a9393709baf8422c6c0a6ec48f62c821 100644
+--- a/core/direct.h
++++ b/core/direct.h
+@@ -17,10 +17,29 @@
+ typedef struct HvDirectSlot {
+     uint64_t tag[3][2]; /* tag = guest page - 15, read and write */
+     const uint8_t *code;
+-    uintptr_t source;   /* only used on refill to avoid another VM operation */
++    union {
++        uintptr_t source;  /* classic aperture bookkeeping */
++        uint64_t addend;   /* hybrid and offset modes, consumed directly by the JIT */
++    };
+ } HvDirectSlot;
+ 
++enum { DM_ALIAS, DM_HYBRID, DM_OFFSET };
++enum { DM_STABLE = 3, DM_BATCH_MAX = 128 };
++/* Cold state, never touched by a translated load or store. Alias records
++   survive a tag flush, but never substitute for a successful page walk. */
++typedef struct HvRoute {
++    uint64_t page;
++    uintptr_t source, alias;
++    uint32_t region;
++    uint16_t access;
++    uint8_t heat, changing;
++} HvRoute;
++_Static_assert(sizeof(HvRoute) == 32 && offsetof(HvDirectSlot, addend) == 56, "hybrid layout");
++
+ typedef struct HvDirect {
++    HvRoute *route;
++    uint64_t pointer_fills, alias_fills, reuses, promoted, batches, batch_pages, changed;
++    unsigned batch_failed, blocked;
+     HvDirectSlot *slots;
+     uint64_t *used; /* bitmap of slots populated since the last flush */
+     uint16_t *challenger; /* admission hint only, never grants access */
+@@ -47,7 +66,7 @@ _Static_assert(offsetof(HvCpu, dm_hits) == 0x528, "diagnostic counters");
+ 
+ /* All slot edits run on the owner, including invalidation via posted TLBIs.
+    No SIMD or libc here: a light refill still has live guest vector state. */
+-int hv_direct_alias(uintptr_t dst, uintptr_t src, uint64_t *ticks);
++int hv_direct_alias(uintptr_t dst, uintptr_t src, uint64_t *ticks, unsigned pages);
+ void hv_direct_configure(HvMachine *m);
+ void hv_direct_report(const HvDirect *dm, unsigned index);
+ void hv_direct_poll(HvCpu *cpu, uint64_t now);
+@@ -58,6 +77,10 @@ void hv_direct_destroy(HvDirect *dm);
+ static inline unsigned dm_start_mb(uint64_t physical_mb) {
+     return physical_mb >= 14336 ? 512 : physical_mb >= 10240 ? 256 : 64;
+ }
++static inline unsigned dm_auto_mb(uint64_t physical_mb, uint64_t available, unsigned policy) {
++    if (policy != DM_ALIAS && physical_mb >= 14336 && available >= 3072) return 1024;
++    return dm_start_mb(physical_mb);
++}
+ static inline unsigned dm_limit_mb(uint64_t free_mb) {
+     return free_mb < 128 ? 0 : free_mb < 384 ? 64 : free_mb < 768 ? 256 : free_mb < 1280 ? 512 : 1024;
+ }
+@@ -182,6 +205,98 @@ static inline void dm_drop(HvCpu *cpu, uint64_t va, uint64_t len) {
+ static inline uint16_t dm_fingerprint(uint64_t page) {
+     return (uint16_t)((page >> 28) ^ (page >> 43)) | 0x8000;
+ }
++/* Only merge independently walked, active pages in one RAM region.
++   Matching tags in every row ensure identical live read and write rights.
++   Neither adjacent addresses alone nor heat can authorize guest access. */
++static inline int dm_neighbor(HvDirect *d, unsigned k, unsigned j) {
++    if (!dm_active(d, j)) return 0;
++    HvRoute *r = &d->route[k], *q = &d->route[j];
++    uint64_t delta = ((uint64_t)j - k) * DM_PAGE;
++    if (q->region != r->region || q->access != r->access || q->heat < DM_STABLE - 1 ||
++        q->changing || q->source == q->alias || q->page != r->page + delta ||
++        q->source != r->source + delta || dm_kernel(q->page) != dm_kernel(r->page)) return 0;
++    for (int t = 0; t < 3; ++t) for (int rw = 0; rw < 2; ++rw) {
++        uint64_t tag = d->slots[k].tag[t][rw];
++        if (d->slots[j].tag[t][rw] != (tag ? tag + delta : 0)) return 0;
++    }
++    return 1;
++}
++static inline int dm_promote(HvCpu *cpu, HvDirect *d, unsigned k) {
++    unsigned lo = k, hi = k + 1;
++    unsigned cap = d->batch_failed ? 1 : cpu->m->direct_batch;
++    if (cap > DM_BATCH_MAX) cap = DM_BATCH_MAX;
++    while (lo && hi - lo < cap && dm_neighbor(d, k, lo - 1)) --lo;
++    while (hi < d->count && hi - lo < cap && dm_neighbor(d, k, hi)) ++hi;
++    /* No candidate may currently point at an aperture being overwritten.
++       On failure the owner retains every validated RAM pointer. */
++    unsigned n = hi - lo;
++    uint64_t *ticks = cpu->m->direct_stats ? &d->map_ticks : NULL;
++    if (!hv_direct_alias(d->base + lo * DM_PAGE, d->route[lo].source, ticks, n)) {
++        for (unsigned i = lo; i < hi; ++i) d->route[i].alias = 0;
++        if (n > 1) d->batch_failed = 1;
++        else ++d->blocked;
++        d->failures++;
++        return 0;
++    }
++    d->maps++;
++    d->promoted += n;
++    if (n > 1) { d->batches++; d->batch_pages += n; }
++    for (unsigned i = lo; i < hi; ++i) {
++        HvRoute *q = &d->route[i];
++        q->alias = q->source;
++        d->slots[i].addend = d->base + i * DM_PAGE - q->page;
++    }
++    return 1;
++}
++static inline void dm_route(HvCpu *cpu, HvDirect *d, unsigned k, uint64_t page, uintptr_t source,
++                            HvRam *ram, uint64_t pg, const HvWalk *w, int table,
++                            const HvTlbEntry *e) {
++    HvRoute *r = &d->route[k];
++    HvDirectSlot *s = &d->slots[k];
++    uint64_t tag = page - HV_TLB_ADJ;
++    unsigned kernel = dm_kernel(page);
++    unsigned region = (unsigned)(ram - cpu->m->ram);
++    int writable = w->w && e->write_tag == tag && !cpu->m->watch_va && !cpu->m->watch_pa;
++    unsigned access = ((unsigned)w->attr << 8) | (table << 2) | (w->x << 1) | writable;
++    int equal = r->page == page && r->source == source && r->region == region;
++    if (!equal) {
++        /* Never reuse another address's privilege rows with a new addend. */
++        if (dm_active(d, k)) dm_revoke(cpu, d, k);
++        if (r->source) { d->changed++; r->changing = 3; }
++        r->page = page;
++        r->source = source;
++        r->region = region;
++        r->heat = 1;
++    } else if (r->access != access) {
++        r->heat = 1;
++    } else {
++        if (r->heat < DM_STABLE) r->heat++;
++        if (r->changing) r->changing--;
++    }
++    r->access = access;
++    s->code = ram->code_pages + pg;
++    s->addend = source - page;
++    if (!dm_active(d, k)) {
++        dm_index(d, k, 0, 1);
++        if (!kernel) dm_index(d, k, 1, 1);
++        dm_account(cpu, d, k, kernel, 1);
++    }
++    s->tag[table][0] = tag;
++    s->tag[table][1] = writable ? tag : 0;
++    if (cpu->m->direct_policy == DM_HYBRID && d->base) {
++        if (r->alias == source) {
++            s->addend = d->base + k * DM_PAGE - page;
++            d->reuses++;
++            d->alias_fills++;
++            return;
++        }
++        if (!r->changing && r->heat >= DM_STABLE && d->blocked < 3 && dm_promote(cpu, d, k)) {
++            d->alias_fills++;
++            return;
++        }
++    }
++    d->pointer_fills++;
++}
+ static inline void dm_fill(HvCpu *cpu, uint64_t va, int el, const HvWalk *w, HvRam *ram,
+                            uint64_t page_pa, uint64_t pg, const HvTlbEntry *e, uint64_t previous) {
+     HvDirect *d = cpu->dm;
+@@ -216,6 +331,21 @@ static inline void dm_fill(HvCpu *cpu, uint64_t va, int el, const HvWalk *w, HvR
+             return;
+         }
+     }
++    if (d->route) {
++        if (!same && dm_active(d, k) && d->route[k].page != tag + HV_TLB_ADJ) {
++            d->conflicts++;
++            uint16_t hint = dm_fingerprint(va);
++            if (d->challenger[k] != hint) {
++                d->challenger[k] = hint;
++                d->deferred++;
++                return;
++            }
++            d->evictions++;
++        }
++        d->challenger[k] = 0;
++        dm_route(cpu, d, k, tag + HV_TLB_ADJ, source, ram, pg, w, table, e);
++        return;
++    }
+     /* A one-off conflict should not evict a hot alias. A second matching
+        challenger wins. Same-VA remaps must always take effect immediately.
+        The TLB always gets the refill, even when admission is deferred. */
+@@ -242,7 +372,7 @@ static inline void dm_fill(HvCpu *cpu, uint64_t va, int el, const HvWalk *w, HvR
+         d->challenger[k] = 0;
+         dm_invalidate_slot(s);
+         s->source = 0;
+-        if (!hv_direct_alias(d->base + k * DM_PAGE, source, cpu->m->direct_stats ? &d->map_ticks : NULL)) {
++        if (!hv_direct_alias(d->base + k * DM_PAGE, source, cpu->m->direct_stats ? &d->map_ticks : NULL, 1)) {
+             d->failures++;
+             d->stopped = 1;
+             /* Mapping unavailable on this OS or memory type. Every future
+diff --git a/core/machine.h b/core/machine.h
+index ffccfba4103e5064305cc24f5d74ad0d9c68f94f..4b8cedd71c4af36a90a5790f65ba893d66fa7754 100644
+--- a/core/machine.h
++++ b/core/machine.h
+@@ -227,6 +227,7 @@ enum { HV_PHASE_RUN, HV_PHASE_TRANSLATE, HV_PHASE_HELPER, HV_PHASE_SYNC, HV_PHAS
+ typedef struct HvMachine {
+     int locks_initialized;
+     int direct_enabled, direct_stats, direct_late;
++    unsigned direct_policy, direct_batch; /* immutable for the lifetime of translated code */
+     unsigned direct_mb, direct_start;
+     HvRam ram[HV_MAX_RAM];
+     int nram;
+diff --git a/core/translate.c b/core/translate.c
+index 9bcdc89c9369e0c62f78b00586f312ff93b54313..6dcea42993bd7d4b33c58e6be47edd96e0623c96 100644
+--- a/core/translate.c
++++ b/core/translate.c
+@@ -911,11 +911,15 @@ static uint32_t direct_probe(Emit *e, int addr, int T, int U, int table, int sto
+     put(e, SUB_X(U, addr, U));
+     put(e, UBFM_X(U, U, HV_TLB_PAGE_BITS, 63));
+     fallback[n++] = e->n; put(e, CBNZ_X(U));
++    int offset = e->m->direct_policy != DM_ALIAS;
+     if (store) {
+-        /* A different CPU can turn data into code without a guest TLBI. */
+-        put(e, LDR_X(T, T, offsetof(HvDirectSlot, code)));
++        /* Fetch both fields from the slot before reusing T for the code guard. */
++        if (offset) put(e, LDP_X(T, U, T, offsetof(HvDirectSlot, code)));
++        else put(e, LDR_X(T, T, offsetof(HvDirectSlot, code)));
+         put(e, 0x08dffc00u | T << 5 | T); /* ldarb wT, [xT] */
+         fallback[n++] = e->n; put(e, CBNZ_X(T));
++    } else if (offset) {
++        put(e, LDR_X(U, T, offsetof(HvDirectSlot, addend)));
+     }
+     if (e->m->direct_stats) {
+         uint32_t off = offsetof(HvCpu, dm_hits) + (store ? 8 : 0);
+@@ -923,10 +927,12 @@ static uint32_t direct_probe(Emit *e, int addr, int T, int U, int table, int sto
+         put(e, 0x91000400u | T << 5 | T); /* add T, T, #1 */
+         put(e, STR_X(T, 28, off));
+     }
+-    put(e, LDR_X(T, 28, offsetof(HvCpu, dm_mask)));
+-    put(e, 0x8a200000u | T << 16 | addr << 5 | T); /* bic T, addr, T */
+-    put(e, LDR_X(U, 28, offsetof(HvCpu, dm_base)));
+-    put(e, SUB_X(U, U, T)); /* U = base - (addr & ~mask) */
++    if (!offset) {
++        put(e, LDR_X(T, 28, offsetof(HvCpu, dm_mask)));
++        put(e, 0x8a200000u | T << 16 | addr << 5 | T); /* bic T, addr, T */
++        put(e, LDR_X(U, 28, offsetof(HvCpu, dm_base)));
++        put(e, SUB_X(U, U, T));
++    }
+     uint32_t hit = e->n;
+     put(e, B_OP);
+     for (uint32_t i = 0; i < n; i++)
+diff --git a/ios/Henge/EngineTuning.swift b/ios/Henge/EngineTuning.swift
+index 9e43851e58614212b3152ae90d77eba0eeeec94f..fdd373ed426e6b04e6f14b4aeaed70f7d1f0e814 100644
+--- a/ios/Henge/EngineTuning.swift
++++ b/ios/Henge/EngineTuning.swift
+@@ -7,6 +7,8 @@ enum EngineTuning {
+     static let directKey = "idream.perf.directRAM"
+     static let windowKey = "idream.perf.directWindowMiB"
+     static let orderKey = "idream.perf.directFirst"
++    static let policyKey = "idream.perf.directPolicy"
++    static let batchKey = "idream.perf.directBatch"
+     static let countersKey = "idream.perf.directStats"
+     static let refreshKey = "henge.perf.hz"
+     static let superblocksKey = "henge.perf.superblocks"
+@@ -32,6 +34,10 @@ enum EngineTuning {
+         let window = d.integer(forKey: windowKey)
+         env["HV_DIRECT_MB"] = [64, 256, 512, 1024].contains(window) ? String(window) : "0"
+         env["HV_DIRECT_ORDER"] = d.bool(forKey: orderKey) ? "direct" : "tlb"
++        let policy = d.string(forKey: policyKey) ?? "hybrid"
++        env["HV_DIRECT_POLICY"] = ["alias", "offset"].contains(policy) ? policy : "hybrid"
++        let batch = d.integer(forKey: batchKey)
++        env["HV_DIRECT_BATCH"] = [1, 4, 16, 128].contains(batch) ? String(batch) : "16"
+         env["HV_DIRECT_STATS"] = d.bool(forKey: countersKey) ? "1" : "0"
+ #if os(iOS)
+         let defaultCompact = ProcessInfo.processInfo.physicalMemory < (10_000 << 20)
+diff --git a/ios/Henge/SettingsView.swift b/ios/Henge/SettingsView.swift
+index 4facd68a99f38473c0902fd98844131452800c56..9a18bc242ddaed32a78e37dbad7bf65cde48a571 100644
+--- a/ios/Henge/SettingsView.swift
++++ b/ios/Henge/SettingsView.swift
+@@ -325,12 +325,27 @@ private struct FastMemSettings: View {
+     @AppStorage(EngineTuning.directKey) private var enabled = false
+     @AppStorage(EngineTuning.windowKey) private var window = 0
+     @AppStorage(EngineTuning.orderKey) private var directFirst = false
++    @AppStorage(EngineTuning.policyKey) private var policy = "hybrid"
++    @AppStorage(EngineTuning.batchKey) private var batch = 16
+     @AppStorage(EngineTuning.countersKey) private var counters = false
+ 
+     var body: some View {
+         Toggle("Direct FastMem (Experimental)", isOn: $enabled)
+             .accessibilityIdentifier("direct-fastmem-toggle")
+         if enabled {
++            Picker("FastMem strategy", selection: $policy) {
++                Text("Hybrid").tag("hybrid")
++                Text("Cached offsets only").tag("offset")
++                Text("Classic mappings").tag("alias")
++            }
++            if policy == "hybrid" {
++                Picker("Maximum mapping batch", selection: $batch) {
++                    Text("One page (16 KiB)").tag(1)
++                    Text("64 KiB").tag(4)
++                    Text("256 KiB").tag(16)
++                    Text("2 MiB").tag(128)
++                }
++            }
+             Picker("Window per virtual CPU", selection: $window) {
+                 Text("Automatic").tag(0)
+                 Text("64 MiB").tag(64)
+@@ -343,7 +358,7 @@ private struct FastMemSettings: View {
+                 Text("FastMem first").tag(true)
+             }
+             Toggle("Log FastMem counters", isOn: $counters)
+-            Text("Automatic starts at 512 MiB on 16 GB devices. Windows reserve virtual addresses and can shrink under memory pressure. Logging affects speed.")
++            Text("Hybrid caches offsets for changing pages and maps stable pages together. On a 16 GB device with enough free memory, Automatic starts Hybrid at 1 GiB of virtual address space per CPU. The window shrinks under memory pressure. Logging affects speed.")
+                 .font(.footnote).foregroundStyle(.secondary)
+         }
+         Text("FastMem changes take effect after a full Mac shutdown and boot. Turn off if stability or speed worsens.")
+diff --git a/tests/bench_direct.c b/tests/bench_direct.c
+index 551c20a799717c8ab587eb624107fc6c99e839cd..a4f804cfb05d479bb21429fb6b76b837054b07bd 100644
+--- a/tests/bench_direct.c
++++ b/tests/bench_direct.c
+@@ -48,6 +48,17 @@ int main(int argc, char **argv) {
+         hv_cpu_reset(&guest, &machine);
+         mmu_on(&guest);
+         execute(strides[w], 200);
++#ifdef IDREAM_DIRECT_H
++        if (machine.direct_enabled && machine.direct_policy == DM_HYBRID && !machine.direct_late && w == 0) {
++            /* Replay the same compiled loads and stores after pointer to
++               aperture promotion and force revalidation between rounds. */
++            for (int j = 0; j < 3; ++j) {
++                hv_tlb_flush(&guest);
++                execute(strides[w], 200);
++            }
++            assert(guest.dm && guest.dm->promoted >= 2 && guest.dm->reuses >= 2);
++        }
++#endif
+         int n = w ? 30000 : 300000;
+         for (int i = 0; i < 5; i++) {
+             uint64_t start = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
+diff --git a/tests/test_direct.c b/tests/test_direct.c
+index 8de2b5121455b097e0c84471a3ef69c57c832c00..b1926f56857c3739f058fc2f582d40142a663042 100644
+--- a/tests/test_direct.c
++++ b/tests/test_direct.c
+@@ -17,7 +17,8 @@ static HvCpu other;
+ #endif
+ static unsigned char *ram;
+ #define PA 0x80000000ull
+-#define BYTES (32 * DM_PAGE)
++#define RAM_PAGES 256
++#define BYTES (RAM_PAGES * DM_PAGE)
+ #define DM_SIZE (cpu.dm_mask + 1)
+ #define K 0xfffffe0000010000ull
+ #define U 0x0000000123450000ull
+@@ -28,11 +29,12 @@ static int reject;
+ int hv_knob[HV_K_COUNT];
+ void hv_ret_clear(HvCpu *c) { memset(c->ret_tab, 0, sizeof c->ret_tab); }
+ void hv_cpu_kick(HvCpu *c) { c->exit_req = 1; }
+-int hv_direct_alias(uintptr_t dst, uintptr_t src, uint64_t *ticks) {
++int hv_direct_alias(uintptr_t dst, uintptr_t src, uint64_t *ticks, unsigned pages) {
+     (void)ticks;
+-    assert(dst >= mem.base && dst - mem.base <= DM_SIZE - DM_PAGE);
+-    assert(src >= (uintptr_t)ram && src - (uintptr_t)ram <= BYTES - DM_PAGE);
+-    return !reject && mmap((void *)dst, DM_PAGE, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED,
++    assert(pages && pages <= DM_BATCH_MAX && pages * DM_PAGE <= BYTES);
++    assert(dst >= mem.base && dst - mem.base <= DM_SIZE - pages * DM_PAGE);
++    assert(src >= (uintptr_t)ram && src - (uintptr_t)ram <= BYTES - pages * DM_PAGE);
++    return !reject && mmap((void *)dst, pages * DM_PAGE, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED,
+                            fd, src - (uintptr_t)ram) == (void *)dst;
+ }
+ static void setup(void) {
+@@ -44,9 +46,17 @@ static void setup(void) {
+     assert(mmap(ram, BYTES, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, fd, 0) == ram);
+     unsigned mb = getenv("HV_DIRECT_MB") ? atoi(getenv("HV_DIRECT_MB")) : 512;
+     assert(mb == 64 || mb == 256 || mb == 512 || mb == 1024);
++    const char *policy = getenv("HV_DIRECT_POLICY");
++    m.direct_policy = !policy || !strcmp(policy, "alias") ? DM_ALIAS :
++                      !strcmp(policy, "offset") ? DM_OFFSET : DM_HYBRID;
++    m.direct_batch = getenv("HV_DIRECT_BATCH") ? atoi(getenv("HV_DIRECT_BATCH")) : 16;
+     mem.size = mb * DM_MIB;
+     cpu.dm_mask = mem.size - 1;
+     mem.count = mem.size / DM_PAGE;
++    if (m.direct_policy != DM_ALIAS) {
++        mem.route = calloc(mem.count, sizeof *mem.route);
++        assert(mem.route);
++    }
+     mem.slots = calloc(mem.count, sizeof *mem.slots);
+     mem.used = calloc(mem.count / 64, sizeof *mem.used);
+     mem.challenger = calloc(mem.count, sizeof *mem.challenger);
+@@ -56,9 +66,9 @@ static void setup(void) {
+     assert(mem.base != (uintptr_t)MAP_FAILED);
+     m.direct_enabled = 1;
+     m.nram = 1;
+-    m.ram[0] = (HvRam){.pa=PA,.size=BYTES,.host=ram,.npages=32};
+-    m.ram[0].code_pages = calloc(32, 1);
+-    m.ram[0].whint = calloc(32 * HV_MAX_CPUS, 8);
++    m.ram[0] = (HvRam){.pa=PA,.size=BYTES,.host=ram,.npages=RAM_PAGES};
++    m.ram[0].code_pages = calloc(RAM_PAGES, 1);
++    m.ram[0].whint = calloc(RAM_PAGES * HV_MAX_CPUS, 8);
+     assert(m.ram[0].code_pages && m.ram[0].whint);
+     cpu.m = &m;
+     cpu.pc_state = &m.percpu[0];
+@@ -82,7 +92,8 @@ static void setup(void) {
+     assert(ram != MAP_FAILED && !hv_machine_add_ram(&m, PA, BYTES, ram, 0));
+     hv_cpu_reset(&cpu, &m);
+     hv_cpu_reset_index(&other, &m, 1);
+-    assert(other.dm && cpu.dm && cpu.dm_base != other.dm_base);
++    assert(other.dm && cpu.dm && other.dm_slots != cpu.dm_slots);
++    if (m.direct_policy != DM_OFFSET) assert(cpu.dm_base && cpu.dm_base != other.dm_base);
+ }
+ #endif
+ static uint64_t *pt(unsigned p) { return (uint64_t *)(ram + p * DM_PAGE); }
+@@ -107,6 +118,7 @@ static uint64_t *probe(HvCpu *c, uint64_t va, int table, int store) {
+     HvDirectSlot *s = &c->dm->slots[DM_SLOT(c->dm, va)];
+     uint64_t tag = s->tag[table][store];
+     if (!tag || va - tag >= DM_PAGE || (store && *s->code)) return NULL;
++    if (c->dm->route) return (uint64_t *)(va + s->addend);
+     return (uint64_t *)(c->dm_base + (va & c->dm_mask));
+ }
+ static void read_ok(HvCpu *c, uint64_t va, int el, int pg) {
+@@ -115,6 +127,7 @@ static void read_ok(HvCpu *c, uint64_t va, int el, int pg) {
+     assert(probe(c, va, hv_tlb_table(c, el), 0));
+ }
+ int main(void) {
++    assert(!setenv("HV_DIRECT_POLICY", "alias", 1));
+     assert(dm_start_mb(15416) == 512 && dm_start_mb(11264) == 256 && dm_start_mb(8000) == 64);
+     assert(dm_limit_mb(127) == 0 && dm_limit_mb(128) == 64 && dm_limit_mb(384) == 256);
+     assert(dm_limit_mb(768) == 512 && dm_limit_mb(1280) == 1024);
+diff --git a/tests/test_engine_tuning.swift b/tests/test_engine_tuning.swift
+index 70ab042108d4173a8b665ccefa2cb0acaa5f770d..d131f9b162934629d4d984df1448a187ee554903 100644
+--- a/tests/test_engine_tuning.swift
++++ b/tests/test_engine_tuning.swift
+@@ -35,6 +35,18 @@ struct EngineTuningTests {
+         expect(environment("HV_DIRECT_MB") == "0", "Automatic window")
+         expect(environment("HV_DIRECT_ORDER") == "tlb", "Standard TLB first")
+         expect(environment("HV_DIRECT_STATS") == "0", "Diagnostics disabled")
++        expect(environment("HV_DIRECT_POLICY") == "hybrid", "Hybrid default")
++        expect(environment("HV_DIRECT_BATCH") == "16", "256 KiB default batch")
++        for mode in ["offset", "alias", "hybrid", "other"] {
++            preferences.set(mode, forKey: EngineTuning.policyKey)
++            EngineTuning.apply(defaults: preferences, documents: documents)
++            expect(environment("HV_DIRECT_POLICY") == (mode == "other" ? "hybrid" : mode), "Strategy selection")
++        }
++        for count in [1, 4, 16, 128, 900] {
++            preferences.set(count, forKey: EngineTuning.batchKey)
++            EngineTuning.apply(defaults: preferences, documents: documents)
++            expect(environment("HV_DIRECT_BATCH") == (count == 900 ? "16" : String(count)), "Batch validation")
++        }
+         preferences.set(true, forKey: EngineTuning.directKey)
+         preferences.set(true, forKey: EngineTuning.orderKey)
+         preferences.set(true, forKey: EngineTuning.countersKey)
+diff --git a/tests/test_hybrid.c b/tests/test_hybrid.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..2ccfc41b75126db6c4ea4de380fff6c21a58fa50
+--- /dev/null
++++ b/tests/test_hybrid.c
+@@ -0,0 +1,164 @@
++/* The same walk and coherence assertions exercise Mach on Apple Silicon
++   and shared-file mappings with injected failures under Linux. */
++#define main classic_suite
++#include "test_direct.c"
++#undef main
++#include <time.h>
++
++static uint64_t ns(void) {
++    struct timespec t;
++    clock_gettime(CLOCK_MONOTONIC, &t);
++    return (uint64_t)t.tv_sec * 1000000000 + t.tv_nsec;
++}
++static void fill(uint64_t va, unsigned pg, int ro) {
++    map_page(va, pg, ro ? 2 : 0, 0);
++    assert(!probe(&cpu, va, 1, 0));
++    read_ok(&cpu, va, 1, pg);
++    assert(!!probe(&cpu, va, 1, 1) == !ro);
++    assert(!probe(&cpu, va, 0, 0) && !probe(&cpu, va, 2, 0));
++}
++static void stable(void) {
++    HvDirect *d = cpu.dm;
++    unsigned n = 128;
++    for (unsigned round = 0; round < 3; ++round) {
++        for (unsigned i = 0; i < n; ++i) {
++            uint64_t va = K + i * DM_PAGE;
++            fill(va, 16+i, 0);
++            *probe(&cpu, va, 1, 1) = i + 37;
++            assert(pt(16+i)[0] == i + 37);
++        }
++        if (round < 2 && d->route) assert(!d->maps);
++    }
++    unsigned cap = m.direct_batch;
++    if (m.direct_policy == DM_HYBRID) {
++        assert(d->maps == n / cap && d->promoted == n);
++        assert(d->batch_pages == (cap > 1 ? n : 0));
++    } else assert(d->maps == (m.direct_policy == DM_ALIAS ? n : 0));
++    uint64_t before = d->maps;
++    for (unsigned i = 0; i < n; ++i) {
++        uint64_t va = K + i * DM_PAGE;
++        uint64_t *a = probe(&cpu, va, 1, 1);
++        assert(a && *a == i + 37);
++        if (m.direct_policy == DM_OFFSET) assert(a == pt(16+i));
++        else assert((uintptr_t)a == d->base + (va & cpu.dm_mask));
++        pt(16+i)[0] = i + 21;
++        assert(*a == i + 21);
++    }
++    /* A single-page revocation inside a promoted run cannot grant access
++       via a neighbor. A same-backing readmission needs no remap. */
++    fill(K+DM_PAGE, 17, 1);
++    assert(d->maps == before && probe(&cpu, K, 1, 1) && probe(&cpu, K+2*DM_PAGE, 1, 1));
++    if (d->route) {
++        fill(K+DM_PAGE, 200, 0);
++        assert(probe(&cpu,K+DM_PAGE,1,1) == pt(200));
++        *probe(&cpu,K+DM_PAGE,1,1) = 113;
++        assert(pt(200)[0] == 113 && pt(17)[0] == 22);
++        fill(K+DM_PAGE, 17, 0);
++        assert(d->maps == before && *probe(&cpu,K+DM_PAGE,1,1) == 22);
++        m.ram[0].code_pages[17] = 1;
++        assert(!probe(&cpu, K+DM_PAGE, 1, 1));
++        m.ram[0].code_pages[17] = 0;
++    }
++    printf("stable,%u,%u,%llu,%llu\n",m.direct_policy,cap,(unsigned long long)before,
++        (unsigned long long)d->batch_pages);
++}
++static void boundary(void) {
++    uint64_t va = K + 192 * DM_PAGE;
++    for (int pass=0; pass<2; ++pass) {
++        fill(va, 152, 0);
++        fill(va+DM_PAGE, 153, 1);
++        fill(va+2*DM_PAGE, 156, 0);
++        fill(va+3*DM_PAGE, 158, 0);
++    }
++    uint64_t n = cpu.dm->promoted;
++    fill(va, 152, 0);
++    fill(va+2*DM_PAGE, 156, 0);
++    assert(cpu.dm->promoted == n + 2);
++    assert(probe(&cpu,va+DM_PAGE,1,0) == pt(153) && !probe(&cpu,va+DM_PAGE,1,1));
++    assert(probe(&cpu,va+3*DM_PAGE,1,0) == pt(158));
++    /* User invalidation and exact-slot collision across the two halves. */
++    uint64_t low = va & cpu.dm_mask;
++    map_page(low, 152, 1, 0);
++    assert(!hv_tlb_refill(&cpu,low,512)); /* first challenger may be deferred */
++    assert(!hv_tlb_refill(&cpu,low,512));
++    read_ok(&cpu,low,0,152);
++    assert(!probe(&cpu,va,1,0));
++    cpu.pstate_extra = HV_PSTATE_PAN;
++    assert(hv_tlb_refill(&cpu,low,516) && !probe(&cpu,low,2,0));
++    cpu.pstate_extra = 0;
++    hv_tlb_flush_user(&cpu);
++    assert(!probe(&cpu,low,0,0) && probe(&cpu,va+DM_PAGE,1,0));
++}
++#ifdef __linux__
++static void rejected(void) {
++    uint64_t va = K + 256 * DM_PAGE;
++    for (int pass=0; pass<2; ++pass) {
++        fill(va, 202, 0);
++        fill(va+DM_PAGE, 203, 0);
++    }
++    reject = 1;
++    for (int i=0; i<8; i++) fill(va,202,0);
++    assert(cpu.dm->blocked == 3 && cpu.dm->batch_failed == (m.direct_batch > 1));
++    assert(probe(&cpu,va,1,1)==pt(202) && probe(&cpu,va+DM_PAGE,1,0)==pt(203));
++    assert(!cpu.dm->stopped);
++    reject = 0;
++}
++#endif
++/* Force backing churn through the actual refill path. No guest execution
++   times are inferred from this deliberately adversarial microbenchmark. */
++static void churn(void) {
++    uint64_t va = K + 384 * DM_PAGE;
++    for (int sample = -1; sample < 7; ++sample) {
++        uint64_t before = cpu.dm->maps, start = ns();
++        for (unsigned i = 0; i < 2048; ++i) {
++            unsigned pg = 212 + i % 8;
++            fill(va,pg,0);
++            *probe(&cpu,va,1,1) = 3*i + 23;
++            assert(pt(pg)[0] == 3*i + 23);
++        }
++        uint64_t elapsed = ns() - start;
++        uint64_t calls = cpu.dm->maps - before;
++        assert(calls == (m.direct_policy == DM_ALIAS ? 2048 : 0));
++        if (sample >= 0) printf("churn,%u,%d,%llu,%llu\n",m.direct_policy,sample,
++            (unsigned long long)calls,(unsigned long long)elapsed);
++    }
++}
++int main(void) {
++    assert(dm_auto_mb(15416, 11000, DM_HYBRID) == 1024);
++    assert(dm_auto_mb(15416, 2000, DM_HYBRID) == 512);
++    assert(dm_auto_mb(15416, 11000, DM_ALIAS) == 512);
++    assert(dm_auto_mb(8000, 11000, DM_HYBRID) == 64);
++    setup();
++    configure(&cpu);
++    m.direct_late = 0;
++    stable();
++    churn();
++    if (m.direct_policy == DM_HYBRID) {
++        boundary();
++#ifdef __linux__
++        rejected();
++#endif
++    }
++    hv_tlb_flush(&cpu);
++    assert(!cpu.dm->top[0] && !cpu.dm->live[0] && !cpu.dm->live[1]);
++#ifdef __linux__
++    free(mem.route);
++    free(mem.slots);
++    free(mem.used);
++    free(mem.challenger);
++    free(m.ram[0].code_pages);
++    free(m.ram[0].whint);
++    assert(!munmap((void *)mem.base, mem.size));
++    close(fd);
++#else
++    configure(&other);
++    read_ok(&other,K,1,16);
++    assert(*probe(&other,K,1,0)==21);
++    uint64_t seq = hv_cpu_post_tlbi(&other, 0, 8, 3, 3, (K >> 12) & 0xfffffffffffull);
++    hv_cpu_process_requests(&other);
++    assert(other.pc_state->ack_seq == seq && !probe(&other,K,1,0));
++    hv_machine_free(&m);
++#endif
++    munmap(ram, BYTES);
++    return 0;
++}
