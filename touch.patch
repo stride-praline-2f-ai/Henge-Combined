@@ -1,0 +1,266 @@
+diff --git a/devices/pvg_lite.c b/devices/pvg_lite.c
+index 4bff91b95986e791827c70fe2665b92b3d59ae7e..248dcdcacf5a43c72b65e384f591f0493ce7a870 100644
+--- a/devices/pvg_lite.c
++++ b/devices/pvg_lite.c
+@@ -418,6 +418,10 @@ void hv_pvg_lite_set_layer(HvPvgLite *p, void *layer) {
+     if (previous) CFRelease(previous);
+ }
+ 
++void hv_pvg_lite_touch_cursor(HvPvgLite *p, int hidden) {
++    if (p) hv_pvg_metal_touch_cursor(atomic_load_explicit(&p->metal, memory_order_acquire), hidden);
++}
++
+ void hv_pvg_lite_set_cursor_style(HvPvgLite *p, int scale, int sharp) {
+     HvPvgMetal *metal = p ? atomic_load_explicit(&p->metal, memory_order_acquire) : NULL;
+     hv_pvg_metal_set_cursor_style(metal, scale, sharp);
+diff --git a/devices/pvg_lite.h b/devices/pvg_lite.h
+index c1ba9360dbafd96bba7c62750173846168a05b89..a7252b10a259ae55e1a21ccbfe12e3904ed3fe36 100644
+--- a/devices/pvg_lite.h
++++ b/devices/pvg_lite.h
+@@ -37,7 +37,9 @@ int hv_pvg_lite_old_driver(HvPvgLite *p);
+ const uint8_t *hv_pvg_lite_surface(HvPvgLite *p, uint32_t mapping);
+ void hv_pvg_metal_unmap(HvPvgMetal *m, uint32_t mapping);
+ void hv_pvg_metal_cursor_moved(HvPvgMetal *m);
++void hv_pvg_metal_touch_cursor(HvPvgMetal *m, int hidden);
+ void hv_pvg_metal_set_cursor_style(HvPvgMetal *m, int scale, int sharp);
++void hv_pvg_lite_touch_cursor(HvPvgLite *p, int hidden);
+ void hv_pvg_lite_set_cursor_style(HvPvgLite *p, int scale, int sharp);
+ /* Frames go to this CAMetalLayer from now on, drawn by the GPU. Any thread. */
+ void hv_pvg_metal_set_layer(HvPvgMetal *m, void *layer);
+diff --git a/devices/pvg_metal.m b/devices/pvg_metal.m
+index e8e592fe05e47a8c14a8eeca3bdcf50b0ef90fba..81ee18f16f0fa7f4d441cfd50630567552d05879 100644
+--- a/devices/pvg_metal.m
++++ b/devices/pvg_metal.m
+@@ -199,6 +199,7 @@ enum { OBJ_BUFFER = 1, OBJ_TEXTURE = 2, OBJ_FUNCTION = 6, OBJ_SERIALIZED = 7, OB
+     uint32_t cursor_w, cursor_h, cursor_stride;
+     int cursor_hot_x, cursor_hot_y;
+     BOOL cursor_shown;
++    _Atomic int touch_hidden; /* host overlay only, independent of guest state */
+     int drawn_x, drawn_y, drawn_w, drawn_h; /* where it is on the frame now */
+     double last_capture;
+     /* A frame that came too soon after the last: shown shortly, for it may be the last for a long while. */
+@@ -2452,7 +2453,7 @@ static const uint8_t *half_to_byte(void) {
+     for (int y = drawn_y; y < drawn_y + drawn_h; y++) memcpy(frame + (size_t)y * w * 4 + (size_t)drawn_x * 4, base + (size_t)y * w * 4 + (size_t)drawn_x * 4, (size_t)drawn_w * 4);
+     drawn_w = drawn_h = 0;
+     const uint8_t *page = hv_pvg_lite_display_page(lite);
+-    if (!page || !cursor || !(cursor_shown || page[0xe04])) return;
++    if (atomic_load(&touch_hidden) || !page || !cursor || !(cursor_shown || page[0xe04])) return;
+     uint32_t where = __atomic_load_n((const uint32_t *)(page + 0xe00), __ATOMIC_ACQUIRE);
+     if (getenv("HV_PVG_CURSOR_LOG")) {
+         static uint32_t last;
+@@ -2705,7 +2706,7 @@ static NSString *const screen_shaders = @"#include <metal_stdlib>\n"
+         [e drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
+         const uint8_t *page = hv_pvg_lite_display_page(lite);
+         uint32_t where = page ? __atomic_load_n((const uint32_t *)(page + 0xe00), __ATOMIC_ACQUIRE) : 0xffffffff;
+-        if (ctex && where != 0xffffffff && (shown || page[0xe04])) {
++        if (!atomic_load(&touch_hidden) && ctex && where != 0xffffffff && (shown || page[0xe04])) {
+             const float scale = cursor_scale();
+             float x = (float)(where & 0xffff) - hx * scale, y = (float)(where >> 16) - hy * scale;
+             float cw = cw0 * scale, ch = ch0 * scale;
+@@ -3030,6 +3031,14 @@ void hv_pvg_metal_cursor_moved(HvPvgMetal *m) {
+     });
+ }
+ 
++void hv_pvg_metal_touch_cursor(HvPvgMetal *m, int hidden) {
++    if (!m) return;
++    HvReplay *r = (__bridge HvReplay *)m;
++    if (atomic_load(&r->touch_hidden) == hidden) return;
++    if (atomic_exchange(&r->touch_hidden, hidden) != hidden)
++        hv_pvg_metal_cursor_moved(m); /* erase/restore even over a static desktop */
++}
++
+ void hv_pvg_metal_set_cursor_style(HvPvgMetal *m, int scale, int sharp) {
+     if (scale >= 1 && scale <= 3) atomic_store_explicit(&hv_cursor_scale_val, scale, memory_order_relaxed);
+     atomic_store_explicit(&hv_cursor_sharp_val, sharp ? 1 : 0, memory_order_relaxed);
+diff --git a/host/vm.c b/host/vm.c
+index ec0c61b59b612170c09037b00c6223395ba04cf2..d6b46c6958731eb7619f12a3d060eb052d09791d 100644
+--- a/host/vm.c
++++ b/host/vm.c
+@@ -827,6 +827,10 @@ void hv_vm_mouse_scroll(int dx, int dy) {
+     hv_xhci_scroll(board.usb, dx, dy);
+ }
+ 
++void hv_vm_touch_cursor(int hidden) {
++    hv_pvg_lite_touch_cursor(board.pvg, hidden);
++}
++
+ void hv_vm_set_cursor_style(int scale, int sharp) {
+     hv_pvg_lite_set_cursor_style(board.pvg, scale, sharp);
+ }
+diff --git a/host/vm.h b/host/vm.h
+index b684dc8b89e7abb040db866e74d042d90ef86513..d2f538dbc91501ec497d33eb38f560e58aeccd1e 100644
+--- a/host/vm.h
++++ b/host/vm.h
+@@ -103,6 +103,7 @@ void hv_vm_mouse_button(int button, int down); /* 0 left, 1 right, 2 middle */
+ void hv_vm_mouse_wheel(int dy);
+ void hv_vm_mouse_hwheel(int dx);
+ void hv_vm_mouse_scroll(int dx, int dy);
++void hv_vm_touch_cursor(int hidden);
+ void hv_vm_set_cursor_style(int scale, int sharp);
+ /* The Magic Trackpad 2 on the USB bus: a finger on it. phase: 0 down, 1 move, 2 up; id a
+    stable 1..15 per touch; x, y in sensor units (HV_TP_SENSOR_* in devices/xhci.h).
+diff --git a/ios/Henge/Native/henge-vm.c b/ios/Henge/Native/henge-vm.c
+index a80f22981e5de4ffe955e09b624a3654650bd768..83d871a2ba36c11f73e06c6410f24fb9f1aa1ed8 100644
+--- a/ios/Henge/Native/henge-vm.c
++++ b/ios/Henge/Native/henge-vm.c
+@@ -479,19 +479,28 @@ void henge_vm_key_hid(uint8_t usage, int down) {
+ }
+ void henge_vm_mouse_move(int dx, int dy) {
+     if (!lock_running()) return;
++    hv_vm_touch_cursor(0);
+     hv_vm_mouse_move(dx, dy);
+     pthread_rwlock_unlock(&api_lock);
+ }
+ void henge_vm_mouse_button(int button, int down) {
+     if (!lock_running()) return;
++    hv_vm_touch_cursor(0);
+     hv_vm_mouse_button(button, down);
+     pthread_rwlock_unlock(&api_lock);
+ }
+ void henge_vm_mouse_scroll(int dx, int dy) {
+     if (!lock_running()) return;
++    hv_vm_touch_cursor(0);
+     hv_vm_mouse_scroll(dx, dy);
+     pthread_rwlock_unlock(&api_lock);
+ }
++void henge_vm_touch_cursor(int hidden) {
++    if (!lock_running()) return;
++    hv_vm_touch_cursor(hidden);
++    pthread_rwlock_unlock(&api_lock);
++}
++
+ void henge_vm_set_cursor_style(int scale, int sharp) {
+     pthread_rwlock_rdlock(&api_lock);
+     hv_vm_set_cursor_style(scale, sharp);
+diff --git a/ios/Henge/Native/henge-vm.h b/ios/Henge/Native/henge-vm.h
+index 0a084b04d10b7a1209a89ac99cb63fabbdc33341..da4d6b5ddd55e794b0fb59997a1836214c411914 100644
+--- a/ios/Henge/Native/henge-vm.h
++++ b/ios/Henge/Native/henge-vm.h
+@@ -111,6 +111,7 @@ void henge_vm_mouse_move(int dx, int dy);
+ void henge_vm_mouse_button(int button, int down);
+ /* Wheel units: dy > 0 up, dx > 0 right. */
+ void henge_vm_mouse_scroll(int dx, int dy);
++void henge_vm_touch_cursor(int hidden);
+ void henge_vm_set_cursor_style(int scale, int sharp);
+ /* The Magic Trackpad 2 the Mac sees on its USB bus: a finger on it. phase: 0 down, 1 move, 2 up;
+    finger a stable 1..15 per touch; x, y sensor units 0..8134, 0..5206. ts_ms is the touch
+diff --git a/ios/Henge/SillTouchEngine.swift b/ios/Henge/SillTouchEngine.swift
+index 6f4afd77792969355f4c2cff960561a3b36c4eed..99fada98f01f6de1ee9a6fb3cb4bab5cec08f395 100644
+--- a/ios/Henge/SillTouchEngine.swift
++++ b/ios/Henge/SillTouchEngine.swift
+@@ -59,6 +59,8 @@ final class SillTouchEngine {
+     static let fourFingerMaxTravel: CGFloat = 64.0
+     static let threeFingerDragSlop: CGFloat = 5.0
+     static let directScrollSlop: CGFloat = 16.0
++    static let directDragDelay: TimeInterval = 0.16
++    static let directDragDistance: CGFloat = 6.0
+ 
+     struct Finger {
+         let token: Int
+@@ -367,7 +369,16 @@ final class SillTouchEngine {
+             return (actions, cancelHold, false)
+         }
+ 
+-        // Direct Touch Pointer mode.
++        // A short, steady press then motion starts a left drag. The normal
++        // hold timer still owns stationary right clicks. A swipe that has
++        // already started scrolling can never become a drag mid-gesture.
++        if !directHeld && !directMovedPastSlop && !directScrolling && !doubleTapArmed,
++           fingers.count == 1, mostFingers == 1, matchedCount == 1,
++           frameTimestamp - fingers[0].initialTimestamp >= Self.directDragDelay,
++           hypot(fingers[0].lastPoint.x - startPoint.x, fingers[0].lastPoint.y - startPoint.y) >= Self.directDragDistance {
++            directHeld = true
++            actions.append(.hapticLight)
++        }
+         if !directMovedPastSlop && travelled >= Self.directScrollSlop {
+             directMovedPastSlop = true
+             if doubleTapArmed && !directHeld && fingers.count == 1 && mostFingers == 1 {
+@@ -383,6 +394,9 @@ final class SillTouchEngine {
+             let absPt = Self.absolutePoint(location: pt, in: screenRect, fallbackSize: viewSize)
+             directLastAbs = absPt
+             if directHeld {
++                if !directDragging && hypot(pt.x - startPoint.x, pt.y - startPoint.y) < Self.directDragDistance {
++                    return (actions, false, false)
++                }
+                 if !directDragging {
+                     directDragging = true
+                     actions.append(.absolutePointer(x: directAnchorAbs.x, y: directAnchorAbs.y, buttons: 1))
+diff --git a/ios/Henge/Trackpad.swift b/ios/Henge/Trackpad.swift
+index 19b63c60c46bd66c832a10170e8247cc4c4e6722..a283f94a4df94ffae152003bd68d10f69ed7c702 100644
+--- a/ios/Henge/Trackpad.swift
++++ b/ios/Henge/Trackpad.swift
+@@ -70,6 +70,7 @@ struct Trackpad: UIViewRepresentable {
+         required init?(coder: NSCoder) { fatalError("made in code") }
+ 
+         func setTouchMode(_ mode: TrackpadTouchMode) {
++            if mode == .trackpad && engine.mode != mode { henge_vm_touch_cursor(0) }
+             let result = engine.switchMode(to: mode, tsMs: SillTouchEngine.ms(ProcessInfo.processInfo.systemUptime))
+             if result.cancelHoldTimer { cancelHold() }
+             if result.cancelFourFingerHoldTimer { cancelFourFingerHold() }
+@@ -92,6 +93,7 @@ struct Trackpad: UIViewRepresentable {
+             let samples = makeSamples(touches)
+             guard !samples.isEmpty else { return }
+             flushPendingClickRelease()
++            henge_vm_touch_cursor(engine.mode == .directPointer ? 1 : 0)
+             if engine.activeFingerCount == 0 {
+                 lightBuzz.prepare()
+                 mediumBuzz.prepare()
+@@ -134,7 +136,12 @@ struct Trackpad: UIViewRepresentable {
+         }
+ 
+         override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+-            endTouches(touches)
++            guard engine.mode == .directPointer else { endTouches(touches); return }
++            guard touches.contains(where: { $0.type != .indirectPointer }) else { return }
++            cancelHold()
++            cancelFourFingerHold()
++            flushPendingClickRelease()
++            execute(engine.cancelAll(tsMs: SillTouchEngine.ms(ProcessInfo.processInfo.systemUptime)).actions)
+         }
+ 
+         private func endTouches(_ touches: Set<UITouch>) {
+diff --git a/tests/test_sill_controls.swift b/tests/test_sill_controls.swift
+index 06b2102e8952552f83285d361be5c6e327b9c1a7..978e4023f1ad3aa06b67181313946a190949dcb0 100644
+--- a/tests/test_sill_controls.swift
++++ b/tests/test_sill_controls.swift
+@@ -209,6 +209,40 @@ struct SillControlsTests {
+         let mappedMid = SillTouchEngine.absolutePoint(location: CGPoint(x: 500, y: 350), in: screenRect, fallbackSize: viewSize)
+         expect(mappedMid.x == 16384 && mappedMid.y == 16384, "screenRect center maps accurately to 0...32767 midpoint")
+ 
++        // First-touch hold-to-drag keeps both quick swipes and right clicks.
++        let fast = SillTouchEngine(mode: .directPointer)
++        let origin = CGPoint(x: 500, y: 350)
++        func beginTouch(_ t: TimeInterval) {
++            _ = fast.touchesBegan([SillTouchSample(token: 71, location: origin, previousLocation: origin, timestamp: t)],
++                viewSize: viewSize, screenRect: screenRect, tapsClick: true, now: t)
++        }
++        func moveTouch(_ t: TimeInterval, _ x: CGFloat) -> [SillTouchAction] {
++            fast.touchesMoved([SillTouchSample(token: 71, location: CGPoint(x: x, y: 350), previousLocation: origin, timestamp: t)],
++                viewSize: viewSize, screenRect: screenRect, tapsClick: true, pointerSpeed: 1,
++                scrollSpeed: 0.3, reverseScrolling: false, frameTimestamp: t).actions
++        }
++        beginTouch(20)
++        _ = moveTouch(20.17, 502)
++        expect(!fast.directDragging, "Minor jitter does not start a drag")
++        let early = moveTouch(20.19, 900)
++        expect(fast.directDragging && early.contains(.absolutePointer(x: 16384, y: 16384, buttons: 1))
++               && early.contains(.absolutePointer(x: 32767, y: 16384, buttons: 1)), "First press drags from anchor")
++        let released = fast.touchesEnded([71], tapsClick: true, tsMs: 20240, now: 20.24)
++        expect(released.actions.contains(.absolutePointer(x: 32767, y: 16384, buttons: 0)), "Early drag releases")
++        beginTouch(21)
++        _ = moveTouch(21.10, 535)
++        _ = moveTouch(21.25, 560)
++        expect(fast.directScrolling && !fast.directDragging, "Ongoing swipe stays a scroll")
++        _ = fast.touchesEnded([71], tapsClick: true, tsMs: 21300, now: 21.3)
++        beginTouch(22)
++        _ = moveTouch(22.2, 520)
++        expect(fast.cancelAll(tsMs: 22210).actions.contains(.absoluteCancel), "Interrupted drag releases without a click")
++        beginTouch(23)
++        _ = fast.fireHoldTimer()
++        _ = moveTouch(23.46, 503)
++        let stationary = fast.touchesEnded([71], tapsClick: true, tsMs: 23500, now: 23.5)
++        expect(stationary.actions.contains(.absolutePointer(x: 16384, y: 16384, buttons: 2)), "Stationary hold tolerates jitter")
++
+         let direct = SillTouchEngine(mode: .directPointer)
+         // 1-finger tap -> left click at touched absolute position.
+         let db = direct.touchesBegan(

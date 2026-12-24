@@ -1,7 +1,7 @@
-name: Clean iDream direct FastMem
+name: iDream FastMem and Direct Touch
 on:
   push:
-    branches: [experiment/idream-direct-fastmem]
+    branches: [experiment/idream-direct-touch]
   workflow_dispatch:
 permissions:
   contents: read
@@ -46,11 +46,13 @@ jobs:
           make -f Makefile -f "$RUNNER_TEMP/stock.mk" stock-bench
           rm tests/bench_direct.c
           test -z "$(git status --porcelain)"
-      - name: Apply only the direct mapping change
+      - name: Apply FastMem and Direct Touch to clean upstream
         run: |
           set -euo pipefail
           git apply --check ../overlay/direct.patch
           git apply ../overlay/direct.patch
+          git apply --check ../overlay/touch.patch
+          git apply ../overlay/touch.patch
           git diff --check
           make clean
       - name: Cross compile iPhoneOS engine
@@ -63,7 +65,7 @@ jobs:
           ulimit -s 65520
           make -j3 build/test_mem build/test_mmu build/test_jit build/test_exc
           for t in test_mmu test_mem test_jit test_exc; do build/$t > "$RUNNER_TEMP/patched-$t.log" || { tail -80 "$RUNNER_TEMP/patched-$t.log"; exit 1; }; tail -2 "$RUNNER_TEMP/patched-$t.log"; done
-          make test-engine-tuning
+          make test-engine-tuning test-sill-controls
           export HV_DIRECT=1 HV_DIRECT_STATS=1 HV_DIRECT_ORDER=direct HV_DIRECT_MB=512
           for layout in 0 1; do
             for group in 0 1; do
@@ -130,7 +132,7 @@ jobs:
           export HUSK="$GITHUB_WORKSPACE/Husk"
           export IOS_DEPS="$HUSK/build/ios-arm64/sysroot"
           export HENGE_RELEASE_ROOT="$GITHUB_WORKSPACE/output"
-          export HENGE_IPA_OUT="$HENGE_RELEASE_ROOT/iDream-Direct-M4.ipa"
+          export HENGE_IPA_OUT="$HENGE_RELEASE_ROOT/iDream-Direct-Touch.ipa"
           mkdir -p "$HENGE_RELEASE_ROOT"
           find . -name '*.sh' -exec chmod +x {} +
           zsh ios/scripts/fetch_deps.sh
@@ -142,8 +144,8 @@ jobs:
         run: |
           set -euo pipefail
           cd "$GITHUB_WORKSPACE/output"
-          unzip -tq iDream-Direct-M4.ipa
-          unzip -q iDream-Direct-M4.ipa -d "$RUNNER_TEMP/verify"
+          unzip -tq iDream-Direct-Touch.ipa
+          unzip -q iDream-Direct-Touch.ipa -d "$RUNNER_TEMP/verify"
           app="$RUNNER_TEMP/verify/Payload/Henge.app"
           exe=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")
           xcrun lipo -verify_arch arm64 "$app/$exe"
@@ -153,15 +155,16 @@ jobs:
           grep -F 'Direct FastMem (Experimental)' "$RUNNER_TEMP/strings"
           grep -F 'HV_DIRECT_MB' "$RUNNER_TEMP/strings"
           grep -F 'HV_DIRECT_ORDER' "$RUNNER_TEMP/strings"
-          shasum -a 256 iDream-Direct-M4.ipa benchmarks.csv | tee SHA256SUMS
+          shasum -a 256 iDream-Direct-Touch.ipa benchmarks.csv | tee SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
-          name: iDream-Direct-M4
+          name: iDream-Direct-Touch
           path: |
-            output/iDream-Direct-M4.ipa
+            output/iDream-Direct-Touch.ipa
             output/SHA256SUMS
             output/benchmarks.csv
             overlay/direct.patch
+            overlay/touch.patch
             overlay/README.md
           if-no-files-found: error
           retention-days: 14

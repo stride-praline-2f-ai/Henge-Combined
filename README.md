@@ -1,3 +1,9 @@
+# Direct Touch edition
+
+This IPA includes the same optional FastMem engine and the separate touch.patch. Apply both patches in order to the pinned upstream source. Use **Direct Touch Pointer** in the Mac session. Start moving promptly for a one-finger swipe. Hold still for 0.16 seconds before moving at least six points to drag from the original contact. Stationary long press retains the existing 0.42-second right click. Two-finger scrolling and trackpad gestures remain available.
+
+Touch hides the Mac cursor overlay until mouse input or trackpad mode. Both Metal and the software presenter honour the override. The guest pointer position, button state and cursor image belong to the guest as before. Cursors drawn by individual Mac applications into their own content can remain visible. The Swift tests exercise gesture decisions. Physical touch and cursor presentation require device testing.
+
 # iDream with optional direct-mapped guest RAM
 
 This standalone patch applies to [JacobSalih/iDream at ce54699322b4](https://github.com/JacobSalih/iDream/tree/ce54699322b49cb532c6ab3801e3179d02cc35b4). The workflow checks out that exact revision. It imports no engine, UI, workflow or restore patches from other iDream or Henge forks. Build dependencies come from the upstream Husk project pinned in the workflow.
