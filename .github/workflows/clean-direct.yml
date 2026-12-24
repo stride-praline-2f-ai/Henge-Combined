@@ -1,7 +1,7 @@
-name: iDream M4 Touch Display V2
+name: iDream M4 Touch Display V2 Reliability
 on:
   push:
-    branches: [codex/idream-m4-touch-v2]
+    branches: [codex/idream-m4-touch-reliability]
   workflow_dispatch:
     inputs:
       runner:
@@ -96,6 +96,7 @@ jobs:
           git apply ../overlay/efficiency.patch
           git apply --whitespace=error ../overlay/touch-display.patch
           git apply --whitespace=error ../overlay/touch-v2.patch
+          git apply --whitespace=error ../overlay/touch-reliability.patch
           git diff --check
           make clean
           bash ../overlay/eff_arm.sh efficiency | tee ../output/efficiency.txt
@@ -273,7 +274,7 @@ jobs:
           export HUSK="$GITHUB_WORKSPACE/Husk"
           export IOS_DEPS="$HUSK/build/ios-arm64/sysroot"
           export HENGE_RELEASE_ROOT="$GITHUB_WORKSPACE/output"
-          export HENGE_IPA_OUT="$HENGE_RELEASE_ROOT/iDream-M4-Touch-Display-V2.ipa"
+          export HENGE_IPA_OUT="$HENGE_RELEASE_ROOT/iDream-M4-Touch-Display-V2-B3.ipa"
           mkdir -p "$HENGE_RELEASE_ROOT"
           find . -name '*.sh' -exec chmod +x {} +
           zsh ios/scripts/fetch_deps.sh
@@ -285,8 +286,8 @@ jobs:
         run: |
           set -euo pipefail
           cd "$GITHUB_WORKSPACE/output"
-          unzip -tq iDream-M4-Touch-Display-V2.ipa
-          unzip -q iDream-M4-Touch-Display-V2.ipa -d "$RUNNER_TEMP/verify"
+          unzip -tq iDream-M4-Touch-Display-V2-B3.ipa
+          unzip -q iDream-M4-Touch-Display-V2-B3.ipa -d "$RUNNER_TEMP/verify"
           app="$RUNNER_TEMP/verify/Payload/Henge.app"
           exe=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")
           gzip -t "$app/henge-agent.gz"
@@ -314,15 +315,17 @@ jobs:
           grep -F 'Reconnect touch helper' "$RUNNER_TEMP/strings"
           grep -F 'nativeTouchEnhancedV2' "$RUNNER_TEMP/strings"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Info.plist")" = 0.0.2
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Info.plist")" = 3
+          grep -F 'feature wait limit reached' "$RUNNER_TEMP/strings"
           grep -F 'HV_RX_BATCH' "$RUNNER_TEMP/strings"
           printf 'overlay=%s\nengine=%s\nrun=%s/%s/actions/runs/%s\n' "$GITHUB_SHA" "$(git -C ../engine rev-parse HEAD)" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" > build.txt
           xcodebuild -version >> build.txt
-          shasum -a 256 build.txt iDream-M4-Touch-Display-V2.ipa baseline.txt efficiency.txt benchmarks.csv switches.csv remap.csv stress.txt sync.txt | tee SHA256SUMS
+          shasum -a 256 build.txt iDream-M4-Touch-Display-V2-B3.ipa baseline.txt efficiency.txt benchmarks.csv switches.csv remap.csv stress.txt sync.txt | tee SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
-          name: iDream-M4-Touch-Display-V2
+          name: iDream-M4-Touch-Display-V2-B3
           path: |
-            output/iDream-M4-Touch-Display-V2.ipa
+            output/iDream-M4-Touch-Display-V2-B3.ipa
             output/SHA256SUMS
             output/build.txt
             overlay/stamp_build.py
@@ -348,6 +351,7 @@ jobs:
             overlay/touch.patch
             overlay/touch-display.patch
             overlay/touch-v2.patch
+            overlay/touch-reliability.patch
             overlay/TOUCH-V2.md
             overlay/TOUCH-DISPLAY.md
             overlay/README.md
@@ -376,6 +380,7 @@ jobs:
           git apply ../overlay/efficiency.patch
           git apply --whitespace=error ../overlay/touch-display.patch
           git apply --whitespace=error ../overlay/touch-v2.patch
+          git apply --whitespace=error ../overlay/touch-reliability.patch
           bash ../overlay/eff_check.sh efficiency
           python3 ../overlay/stamp_build.py "$GITHUB_SHA"
           grep -F "henge: Efficiency M4 revision=$GITHUB_SHA" ios/Henge/Native/henge-vm.c
