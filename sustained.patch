@@ -274,10 +274,10 @@ index 4b8cedd..ae0d6b1 100644
  extern uint64_t *hv_smc_last;
 diff --git a/core/sustained.h b/core/sustained.h
 new file mode 100644
-index 0000000..d0fec9a
+index 0000000..ba373e3
 --- /dev/null
 +++ b/core/sustained.h
-@@ -0,0 +1,33 @@
+@@ -0,0 +1,40 @@
 +#ifndef HENGE_SUSTAINED_H
 +#define HENGE_SUSTAINED_H
 +#include <stdint.h>
@@ -307,6 +307,13 @@ index 0000000..d0fec9a
 +    return !due ? now + period : now + period - (now - due) % period;
 +}
 +static inline int hv_guest_hz(int hz) { return hz == 120 ? 120 : 60; }
++/* Restore only the mode word. Reinitializing a saved display page would
++   also clear the guest cursor and event state. */
++static inline uint64_t hv_configure_refresh(uint32_t *mode, int hz) {
++    uint32_t rate = (uint32_t)hv_guest_hz(hz);
++    if (mode) *mode = rate << 16;
++    return 24000000ull / rate;
++}
 +static inline int hv_cursor_refresh(int hidden, int visibility_edge) {
 +    return visibility_edge || !hidden;
 +}
@@ -329,7 +336,7 @@ index d32c1cf..e345cf8 100644
                  if (m->stats_interval) m->stats.posted_kind[why]++;
                  seq[i] = hv_cpu_post_tlbi(c, op1, crn, crm, op2, xt);
 diff --git a/devices/pvg_lite.c b/devices/pvg_lite.c
-index 248dcdc..426cf72 100644
+index 248dcdc..8a7b10b 100644
 --- a/devices/pvg_lite.c
 +++ b/devices/pvg_lite.c
 @@ -35,6 +35,7 @@
@@ -349,18 +356,33 @@ index 248dcdc..426cf72 100644
      uint64_t vblanks;        /* refresh events sent (HV_PVG_VBLANK) */
  };
  
-@@ -191,7 +194,10 @@ static void display_set_page(HvPvgLite *p, uint64_t pa) {
+@@ -172,6 +175,13 @@ void hv_pvg_lite_set_mode(uint32_t width, uint32_t height) {
+     display_h = height;
+ }
+ 
++static void configure_refresh(HvPvgLite *p, uint8_t *page) {
++    const char *hz = getenv("HV_HZ");
++    p->vblank_enabled = getenv("HV_PVG_VBLANK") && atoi(getenv("HV_PVG_VBLANK"));
++    p->vblank_period = hv_configure_refresh(page ? (uint32_t *)(page + 0x214) : NULL, hz ? atoi(hz) : 60);
++    p->next_vblank = 0;
++}
++
+ static void display_set_page(HvPvgLite *p, uint64_t pa) {
+     uint8_t *d = hv_phys_ptr(p->m, pa, 0x4000);
+     if (!d) return;
+@@ -189,11 +199,7 @@ static void display_set_page(HvPvgLite *p, uint64_t pa) {
+     PUTF(0x28, (float)height_mm);
+     PUT32(0x208, 1); /* one mode: */
      PUT32(0x210, display_h << 16 | display_w);
-     {   /* m4 fork: 120 Hz on ProMotion (HV_HZ), so WindowServer animates at the panel's rate */
-         const char *hz = getenv("HV_HZ");
+-    {   /* m4 fork: 120 Hz on ProMotion (HV_HZ), so WindowServer animates at the panel's rate */
+-        const char *hz = getenv("HV_HZ");
 -        uint32_t r = hz && atoi(hz) > 0 ? (uint32_t)atoi(hz) : 60;
-+        uint32_t r = hv_guest_hz(hz ? atoi(hz) : 60);
-+        p->vblank_enabled = getenv("HV_PVG_VBLANK") && atoi(getenv("HV_PVG_VBLANK"));
-+        p->vblank_period = 24000000ull / r;
-+        p->next_vblank = 0;
-         PUT32(0x214, r << 16);
-     }
+-        PUT32(0x214, r << 16);
+-    }
++    configure_refresh(p, d);
      PUTF(0xa10, 1.0f); /* identity colour matrix */
+     PUTF(0xa24, 1.0f);
+     PUTF(0xa38, 1.0f);
 @@ -739,20 +745,13 @@ static void do_mapper(HvPvgLite *p) {
     something waits on the display's timing (a display link); without it a video wallpaper stops when nothing else
     draws. Sent at the mode's rate while asked for. */
@@ -386,6 +408,17 @@ index 248dcdc..426cf72 100644
      __atomic_fetch_or((uint32_t *)(d + 0x100), 8, __ATOMIC_RELEASE);
      p->vblanks++;
      hv_gicv3_pend(p->gic, p->gfx_irq);
+@@ -883,6 +882,10 @@ int hv_pvg_lite_set_state(HvPvgLite *p, const void *in, size_t len) {
+     p->draining = s->draining, p->stamps_pending = s->stamps_pending;
+     p->root_pending = s->root_pending, p->iosfc_pending = s->iosfc_pending, p->old_driver = s->old_driver;
+     p->display_pa = s->display_pa, p->swaps = s->swaps;
++    /* Instant Resume bypasses display_set_page. Keep the serialized layout
++       stable and derive timing again from this VM's launch configuration. */
++    uint8_t *page = p->display_pa && !(p->display_pa & 0x3fff) ? hv_phys_ptr(p->m, p->display_pa, 0x4000) : NULL;
++    configure_refresh(p, page);
+     memcpy(p->submitted, s->submitted, sizeof s->submitted);
+     memcpy(p->barrier_waits, s->barrier_waits, sizeof s->barrier_waits);
+     memcpy(p->task_root, s->task_root, sizeof s->task_root);
 diff --git a/devices/pvg_metal.m b/devices/pvg_metal.m
 index 81ee18f..65928ef 100644
 --- a/devices/pvg_metal.m
@@ -814,10 +847,10 @@ index 0000000..1a18ed1
 +}
 diff --git a/tests/test_sustained.c b/tests/test_sustained.c
 new file mode 100644
-index 0000000..7abc2a9
+index 0000000..ad23b70
 --- /dev/null
 +++ b/tests/test_sustained.c
-@@ -0,0 +1,98 @@
+@@ -0,0 +1,102 @@
 +#define main direct_fixture_main
 +#include "test_direct.c"
 +#undef main
@@ -847,6 +880,10 @@ index 0000000..7abc2a9
 +    assert(hv_cursor_refresh(1,1) && hv_cursor_refresh(0,1));
 +    assert(!hv_cursor_refresh(1,0) && hv_cursor_refresh(0,0));
 +    assert(hv_guest_hz(30)==60 && hv_guest_hz(-1)==60 && hv_guest_hz(60)==60 && hv_guest_hz(120)==120);
++    uint32_t restored[3] = {123, 30u<<16, 456};
++    assert(hv_configure_refresh(restored+1,30)==400000 && restored[1]==(60u<<16));
++    assert(hv_configure_refresh(restored+1,120)==200000 && restored[1]==(120u<<16));
++    assert(restored[0]==123 && restored[2]==456 && hv_configure_refresh(NULL,0)==400000);
 +    assert(hv_next_vblank(100,0,400000)==400100);
 +    assert(hv_next_vblank(400105,400100,400000)==800100);
 +    assert(hv_next_vblank(1600100,400100,400000)==2000100);
