@@ -118,6 +118,13 @@ jobs:
             HV_ADAPTIVE_HEAT=1 HV_HEAT_TRACE=1 HV_DIRECT_POLICY=$policy HV_DIRECT_MB=512 build/test_sustained
           done
           build/bench_sync_pressure | tee ../output/sync.txt
+          python3 - <<'PYTEST'
+          from pathlib import Path
+          rows = [dict(item.split('=') for item in line.split()) for line in Path('../output/sync.txt').read_text().splitlines() if line.startswith('mode=')]
+          assert len(rows) == 9 and all(int(row['acks']) == 240 for row in rows)
+          assert [int(row['observed_parks']) > 0 for row in rows] == [False,False,True,True,True,False,True,True,False]
+          print('Fair with adaptation off/on, waiter CPU ms', rows[1]['waiter_cpu_ms'], rows[2]['waiter_cpu_ms'])
+          PYTEST
       - name: Check offsets and contiguous mappings on Mach
         run: |
           set -euo pipefail
