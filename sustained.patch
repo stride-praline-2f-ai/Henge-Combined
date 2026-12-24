@@ -1,0 +1,918 @@
+diff --git a/Makefile b/Makefile
+index e18e30a..1716c17 100644
+--- a/Makefile
++++ b/Makefile
+@@ -442,3 +442,6 @@ $(B)/test_direct: tests/test_direct.c $(ENGINE)
+ 
+ $(B)/bench_direct: tests/bench_direct.c tests/test_mem.c tests/mem_programs.S tests/harness.S tests/harness.h $(ENGINE)
+ 	$(CC) $(CFLAGS) -Itests tests/bench_direct.c tests/mem_programs.S tests/harness.S $(ENGINE) -o $@
++
++$(B)/test_sustained: tests/test_sustained.c tests/test_direct.c $(ENGINE)
++	$(CC) $(CFLAGS) tests/test_sustained.c $(ENGINE) -o $@
+diff --git a/core/direct.h b/core/direct.h
+index 220f693..300f3a1 100644
+--- a/core/direct.h
++++ b/core/direct.h
+@@ -102,7 +102,7 @@ static inline void dm_invalidate_slot(HvDirectSlot *s) {
+ static inline unsigned dm_kernel(uint64_t va) { return (va >> 55) & 1; }
+ static inline int dm_needs_owner(HvCpu *cpu, uint64_t va, uint64_t pages) {
+     if (!cpu->m || !cpu->m->direct_enabled) return 0;
+-    if (!cpu->m->direct_late || pages > 64) return 1;
++    if ((!cpu->m->direct_late && cpu->m->direct_policy == DM_ALIAS) || pages > 64) return 1;
+     for (uint64_t i = 0; i < pages; i++, va += DM_PAGE) {
+         unsigned k = (va >> HV_TLB_PAGE_BITS) & 4095;
+         if (__atomic_load_n(&cpu->pc_state->direct_used[dm_kernel(va)][k], __ATOMIC_ACQUIRE)) return 1;
+@@ -127,7 +127,7 @@ static inline void dm_index(HvDirect *d, unsigned k, unsigned users, int add) {
+ }
+ static inline void dm_account(HvCpu *cpu, HvDirect *d, unsigned k, unsigned kernel, int delta) {
+     d->live[kernel] += delta;
+-    if (!cpu->m->direct_late) return;
++    if (!cpu->m->direct_late && cpu->m->direct_policy == DM_ALIAS) return;
+     uint8_t *n = &cpu->pc_state->direct_used[kernel][k & 4095];
+     __atomic_store_n(n, __atomic_load_n(n, __ATOMIC_RELAXED) + delta, __ATOMIC_RELEASE);
+ }
+diff --git a/core/dispatch.c b/core/dispatch.c
+index db9bac1..052a20c 100644
+--- a/core/dispatch.c
++++ b/core/dispatch.c
+@@ -1,4 +1,7 @@
+ #include "dispatch.h"
++#include "sustained.h"
++#include <pthread/qos.h>
++#include <time.h>
+ #include "direct.h"
+ 
+ #include <mach/mach.h>
+@@ -459,25 +462,26 @@ static int wait_for_interrupt(HvCpu *cpu) {
+     if (p->irq_line || p->fiq_line) return 0;
+     if (!m->tick) return -1; /* nothing could ever wake us */
+     uint64_t now = mach_absolute_time();
+-    uint64_t wait_ticks = deadline && deadline > now ? deadline - now : 240000; /* the counter runs at 24 MHz */
+-    if (wait_ticks > 240000) wait_ticks = 240000;
+-    uint64_t t0 = mach_absolute_time();
++    uint64_t bound = hv_idle_bound(now, deadline);
++    uint64_t t0 = now;
++    HvSustainedSample *sample = m->heat_trace ? &p->sustained : NULL;
+     /* Sleep until the next timer event or until a device thread has work for us. */
+     hv_big_unlock(m); /* let the other CPUs run while this one sleeps */
+     park(cpu);
+     /* A thread on another CPU often has something for this one microseconds later
+        (a pipe, a Mach message: macOS is made of these), and waking a sleeping host
+        thread takes far longer than that: watch for it a little first. HV_WFI_SPIN: microseconds. */
+-    int spin_us = hv_knob[HV_K_WFI_SPIN];
+-    if (spin_us) {
+-        static int sleep_ok = -1; /* does the host's WFE come back soon by itself? (see wfe()) */
++    int spin_us = hv_idle_poll(hv_knob[HV_K_WFI_SPIN], m->adaptive_heat, hv_heat_level());
++    uint64_t until = hv_poll_bound(now, bound, spin_us);
++    if (spin_us && mach_absolute_time() < until) {
++        if (sample) sample->polls++;
++        static _Thread_local int sleep_ok = -1; /* does the host's WFE come back soon by itself? (see wfe()) */
+         if (sleep_ok < 0) {
+             __asm__ volatile("sevl; wfe" ::: "memory");
+             uint64_t t = mach_absolute_time();
+             __asm__ volatile("wfe" ::: "memory");
+             sleep_ok = mach_absolute_time() - t < 24 * 20;
+         }
+-        uint64_t until = mach_absolute_time() + (uint64_t)spin_us * 24;
+         for (;;) {
+             uint32_t v;
+             __asm__ volatile("ldaxr %w0, [%1]" : "=r"(v) : "r"(&p->wake_pending) : "memory"); /* a store to it wakes the WFE */
+@@ -489,15 +493,22 @@ static int wait_for_interrupt(HvCpu *cpu) {
+     }
+     pthread_mutex_lock(&p->wake_mu);
+     if (!p->wake_pending) {
+-        struct timespec ts = {(time_t)(wait_ticks / 24000000), (long)(wait_ticks % 24000000) * 1000 / 24};
+-        pthread_cond_timedwait_relative_np(&p->wake_cv, &p->wake_mu, &ts);
++        /* Time spent releasing locks and polling counts towards the same deadline. */
++        uint64_t left = hv_remaining(bound, mach_absolute_time());
++        if (left) {
++            struct timespec ts = {0, (long)((left * 1000 + 23) / 24)};
++            if (sample) sample->sleeps++;
++            pthread_cond_timedwait_relative_np(&p->wake_cv, &p->wake_mu, &ts);
++        } else if (sample) sample->expired++;
+     }
+     p->wake_pending = 0;
+     pthread_mutex_unlock(&p->wake_mu);
+     unpark(cpu);
+     hv_big_lock(m);
+     m->stats.wfi++;
+-    m->stats.wfi_ticks += mach_absolute_time() - t0;
++    uint64_t elapsed = mach_absolute_time() - t0;
++    m->stats.wfi_ticks += elapsed;
++    if (sample) { sample->idle++; sample->elapsed += elapsed; }
+     m->tick(m, cpu);
+     return 0;
+ }
+@@ -933,6 +944,20 @@ static int host_pointer_check(HvCpu *cpu, uint64_t prev_pc) {
+     return 0;
+ }
+ 
++/* Called on the owning worker, with guest FP state saved. Only log interval
++   totals. Thread runtime and elapsed wait time are distinct measurements. */
++static void report_sustained(HvCpu *cpu, uint64_t now) {
++    HvSustainedSample *p = &cpu->pc_state->sustained;
++    uint64_t thread = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID);
++    if (p->start && thread >= p->thread_ns) {
++        fprintf(stderr, "Sustained CPU %u endTicks=%llu spanTicks=%llu heat=%d threadNs=%llu remote=%llu posted=%llu fallback=%llu syncs=%llu syncTicks=%llu parks=%llu idle=%llu poll=%llu sleeps=%llu expired=%llu idleTicks=%llu\n",
++            cpu->index, now, now - p->start, hv_heat_level(), thread - p->thread_ns, p->remote,
++            p->posted, p->fallback, p->syncs, p->sync_ticks, p->parks, p->idle, p->polls,
++            p->sleeps, p->expired, p->elapsed);
++    }
++    *p = (HvSustainedSample){.start=now, .thread_ns=thread};
++}
++
+ static int run_loop(HvCpu *cpu, int one) {
+     HvMachine *m = cpu->m;
+     uint32_t since_tick = 0;
+@@ -944,6 +969,8 @@ static int run_loop(HvCpu *cpu, int one) {
+     uint32_t chain_flags = 0;
+     uint32_t last_reason = HV_EXIT_BRANCH;
+     hv_self = cpu;
++    int reduced = 0, initial = 1;
++    uint64_t next_report = 0;
+     unpark(cpu);
+     for (;;) {
+         if (__atomic_load_n(&m->flush_pending, __ATOMIC_SEQ_CST) || __atomic_load_n(&m->stw_active, __ATOMIC_SEQ_CST)) {
+@@ -962,6 +989,27 @@ static int run_loop(HvCpu *cpu, int one) {
+         }
+         /* Someone asked the CPU to leave (the 1 ms kicker, a device, an invalidation): service devices now. */
+         int kicked = __atomic_exchange_n(&cpu->exit_req, 0, __ATOMIC_RELAXED) != 0;
++        if ((kicked || initial) && (m->heat_trace || (m->adaptive_heat && m->boost_requested))) {
++            int want = hv_reduce_boost(m->boost_requested, m->adaptive_heat, hv_heat_level());
++            uint64_t stamp = m->heat_trace ? mach_absolute_time() : 0;
++            int report = m->heat_trace && stamp >= next_report;
++            if (report || reduced != want) {
++                hv_fp_leave(cpu);
++                __asm__ volatile("msr fpcr, xzr");
++                if (reduced != want) {
++                    int rc = pthread_set_qos_class_self_np(want ? QOS_CLASS_USER_INITIATED : QOS_CLASS_USER_INTERACTIVE, 0);
++                    if (rc || m->heat_trace) fprintf(stderr, "Sustained QoS CPU %u reduce=%d result=%d\n", cpu->index, want, rc);
++                    reduced = want; /* one attempt per transition, including unsupported thread classes */
++                }
++                if (report) {
++                    if (initial) cpu->pc_state->sustained = (HvSustainedSample){0};
++                    report_sustained(cpu, stamp);
++                    next_report = stamp + 240000000ull;
++                }
++                hv_fp_enter(cpu);
++            }
++        }
++        initial = 0;
+         if (kicked && m->direct_enabled && cpu->pc_state && cpu->pc_state->direct) {
+             HvDirect *d = cpu->pc_state->direct;
+             uint64_t now = mach_absolute_time();
+diff --git a/core/machine.c b/core/machine.c
+index 837c123..fc79344 100644
+--- a/core/machine.c
++++ b/core/machine.c
+@@ -1,4 +1,5 @@
+ #include "direct.h"
++#include "sustained.h"
+ #include "machine.h"
+ 
+ #include <mach/mach.h>
+@@ -23,10 +24,12 @@ static int init_rest(HvMachine *m);
+ static uint64_t next_instance_id;
+ 
+ int hv_knob[HV_K_COUNT];
+-static int host_thermal_pressure;
+-
++int hv_host_heat;
++void hv_set_host_heat_level(int level) {
++    __atomic_store_n(&hv_host_heat, level, __ATOMIC_RELAXED);
++}
+ void hv_set_host_thermal_pressure(int high) {
+-    __atomic_store_n(&host_thermal_pressure, !!high, __ATOMIC_RELAXED);
++    hv_set_host_heat_level(high ? 2 : 0);
+ }
+ static const char *const hv_knob_names[HV_K_COUNT] = {"HV_NO_RAS", "HV_SUPERBLOCKS", "HV_GROUPS", "HV_WFI_SPIN", "HV_FLUSH", "HV_K1", "HV_K2", "HV_K3", "HV_TLBT", "HV_JIT_CAP", "HV_RECHECK", "HV_SYNC_WAIT", "HV_SWITCH_FLUSH", "HV_RANGE_DROP", "HV_MOVIMM", "HV_PREDSTAT", "HV_WALK_LOG", "HV_HOIST_CHECK", "HV_IJC_PAGES", "HV_DNS_PROXY"};
+ 
+@@ -69,6 +72,9 @@ int hv_machine_init_jit(HvMachine *m, void *rx, void *rw, size_t jit_bytes) {
+ }
+ 
+ static int init_rest(HvMachine *m) {
++    m->adaptive_heat = getenv("HV_ADAPTIVE_HEAT") && !strcmp(getenv("HV_ADAPTIVE_HEAT"), "1");
++    m->heat_trace = getenv("HV_HEAT_TRACE") && !strcmp(getenv("HV_HEAT_TRACE"), "1");
++    m->boost_requested = getenv("HV_QOS") && !strcmp(getenv("HV_QOS"), "ui");
+     m->direct_enabled = getenv("HV_DIRECT") && !strcmp(getenv("HV_DIRECT"), "1");
+     m->direct_stats = getenv("HV_DIRECT_STATS") && !strcmp(getenv("HV_DIRECT_STATS"), "1");
+     if (m->direct_enabled) hv_direct_configure(m);
+@@ -268,7 +274,8 @@ void hv_cpu_sync(HvCpu *self, HvCpu *target, uint64_t seq) {
+         ack_wake(s);
+     }
+     int mode = hv_knob[HV_K_SYNCWAIT];
+-    int sleep = mode == 2 ? __atomic_load_n(&host_thermal_pressure, __ATOMIC_RELAXED) : mode;
++    int sleep = hv_thermal_wait(mode, mm->adaptive_heat, hv_heat_level());
++    uint64_t sampled = mm->heat_trace && s ? mach_absolute_time() : 0;
+     int probed = !t0, probed_long = !t0;
+     if (s) __atomic_store_n(&s->phase, HV_PHASE_SYNC, __ATOMIC_RELAXED);
+     for (uint32_t spins = 0;; spins++) {
+@@ -296,7 +303,10 @@ void hv_cpu_sync(HvCpu *self, HvCpu *target, uint64_t seq) {
+             __atomic_add_fetch(&t->ack_waiters, 1, __ATOMIC_SEQ_CST);
+             /* Asleep until ack_seq's low word moves or 100 us pass (a missed wake costs no more than that). */
+             if (__atomic_load_n(&t->ack_seq, __ATOMIC_SEQ_CST) == ack && __atomic_load_n(&t->tlb_live, __ATOMIC_SEQ_CST))
++            {
++                if (sampled) s->sustained.parks++;
+                 __ulock_wait(HV_UL_COMPARE_AND_WAIT | HV_ULF_NO_ERRNO, &t->ack_seq, (uint32_t)ack, 100);
++            }
+             __atomic_sub_fetch(&t->ack_waiters, 1, __ATOMIC_SEQ_CST);
+         } else if (spins > 200) {
+             sched_yield();
+@@ -307,6 +317,10 @@ void hv_cpu_sync(HvCpu *self, HvCpu *target, uint64_t seq) {
+         hv_cpu_process_requests(self); /* anything that came in while we were not live */
+         __atomic_store_n(&s->phase, HV_PHASE_HELPER, __ATOMIC_RELAXED); /* TLBIs are waited for from a helper */
+     }
++    if (sampled) {
++        s->sustained.syncs++;
++        s->sustained.sync_ticks += mach_absolute_time() - sampled;
++    }
+     if (mm->stats_interval) {
+         uint64_t dt = mach_absolute_time() - t0;
+         int b = dt < 240 ? 0 : dt < 2400 ? 1 : dt < 24000 ? 2 : 3; /* 24 MHz ticks */
+diff --git a/core/machine.h b/core/machine.h
+index 4b8cedd..ae0d6b1 100644
+--- a/core/machine.h
++++ b/core/machine.h
+@@ -159,6 +159,12 @@ typedef struct HvTlbStash {
+     HvTlbEntry *ent;
+ } HvTlbStash;
+ 
++/* Owner-only diagnostics, never consulted by translated code. */
++typedef struct HvSustainedSample {
++    uint64_t start, thread_ns, remote, posted, fallback, syncs, sync_ticks, parks;
++    uint64_t idle, polls, sleeps, elapsed, expired;
++} HvSustainedSample;
++
+ typedef struct HvPerCpu {
+     /* Interrupt lines into this CPU, driven by the GIC. First and together:
+        translated code reads both with one load (HvCpu.lines_ptr). */
+@@ -218,6 +224,7 @@ typedef struct HvPerCpu {
+     uint8_t phase;               /* for --stats, what a CPU others wait on is doing: HV_PHASE_* */
+     HvTlbStash stash[HV_STASHES];
+     uint64_t stash_clock;
++    HvSustainedSample sustained;
+ } HvPerCpu;
+ 
+ enum { HV_PHASE_RUN, HV_PHASE_TRANSLATE, HV_PHASE_HELPER, HV_PHASE_SYNC, HV_PHASE_FLUSH };
+@@ -226,6 +233,7 @@ enum { HV_PHASE_RUN, HV_PHASE_TRANSLATE, HV_PHASE_HELPER, HV_PHASE_SYNC, HV_PHAS
+ 
+ typedef struct HvMachine {
+     int locks_initialized;
++    int adaptive_heat, heat_trace, boost_requested;
+     int direct_enabled, direct_stats, direct_late;
+     unsigned direct_policy, direct_batch; /* immutable for the lifetime of translated code */
+     unsigned direct_mb, direct_start;
+@@ -396,6 +404,9 @@ extern int hv_knob[HV_K_COUNT];
+ int hv_knob_set(HvMachine *m, const char *name, int value);
+ /* HV_SYNC_WAIT=2 parks long acknowledgement waits only under reported host heat pressure. */
+ void hv_set_host_thermal_pressure(int high);
++void hv_set_host_heat_level(int level);
++extern int hv_host_heat;
++static inline int hv_heat_level(void) { return __atomic_load_n(&hv_host_heat, __ATOMIC_RELAXED); }
+ /* Debugging (HV_WATCH): which pages keep losing their translations. */
+ extern uint32_t *hv_smc_counts;
+ extern uint64_t *hv_smc_last;
+diff --git a/core/sustained.h b/core/sustained.h
+new file mode 100644
+index 0000000..d0fec9a
+--- /dev/null
++++ b/core/sustained.h
+@@ -0,0 +1,33 @@
++#ifndef HENGE_SUSTAINED_H
++#define HENGE_SUSTAINED_H
++#include <stdint.h>
++
++/* Both m->tick and the virtual timer use the Apple Silicon 24 MHz counter. */
++static inline uint64_t hv_idle_bound(uint64_t now, uint64_t due) {
++    uint64_t cap = UINT64_MAX - now < 240000 ? UINT64_MAX : now + 240000;
++    return due && due < cap ? due : cap;
++}
++static inline uint64_t hv_remaining(uint64_t bound, uint64_t now) {
++    return bound > now ? bound - now : 0;
++}
++static inline uint64_t hv_poll_bound(uint64_t now, uint64_t bound, int us) {
++    uint64_t budget = us > 0 ? (uint64_t)us * 24 : 0;
++    return hv_remaining(bound, now) > budget ? now + budget : bound;
++}
++static inline int hv_thermal_wait(int mode, int adaptive, int heat) {
++    return mode == 2 ? heat >= (adaptive ? 1 : 2) : mode != 0;
++}
++static inline int hv_idle_poll(int requested, int adaptive, int heat) {
++    return (adaptive && heat >= 1) || requested < 0 ? 0 : requested;
++}
++static inline int hv_reduce_boost(int boosted, int adaptive, int heat) {
++    return boosted && adaptive && heat >= 1;
++}
++static inline uint64_t hv_next_vblank(uint64_t now, uint64_t due, uint64_t period) {
++    return !due ? now + period : now + period - (now - due) % period;
++}
++static inline int hv_guest_hz(int hz) { return hz == 120 ? 120 : 60; }
++static inline int hv_cursor_refresh(int hidden, int visibility_edge) {
++    return visibility_edge || !hidden;
++}
++#endif
+diff --git a/core/sysreg.c b/core/sysreg.c
+index d32c1cf..e345cf8 100644
+--- a/core/sysreg.c
++++ b/core/sysreg.c
+@@ -534,6 +534,12 @@ int hv_sysreg_sys(HvCpu *cpu, uint32_t insn, uint64_t pc) {
+                     done = r == 1;
+                     if (r < 0) why = 3;
+                 }
++                if (m->heat_trace) {
++                    HvSustainedSample *log = &cpu->pc_state->sustained;
++                    if (done) log->remote++;
++                    else if (npages) log->fallback++;
++                    if (!done) log->posted++;
++                }
+                 if (done) continue;
+                 if (m->stats_interval) m->stats.posted_kind[why]++;
+                 seq[i] = hv_cpu_post_tlbi(c, op1, crn, crm, op2, xt);
+diff --git a/devices/pvg_lite.c b/devices/pvg_lite.c
+index 248dcdc..426cf72 100644
+--- a/devices/pvg_lite.c
++++ b/devices/pvg_lite.c
+@@ -35,6 +35,7 @@
+ #include <os/lock.h>
+ #include <stdatomic.h>
+ #include "pvg_lite.h"
++#include "../core/sustained.h"
+ #include <mach/mach_time.h>
+ 
+ int hv_pvg_trace_on(void) {
+@@ -89,6 +90,8 @@ struct HvPvgLite {
+     _Atomic(HvPvgMetal *) metal; /* release-published after the cached layer is applied */
+     int metal_tried;
+     uint32_t stamps_pending; /* channels Metal finished, for the next poll */
++    uint64_t vblank_period, next_vblank;
++    int vblank_enabled;
+     uint64_t vblanks;        /* refresh events sent (HV_PVG_VBLANK) */
+ };
+ 
+@@ -191,7 +194,10 @@ static void display_set_page(HvPvgLite *p, uint64_t pa) {
+     PUT32(0x210, display_h << 16 | display_w);
+     {   /* m4 fork: 120 Hz on ProMotion (HV_HZ), so WindowServer animates at the panel's rate */
+         const char *hz = getenv("HV_HZ");
+-        uint32_t r = hz && atoi(hz) > 0 ? (uint32_t)atoi(hz) : 60;
++        uint32_t r = hv_guest_hz(hz ? atoi(hz) : 60);
++        p->vblank_enabled = getenv("HV_PVG_VBLANK") && atoi(getenv("HV_PVG_VBLANK"));
++        p->vblank_period = 24000000ull / r;
++        p->next_vblank = 0;
+         PUT32(0x214, r << 16);
+     }
+     PUTF(0xa10, 1.0f); /* identity colour matrix */
+@@ -739,20 +745,13 @@ static void do_mapper(HvPvgLite *p) {
+    something waits on the display's timing (a display link); without it a video wallpaper stops when nothing else
+    draws. Sent at the mode's rate while asked for. */
+ static void vblank(HvPvgLite *p) {
+-    static int on = -1;
+-    static uint64_t period, next;
+-    if (on < 0) {
+-        on = getenv("HV_PVG_VBLANK") && atoi(getenv("HV_PVG_VBLANK"));
+-        const char *hz = getenv("HV_HZ");
+-        uint64_t r = hz && atoi(hz) > 0 ? (uint64_t)atoi(hz) : 60;
+-        period = 24000000ull / r; /* host counter ticks (24 MHz) */
+-    }
+-    if (!on || !p->display_pa) return;
++    if (!p->vblank_enabled || !p->display_pa || !p->vblank_period) return;
+     uint8_t *d = hv_phys_ptr(p->m, p->display_pa, 0x4000);
+     if (!d || !(__atomic_load_n((uint32_t *)(d + 0x104), __ATOMIC_ACQUIRE) & 8)) return;
+     uint64_t now = mach_absolute_time();
+-    if (now < next) return;
+-    next = now + period;
++    if (now < p->next_vblank) return;
++    /* Keep phase after a late poll without sending a burst of stale vblanks. */
++    p->next_vblank = hv_next_vblank(now, p->next_vblank, p->vblank_period);
+     __atomic_fetch_or((uint32_t *)(d + 0x100), 8, __ATOMIC_RELEASE);
+     p->vblanks++;
+     hv_gicv3_pend(p->gic, p->gfx_irq);
+diff --git a/devices/pvg_metal.m b/devices/pvg_metal.m
+index 81ee18f..65928ef 100644
+--- a/devices/pvg_metal.m
++++ b/devices/pvg_metal.m
+@@ -6,6 +6,7 @@
+    what each is, and they are made the first time they are used. */
+ 
+ #import <Metal/Metal.h>
++#include "../core/sustained.h"
+ #import <QuartzCore/QuartzCore.h>
+ #include <stdatomic.h>
+ #include <os/lock.h>
+@@ -15,6 +16,7 @@
+ #import <TargetConditionals.h>
+ #import <IOSurface/IOSurfaceRef.h>
+ #include <string.h>
++#include <math.h>
+ #include <sys/utsname.h>
+ 
+ /* 1080p shrunk onto a phone would make a normal pointer a few dots across; an iPad's screen needs less. */
+@@ -199,6 +201,12 @@ enum { OBJ_BUFFER = 1, OBJ_TEXTURE = 2, OBJ_FUNCTION = 6, OBJ_SERIALIZED = 7, OB
+     uint32_t cursor_w, cursor_h, cursor_stride;
+     int cursor_hot_x, cursor_hot_y;
+     BOOL cursor_shown;
++    BOOL heat_trace;
++    _Atomic unsigned hidden_motion;
++    os_unfair_lock timing_lock;
++    uint64_t timing_generation;
++    double trace_start, previous_present;
++    unsigned gap_ms[102], present_count, no_present, reordered;
+     _Atomic int touch_hidden; /* host overlay only, independent of guest state */
+     int drawn_x, drawn_y, drawn_w, drawn_h; /* where it is on the frame now */
+     double last_capture;
+@@ -2607,6 +2615,45 @@ static NSString *const screen_shaders = @"#include <metal_stdlib>\n"
+     os_unfair_lock_unlock(&screen_lock);
+ }
+ 
++/* Diagnostics only. Presentation callbacks can race across queues and layers.
++   Include long idle gaps and count invalid timestamps separately. */
++- (void)recordPresentation:(double)t generation:(uint64_t)gen {
++    os_unfair_lock_lock(&timing_lock);
++    if (gen < timing_generation) { os_unfair_lock_unlock(&timing_lock); return; }
++    if (gen != timing_generation) {
++        timing_generation = gen;
++        trace_start = previous_present = 0;
++        present_count = no_present = reordered = 0;
++        memset(gap_ms, 0, sizeof gap_ms);
++    }
++    if (t <= 0) no_present++;
++    else if (t <= previous_present) reordered++;
++    else {
++        if (!trace_start) trace_start = t;
++        if (previous_present) {
++            double ms = (t - previous_present) * 1000;
++            gap_ms[ms > 100 ? 101 : (unsigned)ceil(ms)]++;
++        }
++        previous_present = t;
++        present_count++;
++    }
++    if (t > 0 && t - trace_start >= 10) {
++        unsigned n = 0, p95 = 0, p99 = 0, sum = 0;
++        for (unsigned i = 0; i <= 101; ++i) n += gap_ms[i];
++        for (unsigned i = 0; i <= 101; ++i) {
++            sum += gap_ms[i];
++            if (!p95 && sum * 100 >= 95 * n) p95 = i;
++            if (!p99 && sum * 100 >= 99 * n) p99 = i;
++        }
++        fprintf(stderr, "Sustained Metal end=%.6f span=%.3f presented=%u noTime=%u reordered=%u gaps=%u p95ms=%u p99ms=%u over100ms=%u hiddenMotion=%u\n",
++            t, t - trace_start, present_count, no_present, reordered, n, p95, p99, gap_ms[101], atomic_exchange(&hidden_motion, 0));
++        trace_start = t;
++        present_count = no_present = reordered = 0;
++        memset(gap_ms, 0, sizeof gap_ms);
++    }
++    os_unfair_lock_unlock(&timing_lock);
++}
++
+ - (void)presentLoop {
+     for (;;) @autoreleasepool {
+         os_unfair_lock_lock(&screen_lock);
+@@ -2744,6 +2791,12 @@ static NSString *const screen_shaders = @"#include <metal_stdlib>\n"
+         // returned must not be followed by a commit to its old target.
+         os_unfair_lock_lock(&screen_lock);
+         if (layer_generation == generation && layer == target) {
++            if (heat_trace) {
++                __weak HvReplay *owner = self;
++                [drawable addPresentedHandler:^(id<MTLDrawable> item) {
++                    [owner recordPresentation:item.presentedTime generation:generation];
++                }];
++            }
+             [cb presentDrawable:drawable];
+             [cb commit];
+             gpu_frames++;
+@@ -2849,6 +2902,8 @@ HvPvgMetal *hv_pvg_metal_create(HvPvgLite *lite) {
+         if (proto) class_addProtocol([HvContext class], proto);
+         HvReplay *r = [HvReplay new];
+         r->lite = lite;
++        r->heat_trace = getenv("HV_HEAT_TRACE") && !strcmp(getenv("HV_HEAT_TRACE"), "1");
++        r->timing_lock = OS_UNFAIR_LOCK_INIT;
+         r->completions = dispatch_group_create();
+         r->device = dev;
+         r->queue = [dev newCommandQueueWithMaxCommandBufferCount:64];
+@@ -3016,9 +3071,11 @@ uint64_t hv_pvg_metal_gpu_frames(HvPvgMetal *m) {
+     return m ? ((__bridge HvReplay *)m)->gpu_frames : 0;
+ }
+ 
+-void hv_pvg_metal_cursor_moved(HvPvgMetal *m) {
+-    if (!m) return;
+-    HvReplay *r = (__bridge HvReplay *)m;
++static void refresh_cursor(HvReplay *r, int edge) {
++    if (!hv_cursor_refresh(atomic_load(&r->touch_hidden), edge)) {
++        if (r->heat_trace) atomic_fetch_add(&r->hidden_motion, 1);
++        return;
++    }
+     if ([r hasDisplayLayer]) { /* no need to queue behind the guest's GPU work */
+         [r screenChanged];
+         return;
+@@ -3031,12 +3088,16 @@ void hv_pvg_metal_cursor_moved(HvPvgMetal *m) {
+     });
+ }
+ 
++void hv_pvg_metal_cursor_moved(HvPvgMetal *m) {
++    if (m) refresh_cursor((__bridge HvReplay *)m, 0);
++}
++
+ void hv_pvg_metal_touch_cursor(HvPvgMetal *m, int hidden) {
+     if (!m) return;
+     HvReplay *r = (__bridge HvReplay *)m;
+     if (atomic_load(&r->touch_hidden) == hidden) return;
+     if (atomic_exchange(&r->touch_hidden, hidden) != hidden)
+-        hv_pvg_metal_cursor_moved(m); /* erase/restore even over a static desktop */
++        refresh_cursor(r, 1); /* erase/restore even over a static desktop */
+ }
+ 
+ void hv_pvg_metal_set_cursor_style(HvPvgMetal *m, int scale, int sharp) {
+diff --git a/ios/Henge/EngineTuning.swift b/ios/Henge/EngineTuning.swift
+index fdd373e..e719800 100644
+--- a/ios/Henge/EngineTuning.swift
++++ b/ios/Henge/EngineTuning.swift
+@@ -10,6 +10,8 @@ enum EngineTuning {
+     static let policyKey = "idream.perf.directPolicy"
+     static let batchKey = "idream.perf.directBatch"
+     static let countersKey = "idream.perf.directStats"
++    static let adaptiveKey = "idream.perf.adaptiveHeat"
++    static let heatTraceKey = "idream.perf.heatTrace"
+     static let refreshKey = "henge.perf.hz"
+     static let superblocksKey = "henge.perf.superblocks"
+     static let wfiSpinKey = "henge.perf.wfiSpin"
+@@ -22,7 +24,7 @@ enum EngineTuning {
+         // halves the CPU left for apps for animation few will notice.
+         "HV_HZ": "60",         // the refresh rate macOS is told its display has
+         "HV_WFI_SPIN": "0",    // microseconds an idle CPU watches for work before sleeping
+-        "HV_SYNC_WAIT": "2",   // park long inter-CPU waits under serious or critical host heat pressure
++        "HV_SYNC_WAIT": "2",   // park long inter-CPU waits at Fair with adaptation, otherwise Serious
+         "HV_FLUSH": "2",       // disk flush: F_BARRIERFSYNC, ordered but without a full fsync
+         "HV_QOS": "init",      // leave interactive priority to input and presentation by default
+         "HV_STATS": "0",       // detailed CPU/MMU profiling adds work per event; opt in via henge-env.txt
+@@ -30,6 +32,9 @@ enum EngineTuning {
+ 
+     static func apply(defaults d: UserDefaults = .standard, documents: URL? = nil) {
+         var env = defaults
++        let adaptive = (d.object(forKey: adaptiveKey) as? Bool) ?? true
++        env["HV_ADAPTIVE_HEAT"] = adaptive ? "1" : "0"
++        env["HV_HEAT_TRACE"] = d.bool(forKey: heatTraceKey) ? "1" : "0"
+         env["HV_DIRECT"] = d.bool(forKey: directKey) ? "1" : "0"
+         let window = d.integer(forKey: windowKey)
+         env["HV_DIRECT_MB"] = [64, 256, 512, 1024].contains(window) ? String(window) : "0"
+@@ -46,7 +51,7 @@ enum EngineTuning {
+ #else
+         env["HV_COMPACT_JIT_METADATA"] = d.bool(forKey: compactJitMetadataKey) ? "1" : "0"
+ #endif
+-        if [30, 120].contains(d.integer(forKey: refreshKey)) {
++        if d.integer(forKey: refreshKey) == 120 {
+             let requestedHz = d.integer(forKey: refreshKey)
+             if requestedHz == 120 && Device.maxDisplayRefreshHz < 120 {
+                 env["HV_HZ"] = "60"
+@@ -59,7 +64,7 @@ enum EngineTuning {
+ #if os(iOS)
+         if d.bool(forKey: wfiSpinKey) {
+             env["HV_WFI_SPIN"] = "50"
+-        } else if d.object(forKey: wfiSpinKey) == nil {
++        } else if !adaptive && d.object(forKey: wfiSpinKey) == nil {
+             env["HV_WFI_SPIN"] = "20"
+         }
+         if d.object(forKey: fastFlushKey) as? Bool == false { env["HV_FLUSH"] = "0" }
+@@ -83,6 +88,8 @@ enum EngineTuning {
+                     .trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "{Documents}", with: docs.path)
+             }
+         }
++        // The sustained build also enforces this floor on legacy preferences and overrides.
++        env["HV_HZ"] = env["HV_HZ"] == "120" && Device.maxDisplayRefreshHz >= 120 ? "120" : "60"
+         for (k, v) in env.sorted(by: { $0.key < $1.key }) {
+             setenv(k, v, 1)
+             HengeLog.log("tuning", "\(k)=\(v)")
+diff --git a/ios/Henge/Native/henge-vm.c b/ios/Henge/Native/henge-vm.c
+index 83d871a..70ce5d4 100644
+--- a/ios/Henge/Native/henge-vm.c
++++ b/ios/Henge/Native/henge-vm.c
+@@ -389,6 +389,10 @@ uint64_t henge_vm_dns(int which) {
+     return which >= 0 && which < 3 ? n[which] : 0;
+ }
+ 
++void henge_vm_set_host_heat_level(int level) {
++    hv_set_host_heat_level(level);
++}
++
+ void henge_vm_set_host_thermal_pressure(int high) {
+     hv_set_host_thermal_pressure(high);
+ }
+diff --git a/ios/Henge/Native/henge-vm.h b/ios/Henge/Native/henge-vm.h
+index da4d6b5..bad8240 100644
+--- a/ios/Henge/Native/henge-vm.h
++++ b/ios/Henge/Native/henge-vm.h
+@@ -56,6 +56,7 @@ enum HengeVmOutcome {
+ int henge_vm_exit_outcome(void);
+ void henge_vm_stop(void);
+ void henge_vm_set_host_thermal_pressure(int high);
++void henge_vm_set_host_heat_level(int level);
+ /* Testing: sets a translation knob (core/machine.h) in the running machine; nonzero if it exists. */
+ int henge_vm_knob(const char *name, int value);
+ /* The memory balloon (only with HV_BALLOON set before boot): asks the guest to hand over target_mb (when >= 0)
+diff --git a/ios/Henge/SessionView.swift b/ios/Henge/SessionView.swift
+index c24a22d..42ba3bc 100644
+--- a/ios/Henge/SessionView.swift
++++ b/ios/Henge/SessionView.swift
+@@ -263,9 +263,15 @@ struct SessionView: View {
+             zoomFollowing = on ? Task { await followPointer() } : nil
+         }
+         .onChange(of: pointerNeeded) { PointerLock.set(!$0) }
++        .onReceive(NotificationCenter.default.publisher(for: ProcessInfo.thermalStateDidChangeNotification)
++            .receive(on: RunLoop.main)) { _ in
++            let current = ProcessInfo.processInfo.thermalState
++            if current != thermalState { applyHostHeat(current) }
++        }
+         .onChange(of: scenePhase) { phase in
+             let currentMac = runningMac ?? mac
+             guard phase != .active else {
++                applyHostHeat(ProcessInfo.processInfo.thermalState)
+                 display.refresh()
+                 InstantResume.cameBack(currentMac)
+                 return
+@@ -876,8 +882,15 @@ struct SessionView: View {
+     }
+ 
+     private func applyHostHeat(_ state: ProcessInfo.ThermalState) {
+-        let high = state == .serious || state == .critical
+-        henge_vm_set_host_thermal_pressure(high ? 1 : 0)
++        let level: Int32
++        switch state {
++        case .nominal: level = 0
++        case .fair: level = 1
++        case .serious: level = 2
++        case .critical: level = 3
++        @unknown default: level = 2
++        }
++        henge_vm_set_host_heat_level(level)
+         thermalState = state
+         HengeLog.log("session", "thermal state: \(Self.thermalLabel(state))")
+     }
+diff --git a/ios/Henge/SettingsView.swift b/ios/Henge/SettingsView.swift
+index 9a18bc2..c7685d9 100644
+--- a/ios/Henge/SettingsView.swift
++++ b/ios/Henge/SettingsView.swift
+@@ -21,6 +21,8 @@ struct SettingsView: View {
+     @AppStorage(VolumeClicks.swapKey) private var swapButtons = false
+     @AppStorage(PhysicalMouseButtons.swapKey) private var swapMouseButtons = false
+     @AppStorage(TrackpadTouchMode.storageKey) private var sillTouchMode = TrackpadTouchMode.trackpad.rawValue
++    @AppStorage(EngineTuning.adaptiveKey) private var adaptiveHeat = true
++    @AppStorage(EngineTuning.heatTraceKey) private var heatTrace = false
+     @AppStorage(EngineTuning.refreshKey) private var refreshRate = 60
+     @AppStorage(EngineTuning.fastFlushKey) private var fastFlush = true
+     @AppStorage(EngineTuning.pCoreQosKey) private var pCoreQos = false
+@@ -148,12 +150,17 @@ struct SettingsView: View {
+                     .listRowBackground(Desk.card)
+                 }
+                 Section(L10n.text("Performance & Engine Tuning")) {
+-                    Picker(L10n.text("Display Refresh Rate"), selection: $refreshRate) {
+-                        Text("30 Hz").tag(30)
++                    Picker(L10n.text("Display Refresh Rate"), selection: Binding(
++                        get: { refreshRate == 120 && Device.maxDisplayRefreshHz >= 120 ? 120 : 60 },
++                        set: { refreshRate = $0 })) {
+                         Text("60 Hz").tag(60)
+-                        Text("120 Hz").tag(120)
++                        if Device.maxDisplayRefreshHz >= 120 { Text("120 Hz").tag(120) }
+                     }
+                     .pickerStyle(.segmented)
++                    Toggle("Adaptive thermal scheduling", isOn: $adaptiveHeat)
++                    Text("At Fair or higher, pause CPU boost and idle polling and park long waits. The display setting stays unchanged. Restart the virtual Mac to apply.").font(.caption)
++                    Toggle("Thermal and frame diagnostics", isOn: $heatTrace)
++                    Text("Records CPU waits and Metal presentation gaps. Leave off for scored runs.").font(.caption)
+                     Toggle(L10n.text("Boost Virtual CPU Scheduling Priority"), isOn: $pCoreQos)
+                     Toggle(L10n.text("Faster Virtual Disk Writes"), isOn: $fastFlush)
+                     Toggle(L10n.text("Faster Idle Wakeup (Slightly Higher Power Use)"), isOn: $wfiSpin)
+diff --git a/tests/bench_sync_pressure.c b/tests/bench_sync_pressure.c
+index dde14f6..418d953 100644
+--- a/tests/bench_sync_pressure.c
++++ b/tests/bench_sync_pressure.c
+@@ -34,7 +34,7 @@ static void *answer(void *unused) {
+ static void sample(int mode, int hot, int expect_park) {
+     const int rounds = 240;
+     hv_knob[HV_K_SYNCWAIT] = mode;
+-    hv_set_host_thermal_pressure(hot);
++    hv_set_host_heat_level(hot);
+     atomic_store(&saw_park, 0);
+     uint64_t wall = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
+     uint64_t cpu = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID);
+@@ -59,10 +59,15 @@ int main(void) {
+     if (pthread_create(&worker, NULL, answer, NULL)) return 1;
+     while (!atomic_load(&ready)) sched_yield();
+     sample(0, 1, 0);
++    machine.adaptive_heat = 0;
++    sample(2, 1, 0);
++    machine.adaptive_heat = 1;
+     sample(2, 1, 1);
++    sample(2, 3, 1);
++    sample(2, 2, 1);
+     sample(2, 0, 0);
+     sample(1, 0, 1);
+-    sample(2, 1, 1);
++    sample(2, 2, 1);
+     sample(2, 0, 0);
+     atomic_store(&done, 1);
+     pthread_join(worker, NULL);
+diff --git a/tests/test_engine_tuning.swift b/tests/test_engine_tuning.swift
+index d131f9b..1434ea4 100644
+--- a/tests/test_engine_tuning.swift
++++ b/tests/test_engine_tuning.swift
+@@ -31,6 +31,24 @@ struct EngineTuningTests {
+ 
+         setenv("HV_RAM_TEST_SENTINEL", "over-physical-memory", 1)
+         EngineTuning.apply(defaults: preferences, documents: documents)
++        expect(environment("HV_ADAPTIVE_HEAT") == "1", "Adaptive scheduling default")
++        expect(environment("HV_HEAT_TRACE") == "0", "No instrumentation by default")
++        expect(environment("HV_WFI_SPIN") == "0", "No polling by default")
++        preferences.set(30, forKey: EngineTuning.refreshKey)
++        preferences.set(false, forKey: EngineTuning.adaptiveKey)
++        preferences.set(true, forKey: EngineTuning.heatTraceKey)
++        EngineTuning.apply(defaults: preferences, documents: documents)
++        expect(environment("HV_HZ") == "60", "Retire saved 30 Hz")
++        expect(environment("HV_ADAPTIVE_HEAT") == "0" && environment("HV_HEAT_TRACE") == "1", "Independent controls")
++        for rate in ["0", "30", "120", "bogus"] {
++            let path = documents.appendingPathComponent("henge-env.txt")
++            try ("HV_HZ=" + rate).write(to: path, atomically: true, encoding: .utf8)
++            EngineTuning.apply(defaults: preferences, documents: documents)
++            expect(environment("HV_HZ") == "60", "60 Hz-only panel")
++            try FileManager.default.removeItem(at: path)
++        }
++        preferences.removePersistentDomain(forName: suite)
++        EngineTuning.apply(defaults: preferences, documents: documents)
+         expect(environment("HV_DIRECT") == "0", "FastMem is opt-in")
+         expect(environment("HV_DIRECT_MB") == "0", "Automatic window")
+         expect(environment("HV_DIRECT_ORDER") == "tlb", "Standard TLB first")
+diff --git a/tests/test_remote_filter.c b/tests/test_remote_filter.c
+new file mode 100644
+index 0000000..1a18ed1
+--- /dev/null
++++ b/tests/test_remote_filter.c
+@@ -0,0 +1,69 @@
++/* Linux standalone experiment. One application of the remote path at a time.
++ * Include the original Linux fixture to reuse the walker and backing model. */
++#define main original_test_main
++#include "test_direct.c"
++#undef main
++static int drop(uint64_t va, unsigned n) {
++    int r = n == 1 ? hv_tlbi_drop_remote_va(&cpu, va, -1)
++                   : hv_tlbi_drop_remote_range(&cpu, va, n, -1);
++    assert(r == (dm_needs_owner(&cpu, va, n) ? -1 : 1));
++    return r;
++}
++int main(int argc, char **argv) {
++    assert(argc == 2 && (!strcmp(argv[1],"tlb") || !strcmp(argv[1],"direct")));
++    setup();
++    configure(&cpu);
++    m.direct_late = !strcmp(argv[1],"tlb");
++    assert(DM_SIZE >= 512 * DM_MIB);
++    int filtered = m.direct_late;
++    filtered |= m.direct_policy != DM_ALIAS;
++    uint64_t rival = K + HV_TLB_SIZE * DM_PAGE;
++    map_page(K,9,0,0);
++    pt(1)[(rival >> 25) & 2047] = (PA + 3 * DM_PAGE) | 3;
++    pt(3)[(rival >> 14) & 2047] = (PA + 10 * DM_PAGE) | 3 | (1u << 10);
++    assert(!hv_tlb_refill(&cpu,K,514));
++    assert(!hv_tlb_refill(&cpu,rival,514));
++    assert(!hv_tlb_refill(&cpu,K,514));
++    hv_tlb_flush_va_page(&cpu,rival,-1);
++    assert(cpu.dm->live[1] == 1 && !cpu.dm->live[0]);
++    assert(probe(&cpu,K,1,0) && !probe(&cpu,rival,1,0));
++    int match=drop(K,1), adjacent=drop(K+DM_PAGE,1);
++    int folded=drop(K+64*DM_MIB,1), user=drop(K&(DM_SIZE-1),1);
++    int r64=drop(K+DM_PAGE,64), r128=drop(K+DM_PAGE,128);
++    unsigned owner=0,remote=0;
++    for(uint64_t off=0;off<DM_SIZE;off+=DM_PAGE) {
++        uint64_t va=(K & ~(DM_SIZE-1))+off;
++        int result=drop(va,1);
++        owner += result == -1;
++        remote += result == 1;
++    }
++    assert(cpu.dm->live[1] == 1 && !cpu.dm->live[0] && probe(&cpu,K,1,0));
++    hv_tlb_flush(&cpu);
++    assert(!cpu.dm->live[1] && !cpu.dm->live[0] && !probe(&cpu,K,1,0));
++    int empty=drop(K,1);
++    printf("%llu %s %d %d %d %d %d %d %u %u %d\n",
++           (unsigned long long)(DM_SIZE/DM_MIB),argv[1],match,adjacent,
++           folded,user,r64,r128,owner,remote,empty);
++    assert(match==-1 && folded==-1 && r128==-1);
++    assert(adjacent==(filtered ? 1 : -1) && user==adjacent &&
++           r64==adjacent && empty==adjacent);
++    assert(owner+remote==DM_SIZE/DM_PAGE);
++    assert(owner==(filtered ? DM_SIZE/(64*DM_MIB) : DM_SIZE/DM_PAGE));
++    if (filtered && !m.direct_late) {
++        const unsigned count=DM_SIZE/(64*DM_MIB);
++        unsigned bucket=(K>>HV_TLB_PAGE_BITS)&4095;
++        for(unsigned i=0;i<count;i++) {
++            uint64_t a=K+i*64*DM_MIB;
++            map_page(a,9,0,0);
++            assert(!hv_tlb_refill(&cpu,a,514));
++            assert(probe(&cpu,a,1,0) && drop(a,1)==-1);
++            assert(cpu.pc_state->direct_used[1][bucket]==i+1);
++        }
++        for(unsigned i=0;i<count;i++) {
++            hv_tlb_flush_va_page(&cpu,K+i*64*DM_MIB,-1);
++            assert(cpu.pc_state->direct_used[1][bucket]==count-1-i);
++            assert(drop(K,1)==(i+1==count ? 1 : -1));
++        }
++        assert(!cpu.dm->live[1] && !cpu.dm->live[0]);
++    }
++}
+diff --git a/tests/test_sustained.c b/tests/test_sustained.c
+new file mode 100644
+index 0000000..7abc2a9
+--- /dev/null
++++ b/tests/test_sustained.c
+@@ -0,0 +1,98 @@
++#define main direct_fixture_main
++#include "test_direct.c"
++#undef main
++#include "sustained.h"
++#include <stdatomic.h>
++#include <sched.h>
++
++static atomic_uint ready, released;
++enum { ROUNDS = 10000 };
++
++static void policy(void) {
++    assert(hv_idle_bound(100,0)==240100 && hv_idle_bound(100,600000)==240100);
++    assert(hv_idle_bound(100,101)==101 && hv_idle_bound(100,99)==99);
++    assert(hv_remaining(99,100)==0 && hv_remaining(100,100)==0);
++    assert(hv_poll_bound(100,200,50)==200 && hv_poll_bound(100,10000,20)==580);
++    assert(hv_remaining(10000,580)==9420 && hv_poll_bound(100,200,0)==100);
++    assert(hv_idle_bound(UINT64_MAX-8,0)==UINT64_MAX);
++    for(int i=0;i<4;++i) {
++        assert(hv_thermal_wait(2,1,i)==(i>=1));
++        assert(hv_thermal_wait(2,0,i)==(i>=2));
++        assert(hv_thermal_wait(1,1,i) && !hv_thermal_wait(0,1,i));
++        assert(hv_idle_poll(50,1,i)==(i ? 0 : 50));
++        assert(hv_idle_poll(20,0,i)==20);
++        assert(hv_reduce_boost(1,1,i)==(i>0));
++        assert(!hv_reduce_boost(1,0,i) && !hv_reduce_boost(0,1,i));
++    }
++    assert(hv_cursor_refresh(1,1) && hv_cursor_refresh(0,1));
++    assert(!hv_cursor_refresh(1,0) && hv_cursor_refresh(0,0));
++    assert(hv_guest_hz(30)==60 && hv_guest_hz(-1)==60 && hv_guest_hz(60)==60 && hv_guest_hz(120)==120);
++    assert(hv_next_vblank(100,0,400000)==400100);
++    assert(hv_next_vblank(400105,400100,400000)==800100);
++    assert(hv_next_vblank(1600100,400100,400000)==2000100);
++}
++
++static void *owner(void *arg) {
++    (void)arg;
++#ifndef __linux__
++    __atomic_store_n(&cpu.pc_state->tlb_live,1,__ATOMIC_SEQ_CST);
++#endif
++    for (unsigned step=1;step<=ROUNDS;step++) {
++        unsigned pg=9+(step&1);
++        map_page(K,pg,0,0);
++        assert(!hv_tlb_refill(&cpu,K,514));
++        uint64_t *hit=probe(&cpu,K,1,1);
++        assert(hit);
++        *hit=step;
++        assert(*pt(pg)==step);
++        atomic_store(&ready,step);
++        while (atomic_load(&released)!=step) {
++#ifndef __linux__
++            hv_cpu_process_requests(&cpu);
++#endif
++            sched_yield();
++        }
++#ifdef __linux__
++        hv_tlb_flush_va_page(&cpu,K,-1);
++#endif
++        assert(!probe(&cpu,K,1,0) && !probe(&cpu,K,1,1));
++        assert(!dm_needs_owner(&cpu,K,1));
++#ifndef __linux__
++        if(step==2500) hv_direct_adjust(&cpu,200);
++#endif
++    }
++    return NULL;
++}
++int main(void) {
++    policy();
++    setup();
++    configure(&cpu);
++    assert(!m.direct_late && m.direct_policy!=DM_ALIAS);
++    pthread_t worker;
++    assert(!pthread_create(&worker,NULL,owner,NULL));
++    for (unsigned i=1;i<=ROUNDS;i++) {
++        while (atomic_load(&ready)!=i) {
++            /* The remote lookup never follows a window pointer, including during resize. */
++            (void)dm_needs_owner(&cpu,K,1);
++            (void)hv_tlbi_drop_remote_va(&cpu,K+DM_PAGE,-1);
++            sched_yield();
++        }
++        assert(hv_tlbi_drop_remote_va(&cpu,K,-1)==-1);
++        assert(hv_tlbi_drop_remote_range(&cpu,K-DM_PAGE,2,-1)==-1);
++        assert(hv_tlbi_drop_remote_va(&cpu,K+DM_PAGE,-1)==1);
++#ifndef __linux__
++        uint64_t seq=hv_cpu_post_tlbi(&cpu,0,8,3,3,(K>>12)&0xfffffffffffull);
++        hv_cpu_sync(&other,&cpu,seq);
++        assert(__atomic_load_n(&cpu.pc_state->ack_seq,__ATOMIC_ACQUIRE)==seq);
++#endif
++        atomic_store(&released,i);
++    }
++    assert(!pthread_join(worker,NULL));
++    assert(!dm_needs_owner(&cpu,K,1));
++#ifndef __linux__
++    assert(DM_SIZE==64*DM_MIB);
++    hv_machine_free(&m);
++#endif
++    printf("Sustained policy and %d two-thread owner handoffs passed\n",ROUNDS);
++    return 0;
++}

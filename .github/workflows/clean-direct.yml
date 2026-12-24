@@ -1,7 +1,7 @@
-name: iDream Hybrid M4 FastMem and Direct Touch
+name: iDream Sustained M4 at 60 Hz or higher
 on:
   push:
-    branches: [experiment/idream-hybrid-m4]
+    branches: [experiment/idream-sustained-m4]
   workflow_dispatch:
     inputs:
       runner:
@@ -72,6 +72,8 @@ jobs:
           git apply ../overlay/touch.patch
           git apply --check ../overlay/hybrid.patch
           git apply ../overlay/hybrid.patch
+          git apply --check ../overlay/sustained.patch
+          git apply ../overlay/sustained.patch
           git diff --check
           make clean
       - name: Cross compile iPhoneOS engine
@@ -106,6 +108,16 @@ jobs:
           for size in 64 256 512 1024; do
             for layout in 0 1; do HV_DIRECT_MB=$size HV_TLBT=$layout build/test_direct; done
           done
+      - name: Exercise concurrent owner invalidations, deadlines and thermal wait policy
+        run: |
+          set -euo pipefail
+          ulimit -s 65520
+          mkdir -p ../output
+          make -j3 build/test_sustained build/bench_sync_pressure
+          for policy in hybrid offset; do
+            HV_ADAPTIVE_HEAT=1 HV_HEAT_TRACE=1 HV_DIRECT_POLICY=$policy HV_DIRECT_MB=512 build/test_sustained
+          done
+          build/bench_sync_pressure | tee ../output/sync.txt
       - name: Check offsets and contiguous mappings on Mach
         run: |
           set -euo pipefail
@@ -208,7 +220,7 @@ jobs:
           export HUSK="$GITHUB_WORKSPACE/Husk"
           export IOS_DEPS="$HUSK/build/ios-arm64/sysroot"
           export HENGE_RELEASE_ROOT="$GITHUB_WORKSPACE/output"
-          export HENGE_IPA_OUT="$HENGE_RELEASE_ROOT/iDream-Hybrid-M4.ipa"
+          export HENGE_IPA_OUT="$HENGE_RELEASE_ROOT/iDream-Sustained-M4.ipa"
           mkdir -p "$HENGE_RELEASE_ROOT"
           find . -name '*.sh' -exec chmod +x {} +
           zsh ios/scripts/fetch_deps.sh
@@ -220,8 +232,8 @@ jobs:
         run: |
           set -euo pipefail
           cd "$GITHUB_WORKSPACE/output"
-          unzip -tq iDream-Hybrid-M4.ipa
-          unzip -q iDream-Hybrid-M4.ipa -d "$RUNNER_TEMP/verify"
+          unzip -tq iDream-Sustained-M4.ipa
+          unzip -q iDream-Sustained-M4.ipa -d "$RUNNER_TEMP/verify"
           app="$RUNNER_TEMP/verify/Payload/Henge.app"
           exe=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")
           xcrun lipo -verify_arch arm64 "$app/$exe"
@@ -235,17 +247,22 @@ jobs:
           grep -F 'FastMem costs CPU' "$RUNNER_TEMP/strings"
           grep -F 'HV_DIRECT_POLICY' "$RUNNER_TEMP/strings"
           grep -F 'FastMem routes CPU' "$RUNNER_TEMP/strings"
-          shasum -a 256 iDream-Hybrid-M4.ipa benchmarks.csv switches.csv remap.csv stress.txt | tee SHA256SUMS
+          grep -F 'HV_ADAPTIVE_HEAT' "$RUNNER_TEMP/strings"
+          grep -F 'Sustained Metal' "$RUNNER_TEMP/strings"
+          grep -F 'Sustained CPU' "$RUNNER_TEMP/strings"
+          shasum -a 256 iDream-Sustained-M4.ipa benchmarks.csv switches.csv remap.csv stress.txt sync.txt | tee SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
-          name: iDream-Hybrid-M4
+          name: iDream-Sustained-M4
           path: |
-            output/iDream-Hybrid-M4.ipa
+            output/iDream-Sustained-M4.ipa
             output/SHA256SUMS
             output/benchmarks.csv
             output/switches.csv
             output/remap.csv
             output/stress.txt
+            output/sync.txt
+            overlay/sustained.patch
             overlay/hybrid.patch
             overlay/selective.patch
             overlay/switch.c
@@ -269,11 +286,11 @@ jobs:
           ref: ce54699322b49cb532c6ab3801e3179d02cc35b4
           path: engine
           persist-credentials: false
-      - name: Apply the same four patches to pristine iDream
+      - name: Apply the same five patches to pristine iDream
         working-directory: engine
         run: |
           set -euo pipefail
-          for p in direct selective touch hybrid; do git apply "../overlay/$p.patch"; done
+          for p in direct selective touch hybrid sustained; do git apply "../overlay/$p.patch"; done
           git diff --check
       - name: Linux alias and permission regression tests
         working-directory: engine
@@ -289,6 +306,22 @@ jobs:
               for n in 1 4 128; do HV_DIRECT_POLICY=hybrid HV_DIRECT_BATCH=$n "$RUNNER_TEMP/test"; done
             fi
           done
+      - name: Test the 60 Hz floor, deadlines, handoffs and both lookup orders
+        working-directory: engine
+        run: |
+          set -euo pipefail
+          for test in test_remote_filter test_sustained; do
+            gcc -pthread -std=gnu11 -O1 -g -I. -Icore -Ihost -Itests -ffunction-sections -fdata-sections -Wl,--gc-sections -fsanitize=address,undefined -fno-sanitize-recover=all -no-pie tests/$test.c core/mmu.c -o "$RUNNER_TEMP/$test"
+            for policy in hybrid offset; do
+              for size in 512 1024; do
+                export HV_DIRECT_POLICY=$policy HV_DIRECT_MB=$size ASAN_OPTIONS=detect_leaks=0
+                if [ "$test" = test_sustained ]; then "$RUNNER_TEMP/$test"; else
+                  "$RUNNER_TEMP/$test" direct
+                  "$RUNNER_TEMP/$test" tlb
+                fi
+              done
+            done
+          done
       - name: Swift gesture regression tests with Foundation geometry
         working-directory: engine
         run: |
@@ -296,3 +329,4 @@ jobs:
           sed -i '/^import CoreGraphics$/d' ios/Henge/SillTouchEngine.swift tests/test_sill_controls.swift
           swiftc -swift-version 5 -parse-as-library ios/Henge/{SillKeyboardModel,SillTouchEngine,SessionHUDPolicy}.swift tests/test_sill_controls.swift -o "$RUNNER_TEMP/gestures"
           "$RUNNER_TEMP/gestures"
+

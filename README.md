@@ -1,6 +1,16 @@
-# iDream Hybrid M4
+# iDream Sustained M4
 
-This branch builds pristine JacobSalih/iDream at ce54699322b49cb532c6ab3801e3179d02cc35b4 with direct.patch, selective.patch, touch.patch and hybrid.patch applied in that order. The previous Direct Touch IPA remains on experiment/idream-direct-touch. This branch adds no app entitlements. Sign the IPA as usual and use the normal iDream JIT setup. Back up existing disks and shut down macOS completely before changing builds or strategies. The app identifier stays the same.
+This branch builds pristine JacobSalih/iDream at ce54699322b49cb532c6ab3801e3179d02cc35b4 with direct.patch, selective.patch, touch.patch, hybrid.patch and sustained.patch applied in that order. The previous Direct Touch IPA remains on experiment/idream-direct-touch. This branch adds no app entitlements. Sign the IPA as usual and use the normal iDream JIT setup. Back up existing disks and shut down macOS completely before changing builds or strategies. The app identifier stays the same.
+
+## Sustained performance
+
+Use a full guest shutdown when changing builds. Back up your VM first. The guest display supports 60 and 120 Hz with a 60 Hz floor, including legacy preferences and overrides. iPadOS controls actual presentation. The experimental vblank source remains opt-in. The Metal presenter skips motion-only updates for the hidden Direct Touch pointer and still redraws visibility transitions.
+
+Adaptive thermal scheduling defaults on. Unset Faster Idle Wakeup now means no polling. At Fair, Serious and Critical the engine suspends requested CPU boost, suppresses idle polling and allows waits on delayed acknowledgements after the initial spin. Nominal restores requested settings. The underlying timer deadline includes time spent polling. The VM retains its display mode, CPU count, RAM and JIT across thermal transitions. Turning adaptation off reverts to the prior heat threshold and unset idle behaviour. HV_ADAPTIVE_HEAT=0 is also supported.
+
+Hybrid and Cached offsets only now keep track of occupied pages in both lookup orders. The owning vCPU handles possible matches and long ranges. Remote invalidation still uses walk and branch-cache sequence checks. Classic stays unchanged. Use TLB first as the baseline and compare FastMem first separately.
+
+Leave Thermal and frame diagnostics off for scoring. For diagnostics enable that toggle and fully restart the guest. HV_HEAT_TRACE=1 is independent of heavy FastMem counters. Sustained CPU summaries cover approximately ten seconds per running vCPU. The threadNs value is CPU time. syncTicks and idleTicks are elapsed 24 MHz counter ticks, parks counts attempted waits, remote counts peer completions and fallback counts attempted remote invalidations falling back to a post. Metal reports presentation callbacks, invalid or unordered timestamps and inter-presentation gaps rounded up to milliseconds. Value 101 includes all gaps above 100 ms including idle time. Measure continuous animation separately. Long pauses and idle periods skew summary metrics. No network service is needed.
 
 ## Controls
 
