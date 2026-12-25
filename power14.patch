@@ -239,6 +239,185 @@ index b38bb3ce940ab3fd26b93d36f68ad280ab23eeb2..c1a32dd23e2ffbc2b5db0599dcd4e535
  /* Builds the machine from imported files, on the JIT region the app holds
     (henge_ios_jit_prewarm), and starts it. 0, or -1 with a reason in err. */
  int henge_vm_boot(const char *rom, const char *disk, const char *aux, uint64_t ecid, uint64_t seed, uint64_t ram_mb,
+diff --git a/ios/Henge/NativeTouchSession.swift b/ios/Henge/NativeTouchSession.swift
+index 4a38fecb80af0eb79ed9f97f1ff811f3b8fd804b..88212f9e21efa3f4475ada156e1322599ef8acac 100644
+--- a/ios/Henge/NativeTouchSession.swift
++++ b/ios/Henge/NativeTouchSession.swift
+@@ -4,9 +4,64 @@ import CoreGraphics
+ #endif
+ import Observation
+ 
++// A successful idle probe or helper heartbeat cannot acknowledge a real press.
++// Count completed in-bounds gestures only, without recording locations or IDs.
++// The view and session share this state on the main actor, outside Observation.
++@MainActor final class TouchDeliveryWatch {
++    private var epoch: UInt32 = 0
++    private var reads: UInt32 = 0
++    private var downAt: TimeInterval?
++    private var firstMiss: TimeInterval?
++    private var secondMiss: TimeInterval?
++    private var nextAllowed: TimeInterval = 0
++
++    var hasMisses: Bool { firstMiss != nil }
++
++    func clear() {
++        downAt = nil
++        firstMiss = nil
++        secondMiss = nil
++    }
++
++    func begin(epoch: UInt32, reads: UInt32, now: TimeInterval) {
++        if epoch != self.epoch || reads != self.reads { clear() }
++        self.epoch = epoch
++        self.reads = reads
++        downAt = now
++    }
++
++    func end(now: TimeInterval) {
++        guard let start = downAt else { return }
++        downAt = nil
++        guard now >= nextAllowed, now >= start, now - start <= 2 else { clear(); return }
++        if let firstMiss, now >= firstMiss, now - firstMiss <= 8 {
++            // Further taps must not extend the grace period indefinitely.
++            if secondMiss == nil { secondMiss = now }
++        } else {
++            firstMiss = now
++            secondMiss = nil
++        }
++    }
++
++    func needsRefresh(epoch: UInt32, reads: UInt32, now: TimeInterval, canAttach: Bool) -> Bool {
++        guard let firstMiss else { return false }
++        guard self.epoch == epoch, self.reads == reads, now >= firstMiss,
++              now - firstMiss <= 11 else { clear(); return false }
++        guard let secondMiss, downAt == nil, now - secondMiss >= 1.5,
++              now >= nextAllowed, canAttach else { return false }
++        nextAllowed = now + 30
++        clear()
++        return true
++    }
++}
++
+ /// Negotiate at login. Keep pointer input available until the guest confirms its display.
+ @MainActor @Observable
+ final class NativeTouchSession {
++    static let autoKey = "idream.touch.autoRecovery"
++    let delivery = TouchDeliveryWatch()
++    private(set) var autoRefreshes = 0
++
+     var requested = false {
+         didSet { defaults.set(requested, forKey: Self.key) }
+     }
+@@ -98,6 +153,7 @@ final class NativeTouchSession {
+     }
+ 
+     func suspendInput() {
++        delivery.clear()
+         if parked { return }
+         if attempted && direct && hv_native_touch_park() != 0 {
+             parked = true
+@@ -122,6 +178,7 @@ final class NativeTouchSession {
+     }
+ 
+     func beginBoot() {
++        autoRefreshes = 0
+         // A previous VM may have fallen back to the five-contact profile.
+         // Each boot negotiates from the saved preference, including after restart.
+         probePending = false
+@@ -259,6 +316,23 @@ final class NativeTouchSession {
+         }
+         status = hv_native_touch_status()
+         ready = status == 2
++        if ready && direct && !resuming && delivery.hasMisses {
++            let allowed = defaults.object(forKey: Self.autoKey) as? Bool ?? true
++            if !allowed {
++                delivery.clear()
++            } else if delivery.needsRefresh(epoch: hv_native_touch_epoch(),
++                                            reads: hv_native_touch_health().reads, now: now(),
++                                            canAttach: helperRunning || hv_native_touch_agent_recent() != 0) {
++                // Reset the transport and all stale evidence. The existing poll
++                // loop attaches the new epoch on its next pass with normal backoff.
++                autoRefreshes += 1
++                probePending = false
++                changedRequest()
++                lastCheck = ""
++                HengeLog.log("input", "Automatic touch refresh after repeated gestures without a USB press read")
++                return
++            }
++        }
+         if ready {
+             if resuming { HengeLog.log("input", "Touch Display reader reverified") }
+             activeConnection = true
+@@ -282,6 +356,7 @@ final class NativeTouchSession {
+     }
+ 
+     func stop() {
++        delivery.clear()
+         parked = false
+         resuming = false
+         activeConnection = false
+diff --git a/ios/Henge/NativeTouchSurface.swift b/ios/Henge/NativeTouchSurface.swift
+index f70fc48a03efcdec927a71176987f64f98adae75..8ce09547cb7e61ac4fab09fa176e5e6c03070939 100644
+--- a/ios/Henge/NativeTouchSurface.swift
++++ b/ios/Henge/NativeTouchSurface.swift
+@@ -9,12 +9,17 @@ struct NativeTouchSurface: UIViewRepresentable {
+     let directUSB: Bool
+     let enhanced: Bool
+     let rejectPalms: Bool
++    let delivery: TouchDeliveryWatch?
+ 
+     func makeUIView(context: Context) -> Surface { Surface() }
+-    func updateUIView(_ view: Surface, context: Context) { view.configure(imageRect, revealsControls: revealsControls, directUSB: directUSB, enhanced: enhanced, rejectPalms: rejectPalms) }
++    func updateUIView(_ view: Surface, context: Context) {
++        view.delivery = delivery
++        view.configure(imageRect, revealsControls: revealsControls, directUSB: directUSB, enhanced: enhanced, rejectPalms: rejectPalms)
++    }
+     static func dismantleUIView(_ view: Surface, coordinator: ()) { view.cancel() }
+ 
+     final class Surface: UIView {
++        weak var delivery: TouchDeliveryWatch?
+         private struct Finger {
+             let touch: UITouch
+             let id: UInt8
+@@ -152,6 +157,7 @@ struct NativeTouchSurface: UIViewRepresentable {
+         }
+ 
+         func cancel() {
++            if !held.isEmpty { delivery?.clear() }
+             stopBeats()
+             outside.removeAll()
+             fingers.removeAll()
+@@ -195,6 +201,10 @@ struct NativeTouchSurface: UIViewRepresentable {
+                 fingers.append(finger)
+             }
+             if fingers.count != oldCount {
++                if oldCount == 0, directUSB, let delivery {
++                    delivery.begin(epoch: generation, reads: hv_native_touch_health().reads,
++                                   now: ProcessInfo.processInfo.systemUptime)
++                }
+                 henge_vm_touch_cursor(1)
+                 send(event?.timestamp)
+             }
+@@ -276,6 +286,7 @@ struct NativeTouchSurface: UIViewRepresentable {
+         }
+         override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+             guard !held.isDisjoint(with: touches) else { return }
++            delivery?.clear()
+             if !enhanced { cancel() }
+             lift(touches, stamp: event?.timestamp)
+         }
+@@ -283,7 +294,10 @@ struct NativeTouchSurface: UIViewRepresentable {
+             held.subtract(touches)
+             for touch in touches { outside.removeValue(forKey: touch) }
+             fingers.removeAll { touches.contains($0.touch) }
+-            if held.isEmpty { waitForLift = false }
++            if held.isEmpty {
++                waitForLift = false
++                delivery?.end(now: ProcessInfo.processInfo.systemUptime)
++            }
+             send(stamp)
+         }
+         private func send(_ stamp: TimeInterval? = nil) {
 diff --git a/ios/Henge/PowerReadings.swift b/ios/Henge/PowerReadings.swift
 new file mode 100644
 index 0000000000000000000000000000000000000000..6d5612c5f71afcd07337a32a6d33d0c7d0bb7afe
@@ -546,7 +725,7 @@ index 0000000000000000000000000000000000000000..70ee878983480c9c919aebebdc1330c0
 +    }
 +}
 diff --git a/ios/Henge/SessionView.swift b/ios/Henge/SessionView.swift
-index 3625a888940d61973fcf2f680525e335fabda18b..2845fab6928b390d0c3baf3066ec8d15bcba44ef 100644
+index 3625a888940d61973fcf2f680525e335fabda18b..24e29a82a15fdd267d3f22e4e20c86ff47a19d69 100644
 --- a/ios/Henge/SessionView.swift
 +++ b/ios/Henge/SessionView.swift
 @@ -23,6 +23,9 @@ struct SessionView: View {
@@ -586,7 +765,15 @@ index 3625a888940d61973fcf2f680525e335fabda18b..2845fab6928b390d0c3baf3066ec8d15
      @State private var pointerRefused = false
      @AppStorage(VolumeClicks.inputModeKey) private var inputMode = VolumeClicks.InputMode.touchscreen
      @AppStorage(VolumeClicks.modeKey) private var volumeMode = VolumeClicks.Mode.delayHold
-@@ -82,6 +105,10 @@ struct SessionView: View {
+@@ -66,6 +89,7 @@ struct SessionView: View {
+     @State private var helperRunning = false
+     @State private var typingHelperCommand = false
+     @AppStorage(NativeTouchSession.key) private var nativeTouchEnabled = true
++    @AppStorage(NativeTouchSession.autoKey) private var autoTouchRecovery = true
+     @AppStorage(NativeTouchSession.directKey) private var directUSB = true
+     @AppStorage(NativeTouchSession.integratedKey) private var tryIntegrated = true
+     @AppStorage(NativeTouchSession.enhancedKey) private var enhancedTouch = true
+@@ -82,6 +106,10 @@ struct SessionView: View {
      @Environment(\.scenePhase) private var scenePhase
  
  
@@ -597,7 +784,17 @@ index 3625a888940d61973fcf2f680525e335fabda18b..2845fab6928b390d0c3baf3066ec8d15
      private var touchMode: TrackpadTouchMode {
          TrackpadTouchMode(rawValue: touchModeRaw) ?? .trackpad
      }
-@@ -258,7 +285,9 @@ struct SessionView: View {
+@@ -165,7 +193,8 @@ struct SessionView: View {
+                         Color.clear.allowsHitTesting(false)
+                     } else if nativeTouch.ready && !display.isExternal && !fallbackFour {
+                         NativeTouchSurface(imageRect: layout.screen.offsetBy(dx: -layout.touch.minX, dy: -layout.touch.minY), revealsControls: controlsHidden && !guestGestures, directUSB: nativeTouch.direct,
+-                                           enhanced: nativeTouch.enhanced, rejectPalms: rejectPalms).frame(width: layout.touch.width, height: layout.touch.height).position(x: layout.touch.midX, y: layout.touch.midY)
++                                           enhanced: nativeTouch.enhanced, rejectPalms: rejectPalms,
++                                           delivery: autoTouchRecovery ? nativeTouch.delivery : nil).frame(width: layout.touch.width, height: layout.touch.height).position(x: layout.touch.midX, y: layout.touch.midY)
+                     } else {
+                     Trackpad(
+                         touchMode: touchMode,
+@@ -258,7 +287,9 @@ struct SessionView: View {
                      active: systemIMEBinding,
                      switchToSill: {
                          keyboard = .sill
@@ -608,7 +805,7 @@ index 3625a888940d61973fcf2f680525e335fabda18b..2845fab6928b390d0c3baf3066ec8d15
                  )
                  .frame(width: 0, height: 0)
              }
-@@ -282,6 +311,25 @@ struct SessionView: View {
+@@ -282,6 +313,25 @@ struct SessionView: View {
          .statusBarHidden(controlsHidden || zoomed || Device.isPad)
          .persistentSystemOverlays(.hidden)
          .defersSystemGestures(on: sessionEdges ? .all : [])
@@ -634,7 +831,18 @@ index 3625a888940d61973fcf2f680525e335fabda18b..2845fab6928b390d0c3baf3066ec8d15
          .overlay { if manualPaused || manualBusy != nil { manualControls } }
          .alert("Mac session", isPresented: Binding(get: { manualError != nil }, set: { if !$0 { manualError = nil } })) {
              Button("OK") { manualError = nil }
-@@ -377,6 +425,7 @@ struct SessionView: View {
+@@ -311,6 +361,10 @@ struct SessionView: View {
+             if needed && !keepPanelBehindModal { nativeTouch.stop() }
+         }
+         .onChange(of: touchMode) { _ in fallbackFour = false }
++        .onChange(of: autoTouchRecovery) { _ in nativeTouch.delivery.clear() }
++        .onChange(of: nativeTouch.autoRefreshes) { count in
++            if count > 0 && sessionKeysActive { reconnectNotice = UUID() }
++        }
+         .onChange(of: display.isExternal) { if $0 { nativeTouch.stop() } }
+         .onChange(of: sessionEdges) { active in
+             HengeLog.log("input", active ? "Session requested all screen edges" : "Session yielded screen edges")
+@@ -377,6 +431,7 @@ struct SessionView: View {
              VolumeClicks.shared.start()
          }
          .onDisappear {
@@ -642,7 +850,7 @@ index 3625a888940d61973fcf2f680525e335fabda18b..2845fab6928b390d0c3baf3066ec8d15
              resumeTicket &+= 1
              fallbackFour = false
              UIApplication.shared.isIdleTimerDisabled = false
-@@ -866,6 +915,7 @@ struct SessionView: View {
+@@ -866,6 +921,7 @@ struct SessionView: View {
                          }
                      }
                  }
@@ -650,7 +858,17 @@ index 3625a888940d61973fcf2f680525e335fabda18b..2845fab6928b390d0c3baf3066ec8d15
                  if activityEnabled && !processSample.isEmpty {
                      Section("Process activity · last interval") { Text(processSample).font(.footnote) }
                  }
-@@ -1304,6 +1354,7 @@ struct SessionView: View {
+@@ -904,6 +960,9 @@ struct SessionView: View {
+                             .font(.footnote).foregroundStyle(.secondary)
+                         Toggle("Touch Display (experimental)", isOn: $directUSB)
+                         if directUSB {
++                            Toggle("Automatically recover stalled touch", isOn: $autoTouchRecovery)
++                            Text("If two gestures go unread, reconnect after you lift. Shift-O also forces a refresh. Automatic refreshes this boot: " + String(nativeTouch.autoRefreshes))
++                                .font(.footnote).foregroundStyle(.secondary)
+                             Toggle("Enhanced Touch V2", isOn: $enhancedTouch)
+                             if enhancedTouch {
+                                 Toggle("Ignore broad palm contacts", isOn: $rejectPalms)
+@@ -1304,6 +1363,7 @@ struct SessionView: View {
                  break
              }
              tick += 1
@@ -766,7 +984,7 @@ index b79c42d7a9d0e1f1b9e6fb2a2fdc8885fa78696a..e889b12fe6501b0cab7619c77dd9da1e
          check(keys.event(control, down: true, enabled: noShortcuts.contains), [key(control, true)], "disabled control")
          check(keys.event(tab, down: true, enabled: noShortcuts.contains), [key(tab, true)], "disabled tab")
 diff --git a/tests/test_native_touch_session.swift b/tests/test_native_touch_session.swift
-index 2945e2b6ed6f54bee9b7f0c49e64ead816ef7490..bb2e79a1dfdcc500d18fa9218ce06b0f7d0fabba 100644
+index 2945e2b6ed6f54bee9b7f0c49e64ead816ef7490..f84d31ce9f7268be438c661a1047ef8d5d3a3e9c 100644
 --- a/tests/test_native_touch_session.swift
 +++ b/tests/test_native_touch_session.swift
 @@ -95,6 +95,21 @@ import CoreGraphics
@@ -791,6 +1009,81 @@ index 2945e2b6ed6f54bee9b7f0c49e64ead816ef7490..bb2e79a1dfdcc500d18fa9218ce06b0f
          // Exercise the real transport watchdog; advance only the reconnect delay.
          Thread.sleep(forTimeInterval: 0.8)
          session.poll(active: true, helperRunning: true)
+@@ -209,6 +224,74 @@ import CoreGraphics
+         session.poll(active: true, helperRunning: true)
+         precondition(hv_native_touch_epoch() == secondTimeout && session.status == 6)
+         session.stop()
++        // Keep the simulated USB mapping live and READY without consuming the
++        // view's gestures. Inject time into the session instead of sleeping.
++        var usb = HvNativeTouchUSB()
++        usb.connect = { _, _ in 1 }
++        usb.report = { _, _ in 1 }
++        usb.v2 = { _, _ in 1 }
++        usb.mapped = { _ in 1 }
++        usb.drained = { _ in 1 }
++        hv_native_touch_set_usb(&usb)
++        defaults.set(true, forKey: NativeTouchSession.directKey)
++        defaults.set(true, forKey: NativeTouchSession.enhancedKey)
++        session.beginBoot()
++        session.poll(active: true, helperRunning: true)
++        let stuck = hv_native_touch_epoch()
++        precondition(hv_native_touch_usb_mapped(stuck) != 0)
++        hv_native_touch_report_info(stuck, 2, 31)
++        session.poll(active: true, helperRunning: true)
++        precondition(session.ready && session.enhanced)
++        for pass in 0...1 {
++            defaults.set(pass == 1, forKey: NativeTouchSession.autoKey)
++            for _ in 0..<2 {
++                session.delivery.begin(epoch: stuck, reads: 0, now: time)
++                time += 0.2
++                session.delivery.end(now: time)
++                session.poll(active: true, helperRunning: true)
++                precondition(session.ready && session.autoRefreshes == 0)
++            }
++            time += 2
++            session.poll(active: true, helperRunning: true)
++            if pass == 0 { precondition(session.ready && !session.delivery.hasMisses) }
++        }
++        precondition(!session.ready && session.autoRefreshes == 1 && hv_native_touch_status() == 0)
++        session.poll(active: true, helperRunning: true)
++        let repaired = hv_native_touch_epoch()
++        precondition(repaired != stuck && hv_native_touch_usb_mapped(repaired) == 1)
++        hv_native_touch_report_info(stuck, 2, 31)
++        session.poll(active: true, helperRunning: true)
++        precondition(!session.ready)
++        hv_native_touch_report_info(repaired, 2, 31)
++        session.poll(active: true, helperRunning: true)
++        precondition(session.ready && session.autoRefreshes == 1)
++        session.stop()
++        hv_native_touch_set_usb(nil)
++        let watch = TouchDeliveryWatch()
++        for n in [1.0, 2.0] {
++            watch.begin(epoch: 1, reads: 0, now: n)
++            watch.end(now: n + 0.1)
++        }
++        precondition(!watch.needsRefresh(epoch: 1, reads: 0, now: 3, canAttach: true))
++        precondition(!watch.needsRefresh(epoch: 1, reads: 1, now: 4, canAttach: true))
++        precondition(!watch.hasMisses)
++        for n in [5.0, 6.0] {
++            watch.begin(epoch: 1, reads: 1, now: n)
++            watch.end(now: n + 0.1)
++        }
++        precondition(!watch.needsRefresh(epoch: 1, reads: 1, now: 8, canAttach: false))
++        watch.begin(epoch: 1, reads: 1, now: 8)
++        precondition(!watch.needsRefresh(epoch: 1, reads: 1, now: 9, canAttach: true))
++        watch.end(now: 9)
++        precondition(watch.needsRefresh(epoch: 1, reads: 1, now: 10, canAttach: true))
++        watch.clear()
++        for n in [11.0, 12.0] {
++            watch.begin(epoch: 2, reads: 1, now: n)
++            watch.end(now: n + 0.1)
++        }
++        precondition(!watch.needsRefresh(epoch: 2, reads: 1, now: 15, canAttach: true))
++        precondition(!watch.needsRefresh(epoch: 2, reads: 1, now: 46, canAttach: true))
++        print("Automatic touch recovery passed. Ready to fresh USB, late reply, disabled, cooldown, active drag and delayed read.")
+         print("native touch session: persistence, delayed helper, suspend, fallback and automatic retry passed")
+     }
+ }
 diff --git a/tests/test_power_readings.swift b/tests/test_power_readings.swift
 new file mode 100644
 index 0000000000000000000000000000000000000000..9283b073f9a90dca1ba1383323124ecfd7ea9834

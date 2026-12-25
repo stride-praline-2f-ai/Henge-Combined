@@ -408,6 +408,7 @@ jobs:
           grep -F 'Reset power averages' "$RUNNER_TEMP/strings"
           grep -F 'idream.keyboard.shiftO' "$RUNNER_TEMP/strings"
           grep -F 'idream.keyboard.shiftL' "$RUNNER_TEMP/strings"
+          grep -F 'idream.touch.autoRecovery' "$RUNNER_TEMP/strings"
           grep -F 'Native panel observations' "$RUNNER_TEMP/strings"
           if grep -F 'iDream: Mac17,13 panel properties applied' "$RUNNER_TEMP/strings"; then exit 1; fi
           grep -F 'HV_RX_BATCH' "$RUNNER_TEMP/strings"
