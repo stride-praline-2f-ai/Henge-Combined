@@ -12,7 +12,7 @@ index cb7ee6b..b63be74 100644
  
  # Compressed in the app: tools that sign an IPA would try to sign a bare Mach-O too.
 diff --git a/host/share.c b/host/share.c
-index e262f78..8b87c54 100644
+index e262f78..3cd0a89 100644
 --- a/host/share.c
 +++ b/host/share.c
 @@ -39,6 +39,29 @@
@@ -45,6 +45,15 @@ index e262f78..8b87c54 100644
  /* ---- the clipboard ---- */
  
  static pthread_mutex_t clip_mu = PTHREAD_MUTEX_INITIALIZER;
+@@ -654,7 +677,7 @@ static const char install_script[] =
+     "<key>RunAtLoad</key><true/><key>KeepAlive</key><true/>\n"
+     "<key>ThrottleInterval</key><integer>5</integer>\n"
+     "<key>LimitLoadToSessionType</key><string>Aqua</string>\n"
+-    "<key>ProcessType</key><string>Adaptive</string>\n"
++    "<key>ProcessType</key><string>Interactive</string>\n"
+     "</dict></plist>\n"
+     "PLIST\n"
+     "plutil -replace ProgramArguments.0 -string \"$D/henge-agent\" \"$T/new.plist\"\n"
 @@ -838,6 +861,32 @@ static int location_get(Conn *c, Request *r) {
  
  static int serve_henge(Conn *c, Request *r, size_t prefix_len) {
@@ -488,11 +497,23 @@ index 2665379..7727f73 100644
  	<key>NSBonjourServices</key>
  	<array>
  		<string>_remotepairing._tcp</string>
+diff --git a/tests/test_helper_install.py b/tests/test_helper_install.py
+index a5c2c48..4b00134 100644
+--- a/tests/test_helper_install.py
++++ b/tests/test_helper_install.py
+@@ -75,6 +75,7 @@ esac
+     run(script)
+     prev = plist.read_bytes()
+     job = plistlib.loads(prev)
++    assert job["ProcessType"] == "Interactive" and job["LimitLoadToSessionType"] == "Aqua"
+     assert job["KeepAlive"] and job["RunAtLoad"] and job["ProgramArguments"] == [str(agent)]
+     run(script)
+     assert "bootout" not in (tmp / "calls").read_text()
 diff --git a/tests/test_sill_controls.swift b/tests/test_sill_controls.swift
-index 179ff41..3b3b4c7 100644
+index 179ff41..df51fa1 100644
 --- a/tests/test_sill_controls.swift
 +++ b/tests/test_sill_controls.swift
-@@ -386,16 +386,42 @@ struct SillControlsTests {
+@@ -386,16 +386,50 @@ struct SillControlsTests {
          expect(!hidden && kb == .none, "Edge tap reveals controls without a keyboard")
          kb = .sill
          SessionHUDPolicy.hideControls(controlsHidden: &hidden, keyboard: &kb)
@@ -534,6 +555,14 @@ index 179ff41..3b3b4c7 100644
 +        expect(kb == .sill, "New field opens keyboard")
 +        kb = step(0, 8); kb = step(0, 9)
 +        expect(kb == .none, "Stale helper closes automatic keyboard")
++        kb = focus.update(first, at: 10, hardware: false, current: kb, preferred: .systemIME)
++        expect(kb == .systemIME, "System keyboard preference")
++        kb = step(first, 11, true)
++        expect(kb == .none, "Attaching a physical keyboard closes auto presentation")
++        focus.manual()
++        kb = .sill
++        kb = step(first, 12, true)
++        expect(kb == .sill, "Physical keyboard preserves explicit manual presentation")
          print("Sill controls: \(checks) checks passed")
      }
  }
@@ -583,7 +612,7 @@ index d8c76cc..97f359b 100644
      hv_native_touch_set_usb(&usb);
      unsigned e=hv_native_touch_enable_v2(1,0,120);
 diff --git a/tools/henge-agent.m b/tools/henge-agent.m
-index 807c739..2b8f798 100644
+index 807c739..75e0c57 100644
 --- a/tools/henge-agent.m
 +++ b/tools/henge-agent.m
 @@ -1,6 +1,7 @@
@@ -713,7 +742,16 @@ index 807c739..2b8f798 100644
  static NSInteger lastChange;
  
  static void followDevice(void) {
-@@ -452,6 +556,7 @@ int main(void) {
+@@ -377,6 +481,8 @@ static NSTask *launchTouch(NSString *bin) {
+     [inP.fileHandleForWriting closeAndReturnError:NULL]; [outP.fileHandleForReading closeAndReturnError:NULL];
+     NSLock *lk = [NSLock new]; NSFileHandle *rd = inP.fileHandleForReading, *wr = outP.fileHandleForWriting;
+     [NSThread detachNewThreadWithBlock:^{
++        // This thread serves touch input over pipes, not XPC transactions.
++        NSThread.currentThread.qualityOfService = NSQualityOfServiceUserInitiated;
+         // Count actual idle polls. Guest sleep does not count as 12 polls.
+         unsigned idle = 0;
+         NSMutableData *buf = [NSMutableData data]; NSData *nl = [NSData dataWithBytes:"\n" length:1];
+@@ -452,6 +558,7 @@ int main(void) {
          NSString *cmp = [dir stringByAppendingPathComponent:@"Henge Touch Agent.app/Contents/MacOS/henge-touch-agent"];
          if (@available(macOS 15.0, *)) { [NSThread detachNewThreadWithBlock:^{ superviseTouch(cmp); }]; }
          agentLog(@"agent started (iDream Touch V2 resume supervision)");
@@ -721,3 +759,52 @@ index 807c739..2b8f798 100644
          lastChange = NSPasteboard.generalPasteboard.changeCount;
          dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ followDevice(); });
          dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ followLocation(); });
+diff --git a/tools/henge-touch-agent.swift b/tools/henge-touch-agent.swift
+index cff123b..84d73a4 100644
+--- a/tools/henge-touch-agent.swift
++++ b/tools/henge-touch-agent.swift
+@@ -75,6 +75,7 @@ private enum TouchAgent {
+         await connection.start()
+         let url = URL(string: "http://10.0.2.4/.henge/native-touch")!
+         let state = AgentState()
++        defer { state.setInputActive(false) }
+         // A hung network operation must not leave fingers held in the guest.
+         let watchdog = Task { @MainActor in
+             while !Task.isCancelled {
+@@ -82,6 +83,9 @@ private enum TouchAgent {
+                 if ProcessInfo.processInfo.systemUptime-state.lastCommand > 0.7 {
+                     state.device?.releaseAll(); state.neutralRequired = true
+                 }
++                if ProcessInfo.processInfo.systemUptime - state.lastCommand > 15 {
++                    state.setInputActive(false)
++                }
+                 if getppid() != parent || kill(parent, 0) != 0 { break }
+             }
+         }
+@@ -96,6 +100,7 @@ private enum TouchAgent {
+                 if command.epoch != state.generation {
+                     diagnostic("command epoch \(command.epoch), enabled \(command.enabled), USB \(command.usb == true)")
+                 }
++                state.setInputActive(command.enabled)
+                 state.direct = (command.challenge ?? 0) != 0
+                 state.lastCommand = ProcessInfo.processInfo.systemUptime
+                 if command.restore == true && command.enabled && state.direct &&
+@@ -253,6 +258,18 @@ private enum TouchAgent {
+    Accessibility permission and no restricted entitlement. */
+ @MainActor
+ private final class AgentState {
++    // Scope the activity to enabled input. Never prevent idle system sleep.
++    private var inputActivity: NSObjectProtocol?
++    func setInputActive(_ enabled: Bool) {
++        if enabled && inputActivity == nil {
++            inputActivity = ProcessInfo.processInfo.beginActivity(
++                options: .userInitiatedAllowingIdleSystemSleep, reason: "iDream active touch input")
++        } else if !enabled, let token = inputActivity {
++            ProcessInfo.processInfo.endActivity(token)
++            inputActivity = nil
++        }
++    }
++
+     var device: SystemNativeTouchDevice?
+     var generation: UInt32 = 0
+     var display: CGDirectDisplayID = 0
