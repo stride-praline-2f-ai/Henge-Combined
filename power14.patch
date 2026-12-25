@@ -72,6 +72,107 @@ index 6ca50537091b491cd6273f789d406eb335544063..1ee007c04bd08c9a0c4e15590058a46a
          if (done.error) {
              self->failed++;
              fprintf(stderr, "hengevm: pvg-metal: command buffer: %s\n", done.error.localizedDescription.UTF8String);
+diff --git a/ios/Henge/Hardware.swift b/ios/Henge/Hardware.swift
+index 35af1c1f9f3d4f9b8da01b117c15ac48b8678638..9a4296c786b69936042bae0c616309d0978cba3e 100644
+--- a/ios/Henge/Hardware.swift
++++ b/ios/Henge/Hardware.swift
+@@ -137,7 +137,8 @@ enum HardwareKeys {
+     }
+ 
+     /// Sends the presses that are keys, and returns the rest.
+-    static func send(_ presses: Set<UIPress>, down: Bool) -> Set<UIPress> {
++    static func send(_ presses: Set<UIPress>, down: Bool,
++                     reconnect: (() -> Void)? = nil, toolbar: (() -> Void)? = nil) -> Set<UIPress> {
+         var rest = Set<UIPress>()
+         // A chord can arrive in one unordered Set. Press modifiers first and
+         // release them last so the guest sees the intended shortcut.
+@@ -156,7 +157,14 @@ enum HardwareKeys {
+                 continue
+             }
+             let usage = UInt8(raw)
+-            let events = mapper.event(usage, down: down) { shortcut in
++            let flags = press.key?.modifierFlags ?? []
++            let blocked = !flags.intersection([.control, .alternate, .command]).isEmpty
++            let events = mapper.event(usage, down: down, shifted: flags.contains(.shift),
++                                      blocked: blocked, sessionEnabled: { action in
++                guard StickyKeys.shared.down.isEmpty,
++                      defaults.object(forKey: action.defaultsKey) as? Bool ?? true else { return false }
++                return action == .reconnect ? reconnect != nil : toolbar != nil
++            }) { shortcut in
+                 // The keys above the on-screen keyboard can already be holding a modifier in the Mac.
+                 StickyKeys.shared.down.isEmpty && defaults.bool(forKey: shortcut.defaultsKey)
+             }
+@@ -164,6 +172,13 @@ enum HardwareKeys {
+                 henge_vm_key_hid(event.usage, event.down ? 1 : 0)
+             }
+             if usage < 0xe0 { lastKey = CACurrentMediaTime() }
++            // Run callbacks after the mapper mutation has ended.
++            if let action = mapper.sessionKey {
++                switch action {
++                case .reconnect: reconnect?()
++                case .toolbar: toolbar?()
++                }
++            }
+             if !down && usage < 0xe0 { StickyKeys.shared.releaseAll() } // one key after a tap on ⌃, ⌥ or ⌘
+         }
+         return rest
+diff --git a/ios/Henge/HardwareShortcutMapper.swift b/ios/Henge/HardwareShortcutMapper.swift
+index d4b7499f96650ad3e163d56f9979e6670ee85ac9..6ed6430a62e72cbf029adb07bc1d0055b67484c5 100644
+--- a/ios/Henge/HardwareShortcutMapper.swift
++++ b/ios/Henge/HardwareShortcutMapper.swift
+@@ -2,6 +2,18 @@ import Foundation
+ 
+ /// Sends Command in place of Control for selected shortcuts on a physical keyboard.
+ struct HardwareShortcutMapper {
++    enum SessionKey: UInt8 {
++        case reconnect = 0x12 // USB HID O
++        case toolbar = 0x0f   // USB HID L
++        var defaultsKey: String {
++            switch self {
++            case .reconnect: return "idream.keyboard.shiftO"
++            case .toolbar: return "idream.keyboard.shiftL"
++            }
++        }
++    }
++    private(set) var sessionKey: SessionKey?
++
+     enum Shortcut: UInt8 {
+         case appSwitcher = 0x2b
+         case quit = 0x14
+@@ -60,7 +72,10 @@ struct HardwareShortcutMapper {
+         }
+     }
+ 
+-    mutating func event(_ usage: UInt8, down: Bool, enabled: (Shortcut) -> Bool) -> [KeyEvent] {
++    mutating func event(_ usage: UInt8, down: Bool, shifted: Bool = false, blocked: Bool = false,
++                        sessionEnabled: (SessionKey) -> Bool = { _ in false },
++                        enabled: (Shortcut) -> Bool) -> [KeyEvent] {
++        sessionKey = nil
+         var events: [KeyEvent] = []
+         let changed = down ? physical.insert(usage).inserted : physical.remove(usage) != nil
+         guard changed else { return events }
+@@ -82,6 +97,13 @@ struct HardwareShortcutMapper {
+         let noCommandOrOption = physical.isDisjoint(with: [Self.leftCommand, Self.rightCommand, 0xe2, 0xe6])
+         let noOtherKey = !physical.contains { $0 < 0xe0 && $0 != usage }
+         let noShift = physical.isDisjoint(with: [0xe1, 0xe5])
++        // Keep the consumed letter in physical for repeat suppression and IME
++        // deduplication. It never entered guest, so send() skips its release.
++        if down, !blocked, !controlHeld, noCommandOrOption, noOtherKey, !noShift || shifted,
++           let key = SessionKey(rawValue: usage), sessionEnabled(key) {
++            sessionKey = key
++            return events
++        }
+         if down, activeShortcut == nil, controlHeld, noCommandOrOption, noOtherKey,
+            let shortcut = Shortcut(rawValue: usage), shortcut == .appSwitcher || noShift, enabled(shortcut) {
+             for control in [Self.leftControl, Self.rightControl] { send(control, false, into: &events) }
+@@ -105,6 +127,7 @@ struct HardwareShortcutMapper {
+             let am = a >= 0xe0, bm = b >= 0xe0
+             return am != bm ? !am : a < b
+         }.map { KeyEvent(usage: $0, down: false) }
++        sessionKey = nil
+         physical.removeAll()
+         guest.removeAll()
+         activeShortcut = nil
 diff --git a/ios/Henge/Info.plist b/ios/Henge/Info.plist
 index 154d669c127a32b1e2a16de7d8018069a433ae93..039e54e0546b7c781a438701ccdc3f1b976a030d 100644
 --- a/ios/Henge/Info.plist
@@ -85,6 +186,45 @@ index 154d669c127a32b1e2a16de7d8018069a433ae93..039e54e0546b7c781a438701ccdc3f1b
  	<key>GCSupportsGameMode</key>
  	<true/>
  	<key>LSApplicationCategoryType</key>
+diff --git a/ios/Henge/Input.swift b/ios/Henge/Input.swift
+index 2f86639d564673feb9eddb26487e27e6a63a1c1c..ebedcd053d29a47fc5ae53cbdcf918b47a948548 100644
+--- a/ios/Henge/Input.swift
++++ b/ios/Henge/Input.swift
+@@ -8,11 +8,18 @@ struct KeyboardCatcher: UIViewRepresentable {
+     @Binding var active: Bool
+     var switchToSill: (() -> Void)? = nil
+ 
++    var reconnect: (() -> Void)? = nil
++    var toolbar: (() -> Void)? = nil
++
+     func makeUIView(context: Context) -> Holder { Holder() }
+ 
+     func updateUIView(_ view: Holder, context: Context) {
+         view.typer.onHide = { active = false }
+         view.typer.onSwitchToSill = switchToSill
++        view.listener.reconnect = reconnect
++        view.typer.reconnect = reconnect
++        view.listener.toolbar = toolbar
++        view.typer.toolbar = toolbar
+         view.typing = active
+         DispatchQueue.main.async { view.takeKeyboard() }
+     }
+@@ -66,12 +73,14 @@ struct KeyboardCatcher: UIViewRepresentable {
+ 
+     /// Whichever view holds the keyboard hears a hardware keyboard's keys here.
+     class KeyListener: UIView {
++        var reconnect: (() -> Void)?
++        var toolbar: (() -> Void)?
+         override var canBecomeFirstResponder: Bool { true }
+         /// Fingers belong to the session (they drive the Mac's trackpad), not to iPadOS's undo/copy/paste bar.
+         override var editingInteractionConfiguration: UIEditingInteractionConfiguration { .none }
+ 
+         override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+-            let rest = HardwareKeys.send(presses, down: true)
++            let rest = HardwareKeys.send(presses, down: true, reconnect: reconnect, toolbar: toolbar)
+             if !rest.isEmpty { super.pressesBegan(rest, with: event) }
+         }
+ 
 diff --git a/ios/Henge/Native/henge-vm.h b/ios/Henge/Native/henge-vm.h
 index b38bb3ce940ab3fd26b93d36f68ad280ab23eeb2..c1a32dd23e2ffbc2b5db0599dcd4e5352728c286 100644
 --- a/ios/Henge/Native/henge-vm.h
@@ -406,7 +546,7 @@ index 0000000000000000000000000000000000000000..70ee878983480c9c919aebebdc1330c0
 +    }
 +}
 diff --git a/ios/Henge/SessionView.swift b/ios/Henge/SessionView.swift
-index 3625a888940d61973fcf2f680525e335fabda18b..c0b6129c8c58be82302ad76d1b5c9bb0c3e55819 100644
+index 3625a888940d61973fcf2f680525e335fabda18b..2845fab6928b390d0c3baf3066ec8d15bcba44ef 100644
 --- a/ios/Henge/SessionView.swift
 +++ b/ios/Henge/SessionView.swift
 @@ -23,6 +23,9 @@ struct SessionView: View {
@@ -419,7 +559,34 @@ index 3625a888940d61973fcf2f680525e335fabda18b..c0b6129c8c58be82302ad76d1b5c9bb0
      @State private var thermalState = ProcessInfo.processInfo.thermalState
      @State private var bootRAM: UInt64 = 0 /* what the Mac was started with, which a save is for */
      @State private var requestedRAMMB = 0
-@@ -82,6 +85,10 @@ struct SessionView: View {
+@@ -45,6 +48,26 @@ struct SessionView: View {
+     @State private var zoomed = false
+     @State private var showDetails = false
+     @State private var controlsHidden = SessionHUDPolicy.initiallyHidden
++    @State private var reconnectNotice: UUID?
++
++    private var sessionKeysActive: Bool {
++        state == 1 && scenePhase == .active && !pointerNeeded && !inputSuspended
++    }
++
++    private func refreshTouchFromKeyboard() {
++        guard sessionKeysActive, nativeTouchEnabled, !display.isExternal, henge_vm_state() == 1 else { return }
++        // Revoke a stale "ready" connection first, including queued contacts.
++        nativeTouch.reconnect()
++        nativeTouch.poll(active: true, helperRunning: Sharing.helperRunning, maxHz: Int(Device.maxDisplayRefreshHz))
++        reconnectNotice = UUID()
++    }
++
++    private func revealToolbarFromKeyboard() {
++        guard sessionKeysActive else { return }
++        if keyboard == .sill { sillKeyboard.releaseAll() }
++        keyboard = .none
++        controlsHidden = false
++    }
+     @State private var pointerRefused = false
+     @AppStorage(VolumeClicks.inputModeKey) private var inputMode = VolumeClicks.InputMode.touchscreen
+     @AppStorage(VolumeClicks.modeKey) private var volumeMode = VolumeClicks.Mode.delayHold
+@@ -82,6 +105,10 @@ struct SessionView: View {
      @Environment(\.scenePhase) private var scenePhase
  
  
@@ -430,10 +597,33 @@ index 3625a888940d61973fcf2f680525e335fabda18b..c0b6129c8c58be82302ad76d1b5c9bb0
      private var touchMode: TrackpadTouchMode {
          TrackpadTouchMode(rawValue: touchModeRaw) ?? .trackpad
      }
-@@ -282,6 +289,13 @@ struct SessionView: View {
+@@ -258,7 +285,9 @@ struct SessionView: View {
+                     active: systemIMEBinding,
+                     switchToSill: {
+                         keyboard = .sill
+-                    }
++                    },
++                    reconnect: sessionKeysActive && nativeTouchEnabled && !display.isExternal ? refreshTouchFromKeyboard : nil,
++                    toolbar: sessionKeysActive ? revealToolbarFromKeyboard : nil
+                 )
+                 .frame(width: 0, height: 0)
+             }
+@@ -282,6 +311,25 @@ struct SessionView: View {
          .statusBarHidden(controlsHidden || zoomed || Device.isPad)
          .persistentSystemOverlays(.hidden)
          .defersSystemGestures(on: sessionEdges ? .all : [])
++        .overlay(alignment: .bottom) {
++            if let notice = reconnectNotice {
++                Text("Reconnecting touch helper…")
++                    .font(.subheadline.weight(.medium)).padding(12)
++                    .foregroundStyle(.white).background(.black.opacity(0.8), in: Capsule())
++                    .padding(.bottom, 54).allowsHitTesting(false)
++                    .task(id: notice) {
++                        try? await Task.sleep(for: .seconds(2))
++                        if !Task.isCancelled && reconnectNotice == notice { reconnectNotice = nil }
++                    }
++            }
++        }
 +        .overlay(alignment: .topLeading) {
 +            if measuringPower && powerOverlay && !pointerNeeded {
 +                PowerOverlay(monitor: powerMonitor, thermal: Self.thermalLabel(thermalState))
@@ -444,7 +634,7 @@ index 3625a888940d61973fcf2f680525e335fabda18b..c0b6129c8c58be82302ad76d1b5c9bb0
          .overlay { if manualPaused || manualBusy != nil { manualControls } }
          .alert("Mac session", isPresented: Binding(get: { manualError != nil }, set: { if !$0 { manualError = nil } })) {
              Button("OK") { manualError = nil }
-@@ -377,6 +391,7 @@ struct SessionView: View {
+@@ -377,6 +425,7 @@ struct SessionView: View {
              VolumeClicks.shared.start()
          }
          .onDisappear {
@@ -452,7 +642,7 @@ index 3625a888940d61973fcf2f680525e335fabda18b..c0b6129c8c58be82302ad76d1b5c9bb0
              resumeTicket &+= 1
              fallbackFour = false
              UIApplication.shared.isIdleTimerDisabled = false
-@@ -866,6 +881,7 @@ struct SessionView: View {
+@@ -866,6 +915,7 @@ struct SessionView: View {
                          }
                      }
                  }
@@ -460,7 +650,7 @@ index 3625a888940d61973fcf2f680525e335fabda18b..c0b6129c8c58be82302ad76d1b5c9bb0
                  if activityEnabled && !processSample.isEmpty {
                      Section("Process activity · last interval") { Text(processSample).font(.footnote) }
                  }
-@@ -1304,6 +1320,7 @@ struct SessionView: View {
+@@ -1304,6 +1354,7 @@ struct SessionView: View {
                  break
              }
              tick += 1
@@ -469,7 +659,7 @@ index 3625a888940d61973fcf2f680525e335fabda18b..c0b6129c8c58be82302ad76d1b5c9bb0
                  let observed = henge_vm_native_panel_status()
                  if observed != panelFlags {
 diff --git a/ios/Henge/SettingsView.swift b/ios/Henge/SettingsView.swift
-index 218a71492dc0abad5140a8e0320be30ea1cafaa8..171304b06dcf00cd320e212091e0638bb15f164c 100644
+index 218a71492dc0abad5140a8e0320be30ea1cafaa8..c132edc0f2fa16dbc49213e94b295003e1af9903 100644
 --- a/ios/Henge/SettingsView.swift
 +++ b/ios/Henge/SettingsView.swift
 @@ -160,6 +160,7 @@ struct SettingsView: View {
@@ -480,6 +670,27 @@ index 218a71492dc0abad5140a8e0320be30ea1cafaa8..171304b06dcf00cd320e212091e0638b
                      Toggle("Thermal and frame diagnostics", isOn: $heatTrace)
                      Text("Records CPU waits and Metal presentation gaps. Leave off for scored runs.").font(.caption)
                      Toggle(L10n.text("Boost Virtual CPU Scheduling Priority"), isOn: $pCoreQos)
+@@ -384,6 +385,8 @@ private struct FastMemSettings: View {
+ }
+ 
+ private struct PhysicalKeyboardSettings: View {
++    @AppStorage(HardwareShortcutMapper.SessionKey.reconnect.defaultsKey) private var reconnect = true
++    @AppStorage(HardwareShortcutMapper.SessionKey.toolbar.defaultsKey) private var toolbar = true
+     @AppStorage(HardwareShortcutMapper.Shortcut.appSwitcher.defaultsKey) private var tab = false
+     @AppStorage(HardwareShortcutMapper.Shortcut.quit.defaultsKey) private var quit = false
+     @AppStorage(HardwareShortcutMapper.Shortcut.spotlight.defaultsKey) private var spotlight = false
+@@ -392,7 +395,10 @@ private struct PhysicalKeyboardSettings: View {
+             Toggle("Control-Tab switches Mac apps", isOn: $tab)
+             Toggle("Control-Q quits the Mac app", isOn: $quit)
+             Toggle("Control-Space opens Spotlight", isOn: $spotlight)
+-            Text("Each enabled shortcut sends Command in place of Control. iPadOS may reserve some shortcuts.").font(.caption)
++            Text("These Control shortcuts send Command to the Mac. iPadOS may reserve some shortcuts.").font(.caption)
++            Toggle("Shift-O reconnects the touch helper", isOn: $reconnect)
++            Toggle("Shift-L shows the toolbar", isOn: $toolbar)
++            Text("These shortcuts reserve Shift-O and Shift-L in the running Mac. Turn either off to type that capital letter normally. Shift-O only applies with Native Touch on the built-in display.").font(.caption)
+         }
+         .listRowBackground(Desk.card)
+     }
 diff --git a/ios/HengeJITHelper/Info.plist b/ios/HengeJITHelper/Info.plist
 index b0382c54d863129c707f1a225e930d1de7ddfee9..1a9b898d75693c493ce143396e5d08f873aac1ff 100644
 --- a/ios/HengeJITHelper/Info.plist
@@ -493,6 +704,93 @@ index b0382c54d863129c707f1a225e930d1de7ddfee9..1a9b898d75693c493ce143396e5d08f8
  	<key>NSBonjourServices</key>
  	<array>
  		<string>_remotepairing._tcp</string>
+diff --git a/tests/test_hardware_shortcuts.swift b/tests/test_hardware_shortcuts.swift
+index b79c42d7a9d0e1f1b9e6fb2a2fdc8885fa78696a..e889b12fe6501b0cab7619c77dd9da1e52682579 100644
+--- a/tests/test_hardware_shortcuts.swift
++++ b/tests/test_hardware_shortcuts.swift
+@@ -16,8 +16,56 @@ struct HardwareShortcutTests {
+         guard actual == expected else { fatalError("\(name): got \(actual), expected \(expected)") }
+     }
+ 
++    static func checkSessionShortcuts() {
++        typealias Action = HardwareShortcutMapper.SessionKey
++        for action in [Action.reconnect, .toolbar] {
++            let letter: UInt8 = action == .reconnect ? 0x12 : 0x0f
++            for modifier: UInt8 in [0xe1, 0xe5] {
++                var keys = HardwareShortcutMapper()
++                func send(_ keyCode: UInt8, _ down: Bool, _ enabled: Bool = true, flags: Bool = false,
++                          blocked: Bool = false) -> [E] {
++                    keys.event(keyCode, down: down, shifted: flags, blocked: blocked,
++                               sessionEnabled: { _ in enabled }, enabled: allShortcuts.contains)
++                }
++                check(send(letter,true),[key(letter,true)],"plain letter")
++                check(send(letter,false),[key(letter,false)],"plain release")
++                check(send(modifier,true),[key(modifier,true)],"physical shift")
++                check(send(letter,true),[],"session shortcut")
++                precondition(keys.sessionKey == action && keys.hasHeldKey)
++                check(send(letter,true),[],"repeat ignored")
++                precondition(keys.sessionKey == nil)
++                check(send(modifier,false),[key(modifier,false)],"shift released first")
++                check(send(letter,false,false),[],"no guest letter up")
++                precondition(keys.isIdle)
++                check(send(letter,true,flags:true),[],"shift flag only")
++                precondition(keys.sessionKey == action)
++                check(keys.releaseAll(),[],"focus loss")
++                precondition(keys.sessionKey == nil && keys.isIdle)
++                check(send(letter,false),[],"stale key-up")
++                _ = send(modifier,true)
++                check(send(letter,true,false),[key(letter,true)],"disabled uppercase letter")
++                check(send(letter,false),[key(letter,false)],"release after enabling")
++                check(send(letter,true,blocked:true),[key(letter,true)],"another modifier in flags")
++                _ = send(letter,false)
++                for other: UInt8 in [control,command,0xe2,a] {
++                    _ = send(other,true)
++                    check(send(letter,true),[key(letter,true)],"mixed chord")
++                    precondition(keys.sessionKey == nil)
++                    _ = send(letter,false)
++                    _ = send(other,false)
++                }
++                check(send(letter,true),[],"new shortcut")
++                precondition(keys.sessionKey == action)
++                check(send(letter,false),[],"letter released first")
++                check(keys.releaseAll(),[key(modifier,false)],"release held shift")
++            }
++        }
++        print("Session shortcuts passed for both Shift keys, repeats, focus loss, disabled and mixed chords.")
++    }
++
+     static func main() {
+         checkSettingsMigration()
++        checkSessionShortcuts()
+         var keys = HardwareShortcutMapper()
+         check(keys.event(control, down: true, enabled: noShortcuts.contains), [key(control, true)], "disabled control")
+         check(keys.event(tab, down: true, enabled: noShortcuts.contains), [key(tab, true)], "disabled tab")
+diff --git a/tests/test_native_touch_session.swift b/tests/test_native_touch_session.swift
+index 2945e2b6ed6f54bee9b7f0c49e64ead816ef7490..bb2e79a1dfdcc500d18fa9218ce06b0f7d0fabba 100644
+--- a/tests/test_native_touch_session.swift
++++ b/tests/test_native_touch_session.swift
+@@ -95,6 +95,21 @@ import CoreGraphics
+         session.poll(active: true, helperRunning: true)
+         precondition(session.ready)
+ 
++        // Shift-O must invalidate a stale Ready state, not wait for a timeout.
++        let staleEpoch = hv_native_touch_epoch()
++        session.reconnect()
++        precondition(!session.ready && hv_native_touch_status() == 0)
++        session.poll(active: true, helperRunning: true)
++        let freshEpoch = hv_native_touch_epoch()
++        precondition(freshEpoch != staleEpoch && !session.ready)
++        hv_native_touch_report(staleEpoch, 2)
++        session.poll(active: true, helperRunning: true)
++        precondition(!session.ready, "A late response must not revive the stale connection")
++        hv_native_touch_report(freshEpoch, 2)
++        session.poll(active: true, helperRunning: true)
++        precondition(session.ready)
++        print("Touch helper refresh passed from Ready, including stale reply rejection.")
++
+         // Exercise the real transport watchdog; advance only the reconnect delay.
+         Thread.sleep(forTimeInterval: 0.8)
+         session.poll(active: true, helperRunning: true)
 diff --git a/tests/test_power_readings.swift b/tests/test_power_readings.swift
 new file mode 100644
 index 0000000000000000000000000000000000000000..9283b073f9a90dca1ba1383323124ecfd7ea9834
