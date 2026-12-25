@@ -1,0 +1,590 @@
+diff --git a/devices/power_spans.h b/devices/power_spans.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..d8170fd1a727476aa9611569099564d45519f734
+--- /dev/null
++++ b/devices/power_spans.h
+@@ -0,0 +1,16 @@
++#ifndef HENGE_POWER_SPANS_H
++#define HENGE_POWER_SPANS_H
++#include <stdint.h>
++#include <math.h>
++
++// The guest replay queue completes in order. Count overlapping time once.
++// Late callbacks may undercount a window, so the display says "estimated".
++typedef struct { double end; uint64_t ns; } HvPowerSpans;
++static inline void hv_power_span(HvPowerSpans *s, double begin, double end) {
++    if (!isfinite(begin) || !isfinite(end) || begin <= 0 || end <= begin ||
++        end <= s->end || end - begin > 60) return;
++    if (begin < s->end) begin = s->end;
++    s->ns += (uint64_t)((end - begin) * 1e9 + 0.5);
++    s->end = end;
++}
++#endif
+diff --git a/devices/pvg_metal.m b/devices/pvg_metal.m
+index 6ca50537091b491cd6273f789d406eb335544063..1ee007c04bd08c9a0c4e15590058a46a3a4bff85 100644
+--- a/devices/pvg_metal.m
++++ b/devices/pvg_metal.m
+@@ -22,6 +22,28 @@
+ #include <math.h>
+ #include <sys/utsname.h>
+ 
++#if TARGET_OS_IOS
++#include "power_spans.h"
++static os_unfair_lock meter_lock = OS_UNFAIR_LOCK_INIT;
++static _Atomic unsigned meter_epoch;
++static HvPowerSpans meter_spans;
++
++// No new command handlers or GPU waits. Reject callbacks from older runs.
++void hv_power_gpu_enable(int on) {
++    os_unfair_lock_lock(&meter_lock);
++    unsigned prior = atomic_load(&meter_epoch);
++    meter_spans = (HvPowerSpans){0};
++    atomic_store(&meter_epoch, ((prior + 2u) & ~1u) | (on ? 1u : 0u));
++    os_unfair_lock_unlock(&meter_lock);
++}
++uint64_t hv_power_gpu_ns(void) {
++    os_unfair_lock_lock(&meter_lock);
++    uint64_t value = meter_spans.ns;
++    os_unfair_lock_unlock(&meter_lock);
++    return value;
++}
++#endif
++
+ /* 1080p shrunk onto a phone would make a normal pointer a few dots across; an iPad's screen needs less. */
+ static _Atomic int hv_cursor_scale_val = 0;
+ static _Atomic int hv_cursor_sharp_val = -1;
+@@ -2226,7 +2248,18 @@ typedef struct {
+     HvPvgLite *l = lite;
+     atomic_fetch_add(&inflight, 1);
+     dispatch_group_enter(completions);
++#if TARGET_OS_IOS
++    unsigned epoch = atomic_load_explicit(&meter_epoch, memory_order_relaxed);
++#endif
+     [cb addCompletedHandler:^(id<MTLCommandBuffer> done) {
++#if TARGET_OS_IOS
++        if ((epoch & 1u) && done.status == MTLCommandBufferStatusCompleted) {
++            double start = done.GPUStartTime, end = done.GPUEndTime;
++            os_unfair_lock_lock(&meter_lock);
++            if (epoch == atomic_load(&meter_epoch)) hv_power_span(&meter_spans, start, end);
++            os_unfair_lock_unlock(&meter_lock);
++        }
++#endif
+         if (done.error) {
+             self->failed++;
+             fprintf(stderr, "hengevm: pvg-metal: command buffer: %s\n", done.error.localizedDescription.UTF8String);
+diff --git a/ios/Henge/Info.plist b/ios/Henge/Info.plist
+index 154d669c127a32b1e2a16de7d8018069a433ae93..039e54e0546b7c781a438701ccdc3f1b976a030d 100644
+--- a/ios/Henge/Info.plist
++++ b/ios/Henge/Info.plist
+@@ -41,7 +41,7 @@
+ 		</dict>
+ 	</array>
+ 	<key>CFBundleVersion</key>
+-	<string>13</string>
++	<string>14</string>
+ 	<key>GCSupportsGameMode</key>
+ 	<true/>
+ 	<key>LSApplicationCategoryType</key>
+diff --git a/ios/Henge/Native/henge-vm.h b/ios/Henge/Native/henge-vm.h
+index b38bb3ce940ab3fd26b93d36f68ad280ab23eeb2..c1a32dd23e2ffbc2b5db0599dcd4e5352728c286 100644
+--- a/ios/Henge/Native/henge-vm.h
++++ b/ios/Henge/Native/henge-vm.h
+@@ -5,6 +5,9 @@
+ #include <stddef.h>
+ #include <stdint.h>
+ 
++void hv_power_gpu_enable(int on);
++uint64_t hv_power_gpu_ns(void);
++
+ /* Builds the machine from imported files, on the JIT region the app holds
+    (henge_ios_jit_prewarm), and starts it. 0, or -1 with a reason in err. */
+ int henge_vm_boot(const char *rom, const char *disk, const char *aux, uint64_t ecid, uint64_t seed, uint64_t ram_mb,
+diff --git a/ios/Henge/PowerReadings.swift b/ios/Henge/PowerReadings.swift
+new file mode 100644
+index 0000000000000000000000000000000000000000..6d5612c5f71afcd07337a32a6d33d0c7d0bb7afe
+--- /dev/null
++++ b/ios/Henge/PowerReadings.swift
+@@ -0,0 +1,97 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++import Foundation
++
++// A single clock for the counter deltas. Apple Silicon reports task_energy
++// in nJ. The OS attributes CPU energy to the process, not the whole device.
++struct PowerPoint {
++    let time: Double
++    let energyNJ: UInt64?
++    let cpuNS: UInt64?
++    let gpuNS: UInt64?
++    let interrupts: UInt64?
++    let idle: UInt64?
++    let percent: Double?
++    let unplugged: Bool
++}
++
++struct PowerReadings {
++    private var previous: PowerPoint?
++    private var energyStart: PowerPoint?
++    private var batteryStart: PowerPoint?
++    private(set) var watts: Double?
++    private(set) var average: Double?
++    private(set) var seconds = 0.0
++    private(set) var cpuPercent: Double?
++    private(set) var gpuPercent: Double?
++    private(set) var wakeups: Double?
++    private(set) var idleWakeups: Double?
++    private(set) var batterySeconds = 0.0
++    private(set) var loss = 0.0
++    var percent: Double? { previous?.percent }
++    var unplugged: Bool { previous?.unplugged == true }
++    var hasSample: Bool { previous != nil }
++    var pointsPerHour: Double? {
++        // UIDevice levels can be coarse. Never extrapolate a short interval,
++        // an unchanged battery gauge, or a charging interval.
++        guard batterySeconds >= 600, loss >= 4.999 else { return nil }
++        return loss * 3600 / batterySeconds
++    }
++
++    static func capacityWh(_ model: String) -> Double? {
++        switch model {
++        case "iPad16,5", "iPad16,6": return 38.99
++        case "iPad16,3", "iPad16,4": return 31.29
++        default: return nil
++        }
++    }
++
++    func deviceWatts(capacityWh: Double?) -> Double? {
++        guard let capacityWh, capacityWh > 0, let rate = pointsPerHour else { return nil }
++        return capacityWh * rate / 100
++    }
++
++    private static func delta(_ x: UInt64?, _ y: UInt64?) -> Double? {
++        guard let x, let y, y >= x else { return nil }
++        return Double(y - x)
++    }
++
++    mutating func record(_ point: PowerPoint) {
++        guard point.time.isFinite else { self = PowerReadings(); return }
++        if let old = previous, point.time <= old.time || point.time - old.time > 5 {
++            self = PowerReadings()
++        }
++        let old = previous
++        previous = point
++        let dt = point.time - (old?.time ?? point.time)
++        if let old, dt > 0 {
++            cpuPercent = Self.delta(old.cpuNS, point.cpuNS).map { $0 / 1e7 / dt }
++            gpuPercent = Self.delta(old.gpuNS, point.gpuNS).map { min(100, $0 / 1e7 / dt) }
++            wakeups = Self.delta(old.interrupts, point.interrupts).map { $0 / dt }
++            idleWakeups = Self.delta(old.idle, point.idle).map { $0 / dt }
++        }
++        if let first = energyStart, let old, let joulesNJ = Self.delta(old.energyNJ, point.energyNJ),
++           let total = Self.delta(first.energyNJ, point.energyNJ), dt > 0 {
++            seconds = point.time - first.time
++            watts = joulesNJ / 1e9 / dt
++            average = total / 1e9 / seconds
++        } else {
++            energyStart = (point.energyNJ ?? 0) > 0 ? point : nil
++            watts = nil
++            average = nil
++            seconds = 0
++        }
++        batterySeconds = 0
++        loss = 0
++        guard point.unplugged, let level = point.percent, (0...100).contains(level) else {
++            batteryStart = nil
++            return
++        }
++        guard let first = batteryStart, let start = first.percent,
++              let prior = old?.percent, level <= prior else {
++            batteryStart = point
++            return
++        }
++        batterySeconds = point.time - first.time
++        loss = start - level
++    }
++}
+diff --git a/ios/Henge/ProcessActivity.swift b/ios/Henge/ProcessActivity.swift
+index 7dda1a478883151b83878b6414fd9f1c42d1a384..25a38f731335b409fc75ebe0477051432d0dd2ea 100644
+--- a/ios/Henge/ProcessActivity.swift
++++ b/ios/Henge/ProcessActivity.swift
+@@ -10,6 +10,7 @@ struct ProcessActivity {
+     let cpuNS: UInt64
+     let interrupt: UInt64?
+     let idle: UInt64?
++    var energyNJ: UInt64? = nil
+ 
+     static func capture() -> Self {
+ #if canImport(Darwin)
+@@ -25,8 +26,13 @@ struct ProcessActivity {
+         guard result == KERN_SUCCESS, count == mach_msg_type_number_t(capacity) else {
+             return Self(cpuNS: cpu, interrupt: nil, idle: nil)
+         }
+-        return Self(cpuNS: cpu, interrupt: UInt64(info.cpu_energy.task_interrupt_wakeups),
+-                    idle: UInt64(info.cpu_energy.task_platform_idle_wakeups))
++        var sample = Self(cpuNS: cpu, interrupt: UInt64(info.cpu_energy.task_interrupt_wakeups),
++                          idle: UInt64(info.cpu_energy.task_platform_idle_wakeups))
++#if arch(arm64)
++        let energy = UInt64(info.task_energy)
++        if energy > 0 { sample.energyNJ = energy }
++#endif
++        return sample
+ #else
+         return Self(cpuNS: 0, interrupt: nil, idle: nil)
+ #endif
+diff --git a/ios/Henge/SessionPower.swift b/ios/Henge/SessionPower.swift
+new file mode 100644
+index 0000000000000000000000000000000000000000..70ee878983480c9c919aebebdc1330c085cb4122
+--- /dev/null
++++ b/ios/Henge/SessionPower.swift
+@@ -0,0 +1,169 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++import SwiftUI
++import UIKit
++import Observation
++
++// SessionView drives this from its existing one-second loop. Only the small
++// readout views observe readings, so sampling does not rebuild the VM surface.
++@Observable final class SessionPower {
++    static let key = "idream.power.monitor"
++    static let overlayKey = "idream.power.overlay"
++    private(set) var reading = PowerReadings()
++    private(set) var battery = "Waiting"
++    private(set) var active = false
++    private var ownsBatteryMonitor = false
++    let capacity = PowerReadings.capacityWh(Device.modelIdentifier)
++
++    @MainActor func setActive(_ value: Bool) {
++        guard value != active else { return }
++        active = value
++        let device = UIDevice.current
++        if value {
++            ownsBatteryMonitor = !device.isBatteryMonitoringEnabled
++            if ownsBatteryMonitor { device.isBatteryMonitoringEnabled = true }
++            reset()
++        } else {
++            hv_power_gpu_enable(0)
++            if ownsBatteryMonitor { device.isBatteryMonitoringEnabled = false }
++            ownsBatteryMonitor = false
++            reading = PowerReadings()
++            battery = "Waiting"
++        }
++    }
++
++    @MainActor func reset() {
++        guard active else { return }
++        hv_power_gpu_enable(1)
++        reading = PowerReadings()
++        sample()
++    }
++
++    @MainActor func sample() {
++        guard active else { return }
++        let activity = ProcessActivity.capture()
++        let gpu = hv_power_gpu_ns()
++        let now = ProcessInfo.processInfo.systemUptime
++        let device = UIDevice.current
++        let level = Double(device.batteryLevel)
++        let state = device.batteryState
++        let label: String
++        switch state {
++        case .unplugged: label = "Unplugged"
++        case .charging: label = "Charging"
++        case .full: label = "Full"
++        default: label = "Unknown"
++        }
++        if label != battery { battery = label }
++        reading.record(PowerPoint(time: now, energyNJ: activity.energyNJ, cpuNS: activity.cpuNS,
++                                 gpuNS: gpu > 0 ? gpu : nil, interrupts: activity.interrupt,
++                                 idle: activity.idle, percent: (0...1).contains(level) ? level * 100 : nil,
++                                 unplugged: state == .unplugged))
++    }
++}
++
++struct PowerControls: View {
++    @AppStorage(SessionPower.key) private var enabled = false
++    @AppStorage(SessionPower.overlayKey) private var overlay = true
++    var body: some View {
++        Toggle("Power monitor", isOn: $enabled)
++        if enabled {
++            Toggle("Show power overlay", isOn: $overlay)
++            Text("Samples iDream while the Mac is active. See Session Details for battery drain and averages.")
++                .font(.caption).foregroundStyle(.secondary)
++        }
++    }
++}
++
++private func metric(_ value: Double?, _ unit: String, digits: Int = 1) -> String {
++    guard let value, value.isFinite else { return "—" }
++    return value.formatted(.number.precision(.fractionLength(digits))) + unit
++}
++
++private func durationLabel(_ seconds: Double) -> String {
++    let total = Int(seconds)
++    return String(format: "%d:%02d", total / 60, total % 60)
++}
++
++struct PowerOverlay: View {
++    let monitor: SessionPower
++    let thermal: String
++    var body: some View {
++        let r = monitor.reading
++        VStack(alignment: .leading, spacing: 3) {
++            HStack(spacing: 9) {
++                Text("CPU " + metric(r.watts, " W")).foregroundStyle(.mint)
++                Text("Avg " + metric(r.average, " W"))
++                Text("GPU " + metric(r.gpuPercent, "%", digits: 0))
++            }
++            HStack(spacing: 9) {
++                Text(metric(r.wakeups, "/s", digits: 0) + " wakes")
++                Text(thermal)
++                if let w = r.deviceWatts(capacityWh: monitor.capacity) {
++                    Text("iPad ≈" + metric(w, " W"))
++                } else if let level = r.percent {
++                    Text(metric(level, "%", digits: 0))
++                }
++            }
++        }
++        .font(.system(size: 12, weight: .semibold, design: .rounded))
++        .monospacedDigit().lineLimit(1).minimumScaleFactor(0.65)
++        .foregroundStyle(.white)
++        .padding(.horizontal, 11).padding(.vertical, 7)
++        .background(Color.black.opacity(0.79), in: RoundedRectangle(cornerRadius: 12))
++        .accessibilityElement(children: .combine)
++        .allowsHitTesting(false)
++    }
++}
++
++struct PowerDetails: View {
++    let monitor: SessionPower
++    let thermal: String
++
++    var body: some View {
++        Section("Power monitor") {
++            PowerControls()
++            if monitor.active { readings }
++        }
++        if monitor.active { batterySection }
++    }
++
++    private var readings: some View {
++        let r = monitor.reading
++        return Group {
++            LabeledContent("iDream CPU power", value: metric(r.watts, " W", digits: 2))
++            LabeledContent("Average CPU power · " + durationLabel(r.seconds), value: metric(r.average, " W", digits: 2))
++            LabeledContent("CPU use · 100% per core", value: metric(r.cpuPercent, "%", digits: 0))
++            LabeledContent("Guest GPU busy", value: metric(r.gpuPercent, "%"))
++            LabeledContent("Interrupt wakeups", value: metric(r.wakeups, "/s"))
++            LabeledContent("Idle wakeups", value: metric(r.idleWakeups, "/s"))
++            LabeledContent("Thermal state", value: thermal)
++            Text("CPU watts use Apple’s estimate for iDream. GPU busy estimates time spent on guest Metal commands. A dash means a counter is unavailable or still warming up.")
++                .font(.caption).foregroundStyle(.secondary)
++        }.monospacedDigit()
++    }
++
++    private var batterySection: some View {
++        let r = monitor.reading
++        return Section("Battery · whole device") {
++            LabeledContent(monitor.battery, value: metric(r.percent, "%", digits: 0))
++            if r.unplugged && r.percent != nil {
++                LabeledContent("Charge lost · " + durationLabel(r.batterySeconds), value: metric(r.loss, " points"))
++                LabeledContent("Drain rate", value: metric(r.pointsPerHour, " points/h"))
++                if let capacity = monitor.capacity {
++                    LabeledContent("Estimated iPad average", value: metric(r.deviceWatts(capacityWh: capacity), " W"))
++                    Text("Based on " + metric(capacity, " Wh", digits: 2) + " rated capacity. Includes the screen, radios and other apps. Battery wear and rounded charge levels affect accuracy.")
++                        .font(.caption).foregroundStyle(.secondary)
++                }
++                if r.pointsPerHour == nil {
++                    Text("Keep the Mac active and unplugged for at least 10 minutes and a 5-point drop to see the rate.")
++                        .font(.caption).foregroundStyle(.secondary)
++                }
++            } else {
++                Text("Discharge tracking needs a battery reading while unplugged.").font(.caption)
++            }
++            Button("Reset power averages") { monitor.reset() }
++            Text("Pausing the Mac, leaving the app or turning off the monitor resets the session. Plugging in resets the discharge measurement.")
++                .font(.caption).foregroundStyle(.secondary)
++        }
++    }
++}
+diff --git a/ios/Henge/SessionView.swift b/ios/Henge/SessionView.swift
+index 3625a888940d61973fcf2f680525e335fabda18b..c0b6129c8c58be82302ad76d1b5c9bb0c3e55819 100644
+--- a/ios/Henge/SessionView.swift
++++ b/ios/Henge/SessionView.swift
+@@ -23,6 +23,9 @@ struct SessionView: View {
+     @State private var framesIn: UInt64 = 0
+     @State private var log: [String] = []
+     @State private var started = Date()
++    @State private var powerMonitor = SessionPower()
++    @AppStorage(SessionPower.key) private var powerEnabled = false
++    @AppStorage(SessionPower.overlayKey) private var powerOverlay = true
+     @State private var thermalState = ProcessInfo.processInfo.thermalState
+     @State private var bootRAM: UInt64 = 0 /* what the Mac was started with, which a save is for */
+     @State private var requestedRAMMB = 0
+@@ -82,6 +85,10 @@ struct SessionView: View {
+     @Environment(\.scenePhase) private var scenePhase
+ 
+ 
++    private var measuringPower: Bool {
++        powerEnabled && scenePhase == .active && state == 1 && manualBusy == nil && !manualPaused && error == nil
++    }
++
+     private var touchMode: TrackpadTouchMode {
+         TrackpadTouchMode(rawValue: touchModeRaw) ?? .trackpad
+     }
+@@ -282,6 +289,13 @@ struct SessionView: View {
+         .statusBarHidden(controlsHidden || zoomed || Device.isPad)
+         .persistentSystemOverlays(.hidden)
+         .defersSystemGestures(on: sessionEdges ? .all : [])
++        .overlay(alignment: .topLeading) {
++            if measuringPower && powerOverlay && !pointerNeeded {
++                PowerOverlay(monitor: powerMonitor, thermal: Self.thermalLabel(thermalState))
++                    .padding(.top, 38).padding(.horizontal, 12).allowsHitTesting(false)
++            }
++        }
++        .onChange(of: measuringPower, initial: true) { _, enabled in powerMonitor.setActive(enabled) }
+         .overlay { if manualPaused || manualBusy != nil { manualControls } }
+         .alert("Mac session", isPresented: Binding(get: { manualError != nil }, set: { if !$0 { manualError = nil } })) {
+             Button("OK") { manualError = nil }
+@@ -377,6 +391,7 @@ struct SessionView: View {
+             VolumeClicks.shared.start()
+         }
+         .onDisappear {
++            powerMonitor.setActive(false)
+             resumeTicket &+= 1
+             fallbackFour = false
+             UIApplication.shared.isIdleTimerDisabled = false
+@@ -866,6 +881,7 @@ struct SessionView: View {
+                         }
+                     }
+                 }
++                PowerDetails(monitor: powerMonitor, thermal: Self.thermalLabel(thermalState))
+                 if activityEnabled && !processSample.isEmpty {
+                     Section("Process activity · last interval") { Text(processSample).font(.footnote) }
+                 }
+@@ -1304,6 +1320,7 @@ struct SessionView: View {
+                 break
+             }
+             tick += 1
++            if state == 1 && powerMonitor.active { powerMonitor.sample() }
+             if observePanel {
+                 let observed = henge_vm_native_panel_status()
+                 if observed != panelFlags {
+diff --git a/ios/Henge/SettingsView.swift b/ios/Henge/SettingsView.swift
+index 218a71492dc0abad5140a8e0320be30ea1cafaa8..171304b06dcf00cd320e212091e0638bb15f164c 100644
+--- a/ios/Henge/SettingsView.swift
++++ b/ios/Henge/SettingsView.swift
+@@ -160,6 +160,7 @@ struct SettingsView: View {
+                     .pickerStyle(.segmented)
+                     Toggle("Adaptive thermal scheduling", isOn: $adaptiveHeat)
+                     Text("At Fair or higher, pause CPU boost and idle polling and park long waits. The display setting stays unchanged. Restart the virtual Mac to apply.").font(.caption)
++                    PowerControls()
+                     Toggle("Thermal and frame diagnostics", isOn: $heatTrace)
+                     Text("Records CPU waits and Metal presentation gaps. Leave off for scored runs.").font(.caption)
+                     Toggle(L10n.text("Boost Virtual CPU Scheduling Priority"), isOn: $pCoreQos)
+diff --git a/ios/HengeJITHelper/Info.plist b/ios/HengeJITHelper/Info.plist
+index b0382c54d863129c707f1a225e930d1de7ddfee9..1a9b898d75693c493ce143396e5d08f873aac1ff 100644
+--- a/ios/HengeJITHelper/Info.plist
++++ b/ios/HengeJITHelper/Info.plist
+@@ -23,7 +23,7 @@
+ 	<key>CFBundleShortVersionString</key>
+ 	<string>0.0.2</string>
+ 	<key>CFBundleVersion</key>
+-	<string>13</string>
++	<string>14</string>
+ 	<key>NSBonjourServices</key>
+ 	<array>
+ 		<string>_remotepairing._tcp</string>
+diff --git a/tests/test_power_readings.swift b/tests/test_power_readings.swift
+new file mode 100644
+index 0000000000000000000000000000000000000000..9283b073f9a90dca1ba1383323124ecfd7ea9834
+--- /dev/null
++++ b/tests/test_power_readings.swift
+@@ -0,0 +1,66 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++import Foundation
++
++@main struct CheckPower {
++    static func main() {
++        var r = PowerReadings()
++        func point(_ time: Double, _ energy: UInt64?, _ percent: Double? = 80,
++                   _ unplugged: Bool = true, _ scale: UInt64 = 0) -> PowerPoint {
++            PowerPoint(time: time, energyNJ: energy, cpuNS: 1_500_000_000 * scale,
++                       gpuNS: 300_000_000 * scale, interrupts: 40 * scale, idle: 8 * scale,
++                       percent: percent, unplugged: unplugged)
++        }
++        func check(_ x: Double?, _ n: Double) {
++            precondition(x != nil && abs(x! - n) < 0.000001)
++        }
++        r.record(point(100,1))
++        precondition(r.average == nil && r.watts == nil && r.wakeups == nil)
++        r.record(point(101,2_000_000_001,80,true,1))
++        check(r.watts,2); check(r.gpuPercent,30); check(r.cpuPercent,150)
++        check(r.wakeups,40); check(r.idleWakeups,8)
++        r.record(point(104,14_000_000_001,80,true,2))
++        check(r.watts,4); check(r.average,3.5); check(r.gpuPercent,10)
++        r.record(point(105,3))
++        precondition(r.average == nil && r.watts == nil && r.wakeups == nil)
++        r.record(point(106,nil))
++        r.record(point(107,0))
++        r.record(point(108,500))
++        precondition(r.watts == nil)
++        r.record(point(109,500))
++        check(r.watts,0)
++        r.record(point(115,700))
++        precondition(r.watts == nil && r.gpuPercent == nil && r.batterySeconds == 0)
++        r.record(point(110,900))
++        precondition(r.average == nil)
++        r.record(point(110,1200))
++        precondition(r.wakeups == nil)
++        r = PowerReadings()
++        let cap = PowerReadings.capacityWh("iPad16,5")
++        check(cap,38.99); check(PowerReadings.capacityWh("iPad16,6"),38.99)
++        check(PowerReadings.capacityWh("iPad16,3"),31.29)
++        precondition(PowerReadings.capacityWh("Unknown") == nil)
++        for t in 0..<600 {
++            r.record(point(Double(t),nil,t<200 ? 80:75))
++            precondition(r.pointsPerHour == nil)
++        }
++        for t in 600...1800 { r.record(point(Double(t),nil,75)) }
++        check(r.pointsPerHour,10); check(r.deviceWatts(capacityWh: cap),3.899)
++        precondition(r.deviceWatts(capacityWh: nil) == nil && r.watts == nil)
++        r.record(point(1801,1,75,false))
++        precondition(r.pointsPerHour == nil && !r.unplugged)
++        r.record(point(1802,2_000_000_001,74))
++        precondition(r.loss == 0 && r.batterySeconds == 0)
++        check(r.watts,2)
++        r.record(point(1803,nil,75))
++        precondition(r.batterySeconds == 0)
++        r.record(point(1804,nil,nil))
++        precondition(r.percent == nil && r.loss == 0)
++        for t in 1805...2800 { r.record(point(Double(t),nil,t<1900 ? 75:71)) }
++        precondition(r.pointsPerHour == nil)
++        r.record(point(2801,nil,70))
++        precondition(r.pointsPerHour != nil)
++        r.record(point(2802,nil,73))
++        precondition(r.pointsPerHour == nil && r.loss == 0)
++        print("Power math passed. Time-weighted CPU, GPU, wakeups, unplugged discharge, resets and missing counters.")
++    }
++}
+diff --git a/tests/test_power_spans.c b/tests/test_power_spans.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..39f6a1c69cf4ba0ebb3dcb7f5787b72d95a511a7
+--- /dev/null
++++ b/tests/test_power_spans.c
+@@ -0,0 +1,17 @@
++#include "power_spans.h"
++#include <assert.h>
++#include <stdio.h>
++int main(void) {
++    HvPowerSpans s = {0};
++    hv_power_span(&s, 0, .1);
++    hv_power_span(&s, NAN, .2);
++    hv_power_span(&s, 21, 20);
++    hv_power_span(&s, 3, INFINITY);
++    assert(!s.ns);
++    hv_power_span(&s, 1, 1.2);
++    hv_power_span(&s, 1.1, 1.4);
++    hv_power_span(&s, 1.05, 1.15);
++    hv_power_span(&s, 2, 2.1);
++    assert(s.ns==500000000);
++    puts("GPU spans passed. Invalid timestamps, gaps, overlap and late completions.");
++}
