@@ -1,0 +1,1306 @@
+diff --git a/core/cache_probe.h b/core/cache_probe.h
+new file mode 100644
+index 0000000..4f4eefa
+--- /dev/null
++++ b/core/cache_probe.h
+@@ -0,0 +1,33 @@
++#ifndef IDREAM_CACHE_PROBE_H
++#define IDREAM_CACHE_PROBE_H
++#include <stdint.h>
++
++/* Diagnostic only. Sample roughly one in 128 aligned guest instruction
++   addresses, deterministically across flushes. A slot collision forgets the
++   previous sample. Nothing here can supply or validate executable code. */
++typedef struct {
++    uint64_t va, pa;
++    uint32_t page_gen, jit_gen, insns;
++    uint16_t flags, valid;
++} HvProbeEntry;
++typedef struct HvCacheProbe {
++    uint64_t samples, repeats, replacements;
++    HvProbeEntry entries[65536];
++} HvCacheProbe;
++static inline uint64_t hv_probe_mix(uint64_t va) {
++    return (va >> 2) * UINT64_C(0x9e3779b97f4a7c15);
++}
++/* Called only under tr_mu for a successfully published block. */
++static inline void hv_probe_record(HvCacheProbe *p, uint64_t va, uint64_t pa,
++                                   uint32_t page_gen, uint32_t jit_gen, uint32_t insns, uint16_t flags) {
++    uint64_t k = hv_probe_mix(va);
++    if (k >> 57) return;
++    HvProbeEntry *e = &p->entries[(k >> 41) & 65535];
++    p->samples++;
++    if (e->valid) {
++        if (e->va != va || e->pa != pa || e->flags != flags) p->replacements++;
++        else if (e->jit_gen != jit_gen && e->page_gen == page_gen && e->insns == insns) p->repeats++;
++    }
++    *e = (HvProbeEntry){va, pa, page_gen, jit_gen, insns, flags, 1};
++}
++#endif
+diff --git a/core/dispatch.c b/core/dispatch.c
+index 8af0912..bdbd04c 100644
+--- a/core/dispatch.c
++++ b/core/dispatch.c
+@@ -1,8 +1,11 @@
+ #include "dispatch.h"
+ #include "sustained.h"
++#include "cache_probe.h"
+ #include <pthread/qos.h>
+ #include <time.h>
+ #include "direct.h"
++#include "segment.h"
++#include "plan_store.h"
+ 
+ #include <mach/mach.h>
+ #include <mach/mach_time.h>
+@@ -38,6 +41,13 @@ void hv_flush_blocks(HvMachine *m) {
+             hv_ret_clear(m->cpus[i]); /* they point at code that is going */
+             memset(m->percpu[i].jc, 0, sizeof m->percpu[i].jc);
+         }
++    if(m->segments && m->jit.used>m->jit.limit && !__atomic_load_n(&m->options_changed,__ATOMIC_ACQUIRE)){
++        if(seg_turn(m)) return;
++        /* A damaged chain list forces the ordinary complete flush. */
++    }
++    if(m->segments && __atomic_load_n(&m->options_changed,__ATOMIC_ACQUIRE)){
++        free(m->segments); m->segments=NULL;
++    }
+     memset(m->hash, 0, sizeof m->hash);
+     m->nblocks = 0;
+     m->nslots = 0;
+@@ -50,6 +60,7 @@ void hv_flush_blocks(HvMachine *m) {
+     if (m->jit.used > cap) m->jit_overflows++;
+     hv_jit_reset(&m->jit);
+     m->jit.limit = hv_knob[HV_K_JITCAP] > 0 ? ((size_t)hv_knob[HV_K_JITCAP] << 20) / sizeof(uint32_t) : 0; /* MB of it to use (testing) */
++    seg_start(m);
+     /* HV_JIT_POISON: nothing old is left to run, so a stale pointer faults where it is used. */
+     static int poison = -1;
+     if (poison < 0) poison = getenv("HV_JIT_POISON") != NULL;
+@@ -197,13 +208,18 @@ static HvBlock *lookup(HvCpu *cpu, uint64_t va, uint64_t pa, uint32_t flags, con
+         jc[j].va = va, jc[j].b = b;
+         return b;
+     }
+-    if ((uint32_t)m->nblocks >= m->max_blocks || m->flush_pending) {
++    HvSegments *lanes=m->segments;
++    if ((uint32_t)m->nblocks >= m->max_blocks || m->flush_pending ||
++        (lanes && lanes->used[lanes->current]>=lanes->blocks)) {
+         m->stats.flush_full++;
+         goto flush;
+     }
+-    b = &m->blocks[m->nblocks];
++    uint32_t pos=lanes ? lanes->current*lanes->blocks+lanes->used[lanes->current]++ : (uint32_t)m->nblocks;
++    b = &m->blocks[pos];
+     *b = nb;
+     m->stats.translations++;
++    if (m->cache_probe)
++        hv_probe_record(m->cache_probe, nb.va, nb.pa, nb.gen, nb.jit_gen, nb.ninsns, nb.flags);
+     if (m->stats_interval) {
+         m->stats.translated_words += m->jit.used - used0;
+         static uint64_t seen_va[1 << 18], seen_vapa[1 << 18]; /* was this code translated before? (hashed, so approximate) */
+@@ -796,6 +812,8 @@ static void chain(HvMachine *m, uint64_t *slot, HvBlock *b) {
+     uint32_t *site = hv_jit_metadata_get(m, &m->slot_site, idx);
+     if (m->gen_checks && (b->jit_gen != m->jit_gen || (site && (uint64_t)(site - m->jit.base) >= m->jit.used)))
+         fprintf(stderr, "hengevm: chain slot %u site %p to rx+%llx va %llx: block gen %u now %u\n", idx, (void *)site, (unsigned long long)(b->code - m->jit.base) * 4, (unsigned long long)b->va, b->jit_gen, m->jit_gen);
++    int foreign=seg_foreign(m,idx,b->code);
++    if(foreign) seg_mark(m,idx);
+     uint64_t xa = m->slot_xa[idx];
+     if (xa) {
+         /* From another page: only to the block in the physical page the exit's
+@@ -814,7 +832,7 @@ static void chain(HvMachine *m, uint64_t *slot, HvBlock *b) {
+         m->nxchained++;
+         __atomic_store_n(slot, (uint64_t)(uintptr_t)b->code, __ATOMIC_RELEASE);
+         int64_t off = site ? b->code - site : 0;
+-        if (site && off >= -(1 << 25) && off < (1 << 25)) {
++        if (!foreign && site && off >= -(1 << 25) && off < (1 << 25)) {
+             uint32_t insn = 0x14000000u | (uint32_t)(off & 0x3ffffff);
+             hv_jit_write(&m->jit, site, &insn, 4);
+             hv_jit_finish_branch(&m->jit, site); /* B to B; the stub follows the slot meanwhile */
+@@ -825,6 +843,7 @@ static void chain(HvMachine *m, uint64_t *slot, HvBlock *b) {
+         return;
+     }
+     __atomic_store_n(slot, (uint64_t)(uintptr_t)b->code, __ATOMIC_RELEASE);
++    if(foreign) return;
+     /* And the stub's B, when the target is in its range: a direct branch, no load. */
+     int64_t off = site ? b->code - site : 0;
+     if (site && off >= -(1 << 25) && off < (1 << 25)) {
+@@ -877,6 +896,8 @@ static void stop_the_world(HvCpu *cpu) {
+     HvMachine *m = cpu->m;
+     pthread_mutex_lock(&m->stw_mu);
+     if (__atomic_load_n(&m->flush_pending, __ATOMIC_SEQ_CST) && !m->stw_active) {
++        const int trace = m->heat_trace;
++        uint64_t begin = trace ? mach_absolute_time() : 0;
+         __atomic_store_n(&m->stw_active, 1, __ATOMIC_SEQ_CST);
+         __atomic_store_n(&m->flush_pending, 0, __ATOMIC_SEQ_CST);
+         pthread_mutex_unlock(&m->stw_mu);
+@@ -892,13 +913,33 @@ static void stop_the_world(HvCpu *cpu) {
+         }
+         if (m->gen_checks) for (int i = 0; i < m->ncpus; i++) if (m->cpus[i] && m->cpus[i] != cpu && m->cpus[i]->pc_state->active) fprintf(stderr, "hengevm: flush while cpu %d is active\n", i);
+         pthread_mutex_lock(&m->tr_mu);
++        uint64_t parked = trace ? mach_absolute_time() : 0;
++        uint64_t before = trace ? m->jit_overflows : 0;
+         hv_flush_blocks(m);
++        int overflow = trace && m->jit_overflows != before;
++        unsigned lane=trace && m->segments ? m->segments->current : 0;
++        uint64_t turns=trace && m->segments ? m->segments->turns : 0;
++        uint64_t reset = trace ? m->stats.block_flushes : 0;
++        uint64_t cleared = trace ? mach_absolute_time() : 0;
+         pthread_mutex_unlock(&m->tr_mu);
+         if (cpu->pc_state) __atomic_store_n(&cpu->pc_state->phase, HV_PHASE_RUN, __ATOMIC_RELAXED);
+         pthread_mutex_lock(&m->stw_mu);
+         __atomic_store_n(&m->stw_active, 0, __ATOMIC_SEQ_CST);
++        uint64_t end = trace ? mach_absolute_time() : 0;
+         pthread_cond_broadcast(&m->stw_cv);
+         pthread_mutex_unlock(&m->stw_mu);
++        /* No printing while other CPUs are held. Timings end at barrier
++           release and exclude recompilation and guest display latency. */
++        if (trace) {
++            mach_timebase_info_data_t tb;
++            if (mach_timebase_info(&tb) == 0 && tb.denom) {
++                double ms = (double)tb.numer / tb.denom / 1e6;
++                fprintf(stderr,"Cache lanes current=%u turns=%llu\n",lane,(unsigned long long)turns);
++                fprintf(stderr, "Cache reset number=%llu overflow=%d endTicks=%llu parkMs=%.3f clearMs=%.3f barrierMs=%.3f\n",
++                        (unsigned long long)reset, overflow, (unsigned long long)end,
++                        (parked - begin) * ms, (cleared - parked) * ms, (end - begin) * ms);
++            }
++        }
+     } else if (m->stw_active) {
+         park(cpu);
+         while (m->stw_active) pthread_cond_wait(&m->stw_cv, &m->stw_mu);
+@@ -967,12 +1008,25 @@ static void report_sustained(HvCpu *cpu, uint64_t now) {
+         int held = m->nblocks;
+         uint64_t published = m->stats.translations, resets = m->stats.block_flushes;
+         uint64_t overflows = m->jit_overflows;
++        const HvCacheProbe *probe = m->cache_probe;
++        uint64_t sampled = probe ? probe->samples : 0;
++        uint64_t repeated = probe ? probe->repeats : 0;
++        uint64_t replaced = probe ? probe->replacements : 0;
+         size_t words = __atomic_load_n(&m->jit.used, __ATOMIC_RELAXED);
+         size_t cap = m->jit.capacity;
+         if (m->jit.limit && m->jit.limit < cap) cap = m->jit.limit;
+         pthread_mutex_unlock(&m->tr_mu);
+         fprintf(stderr, "Sustained JIT endTicks=%llu held=%d recordBytes=%zu slotBytes=%zu reservedWords=%zu capacityWords=%zu published=%llu resets=%llu overflows=%llu\n",
+                 now, held, sizeof(HvBlock), hv_jit_metadata_entry_bytes(m), words, cap, published, resets, overflows);
++        PlanStore *plans=m->plan_store;
++        if(plans) fprintf(stderr,"Cache plans MiB=%u lookups=%llu hits=%llu written=%llu promoted=%llu dropped=%llu invalid=%llu\n",
++            PC_GET(plans->active)*16,(unsigned long long)PC_GET(plans->lookups),(unsigned long long)PC_GET(plans->hits),
++            (unsigned long long)PC_GET(plans->writes),(unsigned long long)PC_GET(plans->promoted),
++            (unsigned long long)PC_GET(plans->dropped),(unsigned long long)PC_GET(plans->invalid));
++        if (probe)
++            fprintf(stderr, "Cache probe endTicks=%llu sampled=%llu repeatAfterReset=%llu replacements=%llu\n",
++                    (unsigned long long)now, (unsigned long long)sampled,
++                    (unsigned long long)repeated, (unsigned long long)replaced);
+     }
+     *p = (HvSustainedSample){.start=now, .thread_ns=thread};
+ }
+@@ -985,7 +1039,7 @@ static int run_loop(HvCpu *cpu, int one) {
+     HvBlock *prev_b = NULL;
+     uint64_t *pending_chain = NULL;
+     uint64_t chain_pc = 0;    /* where that exit was going, and in which state */
+-    uint32_t chain_flags = 0;
++    uint32_t chain_flags = 0, chain_generation = 0;
+     uint32_t last_reason = HV_EXIT_BRANCH;
+     hv_self = cpu;
+     int reduced = 0, initial = 1;
+@@ -1169,7 +1223,7 @@ static int run_loop(HvCpu *cpu, int one) {
+         }
+         /* The block before left through a chainable direct branch to this one: link them. */
+         /* Only if nothing in between (an abort, an interrupt) sent the CPU elsewhere. */
+-        if (pending_chain && !m->trace && b->va == chain_pc && b->flags == chain_flags) chain(m, pending_chain, b);
++        if (pending_chain && chain_generation==m->jit_gen && !m->trace && b->va == chain_pc && b->flags == chain_flags) chain(m, pending_chain, b);
+         pending_chain = NULL;
+         if (m->trace) fprintf(stderr, "block %llx el%u\n", (unsigned long long)cpu->pc, cpu->el);
+         if (m->log >= 4 && host_pointer_check(cpu, prev_pc)) return HV_EXIT_UNSUPPORTED;
+@@ -1206,6 +1260,7 @@ static int run_loop(HvCpu *cpu, int one) {
+ 
+         if (cpu->exit_reason == HV_EXIT_BRANCH && cpu->last_stub && m->chain) {
+             pending_chain = (uint64_t *)cpu->last_stub;
++            chain_generation=m->jit_gen;
+             chain_pc = cpu->pc;
+             chain_flags = block_flags(cpu); /* the exiting block's state (a block ends where its state changes) */
+         }
+diff --git a/core/machine.c b/core/machine.c
+index fc79344..bc5c779 100644
+--- a/core/machine.c
++++ b/core/machine.c
+@@ -1,5 +1,8 @@
+ #include "direct.h"
++#include "segment.h"
++#include "plan_store.h"
+ #include "sustained.h"
++#include "cache_probe.h"
+ #include "machine.h"
+ 
+ #include <mach/mach.h>
+@@ -50,6 +53,7 @@ static void knobs_init(void) {
+ int hv_knob_set(HvMachine *m, const char *name, int value) {
+     for (int i = 0; i < HV_K_COUNT; i++)
+         if (!strcmp(name, hv_knob_names[i])) {
++            __atomic_store_n(&m->options_changed,1,__ATOMIC_RELEASE);
+             hv_knob[i] = value;
+             __atomic_store_n(&m->flush_pending, 1, __ATOMIC_SEQ_CST);
+             hv_machine_kick_all(m);
+@@ -157,6 +161,26 @@ static int init_rest(HvMachine *m) {
+             if (!p->stash[k].slot || !p->stash[k].ent) return -1;
+         }
+     }
++    const char *cache=getenv("IDREAM_CACHE_MB");
++    if(cache && atoi(cache)>0 && !getenv("HV_JIT_POISON") && !hv_knob[HV_K_JITCAP]){
++        /* Bump the per-build namespace whenever emitted layouts change. */
++        uint64_t config=UINT64_C(0x4231310000000001);
++        for(int i=0;i<HV_K_COUNT;i++) config=(config^(uint32_t)hv_knob[i])*UINT64_C(1099511628211);
++        config^=m->direct_enabled | (m->direct_policy<<2) | (m->direct_late<<6) | (m->direct_stats<<7);
++        const char *keys[]={"HV_EXIT_CHECKS","HV_NO_XCHAIN","HV_INLINE_XJUMP","HV_C_EXCL","HV_TLBI_LEAVES"};
++        for(unsigned i=0;i<5;i++) if(getenv(keys[i])) config^=UINT64_C(1)<<(i+16);
++        m->plan_config=config;
++        m->plan_store=pc_open((unsigned)atoi(cache),getenv("IDREAM_PLAN_FILE"));
++        if(getenv("IDREAM_SEGMENTS") && !getenv("HV_IC_FLUSH"))
++            seg_open(m,(unsigned)atoi(getenv("IDREAM_SEGMENTS")));
++        fprintf(stderr,"iDream B11 plans=%u MiB segments=%u compact=%d\n",
++                m->plan_store ? PC_GET(m->plan_store->active)*16 : 0,
++                m->segments ? m->segments->count : 0,m->compact_jit_metadata);
++    }
++    if (m->heat_trace) {
++        m->cache_probe = calloc(1, sizeof(HvCacheProbe));
++        if (!m->cache_probe) fprintf(stderr, "Cache probe unavailable, continuing without sampling\n");
++    }
+     return 0;
+ }
+ 
+@@ -410,6 +434,9 @@ void hv_machine_wake(HvMachine *m) {
+ }
+ 
+ void hv_machine_free(HvMachine *m) {
++    pc_close(m->plan_store);
++    m->plan_store=NULL;
++    free(m->segments); m->segments=NULL;
+     hv_jit_region_close(&m->jit);
+     for (int i = 0; i < m->nram; i++) {
+         free(m->ram[i].code_pages);
+@@ -418,6 +445,7 @@ void hv_machine_free(HvMachine *m) {
+         free(m->ram[i].ijc_va);
+         free(m->ram[i].xhead);
+     }
++    free(m->cache_probe);
+     free(m->blocks);
+     for (int i = 0; i < HV_MAX_CPUS; i++) {
+         /* hv_run keeps a thread send right for statistics; CPU workers have ended. */
+diff --git a/core/machine.h b/core/machine.h
+index e89139a..3073a4a 100644
+--- a/core/machine.h
++++ b/core/machine.h
+@@ -325,6 +325,11 @@ typedef struct HvMachine {
+        still starting up: its window server never drew. */
+     uint64_t cntvoff;
+     uint64_t jit_overflows; /* resets with an over-capacity reservation, counted once per reset */
++    struct HvSegments *segments;
++    struct PlanStore *plan_store;
++    uint64_t plan_config;
++    unsigned options_changed;
++    struct HvCacheProbe *cache_probe; /* per machine, diagnostics only */
+ } HvMachine;
+ 
+ static inline int hv_jit_metadata_compact_supported(const HvJitRegion *jit) {
+diff --git a/core/plan_emit.inc b/core/plan_emit.inc
+new file mode 100644
+index 0000000..a42a44b
+--- /dev/null
++++ b/core/plan_emit.inc
+@@ -0,0 +1,91 @@
++/* Include after Emit and the ordinary emitter prototype. One contiguous
++   unplaced record with fresh exit slots on replay. The record is never an
++   entry point. All branch displacements across the two halves are patched
++   by hv_translate_place, exactly once. */
++typedef struct {
++    uint64_t va,config;
++    uint32_t flags,insns,hot,cold,pool,rels,sites;
++} PcHead;
++static uint64_t plan_key(uint64_t va,uint32_t flags,uint32_t insn,uint64_t config) {
++    uint64_t v=va^((uint64_t)flags<<48)^insn^config;
++    v=(v^(v>>30))*UINT64_C(0xbf58476d1ce4e5b9);
++    v=(v^(v>>27))*UINT64_C(0x94d049bb133111eb);
++    return (v^(v>>31))|UINT64_C(0x8000000000000000);
++}
++static size_t plan_size(const PcHead *h){
++    return sizeof *h+4ull*(h->insns+h->hot+h->cold)+
++        h->rels*sizeof E.rel[0]+h->sites*sizeof E.site[0]+h->sites*4ull;
++}
++static void plan_record(HvMachine *m,HvBlock *b,uint64_t config){
++    Emit *e=&E;
++    if(e->unportable || !b->ninsns || e->ncold<2*e->npool || e->nsite>=MAX_OOL) return;
++    PcHead h={b->va,config,b->flags,b->ninsns,e->nhot,e->ncold,e->npool,e->nrel,e->nsite};
++    if(plan_size(&h)>sizeof(((PcRecord*)0)->bytes)) return;
++    PcRecord r={.key=plan_key(b->va,b->flags,e->captured[0],config)};
++    uint8_t *p=r.bytes;
++#define PC_COPY(a,n) do {size_t z=(n);memcpy(p,(a),z);p+=z;} while(0)
++    PC_COPY(&h,sizeof h);
++    PC_COPY(e->captured,4*h.insns);
++    PC_COPY(e->rel,h.rels*sizeof e->rel[0]);
++    PC_COPY(e->site,h.sites*sizeof e->site[0]);
++    PC_COPY(e->slot_word,h.sites*4);
++    uint8_t *words=p;
++    PC_COPY(e->hot,h.hot*4);
++    PC_COPY(e->cold,e->pool_at*4);
++    PC_COPY(e->pool,h.pool*8);
++#undef PC_COPY
++    for(unsigned i=0;i<h.sites;i++){
++        /* Stub data belongs to the cold buffer in split mode. */
++        if(!e->site[i].stub_cold || e->slot_word[i]+2>e->pool_at) return;
++        memset(words+4*(h.hot+e->slot_word[i]),0,8);
++    }
++    pc_put(m->plan_store,&r);
++}
++static int plan_replay(HvMachine *m,HvBlock *b,const uint32_t *code,uint32_t avail,uint64_t config){
++    Emit *e=&E;
++    PcRecord r;
++    r.key=plan_key(b->va,b->flags,code[0],config);
++    if(!pc_get(m->plan_store,&r)) return 0;
++    PcHead h; memcpy(&h,r.bytes,sizeof h);
++    if(h.va!=b->va || h.flags!=b->flags || config!=h.config ||
++       !h.insns || h.insns>avail || h.insns>HV_MAX_BLOCK_INSNS ||
++       h.hot>MAX_WORDS || h.cold>MAX_WORDS || h.pool>MAX_LITS || 2*h.pool>h.cold ||
++       h.rels>MAX_RELS || h.sites>=MAX_OOL || plan_size(&h)>sizeof r.bytes) return 0;
++    const uint8_t *p=r.bytes+sizeof h;
++    if(memcmp(p,code,h.insns*4)) return 0;
++    p+=h.insns*4;
++    e->flat=0; e->nhot=h.hot; e->ncold=h.cold; e->nsite=h.sites; e->nrel=h.rels;
++    e->npool=h.pool; e->pool_at=h.cold-h.pool*2;
++#define PC_TAKE(a,n) do{size_t z=(n);memcpy((a),p,z);p+=z;}while(0)
++    PC_TAKE(e->rel,h.rels*sizeof e->rel[0]);
++    PC_TAKE(e->site,h.sites*sizeof e->site[0]);
++    PC_TAKE(e->slot_word,h.sites*4);
++    PC_TAKE(e->hot,h.hot*4);
++    PC_TAKE(e->cold,e->pool_at*4);
++    PC_TAKE(e->pool,h.pool*8);
++#undef PC_TAKE
++    for(unsigned i=0;i<h.rels;i++){
++        int c=e->rel[i].from_cold;
++        if(e->rel[i].at>=(c?e->pool_at:h.hot) || e->rel[i].target>=(c?h.hot:h.cold)) return 0;
++    }
++    if(h.sites && e->pool_at<2) return 0;
++    for(unsigned i=0;i<h.sites;i++){
++        if(e->slot_word[i]>e->pool_at-2 || !e->site[i].stub_cold ||
++           e->site[i].stub>=e->pool_at || e->site[i].at>=(e->site[i].cold?e->pool_at:h.hot) ||
++           (e->site[i].has_cond && e->site[i].cond_at>=h.hot)) return 0;
++    }
++    for(unsigned i=0;i<h.sites;i++){
++        uint32_t slot=__atomic_fetch_add(&m->nslots,1,__ATOMIC_RELAXED);
++        if(slot>=seg_limit(m)) return 0;
++        e->site[i].slot=slot;
++        m->slots[slot]=m->slot_xa[slot]=m->slot_xpa[slot]=0;
++        m->slot_xnext[slot]=0;
++        hv_jit_metadata_set(m,&m->slot_site,slot,NULL);
++        hv_jit_metadata_set(m,&m->slot_cond,slot,NULL);
++        uintptr_t addr=(uintptr_t)(m->slots+slot);
++        memcpy(e->cold+e->slot_word[i],&addr,sizeof addr);
++    }
++    b->ninsns=h.insns;
++    PC_ADD(m->plan_store->hits);
++    return 1;
++}
+diff --git a/core/plan_store.h b/core/plan_store.h
+new file mode 100644
+index 0000000..c768143
+--- /dev/null
++++ b/core/plan_store.h
+@@ -0,0 +1,270 @@
++#ifndef IDREAM_PLAN_STORE_H
++#define IDREAM_PLAN_STORE_H
++#include <stdint.h>
++#include <string.h>
++#include <stdlib.h>
++#include <pthread.h>
++#include <unistd.h>
++#include <stdio.h>
++#include <errno.h>
++#include <fcntl.h>
++#include <sys/stat.h>
++#include <sys/statvfs.h>
++#include <time.h>
++#ifdef __APPLE__
++#include <CommonCrypto/CommonHMAC.h>
++#include <pthread/qos.h>
++#include <TargetConditionals.h>
++#if TARGET_OS_IOS
++#include <os/proc.h>
++#endif
++#else
++#include <openssl/hmac.h>
++#endif
++
++/* Fixed-size, authenticated, unplaced records. No file handles, CPU pointers or
++   placement addresses in a plan. Only the worker opens or reads the journal.
++   A disk match queues a promotion. The current lookup can always translate. */
++enum { PC_BANKS=96, PC_ROWS=16384, PC_DISK=2097152, PC_QUEUE=4096, PC_BATCH=256 };
++typedef struct { uint64_t key; uint8_t bytes[984], mac[32]; } PcRecord;
++_Static_assert(sizeof(PcRecord)==1024,"journal record");
++typedef struct { pthread_mutex_t lock; PcRecord *rows; } PcBank;
++typedef struct PlanStore {
++    PcBank banks[PC_BANKS];
++    unsigned active, ceiling, pressure, stopping, disk_ok;
++    uint64_t lookups,hits,writes,promoted,dropped,invalid;
++    pthread_t worker;
++    int started, fd;
++    char *path;
++    unsigned char secret[32];
++    pthread_mutex_t qlock;
++    pthread_cond_t wake;
++    PcRecord *queue;
++    unsigned head, tail, cursor;
++    uint32_t *index;
++    uint64_t *keys;
++    uint64_t reads[PC_QUEUE];
++    unsigned rhead,rtail;
++} PlanStore;
++#define PC_ADD(x) ((void)__atomic_add_fetch(&(x),1,__ATOMIC_RELAXED))
++#define PC_GET(x) __atomic_load_n(&(x),__ATOMIC_RELAXED)
++#define PC_SET(x,y) __atomic_store_n(&(x),(y),__ATOMIC_RELAXED)
++static inline unsigned pc_budget(unsigned limit, uint64_t available, unsigned pressure) {
++    unsigned mb=pressure>=2 || available<512 ? 0 :
++        pressure || available<1536 ? 128 : available<3072 ? 512 :
++        available<6144 ? 1024 : 1536;
++    return mb<limit ? mb : limit;
++}
++static inline uint64_t pc_available(void) {
++#if defined(__APPLE__) && TARGET_OS_IOS
++    return os_proc_available_memory() >> 20;
++#else
++    return 8192;
++#endif
++}
++static inline void pc_resize(PlanStore *p,unsigned count) {
++    if (count>p->ceiling) count=p->ceiling;
++    unsigned old=PC_GET(p->active);
++    PC_SET(p->active,count);
++    for(unsigned i=count;i<old;i++){
++        PcBank *b=p->banks+i;
++        pthread_mutex_lock(&b->lock);
++        free(b->rows); b->rows=NULL;
++        pthread_mutex_unlock(&b->lock);
++    }
++}
++/* Extra banks absorb more keys at high headroom. Remapping a key is a miss. */
++static inline int pc_ram(PlanStore *p, PcRecord *r, int write) {
++    unsigned n=PC_GET(p->active);
++    if(!n || !r->key) return 0;
++    unsigned i=(unsigned)(r->key>>32)%n;
++    PcBank *b=p->banks+i;
++    pthread_mutex_lock(&b->lock);
++    int ok=0;
++    if(i<PC_GET(p->active)){
++        if(write && !b->rows) b->rows=calloc(PC_ROWS,sizeof(PcRecord));
++        if(b->rows){
++            PcRecord *v=b->rows+(r->key&(PC_ROWS-1));
++            if(write){ *v=*r; ok=1; }
++            else if(v->key==r->key){ *r=*v; ok=1; }
++        }
++    }
++    pthread_mutex_unlock(&b->lock);
++    return ok;
++}
++static inline unsigned pc_bucket(uint64_t key) { return (unsigned)(key>>11)&(PC_DISK-1); }
++static inline void pc_enqueue(PlanStore *p, const PcRecord *r, uint64_t read_key) {
++    if(!PC_GET(p->disk_ok)) return;
++    if(pthread_mutex_trylock(&p->qlock)){PC_ADD(p->dropped);return;}
++    int wake=p->head==p->tail && p->rhead==p->rtail;
++    if(r && p->tail-p->head<PC_QUEUE) p->queue[p->tail++%PC_QUEUE]=*r;
++    else if(!r && p->rtail-p->rhead<PC_QUEUE) p->reads[p->rtail++%PC_QUEUE]=read_key;
++    else PC_ADD(p->dropped);
++    if(wake) pthread_cond_signal(&p->wake);
++    pthread_mutex_unlock(&p->qlock);
++}
++static inline int pc_get(PlanStore *p,PcRecord *r) {
++    PC_ADD(p->lookups);
++    if(pc_ram(p,r,0)) return 1;
++    if(PC_GET(p->disk_ok) && PC_GET(p->index[pc_bucket(r->key)])) pc_enqueue(p,NULL,r->key);
++    return 0;
++}
++static inline void pc_put(PlanStore *p,PcRecord *r){
++    if(!pc_ram(p,r,1)) return;
++    pc_enqueue(p,r,0);
++}
++static inline void pc_mac(PlanStore *p,const PcRecord *r,unsigned char out[32]) {
++#ifdef __APPLE__
++    CCHmac(kCCHmacAlgSHA256,p->secret,32,r,sizeof(*r)-32,out);
++#else
++    if(!HMAC(EVP_sha256(),p->secret,32,(const unsigned char*)r,sizeof(*r)-32,out,NULL)) abort();
++#endif
++}
++static inline int pc_valid(PlanStore *p,const PcRecord *r){
++    unsigned char digest[32]; pc_mac(p,r,digest);
++    unsigned diff=0;
++    for(int i=0;i<32;i++) diff|=digest[i]^r->mac[i];
++    return diff==0;
++}
++static inline off_t pc_offset(unsigned i){return (off_t)PC_DISK*8+(off_t)i*sizeof(PcRecord);}
++static inline int pc_space(int fd){
++    struct statvfs v;
++    return fstatvfs(fd,&v)==0 && (uint64_t)v.f_bavail*v.f_frsize> (UINT64_C(4)<<30);
++}
++static inline void pc_index(PlanStore *p,unsigned i,uint64_t k) {
++    uint64_t old=p->keys[i];
++    if(old && PC_GET(p->index[pc_bucket(old)])==i+1) PC_SET(p->index[pc_bucket(old)],0);
++    p->keys[i]=k;
++    if(k) PC_SET(p->index[pc_bucket(k)],i+1);
++}
++static inline int pc_save(PlanStore *p,PcRecord *batch,unsigned n){
++    if(!n) return 1;
++    if(p->cursor+n>PC_DISK) p->cursor=0;
++    unsigned base=p->cursor;
++    if(!pc_space(p->fd)) return 0;
++    uint64_t keys[PC_BATCH];
++    for(unsigned i=0;i<n;i++){
++        keys[i]=batch[i].key;
++        pc_mac(p,batch+i,batch[i].mac);
++    }
++    size_t size=n*sizeof(PcRecord);
++    if(pwrite(p->fd,batch,size,pc_offset(base))!=(ssize_t)size ||
++       pwrite(p->fd,keys,8*n,(off_t)base*8)!=(ssize_t)(8*n)) return 0;
++    for(unsigned i=0;i<n;i++) pc_index(p,base+i,keys[i]);
++    p->cursor=(base+n)%PC_DISK;
++    __atomic_add_fetch(&p->writes,n,__ATOMIC_RELAXED);
++    return 1;
++}
++static inline void pc_load_one(PlanStore *p,uint64_t k) {
++    unsigned pos=PC_GET(p->index[pc_bucket(k)]);
++    if(!pos || p->keys[pos-1]!=k) return;
++    PcRecord r;
++    if(pread(p->fd,&r,sizeof r,pc_offset(pos-1))!=sizeof r || r.key!=k || !pc_valid(p,&r)){
++        PC_ADD(p->invalid); return;
++    }
++    if(pc_ram(p,&r,1)) PC_ADD(p->promoted);
++}
++static inline void *pc_worker(void *data) {
++    PlanStore *p=data;
++#ifdef __APPLE__
++    pthread_set_qos_class_self_np(QOS_CLASS_UTILITY,0);
++#endif
++    PcRecord *batch=malloc(PC_BATCH*sizeof *batch);
++    unsigned used=0;
++    if(p->path && batch && p->queue && p->keys && p->index) {
++        p->fd=open(p->path,O_CREAT|O_NOFOLLOW|O_RDWR|O_CLOEXEC,0600);
++        if(p->fd>=0 && pc_space(p->fd)){
++            ssize_t n=pread(p->fd,p->keys,8*PC_DISK,0);
++            if(n>=0){
++                unsigned last=0;
++                for(unsigned i=0;i<(unsigned)n/8;i++) if(p->keys[i]){
++                    PC_SET(p->index[pc_bucket(p->keys[i])],i+1);
++                    last=i+1;
++                }
++                p->cursor=last%PC_DISK;
++                PC_SET(p->disk_ok,1);
++                /* Warm the boot prefix, then promote other records on demand. */
++                for(unsigned i=0;i<last && i<32768 && !PC_GET(p->stopping);i++)
++                    if(p->keys[i]) pc_load_one(p,p->keys[i]);
++            }
++        }
++    }
++    time_t next=0;
++    for(;;){
++        time_t now=time(NULL);
++        if(now>=next){
++            unsigned cap=pc_budget(p->ceiling*16,pc_available(),PC_GET(p->pressure))/16;
++            unsigned old=PC_GET(p->active);
++            if(cap>old+4) cap=old+4;
++            pc_resize(p,cap); next=now+1;
++        }
++        uint64_t key=0;
++        pthread_mutex_lock(&p->qlock);
++        int stop=PC_GET(p->stopping);
++        if(!stop && p->head==p->tail && p->rhead==p->rtail){
++            struct timespec until;
++            clock_gettime(CLOCK_REALTIME,&until); until.tv_sec++;
++            pthread_cond_timedwait(&p->wake,&p->qlock,&until);
++        }
++        if(p->rhead!=p->rtail) key=p->reads[p->rhead++%PC_QUEUE];
++        while(p->head!=p->tail && used<PC_BATCH) batch[used++]=p->queue[p->head++%PC_QUEUE];
++        int drained=p->head==p->tail;
++        pthread_mutex_unlock(&p->qlock);
++        if(key && !stop && PC_GET(p->disk_ok)) pc_load_one(p,key);
++        if(used==PC_BATCH || (used && (stop || (drained && time(NULL)>=next)))) {
++            if(PC_GET(p->disk_ok) && !pc_save(p,batch,used)) PC_SET(p->disk_ok,0);
++            used=0;
++        }
++        if(stop && drained) break;
++    }
++    free(batch);
++    return NULL;
++}
++static inline PlanStore *pc_open(unsigned mb,const char *path) {
++    PlanStore *p=calloc(1,sizeof *p);
++    if(!p) return NULL;
++    p->fd=-1; p->ceiling=(mb>1536?1536:mb)/16;
++    p->active=pc_budget(mb,pc_available(),0)/16;
++    if(p->active>64) p->active=64;
++    for(int i=0;i<PC_BANKS;i++) pthread_mutex_init(&p->banks[i].lock,NULL);
++    pthread_mutex_init(&p->qlock,NULL); pthread_cond_init(&p->wake,NULL);
++    if(path && *path){
++        char file[1024];
++        int n=snprintf(file,sizeof file,"%s.key",path);
++        if(n>0 && n<(int)sizeof file){
++            int fd=open(file,O_RDONLY|O_NOFOLLOW|O_CLOEXEC);
++            if(fd<0 && errno==ENOENT){
++                fd=open(file,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600);
++                if(fd>=0){
++                    unsigned char secret[32]; arc4random_buf(secret,sizeof secret);
++                    if(write(fd,secret,sizeof secret)!=sizeof secret) unlink(file);
++                    close(fd);
++                }
++                fd=open(file,O_RDONLY|O_NOFOLLOW|O_CLOEXEC);
++            }
++            if(fd>=0){
++                if(read(fd,p->secret,32)==32) p->path=strdup(path);
++                close(fd);
++            }
++        }
++        p->queue=calloc(PC_QUEUE,sizeof(PcRecord));
++        p->keys=calloc(PC_DISK,8); p->index=calloc(PC_DISK,4);
++    }
++    p->started=pthread_create(&p->worker,NULL,pc_worker,p)==0;
++    return p;
++}
++static inline void pc_close(PlanStore *p){
++    if(!p) return;
++    if(p->started){
++        pthread_mutex_lock(&p->qlock);
++        PC_SET(p->stopping,1); pthread_cond_signal(&p->wake);
++        pthread_mutex_unlock(&p->qlock);
++        pthread_join(p->worker,NULL);
++    }
++    if(p->fd>=0) close(p->fd);
++    pc_resize(p,0);
++    for(int i=0;i<PC_BANKS;i++) pthread_mutex_destroy(&p->banks[i].lock);
++    pthread_cond_destroy(&p->wake); pthread_mutex_destroy(&p->qlock);
++    free(p->path); free(p->keys); free(p->index); free(p->queue); free(p);
++}
++#endif
+diff --git a/core/segment.h b/core/segment.h
+new file mode 100644
+index 0000000..290a613
+--- /dev/null
++++ b/core/segment.h
+@@ -0,0 +1,104 @@
++#ifndef IDREAM_SEGMENT_H
++#define IDREAM_SEGMENT_H
++#include "machine.h"
++#include <stdlib.h>
++#include <string.h>
++
++/* Code, block records and exit slots move as one lane. Only a parked barrier
++   under tr_mu may reclaim a lane. Inter-lane branches use the existing slot
++   thunk, never a patched direct B or conditional. Clearing a slot suffices. */
++typedef struct HvSegments {
++    size_t words;
++    uint32_t count, current, blocks, slots, used[32], exits[32];
++    uint64_t turns, drops;
++    uint64_t foreign[];
++} HvSegments;
++static inline void seg_start(HvMachine *m) {
++    HvSegments *s=m->segments;
++    if(!s) return;
++    memset(s->used,0,sizeof s->used);
++    memset(s->exits,0,sizeof s->exits);
++    memset(s->foreign,0,((m->max_slots+63)/64)*8);
++    s->current=0;
++    m->jit.used=0; m->jit.limit=s->words;
++}
++static inline void seg_open(HvMachine *m,unsigned n) {
++    if(n<2 || n>32 || m->jit.capacity < n*262144ull || !m->max_slots) return;
++    HvSegments *s=calloc(1,sizeof *s+((m->max_slots+63)/64)*8);
++    if(!s) return;
++    s->count=n;
++    s->words=(m->jit.capacity/n/262144)*262144;
++    s->blocks=m->max_blocks/n; s->slots=m->max_slots/n;
++    if(!s->blocks || !s->slots){free(s);return;}
++    m->segments=s;
++    seg_start(m);
++}
++static inline uint32_t seg_limit(HvMachine *m) {
++    HvSegments *s=m->segments;
++    return s ? (s->current+1)*s->slots : m->max_slots;
++}
++static inline int seg_foreign(HvMachine *m,uint32_t idx,const uint32_t *target) {
++    HvSegments *s=m->segments;
++    return s && idx/s->slots != (size_t)(target-m->jit.base)/s->words;
++}
++static inline void seg_mark(HvMachine *m,uint32_t idx) {
++    __atomic_fetch_or(&m->segments->foreign[idx/64],UINT64_C(1)<<(idx%64),__ATOMIC_RELAXED);
++}
++static inline int seg_detach(HvMachine *m,uint32_t i) {
++    uint64_t page=m->slot_xpa[i]&~UINT64_C(1);
++    if(m->slot_xpa[i]){
++        HvRam *r=hv_ram_lookup(m,page);
++        if(!r) return 0;
++        uint32_t *link=&r->xhead[(page-r->pa)>>HV_TLB_PAGE_BITS];
++        for(uint32_t steps=0;*link!=i+1;steps++){
++            if(!*link || *link>m->max_slots || steps>=m->max_slots) return 0;
++            link=&m->slot_xnext[*link-1];
++        }
++        *link=m->slot_xnext[i];
++        m->slot_xnext[i]=0; m->slot_xpa[i]=0;
++        if(m->nxchained) m->nxchained--;
++    }
++    m->slots[i]=0;
++    return 1;
++}
++static inline int seg_turn(HvMachine *m) {
++    HvSegments *s=m->segments;
++    uint32_t cur=s->current, victim=(cur+1)%s->count;
++    uint32_t n=m->nslots-cur*s->slots;
++    s->exits[cur]=n<s->slots?n:s->slots;
++    uintptr_t lo=(uintptr_t)(m->jit.base+victim*s->words);
++    uintptr_t span=s->words*sizeof(uint32_t);
++    uint32_t base=victim*s->slots;
++    if(s->used[victim] || s->exits[victim]){
++        /* Only slots crossing between lanes can point into this victim. */
++        for(uint32_t w=0;w<(m->max_slots+63)/64;w++){
++            uint64_t bits=s->foreign[w];
++            while(bits){
++                unsigned bit=__builtin_ctzll(bits);
++                uint32_t i=w*64+bit;
++                if(i-base<s->slots || !m->slots[i] || m->slots[i]-lo<span){
++                    if(!seg_detach(m,i)) return 0;
++                    s->foreign[w]&=~(UINT64_C(1)<<bit);
++                }
++                bits&=bits-1;
++            }
++        }
++        for(uint32_t j=0;j<s->exits[victim];j++)
++            if(m->slot_xpa[base+j] && !seg_detach(m,base+j)) return 0;
++        for(uint32_t j=0;j<s->used[victim];j++){
++            HvBlock *b=&m->blocks[victim*s->blocks+j];
++            HvBlock **link=&m->hash[hv_block_hash(b->va,b->pa,b->flags)];
++            while(*link && *link!=b) link=&(*link)->next;
++            if(!*link) return 0;
++            *link=b->next;
++        }
++        s->drops+=s->used[victim];
++        m->nblocks-=(int)s->used[victim];
++    }
++    s->current=victim; s->used[victim]=0; s->exits[victim]=0;
++    m->jit.limit=(victim+1)*s->words;
++    m->jit.used=victim*s->words;
++    m->nslots=base; s->turns++;
++    return 1;
++}
++#endif
+diff --git a/core/translate.c b/core/translate.c
+index 4e4dbbc..4d77d67 100644
+--- a/core/translate.c
++++ b/core/translate.c
+@@ -1,4 +1,6 @@
+ #include "direct.h"
++#include "segment.h"
++#include "plan_store.h"
+ #include "translate.h"
+ 
+ #include <string.h>
+@@ -113,6 +115,8 @@ typedef struct {
+     uint32_t cur_i;
+     int nogroup;                        /* translating plain (copies, or the retry when they do not fit) */
+     int u_live, u_prev;                 /* slot + 1 when x15 holds that group's addend after the last instruction */
++    uint32_t slot_word[MAX_OOL], captured[HV_MAX_BLOCK_INSNS];
++    int unportable;
+     int overflow;
+ } Emit;
+ 
+@@ -404,9 +408,10 @@ static void put_branch_exit(Emit *e, uint64_t target, int plain) {
+     uint32_t slot_index = ~0u;
+     int same_page = (target & ~((1ull << HV_TLB_PAGE_BITS) - 1)) == e->page;
+     uint64_t xa = same_page ? 0 : cross_addend(e, target);
++    if (xa) e->unportable=1;
+     if (same_page || xa) {
+         slot_index = __atomic_fetch_add(&e->m->nslots, 1, __ATOMIC_RELAXED); /* translations run in parallel */
+-        if (slot_index >= e->m->max_slots) slot_index = ~0u; /* out of slots until the next flush: no chaining */
++        if (slot_index >= seg_limit(e->m)) slot_index = ~0u; /* out of slots until the next flush: no chaining */
+     }
+     if (slot_index == ~0u) {
+         /* Another page may be remapped under us, so look it up by VA instead of chaining. */
+@@ -467,6 +472,7 @@ static void put_branch_exit(Emit *e, uint64_t target, int plain) {
+     put(e, LDR_X(15, 28, HV_CPU_CHAIN_THUNK));
+     if ((e->n & 1) == 0) put(e, 0xd503201f);                         /* nop: the data starts 8-byte aligned */
+     put(e, BLR_X(15));
++    if(e->nsite && e->nsite<MAX_OOL) e->slot_word[e->nsite-1]=e->n;
+     put(e, (uint32_t)(uintptr_t)slot);
+     put(e, (uint32_t)((uintptr_t)slot >> 32));
+     put(e, (uint32_t)target);
+@@ -1304,6 +1310,7 @@ static void translate_ic_ivau(Emit *e, uint32_t insn, uint64_t pc) {
+     uint32_t o1 = e->nool - 1;
+     put(e, LDR_X(U, T, tlb + 24));
+     put(e, ADD_LSL(A, A, U, 0));                                   /* host address */
++    e->unportable=1;
+     put_lit(e, U, (uint64_t)(uintptr_t)ram->host);
+     put(e, SUB_X(A, A, U));
+     put(e, UBFM_X(A, A, HV_TLB_PAGE_BITS, 63));                    /* page index in the main RAM */
+@@ -1516,6 +1523,7 @@ static int translate_msr_inline(Emit *e, uint32_t insn, uint64_t pc) {
+ #define COMMPAGE_TIMEBASE_OFFSET 0xfffffc088ull
+ #define COMMPAGE_TIMEBASE_TYPE   0xfffffc090ull
+ static int translate_counter(Emit *e, uint32_t insn, uint64_t pc, int physical) {
++    e->unportable=1;
+     static int type = -1;
+     if (type < 0) type = *(volatile uint8_t *)(uintptr_t)COMMPAGE_TIMEBASE_TYPE;
+     if (type == 0) return 0; /* the kernel's own path: leave it to the helper */
+@@ -2021,7 +2029,19 @@ static int emit_group_copies(Emit *e, const uint32_t *code, uint64_t va, uint32_
+ 
+ static int translate_emit(HvMachine *m, HvBlock *b, const uint32_t *code, uint32_t avail, int nogroup);
+ 
++#include "plan_emit.inc"
++
+ int hv_translate_emit(HvMachine *m, HvBlock *b, const uint32_t *code, uint32_t avail) {
++    if(m->plan_store && avail && m->chain && !m->trace && !m->slow_mem &&
++       !hv_knob[HV_K_GROUPS] && !hv_knob[HV_K_TEST2] && !hv_knob[HV_K_MOVIMM] &&
++       !__atomic_load_n(&m->options_changed,__ATOMIC_ACQUIRE) &&
++       m->stop_pc==~0ull && m->stop_pc2==~0ull && PC_GET(m->plan_store->active)){
++        uint64_t config=m->plan_config ^ ((uint64_t)hv_tlb_tmajor<<62);
++        if(plan_replay(m,b,code,avail,config)) return 0;
++        int result=translate_emit(m,b,code,avail,1);
++        if(!result) plan_record(m,b,config);
++        return result;
++    }
+     /* HV_GROUPS=1: group accesses (off by default: measured no faster, and the
+        plain copies make the code about 15% bigger, so the JIT region fills sooner). */
+     if (hv_knob[HV_K_GROUPS] && translate_emit(m, b, code, avail, 0) == 0) return 0;
+@@ -2034,6 +2054,7 @@ static int translate_emit(HvMachine *m, HvBlock *b, const uint32_t *code, uint32
+     e->w = e->hot;
+     e->in_cold = 0;
+     e->flat = hv_knob[HV_K_TEST2];
++    e->unportable=0;
+     e->overflow = 0;
+     e->flags = b->flags;
+     e->slow_mem = m->slow_mem || hv_knob[HV_K_PREDSTAT]; /* HV_PREDSTAT (measuring): every access through hv_mem_emulate */
+@@ -2056,7 +2077,10 @@ static int translate_emit(HvMachine *m, HvBlock *b, const uint32_t *code, uint32
+         e->cur_i = i;
+         e->u_prev = e->u_live, e->u_live = 0;
+         uint32_t n0 = e->n;
+-        ended = translate_one(e, code[i], pc);
++        uint32_t insn=code[i];
++        e->captured[i]=insn;
++        if(insn==0x1a9f07e8) e->unportable=1;
++        ended = translate_one(e, insn, pc);
+         if (m->stats_interval) {
+             HvInsnKind k = hv_classify(code[i]);
+             m->stats.kind_insns[k & 15]++;
+@@ -2169,7 +2193,7 @@ int hv_translate_place(HvMachine *m, HvBlock *b) {
+                entered through an isb first (the dispatcher, a light lookup). */
+             if (tb && tb->maker == b->maker) code = tb->code;
+         }
+-        if (!code) continue;
++        if (!code || seg_foreign(m,slot,code)) continue;
+         m->slots[slot] = (uint64_t)(uintptr_t)code;
+         uint32_t at = e->site[k].at;
+         int64_t off = code - ((e->site[k].cold ? cold : dst) + at);
+diff --git a/ios/Henge/EngineTuning.swift b/ios/Henge/EngineTuning.swift
+index 1b43f23..add8748 100644
+--- a/ios/Henge/EngineTuning.swift
++++ b/ios/Henge/EngineTuning.swift
+@@ -4,6 +4,21 @@ import Foundation
+ /// then Documents/henge-env.txt (KEY=VALUE per line, # comments; {Documents} in a value is that folder) overrides them all.
+ /// Applied at launch and again before each Mac starts, so changes need no relaunch.
+ enum EngineTuning {
++    static let cacheKey = "idream.b11.cacheProfile"
++    static var cacheProfile: Bool {
++        m4Eligible && (UserDefaults.standard.object(forKey: cacheKey) as? Bool ?? true)
++    }
++    static func prepareCache(for id: UUID) {
++        unsetenv("IDREAM_PLAN_FILE")
++        guard cacheProfile, let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return }
++        let folder = base.appendingPathComponent("TranslationPlans-B11-1", isDirectory: true)
++        do {
++            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
++            setenv("IDREAM_PLAN_FILE", folder.appendingPathComponent(id.uuidString + ".plans").path, 1)
++        } catch {
++            HengeLog.log("session", "Disk cache unavailable. Using memory only.")
++        }
++    }
+     static let m4PresetKey = "idream.perf.m4Pro16FastMem"
+     static func supportsM4Preset(model: String, physicalBytes: UInt64) -> Bool {
+         ["iPad16,3", "iPad16,4", "iPad16,5", "iPad16,6"].contains(model)
+@@ -70,8 +85,11 @@ enum EngineTuning {
+             env["HV_DIRECT_STATS"] = "0"
+         }
+ #if os(iOS)
++        let profile = eligible && (d.object(forKey: cacheKey) as? Bool ?? true)
++        env["IDREAM_CACHE_MB"] = profile ? "1536" : "0"
++        env["IDREAM_SEGMENTS"] = profile ? "14" : "0"
+         let defaultCompact = ProcessInfo.processInfo.physicalMemory < (10_000 << 20)
+-        let compactOn = (d.object(forKey: compactJitMetadataKey) as? Bool) ?? defaultCompact
++        let compactOn = profile || ((d.object(forKey: compactJitMetadataKey) as? Bool) ?? defaultCompact)
+         env["HV_COMPACT_JIT_METADATA"] = compactOn ? "1" : "0"
+ #else
+         env["HV_COMPACT_JIT_METADATA"] = d.bool(forKey: compactJitMetadataKey) ? "1" : "0"
+@@ -113,6 +131,8 @@ enum EngineTuning {
+                     .trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "{Documents}", with: docs.path)
+             }
+         }
++        // A plan file is private app data. Never read executable plans from a settings path.
++        env.removeValue(forKey: "IDREAM_PLAN_FILE")
+         // The sustained build also enforces this floor on legacy preferences and overrides.
+         env["HV_HZ"] = env["HV_HZ"] == "120" && Device.maxDisplayRefreshHz >= 120 ? "120" : "60"
+         for (k, v) in env.sorted(by: { $0.key < $1.key }) {
+diff --git a/ios/Henge/Info.plist b/ios/Henge/Info.plist
+index 1b1a008..7b8b70e 100644
+--- a/ios/Henge/Info.plist
++++ b/ios/Henge/Info.plist
+@@ -41,7 +41,7 @@
+ 		</dict>
+ 	</array>
+ 	<key>CFBundleVersion</key>
+-	<string>10</string>
++	<string>11</string>
+ 	<key>GCSupportsGameMode</key>
+ 	<true/>
+ 	<key>LSApplicationCategoryType</key>
+diff --git a/ios/Henge/Installer.swift b/ios/Henge/Installer.swift
+index 1de40c5..b0e28c4 100644
+--- a/ios/Henge/Installer.swift
++++ b/ios/Henge/Installer.swift
+@@ -510,7 +510,7 @@ final class Installer: NSObject, ObservableObject {
+         // The temporary restore environment needs 2 GB; the installed Mac keeps its selected RAM.
+         var restoring = mac
+         restoring.autoAdaptToHost = false
+-        restoring.ramMB = max(mac.ramMB, 2048)
++        restoring.ramMB = EngineTuning.cacheProfile ? 8192 : max(mac.ramMB, 2048)
+         let ram = GuestMemory.prepare(restoring, requestedRAMMB: restoring.ramMB)
+         guard ram >= 2048 else {
+             throw message(GuestMemory.lastFailure ?? "Installation requires at least 2 GB of free internal space for the virtual memory buffer.")
+diff --git a/ios/Henge/JIT/JITBootstrap.swift b/ios/Henge/JIT/JITBootstrap.swift
+index ee7a88a..af26948 100644
+--- a/ios/Henge/JIT/JITBootstrap.swift
++++ b/ios/Henge/JIT/JITBootstrap.swift
+@@ -80,6 +80,11 @@ enum JITBootstrap {
+     static let jitBytes: Int = {
+         let physMB = ProcessInfo.processInfo.physicalMemory >> 20
+         let stored = UserDefaults.standard.object(forKey: codeCacheKey) as? Int
++        if EngineTuning.cacheProfile {
++            let container = Bundle.main.bundleIdentifier?.lowercased().contains("livecontainer") == true
++            if !container && Entitlements.memoryLimitAtLaunch >= (7_000 << 20) { return 1792 << 20 }
++            return defaultCodeCacheMB << 20
++        }
+         let rawChoice = stored ?? defaultCodeCacheMB
+         let chosen: Int
+         if physMB < 10_000 && rawChoice > 1024 {
+diff --git a/ios/Henge/MacSettingsView.swift b/ios/Henge/MacSettingsView.swift
+index 4472bcc..5e6635c 100644
+--- a/ios/Henge/MacSettingsView.swift
++++ b/ios/Henge/MacSettingsView.swift
+@@ -136,7 +136,7 @@ struct MacSettingsView: View {
+                 DeskHeading(L10n.text("Memory"))
+                 VStack(alignment: .leading, spacing: 12) {
+                     let currentRAMMB = min(
+-                        max(Device.memoryChoicesMB.lowerBound, mac.adaptsToHost ? mac.effectiveRAMMB : mac.ramMB),
++                        max(Device.memoryChoicesMB.lowerBound, mac.effectiveRAMMB),
+                         Device.memoryChoicesMB.upperBound
+                     )
+                     HStack(alignment: .firstTextBaseline) {
+@@ -148,6 +148,11 @@ struct MacSettingsView: View {
+                             .foregroundStyle(Entitlements.increasedMemory ? Desk.dim : Desk.warn)
+                             .multilineTextAlignment(.trailing)
+                     }
++                    if EngineTuning.cacheProfile {
++                        Text("M4 cache profile fixes guest memory at 8 GB. Disable it in Performance & Engine Tuning to use the saved RAM setting.")
++                            .font(.caption)
++                    }
++                    Group {
+                     Stepper(
+                         L10n.text("Memory Capacity"),
+                         value: Binding(
+@@ -165,7 +170,7 @@ struct MacSettingsView: View {
+ 
+                     HStack(spacing: 8) {
+                         ForEach(Device.quickRAMChoicesGB, id: \.self) { gb in
+-                            let selected = !mac.adaptsToHost && mac.ramMB == gb * 1024
++                            let selected = currentRAMMB == gb * 1024
+                             Button("\(gb) GB") {
+                                 mac.overrideRAMMB(gb * 1024)
+                                 save()
+@@ -194,6 +199,7 @@ struct MacSettingsView: View {
+                     }
+                     .disabled(hardwareLocked)
+ 
++                    }.disabled(EngineTuning.cacheProfile)
+                     MemoryStatusView(ramMB: currentRAMMB)
+ 
+                     Button {
+diff --git a/ios/Henge/MemoryStatusView.swift b/ios/Henge/MemoryStatusView.swift
+index 2e3fee3..1c56268 100644
+--- a/ios/Henge/MemoryStatusView.swift
++++ b/ios/Henge/MemoryStatusView.swift
+@@ -27,6 +27,7 @@ final class GuestMemoryMonitor: ObservableObject {
+             guard let self else { return }
+             let event = self.source.data
+             self.pressure = event.contains(.critical) ? .critical : event.contains(.warning) ? .warning : .normal
++            henge_vm_cache_pressure(self.pressure == .critical ? 2 : self.pressure == .warning ? 1 : 0)
+             self.refresh()
+         }
+         source.resume()
+diff --git a/ios/Henge/Native/henge-vm.c b/ios/Henge/Native/henge-vm.c
+index 86e5c6d..1d42dfb 100644
+--- a/ios/Henge/Native/henge-vm.c
++++ b/ios/Henge/Native/henge-vm.c
+@@ -617,6 +617,16 @@ uint64_t henge_largest_mapping_mb(void) {
+     return 0;
+ }
+ 
++#include "plan_store.h"
++void henge_vm_cache_pressure(int level) {
++    if(pthread_rwlock_tryrdlock(&api_lock)!=0) return;
++    if(state==1 || state==4) {
++        HvVmapple *board=hv_vm_board();
++        if(board && board->m && board->m->plan_store)
++            PC_SET(board->m->plan_store->pressure,(unsigned)level);
++    }
++    pthread_rwlock_unlock(&api_lock);
++}
+ int henge_vm_ram_mode(void) {
+     if (!lock_running()) return 0;
+     HvVmapple *b = hv_vm_board();
+diff --git a/ios/Henge/Native/henge-vm.h b/ios/Henge/Native/henge-vm.h
+index 98278d8..3805089 100644
+--- a/ios/Henge/Native/henge-vm.h
++++ b/ios/Henge/Native/henge-vm.h
+@@ -146,6 +146,7 @@ uint64_t henge_largest_mapping_mb(void);
+ size_t henge_available_memory(void);
+ /* Current guest RAM backing mode: 1 = LEDGER_NO_FOOTPRINT, 2 = file mmap, 3 = anonymous mmap, 0 = not running. */
+ int henge_vm_ram_mode(void);
++void henge_vm_cache_pressure(int level);
+ /* 1 if mach_memory_entry_ownership(LEDGER_NO_FOOTPRINT) succeeds right now, else 0. */
+ int henge_vm_can_no_footprint(void);
+ 
+diff --git a/ios/Henge/SessionView.swift b/ios/Henge/SessionView.swift
+index 8ce6b37..526773a 100644
+--- a/ios/Henge/SessionView.swift
++++ b/ios/Henge/SessionView.swift
+@@ -1163,6 +1163,8 @@ struct SessionView: View {
+         MicForwarder.shared.register()
+         CameraForwarder.shared.register()
+         EngineTuning.apply()
++        EngineTuning.prepareCache(for: liveMac.id)
++        _ = GuestMemoryMonitor.shared
+         applyHostHeat(ProcessInfo.processInfo.thermalState)
+         henge_vm_set_display(UInt32(liveMac.screen.width), UInt32(liveMac.screen.height))
+         if liveMac.isRetina {
+diff --git a/ios/Henge/SettingsView.swift b/ios/Henge/SettingsView.swift
+index 218a714..b173f7c 100644
+--- a/ios/Henge/SettingsView.swift
++++ b/ios/Henge/SettingsView.swift
+@@ -29,6 +29,7 @@ struct SettingsView: View {
+     @AppStorage(EngineTuning.wfiSpinKey) private var wfiSpin = false
+     @AppStorage(EngineTuning.superblocksKey) private var superblocks = true
+     @AppStorage(EngineTuning.compactJitMetadataKey) private var compactJitMetadata = (ProcessInfo.processInfo.physicalMemory < (10_000 << 20))
++    @AppStorage(EngineTuning.cacheKey) private var cacheProfile = true
+     @AppStorage(JITBootstrap.codeCacheKey) private var codeCacheMB = JITBootstrap.defaultCodeCacheMB
+     @AppStorage(DeskAppearance.key) private var appearance = DeskAppearance.system
+     @AppStorage(InstantResume.key) private var instantResume = false
+@@ -167,6 +168,15 @@ struct SettingsView: View {
+                     Toggle(L10n.text("Faster Idle Wakeup (Slightly Higher Power Use)"), isOn: $wfiSpin)
+                     Toggle(L10n.text("Superblocks Translation Optimization (Experimental)"), isOn: $superblocks)
+                     FastMemSettings()
++                    if EngineTuning.m4Eligible {
++                        Toggle("M4 translation cache (Build 11)", isOn: $cacheProfile)
++                        Text("Shut down macOS and restart iDream after changing this. Applies to all Macs. Keeps your saved manual settings.")
++                            .font(.caption)
++                    }
++                    if EngineTuning.m4Eligible && cacheProfile {
++                        Text("8 GB guest RAM · compact metadata · up to 1.75 GB JIT · adaptive translation plans up to 1.5 GB · up to 2 GB on disk per Mac, plus its index.")
++                            .font(.caption)
++                    } else {
+                     Picker(L10n.text("JIT Code Cache Size"), selection: $codeCacheMB) {
+                         Text("512 MB").tag(512)
+                         Text("768 MB").tag(768)
+@@ -183,6 +193,7 @@ struct SettingsView: View {
+                     }
+                     .help(L10n.text("Preserves code cache capacity and active blocks; applies on next Mac boot."))
+                     .accessibilityIdentifier("jit-compact-metadata-toggle")
++                    }
+                     Text(L10n.text("60 Hz reduces graphics work. Choose 120 Hz for smoother motion on supported displays. Changes apply on next Mac boot."))
+                         .font(.footnote).foregroundStyle(.secondary)
+                 }
+diff --git a/ios/Henge/VirtualMac.swift b/ios/Henge/VirtualMac.swift
+index d4a6a00..c02afb8 100644
+--- a/ios/Henge/VirtualMac.swift
++++ b/ios/Henge/VirtualMac.swift
+@@ -171,7 +171,12 @@ struct VirtualMac: Identifiable, Codable, Hashable {
+ 
+     var isExternal: Bool { externalFolderBookmark != nil }
+     var adaptsToHost: Bool { autoAdaptToHost ?? isExternal }
+-    var effectiveRAMMB: Int { adaptsToHost ? Device.adaptiveGuestRAMMB : ramMB }
++    var effectiveRAMMB: Int {
++#if os(iOS)
++        if EngineTuning.cacheProfile { return 8192 }
++#endif
++        return adaptsToHost ? Device.adaptiveGuestRAMMB : ramMB
++    }
+     var diskGB: Int { max(1, Int(diskBytes >> 30)) }
+     var configuredCPUs: Int {
+         if let cpuCount { return max(1, min(Device.maxEngineCPUs, cpuCount)) }
+@@ -302,7 +307,7 @@ struct VirtualMac: Identifiable, Codable, Hashable {
+     }
+     private mutating func freezeEffectiveHardware() {
+         if adaptsToHost {
+-            let currentRAM = effectiveRAMMB
++            let currentRAM = Device.adaptiveGuestRAMMB
+             let currentCPUs = effectiveCPUs
+             ramMB = currentRAM
+             cpuCount = currentCPUs
+diff --git a/ios/HengeJITHelper/Info.plist b/ios/HengeJITHelper/Info.plist
+index 4ed6f0f..26f6da9 100644
+--- a/ios/HengeJITHelper/Info.plist
++++ b/ios/HengeJITHelper/Info.plist
+@@ -23,7 +23,7 @@
+ 	<key>CFBundleShortVersionString</key>
+ 	<string>0.0.2</string>
+ 	<key>CFBundleVersion</key>
+-	<string>10</string>
++	<string>11</string>
+ 	<key>NSBonjourServices</key>
+ 	<array>
+ 		<string>_remotepairing._tcp</string>
+diff --git a/tests/test_b11_cache.c b/tests/test_b11_cache.c
+new file mode 100644
+index 0000000..e6b70dd
+--- /dev/null
++++ b/tests/test_b11_cache.c
+@@ -0,0 +1,105 @@
++#include "segment.h"
++#include "plan_store.h"
++#include <assert.h>
++#include <stdio.h>
++#include "translate.h"
++#ifdef __linux__
++HvRam *hv_ram_lookup(HvMachine *m,uint64_t pa) {
++    return pa < m->ram[0].size ? m->ram : NULL;
++}
++#endif
++static void journal(void) {
++    assert(pc_budget(1536,7000,0)==1536 && pc_budget(1536,4000,0)==1024);
++    assert(pc_budget(1536,1400,0)==128 && pc_budget(1536,9000,2)==0);
++    assert(pc_budget(1536,9000,1)==128 && pc_budget(1536,400,0)==0);
++    char dir[]="/tmp/b11.XXXXXX",file[128],secret[140];
++    assert(mkdtemp(dir));
++    snprintf(file,sizeof file,"%s/page",dir);
++    snprintf(secret,sizeof secret,"%s.key",file);
++    PlanStore *p=pc_open(16,file);
++    assert(p && p->started);
++    for(int n=0;n<2000 && !PC_GET(p->disk_ok);n++) usleep(1000);
++    assert(PC_GET(p->disk_ok));
++    PcRecord v={.key=12345}; v.bytes[3]=99;
++    pc_put(p,&v);
++    PcRecord copy={.key=v.key};
++    assert(pc_get(p,&copy) && copy.bytes[3]==99);
++    pc_close(p);
++    p=pc_open(16,file);
++    for(int n=0;n<2000 && !PC_GET(p->promoted);n++) usleep(1000);
++    memset(copy.bytes,0,sizeof copy.bytes);
++    assert(pc_get(p,&copy) && copy.bytes[3]==99);
++    pc_close(p);
++    int fd=open(file,O_RDWR); assert(fd>=0);
++    unsigned char bad=13;
++    assert(pwrite(fd,&bad,1,pc_offset(0)+11)==1);
++    close(fd);
++    p=pc_open(16,file);
++    for(int n=0;n<2000 && !PC_GET(p->invalid);n++) usleep(1000);
++    assert(PC_GET(p->invalid) && !pc_get(p,&copy));
++    pc_close(p);
++    unlink(file); unlink(secret); rmdir(dir);
++}
++static void recycle(void) {
++    static HvMachine m;
++    m.jit.capacity=3*262144; m.jit.base=calloc(m.jit.capacity,4);
++    m.max_slots=60; m.max_blocks=30;
++    m.blocks=calloc(m.max_blocks,sizeof(HvBlock));
++    m.slots=calloc(m.max_slots,8); m.slot_xpa=calloc(m.max_slots,8);
++    m.slot_xnext=calloc(m.max_slots,4);
++    m.nram=1; m.ram[0].size=16384; m.ram[0].xhead=calloc(1,4);
++    seg_open(&m,3);
++    assert(m.segments && m.jit.limit==262144);
++    for(unsigned i=0;i<100;i++){
++        HvSegments *s=m.segments;
++        unsigned lane=i%3;
++        assert(s->current==lane && m.nslots==20*lane && s->used[lane]==0);
++        HvBlock *b=m.blocks+10*lane;
++        b->va=4*i; b->code=m.jit.base+s->words*lane;
++        unsigned h=hv_block_hash(b->va,0,0);
++        b->next=m.hash[h]; m.hash[h]=b;
++        s->used[lane]++; m.nblocks++;
++        m.nslots+=2;
++        if(i==2){
++            m.slots[40]=(uintptr_t)m.jit.base; seg_mark(&m,40);
++            m.slot_xpa[40]=1; m.ram[0].xhead[0]=41; m.nxchained=1;
++            m.slots[41]=(uintptr_t)(m.jit.base+s->words); seg_mark(&m,41);
++        }
++        assert(seg_turn(&m));
++        if(i==2) assert(!m.slots[40] && m.slots[41] && !m.nxchained && !m.ram[0].xhead[0]);
++        if(i==3) assert(!m.slots[41]);
++        assert(hv_block_find(&m,h,4*i,0,0,0)==b);
++        if(i>=2) assert(!hv_block_find(&m,hv_block_hash(4*(i-2),0,0),4*(i-2),0,0,0));
++    }
++    assert(m.nblocks==2 && m.segments->drops==98);
++    free(m.segments);free(m.blocks);free(m.slots);free(m.slot_xpa);
++    free(m.slot_xnext);free(m.jit.base);free(m.ram[0].xhead);
++}
++#ifdef __APPLE__
++static void replay(void) {
++    static HvMachine m;
++    setenv("IDREAM_CACHE_MB","16",1);
++    setenv("IDREAM_SEGMENTS","4",1);
++    setenv("HV_COMPACT_JIT_METADATA","1",1);
++    assert(!hv_machine_init(&m,4<<20));
++    assert(m.plan_store && m.segments);
++    uint32_t words[]={0x91000400,0x14000002};
++    HvBlock b={.va=0x4000,.pa=0x4000};
++    assert(!hv_translate_block(&m,&b,words,2));
++    unsigned slots=m.nslots;
++    assert(slots && !m.plan_store->hits);
++    assert(!hv_translate_block(&m,&b,words,2));
++    assert(m.plan_store->hits==1 && m.nslots==2*slots);
++    words[1]=0x14000003;
++    assert(!hv_translate_block(&m,&b,words,2));
++    assert(m.plan_store->hits==1);
++    hv_machine_free(&m);
++}
++#endif
++int main(void) {
++    journal(); recycle();
++#ifdef __APPLE__
++    replay();
++#endif
++    puts("Build 11 cache tests passed");
++}
+diff --git a/tests/test_sustained.c b/tests/test_sustained.c
+index ad23b70..2cc5126 100644
+--- a/tests/test_sustained.c
++++ b/tests/test_sustained.c
+@@ -2,13 +2,35 @@
+ #include "test_direct.c"
+ #undef main
+ #include "sustained.h"
++#include "cache_probe.h"
+ #include <stdatomic.h>
+ #include <sched.h>
+ 
+ static atomic_uint ready, released;
+ enum { ROUNDS = 10000 };
+ 
++static void cache_probe_test(void) {
++    HvCacheProbe *p = calloc(1, sizeof *p);
++    assert(p);
++    hv_probe_record(p,4,0,0,0,1,0); /* outside the sample */
++    assert(!p->samples);
++    hv_probe_record(p,0,0,0,0,1,0);
++    hv_probe_record(p,0,0,0,0,1,0);
++    assert(p->samples == 2 && !p->repeats);
++    hv_probe_record(p,0,0,0,1,1,0);
++    assert(p->repeats == 1);
++    hv_probe_record(p,0,0,1,2,1,0); /* changed page */
++    hv_probe_record(p,0,0,1,3,2,0); /* different length */
++    hv_probe_record(p,0,0,1,4,2,1); /* changed flags */
++    hv_probe_record(p,0,4096,1,5,2,1); /* remapped */
++    assert(p->repeats == 1 && p->replacements == 2);
++    hv_probe_record(p,0,4096,1,6,2,1);
++    assert(p->repeats == 2 && p->samples == 8);
++    free(p);
++}
++
+ static void policy(void) {
++    cache_probe_test();
+     assert(hv_idle_bound(100,0)==240100 && hv_idle_bound(100,600000)==240100);
+     assert(hv_idle_bound(100,101)==101 && hv_idle_bound(100,99)==99);
+     assert(hv_remaining(99,100)==0 && hv_remaining(100,100)==0);

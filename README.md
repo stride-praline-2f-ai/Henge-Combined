@@ -1,3 +1,23 @@
+# iDream M4 Build 11
+
+This experimental build adds build11.patch after the full [Build 10](https://github.com/stride-praline-2f-ai/Henge-Combined/tree/ade48f07e6d7839b4d020fe60f1a32745f6b75c3) patch series. It preserves the existing touch helper, USB transport, FastMem controls, CPU and graphics choices. The cache design draws on [BlkDev9/Henge](https://github.com/BlkDev9/Henge/tree/bca97ba98a0c6d328785defbf101597ece10d563). The record format and segmentation are specific to iDream.
+
+Back up the Mac and shut it down completely before changing versions. A saved state identifies its exact app build, memory size and CPU count. Use its original build to resume and shut down. Test on a copy first. Sign the IPA and enable JIT as with Build 10.
+
+## M4 translation cache
+
+Enabled by default on the 16 GB M4 iPad Pro. Settings → Performance & Engine Tuning → M4 translation cache. Shut down the guest, change the setting and restart iDream. Disabling it restores the saved manual settings. It overrides RAM for every Mac on this host, including installation. The 16 GB FastMem preset remains independent.
+
+* 8 GiB guest RAM, compact JIT metadata, and 1792 MiB live code on eligible launches. Low app quotas and LiveContainer use the normal launch default.
+* The live cache rotates through 14 segments using the CPU barrier. Cross-segment exits use indirect slots. A full flush remains available on errors or explicit changes.
+* Unplaced translations have per-machine, bounded storage. They start at up to 1 GiB, grow to at most 1.5 GiB with headroom, and shrink on pressure. The process memory allowance differs from total free physical RAM. Leave room for graphics and the OS.
+* A background worker journals up to 2 GiB plus a 16 MiB index per Mac under Library/Caches when storage permits. Records carry a per-Mac authentication tag. A miss can request promotion without waiting for disk. iPadOS can remove the files. A cold boot, address changes, settings changes, cross-page exits, large blocks or unsupported instructions can all reduce reuse. The guest disk and saved state have no dependency on this cache.
+* Thermal and frame diagnostics report cache size, replay hits, promotions, discarded queue entries, corrupt records, segment turns, resets and barrier durations. Repeated samples are estimates. Barrier duration excludes recompilation and display latency. Disable tracing for scored runs.
+
+Compare the same guest, CPU count, resolution and workload, using separate cold launches. Check memory pressure, first and repeated application launches, scrolling, touch after idle, save and resume, and return from background. The synthetic tests do not establish hardware performance.
+
+## Build 10 notes
+
 # iDream M4 Build 10
 
 This candidate keeps [Build 9](https://github.com/stride-praline-2f-ai/Henge-Combined/tree/4ee196e35674f96f67276878c2ed66e3937e1d3f) and applies `build10.patch` last. Use the original signing and JIT procedure. Fully shut down and back up your virtual Mac before changing builds. Use a copy for testing. Do not carry a suspended session across versions.
