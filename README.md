@@ -1,3 +1,15 @@
+# Build 17 · Automatic keyboard
+
+Based on Build 16, commit 1755fd9. Shut down the guest and back up the VM before upgrading. Use the existing signing and JIT process.
+
+1. Open Terminal inside macOS. In Session Details → Clipboard & Folder Sharing, choose Type Setup or Repair in Terminal. Review and run the command to install the paired helpers.
+2. In Session Details → On-screen keyboard enable Open automatically in text fields. Choose System or Sill.
+3. On the virtual Mac allow henge-agent in System Settings → Privacy & Security → Accessibility. If necessary use Restart Installed Helper in Terminal under Offline recovery. The agent is in ~/Library/Application Support/Henge/henge-agent (check the installed path if your setup differs).
+
+The focus worker runs independently of native touch. It uses macOS Accessibility notifications with periodic checks for app switches and missing notifications. It sends only a session identifier, state and field counter. No text values, passwords or window titles are requested by the focus worker. Automatic opening is off by default and suppressed for external displays and detected hardware keyboards.
+
+Test with Safari’s address field, a Notes editor and a website form. Tap a non-editable control to leave the field. Dismiss the keyboard and wait on the same field, then focus a different field. Open the keyboard manually and hide the toolbar with the eye icon. The keyboard should remain open until dismissed. On Duo use the four-finger tap to reveal the toolbar again. The landscape layout fits the unzoomed guest around a docked system keyboard or the automatic Sill deck. Some custom controls may not expose focus, and tapping blank space may leave the same field focused.
+
 # Build 16 · Touch recovery
 
 Based on Duo Build 15. Shut down and back up the Mac before updating. Install the IPA using your existing signing and JIT process. In the guest open Terminal, then use Session Details → Clipboard & Folder Sharing → Type Setup or Repair in Terminal. Review and run the command to update both guest helpers.

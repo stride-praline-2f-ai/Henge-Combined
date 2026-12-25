@@ -1,0 +1,723 @@
+diff --git a/Makefile b/Makefile
+index cb7ee6b..b63be74 100644
+--- a/Makefile
++++ b/Makefile
+@@ -50,7 +50,7 @@ RESTORE_OBJ = $(patsubst third_party/%.c,$(RB)/%.o,$(IRECV_SRC) $(MUXD_SRC) $(ID
+ # The helper that runs inside macOS on a virtual Mac (share.c serves it to the guest).
+ $(B)/henge-agent: tools/henge-agent.m tools/henge-agent.entitlements
+ 	@mkdir -p $(B)
+-	env -u SDKROOT -u IPHONEOS_DEPLOYMENT_TARGET xcrun --sdk macosx clang -arch arm64 -mmacosx-version-min=12.0 -fobjc-arc -Wall -Wextra -O2 -framework AppKit -framework CoreLocation $< -o $@
++	env -u SDKROOT -u IPHONEOS_DEPLOYMENT_TARGET xcrun --sdk macosx clang -arch arm64 -mmacosx-version-min=12.0 -fobjc-arc -Wall -Wextra -O2 -framework AppKit -framework ApplicationServices -framework CoreLocation $< -o $@
+ 	codesign -f -s - $@
+ 
+ # Compressed in the app: tools that sign an IPA would try to sign a bare Mach-O too.
+diff --git a/host/share.c b/host/share.c
+index e262f78..8b87c54 100644
+--- a/host/share.c
++++ b/host/share.c
+@@ -39,6 +39,29 @@
+ static char root[PATH_MAX];
+ static char agent_path[PATH_MAX], touch_agent_path[PATH_MAX];
+ 
++/* A fresh lease per visible VM. No text, window names or field contents. */
++static pthread_mutex_t focus_mu = PTHREAD_MUTEX_INITIALIZER;
++static unsigned focus_session, focus_field;
++static int focus_state, focus_enabled;
++static double focus_seen;
++static double focus_now(void) {
++    struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t);
++    return t.tv_sec + t.tv_nsec * 1e-9;
++}
++void henge_focus_enable(int on) {
++    pthread_mutex_lock(&focus_mu);
++    if (++focus_session == 0) ++focus_session;
++    focus_enabled = !!on; focus_state = 0; focus_field = 0; focus_seen = 0;
++    pthread_mutex_unlock(&focus_mu);
++}
++uint64_t henge_focus_read(void) {
++    pthread_mutex_lock(&focus_mu);
++    uint64_t v = focus_enabled && focus_now() - focus_seen < 5.0 ?
++        ((uint64_t)focus_state << 32) | focus_field : 0;
++    pthread_mutex_unlock(&focus_mu);
++    return v;
++}
++
+ /* ---- the clipboard ---- */
+ 
+ static pthread_mutex_t clip_mu = PTHREAD_MUTEX_INITIALIZER;
+@@ -838,6 +861,32 @@ static int location_get(Conn *c, Request *r) {
+ 
+ static int serve_henge(Conn *c, Request *r, size_t prefix_len) {
+     const char *what = r->path + prefix_len;
++    if (!strcmp(what, "text-focus")) {
++        if (!strcmp(r->method, "GET")) {
++            if (body_discard(c, r)) return -1;
++            char token[9];
++            pthread_mutex_lock(&focus_mu);
++            snprintf(token, sizeof token, "%08x", focus_enabled ? focus_session : 0);
++            pthread_mutex_unlock(&focus_mu);
++            return respond(c, r, 200, "OK", "Cache-Control: no-store\r\n", token, 8);
++        }
++        if (strcmp(r->method, "PUT") || r->chunked || r->length != 17)
++            return respond_empty(c, r, 400, "Bad Request");
++        size_t size = 0;
++        char *b = body_small(c, r, &size);
++        if (!b) return -1;
++        unsigned lease, field; int state;
++        int valid = size == 17 && strspn(b, "0123456789abcdef") == 17 &&
++            sscanf(b, "%8x%1d%8x", &lease, &state, &field) == 3 &&
++            state >= 1 && state <= 3 && (state == 3) == (field != 0);
++        free(b);
++        if (!valid) return respond_empty(c, r, 400, "Bad Request");
++        pthread_mutex_lock(&focus_mu);
++        int accepted = focus_enabled && lease == focus_session;
++        if (accepted) { focus_seen = focus_now(); focus_state = state; focus_field = field; }
++        pthread_mutex_unlock(&focus_mu);
++        return accepted ? respond_empty(c, r, 204, "No Content") : respond_empty(c, r, 409, "Conflict");
++    }
+     if (!strcmp(what, "install") && !strcmp(r->method, "GET")) {
+         if (body_discard(c, r) != 0) return -1;
+         return respond(c, r, 200, "OK", "Content-Type: text/plain\r\n", install_script, sizeof install_script - 1);
+diff --git a/ios/Henge/Info.plist b/ios/Henge/Info.plist
+index 873054f..ea1346a 100644
+--- a/ios/Henge/Info.plist
++++ b/ios/Henge/Info.plist
+@@ -41,7 +41,7 @@
+ 		</dict>
+ 	</array>
+ 	<key>CFBundleVersion</key>
+-	<string>16</string>
++	<string>17</string>
+ 	<key>GCSupportsGameMode</key>
+ 	<true/>
+ 	<key>LSApplicationCategoryType</key>
+diff --git a/ios/Henge/Native/henge-vm.h b/ios/Henge/Native/henge-vm.h
+index c1a32dd..b03b6ba 100644
+--- a/ios/Henge/Native/henge-vm.h
++++ b/ios/Henge/Native/henge-vm.h
+@@ -76,6 +76,8 @@ int henge_vm_guest_el0(void);              /* any CPU running user code right no
+ /* Input: Linux key codes, relative pointer, buttons 0 left 1 right 2 middle. */
+ /* The shared folder and clipboard (host/share.c). henge_vm_share goes before henge_vm_boot; agent may be NULL.
+    henge_share_take_clipboard returns what the guest copied, once: a malloc'd string, or NULL. */
++void henge_focus_enable(int on);
++uint64_t henge_focus_read(void);
+ void henge_vm_share(const char *folder, const char *socket_path, const char *agent);
+ void henge_share_set_clipboard(const char *text);
+ char *henge_share_take_clipboard(void);
+diff --git a/ios/Henge/SessionHUDPolicy.swift b/ios/Henge/SessionHUDPolicy.swift
+index cffdabb..af4ee16 100644
+--- a/ios/Henge/SessionHUDPolicy.swift
++++ b/ios/Henge/SessionHUDPolicy.swift
+@@ -10,26 +10,48 @@ enum SessionHUDPolicy {
+         case systemIME
+     }
+ 
+-    /// Hides the HUD and dismisses any active virtual keyboard cleanly.
+-    static func hideControls(
+-        controlsHidden: inout Bool,
+-        keyboard: inout KeyboardPresentation
+-    ) {
++    static func hideControls(controlsHidden: inout Bool, keyboard: inout KeyboardPresentation) {
+         controlsHidden = true
+-        keyboard = .none
+     }
+ 
+-    /// Toggles HUD visibility (4-finger tap or 4-finger long press), dismissing any active virtual keyboard when hiding.
+-    /// Returns the updated `controlsHidden` flag.
+     @discardableResult
+-    static func toggleControls(
+-        controlsHidden: inout Bool,
+-        keyboard: inout KeyboardPresentation
+-    ) -> Bool {
++    static func toggleControls(controlsHidden: inout Bool, keyboard: inout KeyboardPresentation) -> Bool {
+         controlsHidden.toggle()
+-        if controlsHidden {
+-            keyboard = .none
+-        }
+         return controlsHidden
+     }
+ }
++
++/// Manual keyboards survive focus changes. A dismissed automatic keyboard
++/// cannot be raised by a heartbeat for the same field.
++struct GuestKeyboardPolicy: Equatable {
++    typealias Mode = SessionHUDPolicy.KeyboardPresentation
++    private(set) var automatic = false
++    private var field: UInt32 = 0
++    private var blur: TimeInterval?
++
++    mutating func manual() { automatic = false }
++
++    mutating func update(_ sample: UInt64, at now: TimeInterval, hardware: Bool,
++                         current: Mode, preferred: Mode) -> Mode {
++        let next = UInt32(truncatingIfNeeded: sample)
++        if current == .none { automatic = false }
++        if sample >> 32 == 3 && next != 0 {
++            blur = nil
++            if hardware {
++                field = 0
++                if automatic { automatic = false; return .none }
++                return current
++            }
++            guard field != next else { return current }
++            field = next
++            if current == .none { automatic = true; return preferred }
++        } else {
++            if blur == nil { blur = now }
++            if now - (blur ?? now) >= 0.32 {
++                field = 0
++                if automatic { automatic = false; return .none }
++            }
++        }
++        return current
++    }
++}
+diff --git a/ios/Henge/SessionView.swift b/ios/Henge/SessionView.swift
+index ba0037e..1eb32f6 100644
+--- a/ios/Henge/SessionView.swift
++++ b/ios/Henge/SessionView.swift
+@@ -64,8 +64,6 @@ struct SessionView: View {
+ 
+     private func revealToolbar() {
+         guard sessionKeysActive else { return }
+-        if keyboard == .sill { sillKeyboard.releaseAll() }
+-        keyboard = .none
+         controlsHidden = false
+     }
+     @State private var pointerRefused = false
+@@ -114,32 +112,85 @@ struct SessionView: View {
+         TrackpadTouchMode(rawValue: touchModeRaw) ?? .trackpad
+     }
+ 
++    @AppStorage("idream.keyboard.autoFocus") private var automaticKeyboard = false
++    @AppStorage("idream.keyboard.useSystem") private var preferSystem = true
++    @State private var focusPolicy = GuestKeyboardPolicy()
++    @State private var focusStatus = 0
++    @State private var deckRect = CGRect.zero
++
++    private var monitorFocus: Bool {
++        automaticKeyboard && state == 1 && !inputSuspended && scenePhase == .active &&
++            !display.isExternal && !manualPaused && manualBusy == nil && error == nil
++    }
++
++    private func dismissKeyboard() {
++        focusPolicy.manual()
++        if keyboard == .sill { sillKeyboard.releaseAll() }
++        keyboard = .none
++    }
++
++    @MainActor private func watchFocus(enabled: Bool) async {
++        guard !Task.isCancelled else { return }
++        henge_focus_enable(enabled ? 1 : 0)
++        focusStatus = 0
++        if focusPolicy.automatic { dismissKeyboard() }
++        focusPolicy = GuestKeyboardPolicy()
++        guard enabled else { return }
++        while !Task.isCancelled {
++            let sample = henge_focus_read()
++            let status = Int(sample >> 32)
++            if focusStatus != status { focusStatus = status }
++            if !pointerNeeded {
++                var policy = focusPolicy
++                let mode = policy.update(sample, at: ProcessInfo.processInfo.systemUptime,
++                    hardware: GCKeyboard.coalesced != nil, current: keyboard,
++                    preferred: preferSystem ? .systemIME : .sill)
++                if policy != focusPolicy { focusPolicy = policy }
++                if mode != keyboard {
++                    if keyboard == .sill { sillKeyboard.releaseAll() }
++                    keyboard = mode
++                }
++            }
++            try? await Task.sleep(for: .milliseconds(100))
++        }
++    }
++
++    @ViewBuilder private var keyboardSettings: some View {
++        Section("On-screen keyboard") {
++            Toggle("Open automatically in text fields", isOn: $automaticKeyboard)
++            if automaticKeyboard {
++                Picker("Keyboard", selection: $preferSystem) {
++                    Text("System").tag(true)
++                    Text("Sill").tag(false)
++                }.pickerStyle(.segmented)
++                Text(focusStatus == 0 ? "Waiting for the Build 17 helper. Use Type Setup or Repair in Terminal below." :
++                     focusStatus == 1 ? "Allow henge-agent in macOS System Settings → Privacy & Security → Accessibility." :
++                     "Focus helper connected. Automatic opening pauses with a hardware keyboard.")
++                Text("The helper checks focus in macOS. It sends a field number and focus state, without field contents. Some apps do not expose editable fields.")
++                    .font(.footnote).foregroundStyle(.secondary)
++            }
++            Text("The toolbar keyboard stays open until you dismiss it, even when the toolbar is hidden.")
++                .font(.footnote).foregroundStyle(.secondary)
++        }
++    }
++
+     private var systemIMEBinding: Binding<Bool> {
+-        Binding(
+-            get: { keyboard == .systemIME },
+-            set: { on in keyboard = on ? .systemIME : (keyboard == .systemIME ? .none : keyboard) }
+-        )
++        Binding(get: { keyboard == .systemIME }, set: { on in
++            if !on && keyboard == .systemIME { dismissKeyboard() }
++        })
+     }
+ 
+     private func toggleControlsFromGesture() {
+-        var hidden = controlsHidden
+-        var kb = keyboard
+-        SessionHUDPolicy.toggleControls(controlsHidden: &hidden, keyboard: &kb)
+-        controlsHidden = hidden
+-        keyboard = kb
+-        if hidden {
+-            sillKeyboard.releaseAll()
+-        }
++        SessionHUDPolicy.toggleControls(controlsHidden: &controlsHidden, keyboard: &keyboard)
+     }
+ 
+     private func toggleSillKeyboard() {
+         UIImpactFeedbackGenerator(style: .light).impactOccurred()
+         if keyboard == .none {
+-            controlsHidden = false
++            focusPolicy.manual()
+             keyboard = .sill
+         } else {
+-            sillKeyboard.releaseAll()
+-            keyboard = .none
++            dismissKeyboard()
+         }
+     }
+ 
+@@ -157,7 +208,7 @@ struct SessionView: View {
+                 zoomed: zoomed,
+                 typing: keyboard == .systemIME,
+                 controlsHidden: controlsHidden,
+-                sillKeyboardOpen: false,
++                deck: keyboard == .sill && focusPolicy.automatic ? deckRect : .zero,
+                 centre: zoomCentre,
+                 aspect: mac.aspect
+             )
+@@ -222,17 +273,14 @@ struct SessionView: View {
+                                 sillKeyboard.releaseAll()
+                                 keyboard = .systemIME
+                             },
+-                            onDismiss: {
+-                                sillKeyboard.releaseAll()
+-                                keyboard = .none
+-                            }
++                            onDismiss: dismissKeyboard,
++                            onDeckFrame: { deckRect = $0 }
+                         )
+                         .frame(width: full.width, height: full.height)
+                         .zIndex(15)
+                     }
+                     if !layout.fillsPhone {
+                         uprightControls(layout)
+-                            .allowsHitTesting(keyboard != .sill)
+                             .zIndex(10)
+                     } else {
+                         floatingControls(layout)
+@@ -244,7 +292,7 @@ struct SessionView: View {
+                             .allowsHitTesting(false).zIndex(12)
+                     }
+                     // Keep an accessible, unpainted target away from the guest menu bar.
+-                    if controlsHidden && !pointerNeeded && keyboard == .none {
++                    if controlsHidden && !pointerNeeded {
+                         Button(action: toggleControlsFromGesture) {
+                             Color.clear.frame(width: 44, height: 44).contentShape(Rectangle())
+                         }
+@@ -294,6 +342,7 @@ struct SessionView: View {
+                 .frame(width: 0, height: 0)
+             }
+             .frame(width: full.width, height: full.height)
++            .coordinateSpace(name: "sessionDeck")
+             .ignoresSafeArea()
+             .animation(.easeInOut(duration: 0.24), value: zoomed)
+             .animation(.easeInOut(duration: 0.22), value: controlsHidden)
+@@ -431,6 +480,7 @@ struct SessionView: View {
+             VolumeClicks.shared.start()
+         }
+         .onDisappear {
++            henge_focus_enable(0)
+             powerMonitor.setActive(false)
+             resumeTicket &+= 1
+             fallbackFour = false
+@@ -453,6 +503,7 @@ struct SessionView: View {
+             nativeTouch.stop()
+         }
+         .modifier(ExternalMacDisplayModifier(presentation: MacPresentation(display: display, aspect: mac.aspect)))
++        .task(id: monitorFocus) { await watchFocus(enabled: monitorFocus) }
+         .task(id: bootAttempt) { await run() }
+         .task { await Sharing.followMacClipboard() }
+         .task(id: nativeTouchEnabled) {
+@@ -512,7 +563,7 @@ struct SessionView: View {
+             CGSize(width: min(touch.width / max(screen.width, 1), 1), height: min(touch.height / max(screen.height, 1), 1))
+         }
+ 
+-        init(full: CGSize, insets: EdgeInsets, landscape: Bool, zoomed: Bool, typing: Bool, controlsHidden: Bool, sillKeyboardOpen: Bool = false, centre: CGPoint, aspect: CGFloat) {
++        init(full: CGSize, insets: EdgeInsets, landscape: Bool, zoomed: Bool, typing: Bool, controlsHidden: Bool, deck: CGRect, centre: CGPoint, aspect: CGFloat) {
+             self.full = full
+             self.insets = insets
+             let big = full.height >= 600 // an iPad on its side, or a window on one
+@@ -527,18 +578,31 @@ struct SessionView: View {
+                 fillsPhone = true
+                 toolsY = 0
+                 pad = .zero
++            } else if landscape && (typing || !deck.isEmpty) {
++                // Use the same rectangle for the display and touch transform.
++                // The outer GeometryReader includes the docked IME in its safe area.
++                let top = insets.top + (controlsHidden ? 0 : 62)
++                let bottom = full.height - insets.bottom
++                let above = deck.isEmpty ? bottom : min(bottom, deck.minY - 6)
++                let below = deck.isEmpty ? bottom : max(top, deck.maxY + 6)
++                let useTop = above - top >= bottom - below
++                let y = useTop ? top : below
++                let room = max(1, (useTop ? above : bottom) - y)
++                let width = max(1, full.width - insets.leading - insets.trailing)
++                let h = min(width / aspect, room)
++                let w = h * aspect
++                screen = CGRect(x: insets.leading + (width-w)/2, y: y + (room-h)/2, width: w, height: h)
++                touch = CGRect(origin: .zero, size: full)
++                fillsPhone = true
++                toolsY = 0
++                pad = .zero
+             } else if landscape, big {
+-                // Room to keep the controls off the Mac's menu bar, and the Mac above the on-screen keyboard.
+-                let bar: CGFloat = 62
+-                let kbHeight: CGFloat = sillKeyboardOpen ? 296 : 0
+-                let room = sillKeyboardOpen
+-                    ? max(full.height - insets.top - bar - kbHeight - 8, 220)
+-                    : (typing ? full.height - insets.bottom - insets.top - bar - 8 : full.height)
++                let room = full.height
+                 // An iPad keeps clear of its side insets; a big iPhone (iPhone Duo) fills edge to edge.
+                 let side = Device.isPad ? 2 * max(insets.leading, insets.trailing) : 0
+                 let height = max(min(room, (full.width - side) / aspect), 200)
+                 let width = height * aspect
+-                let y = typing ? insets.top + bar : (full.height - height) / 2
++                let y = (full.height - height) / 2
+                 screen = CGRect(x: (full.width - width) / 2, y: y, width: width, height: height)
+                 touch = CGRect(origin: .zero, size: full)
+                 fillsPhone = true
+@@ -548,12 +612,9 @@ struct SessionView: View {
+             } else if landscape {
+                 // Edge to edge. Phones wider than the Mac fill the height with room to spare beside the
+                 // Dynamic Island; a squarer phone (iPhone Duo) fills all of it, island and corners included.
+-                let kbHeight: CGFloat = sillKeyboardOpen ? 254 : 0
+-                let topBar: CGFloat = sillKeyboardOpen ? insets.top + 56 : 0
+-                let availH = max(full.height - kbHeight - topBar, 140)
+-                let height = min(availH, full.width / aspect)
++                let height = min(full.height, full.width / aspect)
+                 let width = height * aspect
+-                let y = sillKeyboardOpen ? topBar + max((availH - height) / 2, 0) : (full.height - height) / 2
++                let y = (full.height - height) / 2
+                 screen = CGRect(x: (full.width - width) / 2, y: y, width: width, height: height)
+                 touch = CGRect(origin: .zero, size: full)
+                 fillsPhone = true
+@@ -566,7 +627,7 @@ struct SessionView: View {
+                 touch = screen
+                 fillsPhone = false
+                 toolsY = screen.maxY + 10
+-                let top = (typing || controlsHidden) ? screen.maxY + 8 : toolsY + 54 + 10
++                let top = controlsHidden ? screen.maxY + 8 : toolsY + 54 + 10
+                 let bottom = full.height - insets.bottom - (typing ? 8 : 0)
+                 pad = CGRect(x: 8, y: top, width: width, height: max(bottom - top, 60))
+             }
+@@ -576,7 +637,7 @@ struct SessionView: View {
+     // MARK: Upright
+ 
+     @ViewBuilder private func uprightControls(_ layout: Layout) -> some View {
+-        if keyboard == .none && !controlsHidden {
++        if !controlsHidden {
+             HStack {
+                 tool("eye.slash", L10n.text("Hide Controls")) { hideControls() }
+                 Spacer()
+@@ -658,12 +719,7 @@ struct SessionView: View {
+     }
+ 
+     private func hideControls() {
+-        var hidden = controlsHidden
+-        var kb = keyboard
+-        SessionHUDPolicy.hideControls(controlsHidden: &hidden, keyboard: &kb)
+-        controlsHidden = hidden
+-        keyboard = kb
+-        sillKeyboard.releaseAll()
++        SessionHUDPolicy.hideControls(controlsHidden: &controlsHidden, keyboard: &keyboard)
+     }
+ 
+     private func typeHelperCommand(_ command: String) {
+@@ -963,6 +1019,7 @@ struct SessionView: View {
+                     Text(L10n.text("Adjusts display brightness of the virtual Mac screen only."))
+                         .font(.footnote).foregroundStyle(.secondary)
+                 }
++                keyboardSettings
+                 Section("Touch input") {
+                     Toggle("Start Native Touch automatically (macOS 27.2+)", isOn: $nativeTouchEnabled)
+                     if nativeTouchEnabled {
+diff --git a/ios/Henge/SillVirtualKeyboardView.swift b/ios/Henge/SillVirtualKeyboardView.swift
+index db782bb..9f5f5a3 100644
+--- a/ios/Henge/SillVirtualKeyboardView.swift
++++ b/ios/Henge/SillVirtualKeyboardView.swift
+@@ -57,6 +57,7 @@ struct SillVirtualKeyboardView: View {
+     @ObservedObject var controller: SillKeyboardController
+     let onSwitchToIME: () -> Void
+     let onDismiss: () -> Void
++    let onDeckFrame: (CGRect) -> Void
+ 
+     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+@@ -163,6 +164,11 @@ struct SillVirtualKeyboardView: View {
+             }
+             .shadow(color: Color.black.opacity(0.42), radius: 26, y: 10)
+             .environment(\.colorScheme, .dark)
++            .onGeometryChange(for: CGRect.self) { proxy in
++                proxy.frame(in: .named("sessionDeck"))
++            } action: { rect in
++                onDeckFrame(rect)
++            }
+             .position(x: centerX, y: centerY)
+             .gesture(
+                 MagnificationGesture()
+diff --git a/ios/HengeJITHelper/Info.plist b/ios/HengeJITHelper/Info.plist
+index 2665379..7727f73 100644
+--- a/ios/HengeJITHelper/Info.plist
++++ b/ios/HengeJITHelper/Info.plist
+@@ -23,7 +23,7 @@
+ 	<key>CFBundleShortVersionString</key>
+ 	<string>0.0.2</string>
+ 	<key>CFBundleVersion</key>
+-	<string>16</string>
++	<string>17</string>
+ 	<key>NSBonjourServices</key>
+ 	<array>
+ 		<string>_remotepairing._tcp</string>
+diff --git a/tests/test_sill_controls.swift b/tests/test_sill_controls.swift
+index 179ff41..3b3b4c7 100644
+--- a/tests/test_sill_controls.swift
++++ b/tests/test_sill_controls.swift
+@@ -386,16 +386,42 @@ struct SillControlsTests {
+         expect(!hidden && kb == .none, "Edge tap reveals controls without a keyboard")
+         kb = .sill
+         SessionHUDPolicy.hideControls(controlsHidden: &hidden, keyboard: &kb)
+-        expect(hidden && kb == .none, "Hiding controls dismisses active Sill keyboard")
++        expect(hidden && kb == .sill, "Toolbar hide preserves Sill")
+ 
+         SessionHUDPolicy.toggleControls(controlsHidden: &hidden, keyboard: &kb)
+         expect(!hidden, "Hidden controls can be revealed again")
+         kb = .sill
+         let hidByToggle = SessionHUDPolicy.toggleControls(controlsHidden: &hidden, keyboard: &kb)
+-        expect(hidByToggle && kb == .none, "4-finger toggle hides visible HUD and dismisses keyboard")
++        expect(hidByToggle && kb == .sill, "Four fingers preserve Sill")
+         let shownByToggle = SessionHUDPolicy.toggleControls(controlsHidden: &hidden, keyboard: &kb)
+         expect(!shownByToggle && !hidden, "Second 4-finger toggle reveals hidden HUD")
+ 
++        kb = .systemIME
++        SessionHUDPolicy.hideControls(controlsHidden: &hidden, keyboard: &kb)
++        expect(hidden && kb == .systemIME, "Hide preserves system keyboard")
++        var focus = GuestKeyboardPolicy()
++        let first: UInt64 = (3 << 32) | 1
++        func step(_ sample: UInt64, _ time: Double, _ hardware: Bool = false) -> SessionHUDPolicy.KeyboardPresentation {
++            focus.update(sample, at: time, hardware: hardware, current: kb, preferred: .sill)
++        }
++        kb = step(first, 0)
++        expect(kb == .systemIME && !focus.automatic, "Manual keyboard owns focus")
++        kb = step(0, 1); kb = step(0, 2)
++        expect(kb == .systemIME, "Manual keyboard survives blur")
++        kb = .none
++        kb = step(first, 3, true)
++        expect(kb == .none, "Hardware suppresses auto keyboard")
++        kb = step(first, 4)
++        expect(kb == .sill && focus.automatic, "Opens selected keyboard")
++        kb = step(0, 5); kb = step(first, 5.1)
++        expect(kb == .sill, "Brief focus loss ignored")
++        focus.manual(); kb = .none
++        kb = step(first, 6)
++        expect(kb == .none, "Dismissal survives same field")
++        kb = step(first+1, 7)
++        expect(kb == .sill, "New field opens keyboard")
++        kb = step(0, 8); kb = step(0, 9)
++        expect(kb == .none, "Stale helper closes automatic keyboard")
+         print("Sill controls: \(checks) checks passed")
+     }
+ }
+diff --git a/tests/test_touch_resume_http.c b/tests/test_touch_resume_http.c
+index d8c76cc..97f359b 100644
+--- a/tests/test_touch_resume_http.c
++++ b/tests/test_touch_resume_http.c
+@@ -17,12 +17,15 @@ static int live(void *p) { (void)p; return attached; }
+ static int report(void *p, const uint8_t *r) { (void)p; return r[0]==1; }
+ static int profile(void *p, unsigned hz) { (void)p; return hz==120; }
+ static char response[4096];
++void henge_focus_enable(int on);
++uint64_t henge_focus_read(void);
++static const char *path = "/.henge/native-touch";
+ static char *exchange(const char *body, int expected) {
+     int fd=socket(AF_UNIX,SOCK_STREAM,0);
+     assert(fd>=0 && !connect(fd,(struct sockaddr *)&addr,sizeof addr));
+     char text[1024];
+-    int n=snprintf(text,sizeof text,"%s /.henge/native-touch HTTP/1.1\r\nHost: 10.0.2.4\r\nConnection: close\r\nContent-Length: %zu\r\n\r\n%s",
+-                   body?"PUT":"GET",body?strlen(body):0,body?body:"");
++    int n=snprintf(text,sizeof text,"%s %s HTTP/1.1\r\nHost: 10.0.2.4\r\nConnection: close\r\nContent-Length: %zu\r\n\r\n%s",
++                   body?"PUT":"GET",path,body?strlen(body):0,body?body:"");
+     assert(n>0 && n<(int)sizeof text && write(fd,text,n)==n);
+     size_t used=0;
+     for (;;) {
+@@ -49,6 +52,22 @@ int main(void) {
+     assert(mkdtemp(dir));
+     snprintf(addr.sun_path,sizeof addr.sun_path,"%s/s",dir);
+     assert(!hv_share_start(dir,addr.sun_path,NULL));
++    path="/.idream/text-focus";
++    assert(!strcmp(exchange(NULL,200),"00000000"));
++    henge_focus_enable(1);
++    char packet[32];
++    snprintf(packet,sizeof packet,"%.8s30000000b",exchange(NULL,200));
++    exchange(packet,204);
++    assert(henge_focus_read()==((3ull<<32)|11));
++    exchange("bad",400);
++    exchange("00000001300000000",400);
++    henge_focus_enable(0);
++    assert(!henge_focus_read());
++    exchange(packet,409);
++    henge_focus_enable(1);
++    exchange(packet,409);
++    henge_focus_enable(0);
++    path="/.henge/native-touch";
+     HvNativeTouchUSB usb={NULL,plug,live,report,NULL,live,live,profile,report};
+     hv_native_touch_set_usb(&usb);
+     unsigned e=hv_native_touch_enable_v2(1,0,120);
+diff --git a/tools/henge-agent.m b/tools/henge-agent.m
+index 807c739..2b8f798 100644
+--- a/tools/henge-agent.m
++++ b/tools/henge-agent.m
+@@ -1,6 +1,7 @@
+ // Runs inside macOS on a Henge/iDream virtual Mac, as a LaunchAgent. It keeps the clipboard and GPS location
+ // in step with the device, and keeps the shared folder mounted.
+ #import <AppKit/AppKit.h>
++#import <ApplicationServices/ApplicationServices.h>
+ #import <CoreLocation/CoreLocation.h>
+ #include <arpa/inet.h>
+ #include <dlfcn.h>
+@@ -56,7 +57,7 @@ static int send_all(int fd, const void *p, size_t n) {
+ static NSData *request(NSString *method, NSString *path, NSData *body, int *status, unsigned long *seq) {
+     int fd = socket(AF_INET, SOCK_STREAM, 0);
+     if (fd < 0) return nil;
+-    BOOL touch = [path hasPrefix:@"/.henge/native-touch"];
++    BOOL touch = [path hasPrefix:@"/.henge/native-touch"] || [path isEqual:@"/.idream/text-focus"];
+     struct timeval timeout = {.tv_sec = touch ? 2 : 35};
+     setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof timeout);
+     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout);
+@@ -107,6 +108,109 @@ static NSData *request(NSString *method, NSString *path, NSData *body, int *stat
+     return [all subdataWithRange:NSMakeRange(start, all.length - start)];
+ }
+ 
++// Runs on its own thread so slow accessibility clients never stall touch or clipboard.
++// Only a session number, a focus state and an opaque field counter cross the VM.
++static id focusAttribute(AXUIElementRef element, CFStringRef attribute) {
++    CFTypeRef value = NULL;
++    if (AXUIElementCopyAttributeValue(element, attribute, &value) != kAXErrorSuccess) return nil;
++    return CFBridgingRelease(value);
++}
++
++static BOOL editableFocus(AXUIElementRef e) {
++    NSString *role = focusAttribute(e, kAXRoleAttribute);
++    if (![role isKindOfClass:NSString.class]) return NO;
++    NSNumber *enabled = focusAttribute(e, kAXEnabledAttribute);
++    if ([enabled isKindOfClass:NSNumber.class] && !enabled.boolValue) return NO;
++    NSNumber *editable = focusAttribute(e, CFSTR("AXEditable"));
++    if ([editable isKindOfClass:NSNumber.class]) return editable.boolValue;
++    if ([role isEqual:@"AXTextField"] || [role isEqual:@"AXTextArea"] ||
++        [role isEqual:@"AXComboBox"] || [role isEqual:@"AXSearchField"]) {
++        Boolean writable = false;
++        AXError result = AXUIElementIsAttributeSettable(e, kAXValueAttribute, &writable);
++        // Secure fields and some web editors do not expose a writable value.
++        return result != kAXErrorSuccess || writable || [role isEqual:@"AXTextField"] ||
++               [role isEqual:@"AXTextArea"] || [role isEqual:@"AXSearchField"];
++    }
++    return NO;
++}
++
++static void focusChanged(AXObserverRef o, AXUIElementRef e, CFStringRef n, void *ctx) {
++    (void)o; (void)e; (void)n; (void)ctx;
++    CFRunLoopStop(CFRunLoopGetCurrent());
++}
++
++static void followTextFocus(void) {
++    NSString *path = @"/.idream/text-focus";
++    unsigned session = 0, serial = 0;
++    int sent = -1;
++    BOOL prompted = NO;
++    id previous = nil;
++    NSTimeInterval heartbeat = 0;
++    AXObserverRef observer = NULL;
++    pid_t observed = 0;
++    unsigned lastSerial = 0;
++    AXUIElementRef system = AXUIElementCreateSystemWide();
++    AXUIElementSetMessagingTimeout(system, 0.18);
++    for (;;) { @autoreleasepool {
++        int code = 0;
++        if (!session) {
++            if (observer) {
++                CFRunLoopRemoveSource(CFRunLoopGetCurrent(), AXObserverGetRunLoopSource(observer), kCFRunLoopDefaultMode);
++                CFRelease(observer); observer = NULL;
++            }
++            observed = 0; previous = nil; sent = -1;
++            NSData *data = request(@"GET", path, nil, &code, NULL);
++            if (code == 200 && data.length == 8) {
++                char hex[9] = {0}; memcpy(hex, data.bytes, 8);
++                session = (unsigned)strtoul(hex, NULL, 16);
++            }
++            if (!session) { sleep(3); continue; }
++        }
++        int state = 1; // permission required
++        if (AXIsProcessTrusted()) {
++            id field = focusAttribute(system, kAXFocusedUIElementAttribute);
++            AXUIElementRef current = (__bridge AXUIElementRef)field;
++            pid_t pid = 0;
++            if (current && CFGetTypeID(current) == AXUIElementGetTypeID()) AXUIElementGetPid(current, &pid);
++            if (pid > 0 && pid != observed) {
++                if (observer) {
++                    CFRunLoopRemoveSource(CFRunLoopGetCurrent(), AXObserverGetRunLoopSource(observer), kCFRunLoopDefaultMode);
++                    CFRelease(observer); observer = NULL;
++                }
++                observed = pid;
++                if (AXObserverCreate(pid, focusChanged, &observer) == kAXErrorSuccess) {
++                    AXUIElementRef app = AXUIElementCreateApplication(pid);
++                    AXObserverAddNotification(observer, app, kAXFocusedUIElementChangedNotification, NULL);
++                    CFRelease(app);
++                    CFRunLoopAddSource(CFRunLoopGetCurrent(), AXObserverGetRunLoopSource(observer), kCFRunLoopDefaultMode);
++                }
++            }
++            state = pid > 0 && editableFocus(current) ? 3 : 2;
++            if (state == 3) {
++                if (!previous || !CFEqual((__bridge CFTypeRef)previous, current)) {
++                    if (!++serial) ++serial;
++                    previous = field;
++                }
++            } else if (pid > 0) previous = nil;
++        } else if (!prompted) {
++            prompted = YES;
++            NSDictionary *options = @{(__bridge NSString *)kAXTrustedCheckOptionPrompt: @YES};
++            AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)options);
++        }
++        NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
++        if (state != sent || lastSerial != serial || now >= heartbeat) {
++            NSString *message = [NSString stringWithFormat:@"%08x%d%08x", session, state, state == 3 ? serial : 0u];
++            request(@"PUT", path, [message dataUsingEncoding:NSASCIIStringEncoding], &code, NULL);
++            if (code != 204) { session = 0; usleep(300000); continue; }
++            sent = state; lastSerial = serial; heartbeat = now + 1.25;
++        }
++        // AX notifications wake the worker immediately. Also sample applications
++        // without notification support and discover frontmost process changes.
++        if (observer) CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.45, true);
++        else usleep(400000);
++    }}
++}
++
+ static NSInteger lastChange;
+ 
+ static void followDevice(void) {
+@@ -452,6 +556,7 @@ int main(void) {
+         NSString *cmp = [dir stringByAppendingPathComponent:@"Henge Touch Agent.app/Contents/MacOS/henge-touch-agent"];
+         if (@available(macOS 15.0, *)) { [NSThread detachNewThreadWithBlock:^{ superviseTouch(cmp); }]; }
+         agentLog(@"agent started (iDream Touch V2 resume supervision)");
++        [NSThread detachNewThreadWithBlock:^{ followTextFocus(); }];
+         lastChange = NSPasteboard.generalPasteboard.changeCount;
+         dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ followDevice(); });
+         dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ followLocation(); });
