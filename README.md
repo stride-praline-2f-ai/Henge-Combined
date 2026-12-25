@@ -1,3 +1,11 @@
+# Build 15 · iPhone Duo
+
+Based on Build 14 (3d4295e), including power monitoring, touch recovery and Shift-L. Shut down the guest fully and back up the VM before updating. Use the same signing and JIT setup.
+
+On iPhone19,4 choose macOS 27 and the Mac17,13 profile. In Mac settings → Display select iPhone Duo (Unfolded) → 100% (2670 × 1878) and enable Dynamic Island (Experimental). Manual presets require Portable SSD Auto-Adapt off. Cold boot and check Session Details → Dynamic Island. macOS controls whether the Island appears. The 13-inch M4 iPad retains its original 2752 × 2064 mode.
+
+Tap once with four fingers together on the Duo session to show the toolbar, including in Touch V2. Repeat while visible to keep it open. Use the eye button to hide it. Check with native touch connected and with the fallback trackpad. The edge button and Shift-L remain available.
+
 # Build 13 · M4 display identity and diagnostics
 
 This revision adds `panel13.patch` after Build 12, preserving the 2752 × 2064 mode. With Dynamic Island enabled on a compatible Mac17,13 guest, the emulator supplies the K114sAP board, Apple M5 Pro label, built-in panel dimensions and DisplayID 0xa06e. The panel fix writes only existing property slots. It removes the prior missing-property insertion because moving adjacent tree nodes during boot can cause a panic. See the [upstream change](https://github.com/BlkDev9/Henge/commit/c4303c8).

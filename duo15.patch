@@ -1,0 +1,259 @@
+diff --git a/devices/pvg_lite.c b/devices/pvg_lite.c
+index 6cd39b4..7d5af54 100644
+--- a/devices/pvg_lite.c
++++ b/devices/pvg_lite.c
+@@ -207,10 +207,11 @@ uint32_t hv_pvg_lite_panel_mm(void) {
+    its own cutout in this mode from the built-in panel description. */
+ int hv_pvg_lite_native_island(HvPvgLite *p, int requested) {
+     if (!p) return 0;
+-    p->native_island = requested && display_w == 2752 && display_h == 2064;
++    p->native_island = requested && ((display_w == 2752 && display_h == 2064) ||
++                                     (display_w == 2670 && display_h == 1878));
+     __atomic_store_n(&panel_signals, (uint32_t)p->native_island, __ATOMIC_RELEASE);
+     if (p->native_island)
+-        fprintf(stderr, "iDream: built-in DisplayID 0xa06e 2752x2064 center x=1376\n");
++        fprintf(stderr, "iDream: built-in DisplayID 0xa06e %ux%u center x=%u\n", display_w, display_h, display_w / 2);
+     return p->native_island;
+ }
+ 
+diff --git a/ios/Henge/Info.plist b/ios/Henge/Info.plist
+index 039e54e..47e1231 100644
+--- a/ios/Henge/Info.plist
++++ b/ios/Henge/Info.plist
+@@ -41,7 +41,7 @@
+ 		</dict>
+ 	</array>
+ 	<key>CFBundleVersion</key>
+-	<string>14</string>
++	<string>15</string>
+ 	<key>GCSupportsGameMode</key>
+ 	<true/>
+ 	<key>LSApplicationCategoryType</key>
+diff --git a/ios/Henge/NativeIsland.swift b/ios/Henge/NativeIsland.swift
+index 50b34ef..c95dc9a 100644
+--- a/ios/Henge/NativeIsland.swift
++++ b/ios/Henge/NativeIsland.swift
+@@ -3,10 +3,11 @@ import Foundation
+ /// The guest draws the island. Keep the iPad grid independent of MacBook panel metadata.
+ enum NativeIsland {
+     static func key(_ id: UUID) -> String { "idream.nativeIsland." + id.uuidString }
+-    static func isHost(_ host: String) -> Bool { host == "iPad16,5" || host == "iPad16,6" }
++    static func isDuo(_ host: String) -> Bool { host == "iPhone19,4" }
++    static func isHost(_ host: String) -> Bool { host == "iPad16,5" || host == "iPad16,6" || isDuo(host) }
+     static func compatible(host: String, guest: String?, model: String, width: Int, height: Int) -> Bool {
+         let os = guest ?? ""
+         return isHost(host) && (os == "macOS 27" || os.hasPrefix("macOS 27.")) &&
+-            model == "Mac17,13" && width == 2752 && height == 2064
++            model == "Mac17,13" && (isDuo(host) ? (width == 2670 && height == 1878) : (width == 2752 && height == 2064))
+     }
+ }
+diff --git a/ios/Henge/NativeIslandSettings.swift b/ios/Henge/NativeIslandSettings.swift
+index b6c0dbe..1a698a6 100644
+--- a/ios/Henge/NativeIslandSettings.swift
++++ b/ios/Henge/NativeIslandSettings.swift
+@@ -28,8 +28,8 @@ struct NativeIslandSettings: View {
+                     .disabled(locked || InstantResume.hasSave(for: mac) || (!mac.supportsNativeIsland && !requested))
+                     .accessibilityIdentifier("native-m4-island")
+                 Text(mac.supportsNativeIsland
+-                    ? "Requests the K114sAP board and built-in panel at 2752 × 2064. macOS decides whether to show the island. Cold boot a test copy and check Session Details."
+-                    : "Inactive. Requires macOS 27, the Mac17,13 profile and iPad Pro 13″ at 100% or native Retina. Your Mac identity stays unchanged.")
++                    ? "Requests the K114sAP board and built-in panel at \(mac.screen.width) × \(mac.screen.height). macOS decides whether to show the island. Cold boot a test copy and check Session Details."
++                    : "Inactive. Requires macOS 27, the Mac17,13 profile and \(NativeIsland.isDuo(Device.modelIdentifier) ? "iPhone Duo (Unfolded) at 100%" : "iPad Pro 13″ at 100% or native Retina"). Your Mac identity stays unchanged.")
+                     .font(.system(size: 13)).foregroundStyle(Desk.dim)
+                 if InstantResume.hasSave(for: mac) {
+                     Text("Resume and shut down the Mac before changing this setting.").font(.footnote)
+diff --git a/ios/Henge/SessionView.swift b/ios/Henge/SessionView.swift
+index 24e29a8..8a36bac 100644
+--- a/ios/Henge/SessionView.swift
++++ b/ios/Henge/SessionView.swift
+@@ -62,7 +62,7 @@ struct SessionView: View {
+         reconnectNotice = UUID()
+     }
+ 
+-    private func revealToolbarFromKeyboard() {
++    private func revealToolbar() {
+         guard sessionKeysActive else { return }
+         if keyboard == .sill { sillKeyboard.releaseAll() }
+         keyboard = .none
+@@ -202,7 +202,7 @@ struct SessionView: View {
+                         pointerSpeed: mouseSpeed,
+                         scrollSpeed: scrollSpeed,
+                         reverseScrolling: reverseScrolling,
+-                        onToggleHud: { if !guestGestures { toggleControlsFromGesture() } },
++                        onToggleHud: { handleToolbarGesture() },
+                         onFourChanged: { fallbackFour = $0 }
+                     )
+                     .frame(width: layout.touch.width, height: layout.touch.height)
+@@ -289,7 +289,7 @@ struct SessionView: View {
+                         keyboard = .sill
+                     },
+                     reconnect: sessionKeysActive && nativeTouchEnabled && !display.isExternal ? refreshTouchFromKeyboard : nil,
+-                    toolbar: sessionKeysActive ? revealToolbarFromKeyboard : nil
++                    toolbar: sessionKeysActive ? revealToolbar : nil
+                 )
+                 .frame(width: 0, height: 0)
+             }
+@@ -305,7 +305,7 @@ struct SessionView: View {
+                 DispatchQueue.main.asyncAfter(deadline: .now() + 1) { pointerRefused = PointerLock.refused }
+             }
+             .onReceive(NotificationCenter.default.publisher(for: Trackpad.revealTap)) { _ in
+-                if !guestGestures { toggleControlsFromGesture() }
++                handleToolbarGesture()
+             }
+             .onAppear { shown = layout.shown }
+             .onChange(of: layout.shown) { shown = $0 }
+@@ -475,7 +475,16 @@ struct SessionView: View {
+     private var v2Requested: Bool {
+         nativeTouchEnabled && directUSB && enhancedTouch && !display.isExternal
+     }
+-    private var guestGestures: Bool { Device.isPad || v2Requested }
++    private var isDuo: Bool { NativeIsland.isDuo(Device.modelIdentifier) }
++    private var guestGestures: Bool { !isDuo && (Device.isPad || v2Requested) }
++
++    private func handleToolbarGesture() {
++        if isDuo {
++            revealToolbar()
++        } else if !guestGestures {
++            toggleControlsFromGesture()
++        }
++    }
+     private var sessionEdges: Bool {
+         TouchV2Policy.prioritise(iPad: Device.isPad, v2Requested: v2Requested,
+                                  foreground: scenePhase == .active, modal: pointerNeeded)
+@@ -603,7 +612,7 @@ struct SessionView: View {
+                     pointerSpeed: mouseSpeed,
+                     scrollSpeed: scrollSpeed,
+                     reverseScrolling: reverseScrolling,
+-                    onToggleHud: { if !guestGestures { toggleControlsFromGesture() } }
++                    onToggleHud: { handleToolbarGesture() }
+                 )
+                 if compact {
+                     Text(nativeTouch.ready || touchMode == .trackpad ? L10n.text("Sill Trackpad") : L10n.text("Direct Touch"))
+@@ -967,7 +976,7 @@ struct SessionView: View {
+                             if enhancedTouch {
+                                 Toggle("Ignore broad palm contacts", isOn: $rejectPalms)
+                                 Toggle("Pull down on the visible toolbar for Spotlight", isOn: $spotlightPull)
+-                                Text("Up to ten touches. Tap the middle of the right edge to show controls. Use Command-Space for Spotlight. If a pinch opens the iPad Home Screen, turn off Four & Five Finger App Switching in iPad Settings → Multitasking & Gestures.")
++                                Text("Up to ten touches. \(isDuo ? "Tap with four fingers or tap the middle of the right edge to show controls." : "Tap the middle of the right edge to show controls.") Use Command-Space for Spotlight. If a pinch opens the iPad Home Screen, turn off Four & Five Finger App Switching in iPad Settings → Multitasking & Gestures.")
+                                     .font(.footnote).foregroundStyle(.secondary)
+                                 if nativeTouch.compatibility {
+                                     Text("Using the five-contact profile after setup failed. Toggle Native Touch to retry V2.")
+@@ -1243,7 +1252,7 @@ struct SessionView: View {
+         panelFlags = 0
+         henge_vm_set_native_island(observePanel ? 1 : 0)
+         if configuredMac.nativeIslandEnabled {
+-            HengeLog.log("display", "Native Island requested, guest Mac17,13 at 2752x2064")
++            HengeLog.log("display", "Native Island requested, guest Mac17,13 at \(liveMac.screen.width)x\(liveMac.screen.height)")
+         }
+         henge_vm_set_hardware_identity(
+             configuredMac.resolvedChipName,
+diff --git a/ios/Henge/Trackpad.swift b/ios/Henge/Trackpad.swift
+index 2a166a6..4b61969 100644
+--- a/ios/Henge/Trackpad.swift
++++ b/ios/Henge/Trackpad.swift
+@@ -115,7 +115,7 @@ struct Trackpad: UIViewRepresentable {
+                 lightBuzz.prepare()
+                 mediumBuzz.prepare()
+             }
+-            engine.forwardFour = Device.isPad
++            engine.forwardFour = Device.isPad && !NativeIsland.isDuo(Device.modelIdentifier)
+             let result = engine.touchesBegan(
+                 samples,
+                 viewSize: bounds.size,
+diff --git a/ios/HengeJITHelper/Info.plist b/ios/HengeJITHelper/Info.plist
+index 1a9b898..bdc3a2a 100644
+--- a/ios/HengeJITHelper/Info.plist
++++ b/ios/HengeJITHelper/Info.plist
+@@ -23,7 +23,7 @@
+ 	<key>CFBundleShortVersionString</key>
+ 	<string>0.0.2</string>
+ 	<key>CFBundleVersion</key>
+-	<string>14</string>
++	<string>15</string>
+ 	<key>NSBonjourServices</key>
+ 	<array>
+ 		<string>_remotepairing._tcp</string>
+diff --git a/tests/test_island_page.py b/tests/test_island_page.py
+index 9419bc0..b9536b8 100644
+--- a/tests/test_island_page.py
++++ b/tests/test_island_page.py
+@@ -20,6 +20,7 @@ src=Path('devices/pvg_lite.c').read_text()
+ code=src[src.index('static uint32_t display_w ='):src.index('static int task_read(',src.index('static void display_ack('))]
+ test=r"""
+ int main(void) {
++    for(int duo=0;duo<=1;duo++)
+     for(int enable=0;enable<=1;enable++)
+     for(int legacy=0;legacy<=1;legacy++)
+     for(int retina=0;retina<=1;retina++)
+@@ -27,15 +28,18 @@ int main(void) {
+         HvPvgLite chip={.old_driver=legacy};
+         hv_pvg_lite_set_mode(1376,1032);
+         assert(!hv_pvg_lite_native_island(&chip,enable));
+-        hv_pvg_lite_set_mode(2752,2064);
++        hv_pvg_lite_set_mode(1602,1128);
++        assert(!hv_pvg_lite_native_island(&chip,enable));
++        unsigned w=duo?2670:2752, h=duo?1878:2064;
++        hv_pvg_lite_set_mode(w,h);
+         hv_pvg_lite_set_size_mm(retina?265:0,retina?199:0);
+         assert(hv_pvg_lite_native_island(&chip,enable)==enable);
+         setenv("HV_HZ",hz==60?"60":"120",1);
+         memset(page,0,sizeof page);
+         display_set_page(&chip,0x4000);
+-        assert(word(0x210)==(2064u<<16|2752) && word(0x208)==1);
++        assert(word(0x210)==(h<<16|w) && word(0x208)==1);
+         assert(word(0x214)==(unsigned)hz<<16);
+-        assert(word(0x14)==(retina?(199u<<16|265):enable?(198u<<16|302):(300u<<16|400)));
++        assert(word(0x14)==(retina?(199u<<16|265):enable?(198u<<16|302):((400u*h/w)<<16|400)));
+         assert(word(0x14)==hv_pvg_lite_panel_mm());
+         assert(word(0xa10)==0x3f800000 && word(0xa24)==0x3f800000 && word(0xa38)==0x3f800000);
+         if (!enable || legacy) {
+@@ -47,7 +51,7 @@ int main(void) {
+         assert(word(0xc08)==(1u<<16|55) && word(0xc0c)==0xa06e);
+         memset(page+0x7c,0,4);
+         island_attributes(&chip);
+-        assert(word(0x7c)==2 && word(0x210)==(2064u<<16|2752));
++        assert(word(0x7c)==2 && word(0x210)==(h<<16|w));
+         assert(word(0x214)==(unsigned)hz<<16);
+         display_ack(&chip,1);
+         assert(hv_pvg_lite_panel_status()==7);
+@@ -59,9 +63,9 @@ int main(void) {
+         island_attributes(&chip);
+         assert(word(0x7c)==1 && word(0x80)==0xb00);
+         unsigned width=word(0x210)&65535;
+-        assert(width/2==1376 && (width-118)/2==1317);
++        assert(width/2==(duo?1335:1376) && (width-118)/2==(duo?1276:1317));
+     }
+-    puts("Native panel: 16 variants passed. Single 2752 x 2064 mode at 60/120 Hz, centerline x=1376");
++    puts("Native panel: 32 variants passed. iPad and Duo at 60/120 Hz");
+     return 0;
+ }
+ """
+diff --git a/tests/test_native_island.swift b/tests/test_native_island.swift
+index 4dd0dd2..850c082 100644
+--- a/tests/test_native_island.swift
++++ b/tests/test_native_island.swift
+@@ -3,11 +3,13 @@ import Foundation
+ @main
+ struct NativeIslandTests {
+     static func main() {
+-        for host in ["iPad16,5", "iPad16,6", "iPad16,3", "iPad16,4", "iPad14,5", "unknown"] {
+-            for size in [(2752,2064),(2064,2752),(1376,1032),(3024,1986),(0,0)] {
++        for host in ["iPad16,5", "iPad16,6", "iPad16,3", "iPad16,4", "iPad14,5", "iPhone19,4", "iPhone19,3", "unknown"] {
++            for size in [(2752,2064),(2064,2752),(1376,1032),(3024,1986),(2670,1878),(1878,2670),(1602,1128),(1336,940),(0,0)] {
+                 for name in ["macOS 27.3","macOS 27.2","macOS 26.6","macOS 270",""] {
+                     for model in ["Mac17,13","Macmini9,1"] {
+-                        let want = ["iPad16,5","iPad16,6"].contains(host) && size.0 == 2752 && size.1 == 2064
++                        let ipad = ["iPad16,5","iPad16,6"].contains(host) && size == (2752,2064)
++                        let duo = host == "iPhone19,4" && size == (2670,1878)
++                        let want = (ipad || duo)
+                             && ["macOS 27.2","macOS 27.3"].contains(name) && model == "Mac17,13"
+                         precondition(NativeIsland.compatible(host: host, guest: name, model: model,
+                             width: size.0, height: size.1) == want)
+@@ -17,6 +19,6 @@ struct NativeIslandTests {
+         }
+         let first = UUID(), second = UUID()
+         precondition(NativeIsland.key(first) != NativeIsland.key(second))
+-        print("Native Island: 300 host, OS, model and resolution combinations plus per-VM keys passed")
++        print("Native Island: 720 host, OS, model and resolution combinations plus per-VM keys passed")
+     }
+ }
