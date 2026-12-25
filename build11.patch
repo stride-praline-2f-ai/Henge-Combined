@@ -38,7 +38,7 @@ index 0000000..4f4eefa
 +}
 +#endif
 diff --git a/core/dispatch.c b/core/dispatch.c
-index 8af0912..bdbd04c 100644
+index 8af0912..16cc4cc 100644
 --- a/core/dispatch.c
 +++ b/core/dispatch.c
 @@ -1,8 +1,11 @@
@@ -53,11 +53,13 @@ index 8af0912..bdbd04c 100644
  
  #include <mach/mach.h>
  #include <mach/mach_time.h>
-@@ -38,6 +41,13 @@ void hv_flush_blocks(HvMachine *m) {
+@@ -38,6 +41,15 @@ void hv_flush_blocks(HvMachine *m) {
              hv_ret_clear(m->cpus[i]); /* they point at code that is going */
              memset(m->percpu[i].jc, 0, sizeof m->percpu[i].jc);
          }
-+    if(m->segments && m->jit.used>m->jit.limit && !__atomic_load_n(&m->options_changed,__ATOMIC_ACQUIRE)){
++    if(m->segments && (m->jit.used>m->jit.limit ||
++       m->segments->used[m->segments->current]>=m->segments->blocks) &&
++       !__atomic_load_n(&m->options_changed,__ATOMIC_ACQUIRE)){
 +        if(seg_turn(m)) return;
 +        /* A damaged chain list forces the ordinary complete flush. */
 +    }
@@ -67,7 +69,7 @@ index 8af0912..bdbd04c 100644
      memset(m->hash, 0, sizeof m->hash);
      m->nblocks = 0;
      m->nslots = 0;
-@@ -50,6 +60,7 @@ void hv_flush_blocks(HvMachine *m) {
+@@ -50,6 +62,7 @@ void hv_flush_blocks(HvMachine *m) {
      if (m->jit.used > cap) m->jit_overflows++;
      hv_jit_reset(&m->jit);
      m->jit.limit = hv_knob[HV_K_JITCAP] > 0 ? ((size_t)hv_knob[HV_K_JITCAP] << 20) / sizeof(uint32_t) : 0; /* MB of it to use (testing) */
@@ -75,7 +77,7 @@ index 8af0912..bdbd04c 100644
      /* HV_JIT_POISON: nothing old is left to run, so a stale pointer faults where it is used. */
      static int poison = -1;
      if (poison < 0) poison = getenv("HV_JIT_POISON") != NULL;
-@@ -197,13 +208,18 @@ static HvBlock *lookup(HvCpu *cpu, uint64_t va, uint64_t pa, uint32_t flags, con
+@@ -197,13 +210,18 @@ static HvBlock *lookup(HvCpu *cpu, uint64_t va, uint64_t pa, uint32_t flags, con
          jc[j].va = va, jc[j].b = b;
          return b;
      }
@@ -96,7 +98,17 @@ index 8af0912..bdbd04c 100644
      if (m->stats_interval) {
          m->stats.translated_words += m->jit.used - used0;
          static uint64_t seen_va[1 << 18], seen_vapa[1 << 18]; /* was this code translated before? (hashed, so approximate) */
-@@ -796,6 +812,8 @@ static void chain(HvMachine *m, uint64_t *slot, HvBlock *b) {
+@@ -222,7 +240,8 @@ static HvBlock *lookup(HvCpu *cpu, uint64_t va, uint64_t pa, uint32_t flags, con
+ flush_unlocked:
+     pthread_mutex_lock(&m->tr_mu);
+ flush:
+-    __atomic_store_n(&m->flush_pending, 1, __ATOMIC_SEQ_CST);
++    if(m->segments) seg_request_space(m);
++    else __atomic_store_n(&m->flush_pending, 1, __ATOMIC_SEQ_CST);
+     pthread_mutex_unlock(&m->tr_mu);
+     hv_machine_kick_all(m);
+     return NULL;
+@@ -796,6 +815,8 @@ static void chain(HvMachine *m, uint64_t *slot, HvBlock *b) {
      uint32_t *site = hv_jit_metadata_get(m, &m->slot_site, idx);
      if (m->gen_checks && (b->jit_gen != m->jit_gen || (site && (uint64_t)(site - m->jit.base) >= m->jit.used)))
          fprintf(stderr, "hengevm: chain slot %u site %p to rx+%llx va %llx: block gen %u now %u\n", idx, (void *)site, (unsigned long long)(b->code - m->jit.base) * 4, (unsigned long long)b->va, b->jit_gen, m->jit_gen);
@@ -105,7 +117,7 @@ index 8af0912..bdbd04c 100644
      uint64_t xa = m->slot_xa[idx];
      if (xa) {
          /* From another page: only to the block in the physical page the exit's
-@@ -814,7 +832,7 @@ static void chain(HvMachine *m, uint64_t *slot, HvBlock *b) {
+@@ -814,7 +835,7 @@ static void chain(HvMachine *m, uint64_t *slot, HvBlock *b) {
          m->nxchained++;
          __atomic_store_n(slot, (uint64_t)(uintptr_t)b->code, __ATOMIC_RELEASE);
          int64_t off = site ? b->code - site : 0;
@@ -114,7 +126,7 @@ index 8af0912..bdbd04c 100644
              uint32_t insn = 0x14000000u | (uint32_t)(off & 0x3ffffff);
              hv_jit_write(&m->jit, site, &insn, 4);
              hv_jit_finish_branch(&m->jit, site); /* B to B; the stub follows the slot meanwhile */
-@@ -825,6 +843,7 @@ static void chain(HvMachine *m, uint64_t *slot, HvBlock *b) {
+@@ -825,6 +846,7 @@ static void chain(HvMachine *m, uint64_t *slot, HvBlock *b) {
          return;
      }
      __atomic_store_n(slot, (uint64_t)(uintptr_t)b->code, __ATOMIC_RELEASE);
@@ -122,7 +134,7 @@ index 8af0912..bdbd04c 100644
      /* And the stub's B, when the target is in its range: a direct branch, no load. */
      int64_t off = site ? b->code - site : 0;
      if (site && off >= -(1 << 25) && off < (1 << 25)) {
-@@ -877,6 +896,8 @@ static void stop_the_world(HvCpu *cpu) {
+@@ -877,6 +899,8 @@ static void stop_the_world(HvCpu *cpu) {
      HvMachine *m = cpu->m;
      pthread_mutex_lock(&m->stw_mu);
      if (__atomic_load_n(&m->flush_pending, __ATOMIC_SEQ_CST) && !m->stw_active) {
@@ -131,12 +143,13 @@ index 8af0912..bdbd04c 100644
          __atomic_store_n(&m->stw_active, 1, __ATOMIC_SEQ_CST);
          __atomic_store_n(&m->flush_pending, 0, __ATOMIC_SEQ_CST);
          pthread_mutex_unlock(&m->stw_mu);
-@@ -892,13 +913,33 @@ static void stop_the_world(HvCpu *cpu) {
+@@ -892,13 +916,34 @@ static void stop_the_world(HvCpu *cpu) {
          }
          if (m->gen_checks) for (int i = 0; i < m->ncpus; i++) if (m->cpus[i] && m->cpus[i] != cpu && m->cpus[i]->pc_state->active) fprintf(stderr, "hengevm: flush while cpu %d is active\n", i);
          pthread_mutex_lock(&m->tr_mu);
 +        uint64_t parked = trace ? mach_absolute_time() : 0;
 +        uint64_t before = trace ? m->jit_overflows : 0;
++        if(m->segments) seg_collect_space(m);
          hv_flush_blocks(m);
 +        int overflow = trace && m->jit_overflows != before;
 +        unsigned lane=trace && m->segments ? m->segments->current : 0;
@@ -165,7 +178,7 @@ index 8af0912..bdbd04c 100644
      } else if (m->stw_active) {
          park(cpu);
          while (m->stw_active) pthread_cond_wait(&m->stw_cv, &m->stw_mu);
-@@ -967,12 +1008,25 @@ static void report_sustained(HvCpu *cpu, uint64_t now) {
+@@ -967,12 +1012,25 @@ static void report_sustained(HvCpu *cpu, uint64_t now) {
          int held = m->nblocks;
          uint64_t published = m->stats.translations, resets = m->stats.block_flushes;
          uint64_t overflows = m->jit_overflows;
@@ -191,7 +204,7 @@ index 8af0912..bdbd04c 100644
      }
      *p = (HvSustainedSample){.start=now, .thread_ns=thread};
  }
-@@ -985,7 +1039,7 @@ static int run_loop(HvCpu *cpu, int one) {
+@@ -985,7 +1043,7 @@ static int run_loop(HvCpu *cpu, int one) {
      HvBlock *prev_b = NULL;
      uint64_t *pending_chain = NULL;
      uint64_t chain_pc = 0;    /* where that exit was going, and in which state */
@@ -200,7 +213,7 @@ index 8af0912..bdbd04c 100644
      uint32_t last_reason = HV_EXIT_BRANCH;
      hv_self = cpu;
      int reduced = 0, initial = 1;
-@@ -1169,7 +1223,7 @@ static int run_loop(HvCpu *cpu, int one) {
+@@ -1169,7 +1227,7 @@ static int run_loop(HvCpu *cpu, int one) {
          }
          /* The block before left through a chainable direct branch to this one: link them. */
          /* Only if nothing in between (an abort, an interrupt) sent the CPU elsewhere. */
@@ -209,7 +222,7 @@ index 8af0912..bdbd04c 100644
          pending_chain = NULL;
          if (m->trace) fprintf(stderr, "block %llx el%u\n", (unsigned long long)cpu->pc, cpu->el);
          if (m->log >= 4 && host_pointer_check(cpu, prev_pc)) return HV_EXIT_UNSUPPORTED;
-@@ -1206,6 +1260,7 @@ static int run_loop(HvCpu *cpu, int one) {
+@@ -1206,6 +1264,7 @@ static int run_loop(HvCpu *cpu, int one) {
  
          if (cpu->exit_reason == HV_EXIT_BRANCH && cpu->last_stub && m->chain) {
              pending_chain = (uint64_t *)cpu->last_stub;
@@ -398,10 +411,10 @@ index 0000000..a42a44b
 +}
 diff --git a/core/plan_store.h b/core/plan_store.h
 new file mode 100644
-index 0000000..c768143
+index 0000000..a6612be
 --- /dev/null
 +++ b/core/plan_store.h
-@@ -0,0 +1,270 @@
+@@ -0,0 +1,274 @@
 +#ifndef IDREAM_PLAN_STORE_H
 +#define IDREAM_PLAN_STORE_H
 +#include <stdint.h>
@@ -481,7 +494,8 @@ index 0000000..c768143
 +static inline int pc_ram(PlanStore *p, PcRecord *r, int write) {
 +    unsigned n=PC_GET(p->active);
 +    if(!n || !r->key) return 0;
-+    unsigned i=(unsigned)(r->key>>32)%n;
++    unsigned i=(unsigned)(r->key>>32)%PC_BANKS;
++    if(i>=n) i=(unsigned)(r->key>>19)%n;
 +    PcBank *b=p->banks+i;
 +    pthread_mutex_lock(&b->lock);
 +    int ok=0;
@@ -599,7 +613,10 @@ index 0000000..c768143
 +        if(now>=next){
 +            unsigned cap=pc_budget(p->ceiling*16,pc_available(),PC_GET(p->pressure))/16;
 +            unsigned old=PC_GET(p->active);
-+            if(cap>old+4) cap=old+4;
++            /* Stay at 1 GiB until enough translation lookups justify more.
++               Avoid reshuffling the index every second during startup. */
++            if(cap>64 && PC_GET(p->lookups)<(uint64_t)PC_ROWS*48) cap=64;
++            if(old<64 && cap>old+4) cap=old+4;
 +            pc_resize(p,cap); next=now+1;
 +        }
 +        uint64_t key=0;
@@ -674,10 +691,10 @@ index 0000000..c768143
 +#endif
 diff --git a/core/segment.h b/core/segment.h
 new file mode 100644
-index 0000000..290a613
+index 0000000..9340e92
 --- /dev/null
 +++ b/core/segment.h
-@@ -0,0 +1,104 @@
+@@ -0,0 +1,114 @@
 +#ifndef IDREAM_SEGMENT_H
 +#define IDREAM_SEGMENT_H
 +#include "machine.h"
@@ -740,6 +757,16 @@ index 0000000..290a613
 +    }
 +    m->slots[i]=0;
 +    return 1;
++}
++/* Called with every peer parked. Collapse only duplicate placement requests.
++   Explicit invalidations use 1 and must survive the compare/exchange. */
++static inline void seg_request_space(HvMachine *m) {
++    int idle=0;
++    __atomic_compare_exchange_n(&m->flush_pending,&idle,2,0,__ATOMIC_SEQ_CST,__ATOMIC_SEQ_CST);
++}
++static inline void seg_collect_space(HvMachine *m) {
++    int space=2;
++    __atomic_compare_exchange_n(&m->flush_pending,&space,0,0,__ATOMIC_SEQ_CST,__ATOMIC_SEQ_CST);
 +}
 +static inline int seg_turn(HvMachine *m) {
 +    HvSegments *s=m->segments;
@@ -1155,10 +1182,10 @@ index 4ed6f0f..26f6da9 100644
  		<string>_remotepairing._tcp</string>
 diff --git a/tests/test_b11_cache.c b/tests/test_b11_cache.c
 new file mode 100644
-index 0000000..e6b70dd
+index 0000000..e1adab8
 --- /dev/null
 +++ b/tests/test_b11_cache.c
-@@ -0,0 +1,105 @@
+@@ -0,0 +1,110 @@
 +#include "segment.h"
 +#include "plan_store.h"
 +#include <assert.h>
@@ -1210,6 +1237,11 @@ index 0000000..e6b70dd
 +    m.slot_xnext=calloc(m.max_slots,4);
 +    m.nram=1; m.ram[0].size=16384; m.ram[0].xhead=calloc(1,4);
 +    seg_open(&m,3);
++    seg_request_space(&m); seg_request_space(&m);
++    assert(m.flush_pending==2);
++    seg_collect_space(&m); assert(!m.flush_pending);
++    m.flush_pending=1; seg_request_space(&m); seg_collect_space(&m);
++    assert(m.flush_pending==1); m.flush_pending=0;
 +    assert(m.segments && m.jit.limit==262144);
 +    for(unsigned i=0;i<100;i++){
 +        HvSegments *s=m.segments;
