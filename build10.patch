@@ -297,21 +297,56 @@ index 017f2844cfad2343794a8fe246a92a1054a01415..4311d9a37286c20c709f8dcff943d168
          off = 0;
      }
 diff --git a/ios/Henge/EngineTuning.swift b/ios/Henge/EngineTuning.swift
-index a141a1a0079c69623b0688e5dab5364b14ff3a8e..28741f62ae59e14144fa6bf9db5947c07d858aeb 100644
+index a141a1a0079c69623b0688e5dab5364b14ff3a8e..1b43f233d44cfaa867eeba97747089706a921419 100644
 --- a/ios/Henge/EngineTuning.swift
 +++ b/ios/Henge/EngineTuning.swift
-@@ -31,6 +31,11 @@ enum EngineTuning {
+@@ -4,6 +4,15 @@ import Foundation
+ /// then Documents/henge-env.txt (KEY=VALUE per line, # comments; {Documents} in a value is that folder) overrides them all.
+ /// Applied at launch and again before each Mac starts, so changes need no relaunch.
+ enum EngineTuning {
++    static let m4PresetKey = "idream.perf.m4Pro16FastMem"
++    static func supportsM4Preset(model: String, physicalBytes: UInt64) -> Bool {
++        ["iPad16,3", "iPad16,4", "iPad16,5", "iPad16,6"].contains(model)
++            && physicalBytes >> 20 >= 14336
++    }
++    static var m4Eligible: Bool {
++        supportsM4Preset(model: Device.modelIdentifier, physicalBytes: ProcessInfo.processInfo.physicalMemory)
++    }
++
+     static let directKey = "idream.perf.directRAM"
+     static let windowKey = "idream.perf.directWindowMiB"
+     static let orderKey = "idream.perf.directFirst"
+@@ -31,7 +40,12 @@ enum EngineTuning {
          "HV_STATS": "0",       // detailed CPU/MMU profiling adds work per event; opt in via henge-env.txt
      ]
  
+-    static func apply(defaults d: UserDefaults = .standard, documents: URL? = nil) {
 +    // A saved machine must be checked against the same topology used to boot it.
 +    static func sessionCPUs(requested: Int, memoryGB: Int, safeLimit: Int, allowAll: Bool) -> Int {
 +        memoryGB <= 8 && !allowAll ? min(requested, safeLimit) : requested
 +    }
 +
-     static func apply(defaults d: UserDefaults = .standard, documents: URL? = nil) {
++    static func apply(defaults d: UserDefaults = .standard, documents: URL? = nil, eligible: Bool = m4Eligible) {
          var env = defaults
          let adaptive = (d.object(forKey: adaptiveKey) as? Bool) ?? true
+         env["HV_ADAPTIVE_HEAT"] = adaptive ? "1" : "0"
+@@ -45,6 +59,16 @@ enum EngineTuning {
+         let batch = d.integer(forKey: batchKey)
+         env["HV_DIRECT_BATCH"] = [1, 4, 16, 128].contains(batch) ? String(batch) : "16"
+         env["HV_DIRECT_STATS"] = d.bool(forKey: countersKey) ? "1" : "0"
++        // Keep custom choices intact. Automatic sizing also checks the app's
++        // available memory and backs off when the host is under pressure.
++        if eligible && d.bool(forKey: m4PresetKey) {
++            env["HV_DIRECT"] = "1"
++            env["HV_DIRECT_POLICY"] = "hybrid"
++            env["HV_DIRECT_ORDER"] = "tlb"
++            env["HV_DIRECT_MB"] = "0"
++            env["HV_DIRECT_BATCH"] = "16"
++            env["HV_DIRECT_STATS"] = "0"
++        }
+ #if os(iOS)
+         let defaultCompact = ProcessInfo.processInfo.physicalMemory < (10_000 << 20)
+         let compactOn = (d.object(forKey: compactJitMetadataKey) as? Bool) ?? defaultCompact
 diff --git a/ios/Henge/Hardware.swift b/ios/Henge/Hardware.swift
 index bcedc0df41f2c144abbffb3c30a994c9a251cef1..35af1c1f9f3d4f9b8da01b117c15ac48b8678638 100644
 --- a/ios/Henge/Hardware.swift
@@ -1045,7 +1080,7 @@ index 84a7ef19713fac7f3c54e5cec79b38759497139a..8ce6b37a7083bc0e9a6f92446d0e0fcc
          MacPreview.saveNow(for: currentMac)
          InstantResume.forceStop(currentMac)
 diff --git a/ios/Henge/SettingsView.swift b/ios/Henge/SettingsView.swift
-index 1c7b861f1158ef48c5f59b30c750a58b18f57820..8e7fb1406f51be122e684eff6a324f8ec22eeebd 100644
+index 1c7b861f1158ef48c5f59b30c750a58b18f57820..218a71492dc0abad5140a8e0320be30ea1cafaa8 100644
 --- a/ios/Henge/SettingsView.swift
 +++ b/ios/Henge/SettingsView.swift
 @@ -149,6 +149,7 @@ struct SettingsView: View {
@@ -1056,7 +1091,45 @@ index 1c7b861f1158ef48c5f59b30c750a58b18f57820..8e7fb1406f51be122e684eff6a324f8e
                  Section(L10n.text("Performance & Engine Tuning")) {
                      Picker(L10n.text("Display Refresh Rate"), selection: Binding(
                          get: { refreshRate == 120 && Device.maxDisplayRefreshHz >= 120 ? 120 : 60 },
-@@ -372,3 +373,18 @@ private struct FastMemSettings: View {
+@@ -182,7 +183,7 @@ struct SettingsView: View {
+                     }
+                     .help(L10n.text("Preserves code cache capacity and active blocks; applies on next Mac boot."))
+                     .accessibilityIdentifier("jit-compact-metadata-toggle")
+-                    Text(L10n.text("30 Hz saves power, 60 Hz is smoothest (non-120 Hz devices cap at 60 Hz). Changes apply on next Mac boot."))
++                    Text(L10n.text("60 Hz reduces graphics work. Choose 120 Hz for smoother motion on supported displays. Changes apply on next Mac boot."))
+                         .font(.footnote).foregroundStyle(.secondary)
+                 }
+                 .listRowBackground(Desk.card)
+@@ -329,6 +330,7 @@ struct SettingsView: View {
+ }
+ 
+ private struct FastMemSettings: View {
++    @AppStorage(EngineTuning.m4PresetKey) private var m4Preset = false
+     @AppStorage(EngineTuning.directKey) private var enabled = false
+     @AppStorage(EngineTuning.windowKey) private var window = 0
+     @AppStorage(EngineTuning.orderKey) private var directFirst = false
+@@ -337,9 +339,17 @@ private struct FastMemSettings: View {
+     @AppStorage(EngineTuning.countersKey) private var counters = false
+ 
+     var body: some View {
+-        Toggle("Direct FastMem (Experimental)", isOn: $enabled)
+-            .accessibilityIdentifier("direct-fastmem-toggle")
+-        if enabled {
++        if EngineTuning.m4Eligible {
++            Toggle("16 GB M4 FastMem preset (Experimental)", isOn: $m4Preset)
++                .accessibilityIdentifier("m4-16gb-fastmem")
++            Text("Uses Hybrid with TLB first, automatic windows up to 1 GiB per CPU, 256 KiB batches and counters off. Turn off to restore your custom FastMem choices. Guest RAM and CPUs stay unchanged.")
++                .font(.footnote).foregroundStyle(.secondary)
++        }
++        if !(EngineTuning.m4Eligible && m4Preset) {
++            Toggle("Direct FastMem (Experimental)", isOn: $enabled)
++                .accessibilityIdentifier("direct-fastmem-toggle")
++        }
++        if enabled && !(EngineTuning.m4Eligible && m4Preset) {
+             Picker("FastMem strategy", selection: $policy) {
+                 Text("Hybrid").tag("hybrid")
+                 Text("Cached offsets only").tag("offset")
+@@ -372,3 +382,18 @@ private struct FastMemSettings: View {
              .font(.footnote).foregroundStyle(.secondary)
      }
  }
@@ -1150,10 +1223,18 @@ index 0000000000000000000000000000000000000000..680e893e5fe3c3d6b8bc0d6dba608b53
 +    puts("Virtqueue partial writes, DMA notices and instruction classification passed");
 +}
 diff --git a/tests/test_engine_tuning.swift b/tests/test_engine_tuning.swift
-index 1434ea4ff5a0696aea6fb457b597a0227e8ee14d..a0b6e282b9631ebbf39447f0da42d81aee4d64ff 100644
+index 1434ea4ff5a0696aea6fb457b597a0227e8ee14d..86092354599c0803c09e6e9fe961fc79e1cb8357 100644
 --- a/tests/test_engine_tuning.swift
 +++ b/tests/test_engine_tuning.swift
-@@ -29,6 +29,11 @@ struct EngineTuningTests {
+@@ -1,6 +1,7 @@
+ import Foundation
+ 
+ enum Device {
++    static let modelIdentifier = "test"
+     static let maxDisplayRefreshHz = 60
+ }
+ 
+@@ -29,6 +30,11 @@ struct EngineTuningTests {
              getenv(key).map { String(cString: $0) }
          }
  
@@ -1165,6 +1246,43 @@ index 1434ea4ff5a0696aea6fb457b597a0227e8ee14d..a0b6e282b9631ebbf39447f0da42d81a
          setenv("HV_RAM_TEST_SENTINEL", "over-physical-memory", 1)
          EngineTuning.apply(defaults: preferences, documents: documents)
          expect(environment("HV_ADAPTIVE_HEAT") == "1", "Adaptive scheduling default")
+@@ -115,6 +121,36 @@ struct EngineTuningTests {
+         expect(environment("HV_STATS") == "0", "Removing the diagnostic override disables profiling on the next boot")
+         expect(environment("HV_SYNC_WAIT") == "2", "Removing the override restores the heat policy")
+ 
++        for model in ["iPad16,3", "iPad16,4", "iPad16,5", "iPad16,6"] {
++            expect(EngineTuning.supportsM4Preset(model: model, physicalBytes: 16 << 30), "M4 Pro 16 GB")
++            expect(!EngineTuning.supportsM4Preset(model: model, physicalBytes: 8 << 30), "Exclude 8 GB")
++        }
++        expect(!EngineTuning.supportsM4Preset(model: "iPad14,5", physicalBytes: 16 << 30), "Exclude other models")
++        preferences.set(false, forKey: EngineTuning.directKey)
++        preferences.set("alias", forKey: EngineTuning.policyKey)
++        preferences.set(64, forKey: EngineTuning.windowKey)
++        preferences.set(4, forKey: EngineTuning.batchKey)
++        preferences.set(true, forKey: EngineTuning.orderKey)
++        preferences.set(true, forKey: EngineTuning.countersKey)
++        preferences.set(true, forKey: EngineTuning.m4PresetKey)
++        EngineTuning.apply(defaults: preferences, documents: documents, eligible: false)
++        expect(environment("HV_DIRECT") == "0", "Ignore a migrated preset on an ineligible device")
++        EngineTuning.apply(defaults: preferences, documents: documents, eligible: true)
++        for (key, expected) in ["HV_DIRECT":"1", "HV_DIRECT_MB":"0", "HV_DIRECT_POLICY":"hybrid",
++                                 "HV_DIRECT_BATCH":"16", "HV_DIRECT_ORDER":"tlb", "HV_DIRECT_STATS":"0"] {
++            expect(environment(key) == expected, "M4 preset " + key)
++        }
++        try "HV_DIRECT=0".write(to: envFile, atomically: true, encoding: .utf8)
++        EngineTuning.apply(defaults: preferences, documents: documents, eligible: true)
++        expect(environment("HV_DIRECT") == "0", "Explicit file override wins")
++        try FileManager.default.removeItem(at: envFile)
++        preferences.set(false, forKey: EngineTuning.m4PresetKey)
++        EngineTuning.apply(defaults: preferences, documents: documents, eligible: true)
++        for (key, expected) in ["HV_DIRECT":"0", "HV_DIRECT_MB":"64", "HV_DIRECT_POLICY":"alias",
++                                 "HV_DIRECT_BATCH":"4", "HV_DIRECT_ORDER":"direct", "HV_DIRECT_STATS":"1"] {
++            expect(environment(key) == expected, "Restored custom preference " + key)
++        }
++
+         print("Engine tuning: \(checks) checks passed")
+     }
+ }
 diff --git a/tests/test_hardware_shortcuts.swift b/tests/test_hardware_shortcuts.swift
 new file mode 100644
 index 0000000000000000000000000000000000000000..b79c42d7a9d0e1f1b9e6fb2a2fdc8885fa78696a
@@ -1303,6 +1421,18 @@ index 0000000000000000000000000000000000000000..b79c42d7a9d0e1f1b9e6fb2a2fdc8885
 +        precondition(defaults.object(forKey: oldKey) == nil)
 +    }
 +}
+diff --git a/tests/test_ios_jit_availability.py b/tests/test_ios_jit_availability.py
+index 4fa8ea24a946d209904506d9b6cb57782cefdd6c..b4cb7bfa89abce727e1e762890addea64910bf35 100644
+--- a/tests/test_ios_jit_availability.py
++++ b/tests/test_ios_jit_availability.py
+@@ -30,6 +30,7 @@ PREFIX = r"""
+ typedef uintptr_t vm_address_t;
+ typedef size_t vm_size_t;
+ static atomic_bool g_jit_available;
++static bool g_jit_above_low_limit;
+ static _Thread_local bool g_expecting_jit_trap;
+ static HengeDualMapping henge_prewarmed, last_candidate;
+ static bool henge_prewarm_done, injected_selftest, live_during_selftest;
 diff --git a/tests/test_manual_session.swift b/tests/test_manual_session.swift
 new file mode 100644
 index 0000000000000000000000000000000000000000..51cde7bda034bf23d40ee9f512cbffc7fc1d39f4
@@ -1450,6 +1580,19 @@ index 0000000000000000000000000000000000000000..490a786f64bf9aecf7e87d6f64d6de3d
 +    subprocess.run(["cc", "-std=c11", "-x", "c", "-", "-o", str(exe)],
 +                   input=mock + code + test, text=True, check=True)
 +    subprocess.run([str(exe)], check=True)
+diff --git a/tests/test_phone_apfs_image.py b/tests/test_phone_apfs_image.py
+index c2255007066c6c57642e6b7e04c8c8f6a538b290..ed47378525717bd98d7cf9d5e50864e7a14d4a68 100644
+--- a/tests/test_phone_apfs_image.py
++++ b/tests/test_phone_apfs_image.py
+@@ -192,7 +192,7 @@ class PhoneAPFSImageTests(unittest.TestCase):
+                     "/dev/disk42",
+                     "GPT",
+                     "APFS",
+-                    "iPac SSD",
++                    "iDream SSD",
+                     "100%",
+                 ]
+             ],
 diff --git a/tests/test_surface_pages.c b/tests/test_surface_pages.c
 new file mode 100644
 index 0000000000000000000000000000000000000000..64a549b28f33099460a12cc4c35bb070afb55c8f

@@ -2,6 +2,7 @@
 
 This candidate keeps [Build 9](https://github.com/stride-praline-2f-ai/Henge-Combined/tree/4ee196e35674f96f67276878c2ed66e3937e1d3f) and applies `build10.patch` last. Use the original signing and JIT procedure. Fully shut down and back up your virtual Mac before changing builds. Use a copy for testing. Do not carry a suspended session across versions.
 
+* On 16 GB iPad Pro M4 models use Settings → Performance & Engine Tuning → 16 GB M4 FastMem preset. This opt-in preset uses Hybrid, TLB first, automatic window sizing, 256 KiB batches and counters off. Turn it off to restore the previous settings. Fully shut the virtual Mac down and start again after changes. Explicit henge-env.txt overrides still win.
 * Graphics and DMA fixes follow [BlkDev9/Henge](https://github.com/BlkDev9/Henge/tree/a2e307953a8a4428d5648c5f5063f64c2f834fef), Elvis-Luo's GPU work and the Stride 207 port at c8dc58f. The display and USB configuration stay on Build 9.
 * From the power menu choose Pause Mac or Save & Close. Manual saves verify the snapshot header and machine identity before close. The Home Screen shortcut Save & Close Mac uses the same path. Manual saves are available with automatic Instant Resume off.
 * Physical keyboard remapping is off by default. Turn on Control-Tab, Control-Q or Control-Space individually in Settings. Thermal and frame diagnostics include process CPU time and wakeups when available.

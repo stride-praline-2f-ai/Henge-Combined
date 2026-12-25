@@ -195,6 +195,9 @@ jobs:
           make -j3 build/test_mem build/test_mmu build/test_jit build/test_exc
           for t in test_mmu test_mem test_jit test_exc; do build/$t > "$RUNNER_TEMP/patched-$t.log" || { tail -80 "$RUNNER_TEMP/patched-$t.log"; exit 1; }; tail -2 "$RUNNER_TEMP/patched-$t.log"; done
           make test-engine-tuning test-sill-controls
+          make build/test_scene_manifest build/test_pvg_page_runs
+          build/test_scene_manifest
+          build/test_pvg_page_runs
           export HV_DIRECT=1 HV_DIRECT_STATS=1 HV_DIRECT_ORDER=direct HV_DIRECT_MB=512
           for layout in 0 1; do
             for group in 0 1; do
@@ -472,6 +475,10 @@ jobs:
           git apply --whitespace=error ../overlay/sdk26.patch
           gcc -std=gnu11 -Ihost -Icore -Idevices -O1 -ffunction-sections -fdata-sections -Wl,--gc-sections -fsanitize=address,undefined -fno-sanitize-recover=all -no-pie tests/test_dma_notice.c devices/virtio.c core/classify.c -o "$RUNNER_TEMP/dma"
           "$RUNNER_TEMP/dma"
+          swiftc -swift-version 5 ios/Henge/EngineTuning.swift tests/test_engine_tuning.swift -o "$RUNNER_TEMP/tuning"
+          "$RUNNER_TEMP/tuning"
+          python3 tests/test_ios_jit_availability.py
+          python3 tests/test_phone_apfs_image.py
           bash ../overlay/eff_check.sh efficiency
           python3 ../overlay/stamp_build.py "$GITHUB_SHA"
           grep -F "henge: Efficiency M4 revision=$GITHUB_SHA" ios/Henge/Native/henge-vm.c
