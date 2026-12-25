@@ -1,8 +1,8 @@
-# Build 12 · 13-inch iPad Pro M4 display experiment
+# Build 13 · M4 display identity and diagnostics
 
-Built on [Build 10](https://github.com/stride-praline-2f-ai/Henge-Combined/commit/ade48f07e6d7839b4d020fe60f1a32745f6b75c3) plus `island12.patch`. Uses [BlkDev9/Henge panel metadata](https://github.com/BlkDev9/Henge/blob/a2e307953a8a4428d5648c5f5063f64c2f834fef/docs/architecture.md#L157-L193). The original single display mode, touch geometry, color matrix, refresh and guest identifiers are retained.
+This revision adds `panel13.patch` after Build 12, preserving the 2752 × 2064 mode. With Dynamic Island enabled on a compatible Mac17,13 guest, the emulator supplies the K114sAP board, Apple M5 Pro label, built-in panel dimensions and DisplayID 0xa06e. The panel fix writes only existing property slots. It removes the prior missing-property insertion because moving adjacent tree nodes during boot can cause a panic. See the [upstream change](https://github.com/BlkDev9/Henge/commit/c4303c8).
 
-Use a backup and cold boot a copy of a macOS 27 VM already configured as Mac17,13. In Mac settings → Display choose iPad Pro 13″ at 100% (2752 × 2064), then enable Dynamic Island (Experimental). This per-Mac switch starts off. It does not change your VM model, board ID, serial or disk. Install and recovery sessions do not request the panel. The app submits the panel description. The guest decides what to draw. Check the top center and both sides of the menu bar after login. If it fails, disable the switch and cold boot. No on-device rendering claim.
+Use a cold boot of a test copy with macOS 27 on a 13-inch iPad Pro M4. In Mac settings select the Mac17,13 profile, 100% resolution and Dynamic Island (Experimental). The display is guest-rendered. Check Session Details → Dynamic Island for board, cutout and display observations after login. Never move suspended sessions between app versions. Turn the feature off for the usual Build 10 display.
 
 # iDream M4 Build 10
 

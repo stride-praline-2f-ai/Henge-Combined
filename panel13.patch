@@ -1,0 +1,706 @@
+diff --git a/devices/pvg_lite.c b/devices/pvg_lite.c
+index a25356df52a8dff42d42b5d91940504102882011..6cd39b4258bb1b5690b11b8ed36ebc1dfaa3a88b 100644
+--- a/devices/pvg_lite.c
++++ b/devices/pvg_lite.c
+@@ -165,6 +165,13 @@ static void ring_read(HvPvgLite *p, const uint32_t *table, uint32_t size, uint32
+ 
+ /* The one mode the display offers. macOS takes the size it is given at boot. */
+ static uint32_t display_w = 1920, display_h = 1080;
++/* One active virtual Mac. Record boot observations without exposing guest memory. */
++static uint32_t panel_signals;
++uint32_t hv_pvg_lite_panel_status(void) { return __atomic_load_n(&panel_signals, __ATOMIC_ACQUIRE); }
++static void signal_panel(uint32_t bit) {
++    if (!(hv_pvg_lite_panel_status() & bit))
++        __atomic_fetch_or(&panel_signals, bit, __ATOMIC_RELEASE);
++}
+ /* The panel's real size, when known: macOS works out the pixel density from it and
+    picks HiDPI (2x) for a Retina-dense panel, as on a real Mac. 0 = the old 400 mm. */
+ static uint32_t display_mm_w, display_mm_h;
+@@ -189,6 +196,9 @@ static void configure_refresh(HvPvgLite *p, uint8_t *page) {
+ /* The virtual panel and its digitizer must agree on the physical axes. */
+ uint32_t hv_pvg_lite_panel_mm(void) {
+     if (display_mm_w && display_mm_h) return display_mm_h << 16 | display_mm_w;
++    /* BlkDev9's built-in panel dimensions. Explicit Retina metrics above
++       take precedence. The digitizer uses the same axes as the display. */
++    if (hv_pvg_lite_panel_status() & 1) return (198u << 16) | 302u;
+     return ((display_w ? 400 * display_h / display_w : 225) << 16) | 400;
+ }
+ 
+@@ -198,6 +208,7 @@ uint32_t hv_pvg_lite_panel_mm(void) {
+ int hv_pvg_lite_native_island(HvPvgLite *p, int requested) {
+     if (!p) return 0;
+     p->native_island = requested && display_w == 2752 && display_h == 2064;
++    __atomic_store_n(&panel_signals, (uint32_t)p->native_island, __ATOMIC_RELEASE);
+     if (p->native_island)
+         fprintf(stderr, "iDream: built-in DisplayID 0xa06e 2752x2064 center x=1376\n");
+     return p->native_island;
+@@ -206,11 +217,17 @@ int hv_pvg_lite_native_island(HvPvgLite *p, int requested) {
+ static void island_attributes(HvPvgLite *p) {
+     if (!p->native_island || p->old_driver || !p->display_pa || (p->display_pa & 0x3fff)) return;
+     uint8_t *d = hv_phys_ptr(p->m, p->display_pa, 0x4000);
+-    if (!d || __atomic_load_n((uint32_t *)(d + 0x7c), __ATOMIC_ACQUIRE) != 0) return;
++    if (!d) return;
++    uint32_t n = __atomic_load_n((uint32_t *)(d + 0x7c), __ATOMIC_ACQUIRE);
++    if (n >= 2) return;
++    /* Some boots leave just our first tag. Never replace an unrelated list. */
++    if (n == 1 && (*(uint32_t *)(d + 0x80) != 0xc00 ||
++                   *(uint32_t *)(d + 0xc00) != ((1u << 16) | 16))) return;
+     const uint32_t attr[] = { (1u << 16) | 16, 1, (1u << 16) | 55, 0xa06e };
+     memcpy(d + 0xc00, attr, sizeof attr);
+     *(uint32_t *)(d + 0x80) = 0xc00;
+     __atomic_store_n((uint32_t *)(d + 0x7c), 2, __ATOMIC_RELEASE);
++    signal_panel(2);
+ }
+ 
+ static void display_set_page(HvPvgLite *p, uint64_t pa) {
+@@ -250,6 +267,7 @@ static void display_set_page(HvPvgLite *p, uint64_t pa) {
+ static void display_ack(HvPvgLite *p, uint32_t seq) {
+     uint8_t *d = p->display_pa ? hv_phys_ptr(p->m, p->display_pa, 0x4000) : NULL;
+     if (!d) return;
++    if (p->native_island && !p->old_driver) signal_panel(4);
+     *(uint32_t *)(d + 0xfbc) = seq;
+     d[0xfa9] = 0;
+     *(uint32_t *)(d + 0xfc0) = 2;
+@@ -861,6 +879,7 @@ static uint64_t gfx_read(void *opaque, uint64_t off, unsigned size) {
+         break;
+     case 0x122c: v = 1; break;
+     case 0x1234:
++        if (p->native_island && !p->old_driver) signal_panel(8);
+         v = p->native_island && !p->old_driver ? 1 : p->regs[(off - 0x1000) / 4];
+         break;
+     default:
+diff --git a/devices/pvg_lite.h b/devices/pvg_lite.h
+index f834b316377747f7cb02c4d5357b754d1b5251c6..dacb8fcf2c72c9092e8638cb1487d801e16c2645 100644
+--- a/devices/pvg_lite.h
++++ b/devices/pvg_lite.h
+@@ -64,6 +64,7 @@ int hv_pvg_trace_on(void);
+ int hv_pvg_lite_native_island(HvPvgLite *p, int requested);
+ void hv_pvg_lite_set_mode(uint32_t width, uint32_t height);
+ uint32_t hv_pvg_lite_panel_mm(void);
++uint32_t hv_pvg_lite_panel_status(void);
+ void hv_pvg_lite_set_size_mm(uint32_t width_mm, uint32_t height_mm);
+ 
+ /* Instant resume (host/snapshot.c). State blobs: called with out NULL they return the size needed. */
+diff --git a/host/dt_fixup.c b/host/dt_fixup.c
+index a0a635fd2ae3b0875b6872e295037d98f94ba6a3..3d4da7437536f498d4aaa2a5f4360f1e2b040b1f 100644
+--- a/host/dt_fixup.c
++++ b/host/dt_fixup.c
+@@ -28,6 +28,13 @@
+ 
+ static uint8_t *ram;
+ static int panel_pending, panel_enabled;
++static _Atomic uint32_t panel_observed;
++uint32_t hv_dt_fixup_panel_status(void) { return atomic_load(&panel_observed); }
++static void panel_note(uint32_t bits) {
++    if (!bits || (atomic_load(&panel_observed) & bits) == bits) return;
++    atomic_fetch_or(&panel_observed, bits);
++    fprintf(stderr, "iDream: panel tree K114sAP observed=0x%x\n", (unsigned)atomic_load(&panel_observed));
++}
+ static uint64_t ram_size, ram_base;
+ static char want_name[32], want_model[32];
+ /* The machine's identity (hv_dt_fixup_set_identity): taken by start() and cleared there, so it
+@@ -210,7 +217,7 @@ static int identity_prop(const char *name, uint8_t *data, uint32_t len, uint32_t
+ }
+ 
+ static const char *board_for_model(const char *model, char *board_up, size_t up_sz, char *board_lo, size_t lo_sz) {
+-    const char *board = "J714sAP";
++    const char *board = panel_enabled ? ISLAND_BOARD : "J714sAP";
+     if (model && !strcmp(model, "Mac17,3")) board = "J713sAP";
+     else if (model && !strcmp(model, "Mac17,4")) board = "J715sAP";
+     else if (model && !strcmp(model, "Mac17,5")) board = "J714cAP";
+@@ -256,10 +263,52 @@ static int replace_compatible(uint8_t *data, uint32_t len, const char *model) {
+     return 1;
+ }
+ 
++static const char *adt_node_name(const uint8_t *p, uint64_t avail);
++
++/* Consume target-type so the ordinary model path cannot overwrite the board.
++   Never change property lengths. Restrict chip and panel keys to /product. */
++static int apply_panel_field(const char *name, uint8_t *data, uint32_t size,
++                             int root, int product, int *changed) {
++    if (!panel_enabled) return 0;
++    if (!strcmp(name,"target-type")) {
++        if (patch_real && size >= sizeof ISLAND_BOARD && size <= 128) {
++            *changed += panel_string(data,size,ISLAND_BOARD);
++            panel_note(1);
++        }
++        return 1;
++    }
++    if (root && !strcmp(name,"compatible")) {
++        if (patch_real) {
++            static const char pair[] = ISLAND_BOARD "\0" ISLAND_MODEL;
++            *changed += panel_compatible(data,size);
++            if (size >= sizeof pair && !memcmp(data,pair,sizeof pair)) panel_note(2);
++        }
++        return 1;
++    }
++    if (product && patch_real) {
++        if (!strcmp(name,"product-soc-name")) {
++            if (size >= sizeof "Apple M5 Pro" && size <= 128) {
++                *changed += panel_string(data,size,"Apple M5 Pro");
++                panel_note(4);
++            }
++            return 1;
++        }
++        uint32_t bits = 0;
++        int n = panel_product(name,data,size,&bits);
++        panel_note(bits);
++        *changed += n;
++        if (n || bits) return 1;
++    }
++    return 0;
++}
++
+ static uint64_t adt_walk(uint8_t *p, uint64_t avail, int depth, int *changed, int apply) {
+     if (depth > 64 || avail < 8) return 0;
+     uint32_t nprop = le32(p), nchild = le32(p + 4);
+     if (nprop > 4096 || nchild > 4096) return 0;
++    const char *node = apply && panel_enabled && depth == 1 ? adt_node_name(p,avail) : NULL;
++    int product = node && !strcmp(node,"product");
++    if (apply && panel_enabled && patch_real && depth == 0) panel_note(128);
+     uint64_t off = 8;
+     for (uint32_t i = 0; i < nprop; i++) {
+         if (off + 36 > avail) return 0;
+@@ -269,6 +318,10 @@ static uint64_t adt_walk(uint8_t *p, uint64_t avail, int depth, int *changed, in
+         if (size > avail - off) return 0;
+         uint32_t taken = size;
+         if (apply && memchr(name, 0, 32)) {
++            if (apply_panel_field(name,p+off,size,depth==0,product,changed)) {
++                off += (size + 3) & ~3u;
++                continue;
++            }
+             char board_up[16], board_lo[16];
+             board_for_model(want_model, board_up, sizeof board_up, board_lo, sizeof board_lo);
+             /* target-type and /chosen product-type properties hold the model identifier
+@@ -316,7 +369,7 @@ static const char *adt_node_name(const uint8_t *p, uint64_t avail) {
+         uint32_t size = le32(p + off + 32) & 0x7fffffff;
+         off += 36;
+         if (size > avail - off) return NULL;
+-        if (memchr(pname, 0, 32) && !strcmp(pname, "name")) return (const char *)(p + off);
++        if (memchr(pname, 0, 32) && !strcmp(pname, "name") && memchr(p+off,0,size)) return (const char *)(p + off);
+         off += (size + 3) & ~3u;
+     }
+     return NULL;
+@@ -464,6 +517,8 @@ int hv_dt_fixup_blob(uint8_t *b, uint64_t avail) {
+         p += (len + 3) & ~3u;
+         if (p > stop) break;
+         const char *pname = (const char *)(strings + nameoff);
++        if (panel_enabled && patch_real && depth==1) panel_note(128);
++        if (apply_panel_field(pname,data,len,depth==1,depth==2 && in_product,&changed)) continue;
+         if (want_model[0] && (!strcmp(pname, "target-type") || (depth == 1 && !strcmp(pname, "model")) ||
+                               !strcmp(pname, "prtp") || !strcmp(pname, "fdr-product-type") ||
+                               !strcmp(pname, "sub-product-type"))) {
+@@ -494,6 +549,7 @@ int hv_dt_fixup_start(uint8_t *r, uint64_t size, uint64_t base, const char *prod
+     wait_thread_done(); /* never re-point ram under a thread that still reads the old one */
+     panel_enabled = panel_pending && model_id && !strcmp(model_id, "Mac17,13");
+     panel_pending = 0;
++    atomic_store(&panel_observed, 0);
+     ram = r;
+     ram_size = size;
+     ram_base = base;
+@@ -592,26 +648,6 @@ static int patch_final(void) {
+         if (bound > ram_size - final_off) bound = ram_size - final_off;
+         int ch = adt_patch(ram + final_off, bound, bound, &span);
+         if (ch < 0) return 0;
+-        /* Only the final published Apple tree qualifies. Do not change
+-           templates, scanned copies, or a guest with no room for the panel. */
+-        if (panel_enabled && have_final_ba_off && have_final_len_off && span <= (1u << 20)) {
+-            uint64_t pos = 0;
+-            uint8_t *node = adt_find_path(ram + final_off, span, "/product", &pos);
+-            if (node && pos < span) {
+-                uint64_t limit = ram_size - final_off;
+-                if (limit > span + 296) limit = span + 296;
+-                uint64_t used = span - pos;
+-                int applied = island_product(node, &used, limit - pos);
+-                if (applied > 0) {
+-                    span = pos + used;
+-                    ch += applied;
+-                    fprintf(stderr, "iDream: Mac17,13 panel properties applied (%d)\n", applied);
+-                } else if (applied < 0) {
+-                    fprintf(stderr, "iDream: island properties skipped, incompatible layout or insufficient space\n");
+-                }
+-                panel_enabled = 0;
+-            }
+-        }
+         /* A grown tree is longer than the length boot_args published: publish
+            the new length there too, or the kernel copies a tree missing its tail. */
+         if (span > final_pub_len && have_final_len_off) {
+diff --git a/host/dt_fixup.h b/host/dt_fixup.h
+index 4a49e99ccfac731d2aef24e777c59ee09399ba32..c5ae1c53b353feb41a7827294c698bdfb6600352 100644
+--- a/host/dt_fixup.h
++++ b/host/dt_fixup.h
+@@ -31,6 +31,7 @@ int hv_dt_fixup_start(uint8_t *ram, uint64_t ram_size, uint64_t ram_base, const
+    is left alone, so this adds nothing a firmware does not already carry. The installer keeps the
+    stock identity. Call before hv_dt_fixup_start; it applies to that start only, so a later machine
+    does not inherit it. */
++uint32_t hv_dt_fixup_panel_status(void);
+ void hv_dt_fixup_native_island(int enabled);
+ void hv_dt_fixup_set_identity(const HvPlatformId *id);
+ /* Start the background scan thread (does not stall the guest's CPU). */
+diff --git a/host/native_island.h b/host/native_island.h
+index af99242e643ef737e457586ce4dc792d2230eb3f..79d53dab54bbc47a6437326e7fcea7a3e9b23d4e 100644
+--- a/host/native_island.h
++++ b/host/native_island.h
+@@ -1,86 +1,58 @@
+ #ifndef IDREAM_NATIVE_ISLAND_H
+ #define IDREAM_NATIVE_ISLAND_H
+-/* Mac17,13 panel values from BlkDev9/Henge a2e3079, host/dt_fixup.c.
+-   These describe the panel family. The framebuffer remains 2752 x 2064.
+-   The caller supplies only the /product node of a measured final tree. */
++/* Panel profile based on BlkDev9/Henge a2e3079. Only use existing
++   properties. Moving a node while the firmware reads it can panic macOS. */
+ #include <stdint.h>
+ #include <string.h>
+ 
+-static inline uint32_t island_read32(const uint8_t *at) {
+-    uint32_t v;
+-    memcpy(&v, at, sizeof v);
+-    return v;
++#define ISLAND_BOARD "K114sAP"
++#define ISLAND_MODEL "Mac17,13"
++
++static inline int panel_string(uint8_t *dst, uint32_t size, const char *value) {
++    size_t n = strlen(value)+1;
++    if (size < n || size > 128) return 0;
++    if (!memcmp(dst,value,n)) return 0;
++    memset(dst,0,size);
++    memcpy(dst,value,n);
++    return 1;
++}
++
++/* Preserve the final platform family and every byte outside the slot. */
++static inline int panel_compatible(uint8_t *data, uint32_t size) {
++    static const char stock[] = "vma2macosap\0VirtualMac2,1";
++    static const char upper[] = "VMA2MACOSAP\0VirtualMac2,1";
++    static const char panel[] = ISLAND_BOARD "\0" ISLAND_MODEL;
++    if (size <= sizeof stock || size > 256 ||
++        (memcmp(data,stock,sizeof stock) && memcmp(data,upper,sizeof upper))) return 0;
++    uint8_t *tail = data + sizeof stock;
++    uint8_t *end = memchr(tail,0,size-sizeof stock);
++    if (!end || end == tail) return 0;
++    for (uint8_t *p=end+1; p<data+size; ++p) if (*p) return 0;
++    size_t n = (size_t)(end-tail)+1;
++    memmove(data+sizeof panel,tail,n);
++    memcpy(data,panel,sizeof panel);
++    memset(data+sizeof panel+n,0,size-sizeof panel-n);
++    return 1;
+ }
+ 
+-/* Validate every slot and all space before writing. Never resize existing
+-   properties. Return -1 for an incompatible tree, 0 for an identical one. */
+-static inline int island_product(uint8_t *node, uint64_t *used, uint64_t room) {
+-    static const struct {
+-        const char *name;
+-        uint32_t size;
+-        uint32_t words[5];
+-    } fields[] = {
+-        {"partially-occluded-display", 4, {1}},
+-        {"has-round-cornered-mac-display", 4, {1}},
+-        {"oled-display", 4, {1}},
+-        {"supports-burnin-mitigation", 4, {1}},
+-        {"artwork-device-subtype", 4, {1986}},
+-        {"artwork-scale-factor", 4, {2}},
+-        {"front-cam-offset-from-center", 20, {0, 0x2ae1, 0xe2, 0x64, 0}},
++/* Mark the properties actually present, including those already correct. */
++static inline int panel_product(const char *name, uint8_t *data, uint32_t len, uint32_t *seen) {
++    static const struct { const char *key; uint32_t flag, size, words[5]; } fields[] = {
++        {"partially-occluded-display",8,4,{1}},
++        {"artwork-scale-factor",16,4,{2}},
++        {"artwork-device-subtype",32,4,{1986}},
++        {"front-cam-offset-from-center",64,20,{0,0x2ae1,0xe2,0x64,0}},
++        {"has-round-cornered-mac-display",0,4,{1}},
++        {"oled-display",0,4,{1}},
++        {"supports-burnin-mitigation",0,4,{1}}
+     };
+-    enum { count = sizeof fields / sizeof fields[0] };
+-    if (!node || !used || *used > room || *used < 8 || room > (1u << 21)) return -1;
+-    uint32_t n = island_read32(node);
+-    if (!n || n > 4096) return -1;
+-    uint8_t *slot[count] = {0};
+-    uint64_t end = 8;
+-    int product = 0;
+-    for (uint32_t i = 0; i < n; ++i) {
+-        if (*used - end < 36 || !memchr(node + end, 0, 32)) return -1;
+-        const char *key = (const char *)node + end;
+-        uint32_t len = island_read32(node + end + 32) & 0x7fffffff;
+-        end += 36;
+-        uint64_t span = ((uint64_t)len + 3) & ~3ull;
+-        if (span > *used - end) return -1;
+-        if (!strcmp(key, "name")) {
+-            if (product || len < 8 || memcmp(node + end, "product", 8)) return -1;
+-            product = 1;
+-        }
+-        for (int k = 0; k < count; k++) {
+-            if (strcmp(key, fields[k].name)) continue;
+-            if (slot[k] || len != fields[k].size) return -1;
+-            slot[k] = node + end;
+-        }
+-        end += span;
+-    }
+-    if (!product) return -1;
+-    uint32_t extra = 0, added = 0;
+-    for (int k = 0; k < count; ++k)
+-        if (!slot[k]) { extra += 36 + fields[k].size; ++added; }
+-    if (n + added > 4096 || extra > room - *used) return -1;
+-    for (uint32_t i = 0; i < extra; ++i) if (node[*used + i]) return -1;
+-    if (extra) {
+-        memmove(node + end + extra, node + end, *used - end);
+-        memset(node + end, 0, extra);
+-    }
+-    int changed = 0;
+-    for (int k = 0; k < count; ++k) {
+-        if (!slot[k]) {
+-            memcpy(node + end, fields[k].name, strlen(fields[k].name));
+-            memcpy(node + end + 32, &fields[k].size, 4);
+-            slot[k] = node + end + 36;
+-            end += 36 + fields[k].size;
+-        }
+-        if (memcmp(slot[k], fields[k].words, fields[k].size)) {
+-            memcpy(slot[k], fields[k].words, fields[k].size);
+-            ++changed;
+-        }
+-    }
+-    if (extra) {
+-        n += added;
+-        memcpy(node, &n, 4);
+-        *used += extra;
++    for (size_t i=0; i<sizeof fields/sizeof *fields; i++) {
++        if (strcmp(name,fields[i].key) || len != fields[i].size) continue;
++        *seen |= fields[i].flag;
++        if (!memcmp(data,fields[i].words,len)) return 0;
++        memcpy(data,fields[i].words,len);
++        return 1;
+     }
+-    return changed;
++    return 0;
+ }
+ #endif
+diff --git a/ios/Henge/Info.plist b/ios/Henge/Info.plist
+index 82caafa212c018e3e378a8642f92fd8bbe1c2302..154d669c127a32b1e2a16de7d8018069a433ae93 100644
+--- a/ios/Henge/Info.plist
++++ b/ios/Henge/Info.plist
+@@ -41,7 +41,7 @@
+ 		</dict>
+ 	</array>
+ 	<key>CFBundleVersion</key>
+-	<string>12</string>
++	<string>13</string>
+ 	<key>GCSupportsGameMode</key>
+ 	<true/>
+ 	<key>LSApplicationCategoryType</key>
+diff --git a/ios/Henge/Native/henge-vm.c b/ios/Henge/Native/henge-vm.c
+index 1402c5105da81b8ba156c0296e1d908e4b6e88d1..b74de156a2a716340a1b961a422291162b0b8d21 100644
+--- a/ios/Henge/Native/henge-vm.c
++++ b/ios/Henge/Native/henge-vm.c
+@@ -1,4 +1,5 @@
+ #include "pvg_lite.h"
++#include "dt_fixup.h"
+ #include "share.h"
+ #include "net_slirp.h"
+ #include <sys/mman.h>
+@@ -33,6 +34,9 @@ static _Atomic int state;
+ static int exit_reason, exit_outcome;
+ static pthread_rwlock_t api_lock = PTHREAD_RWLOCK_INITIALIZER;
+ static _Atomic uint64_t generation;
++uint32_t henge_vm_native_panel_status(void) {
++    return hv_dt_fixup_panel_status() | (hv_pvg_lite_panel_status() << 8);
++}
+ static int native_island;
+ void henge_vm_set_native_island(int enabled) { native_island = !!enabled; }
+ static int installer_session;
+diff --git a/ios/Henge/Native/henge-vm.h b/ios/Henge/Native/henge-vm.h
+index 4c934e74f545ef5a87e5d059001b9037850aa246..b38bb3ce940ab3fd26b93d36f68ad280ab23eeb2 100644
+--- a/ios/Henge/Native/henge-vm.h
++++ b/ios/Henge/Native/henge-vm.h
+@@ -94,6 +94,7 @@ int henge_vm_camera_push(const uint8_t *jpeg, uint32_t len);
+ 
+ 
+ /* The size macOS is told its screen is. Before henge_vm_boot. */
++uint32_t henge_vm_native_panel_status(void);
+ void henge_vm_set_native_island(int enabled);
+ void henge_vm_set_display(uint32_t width, uint32_t height);
+ /* What the guest's About This Mac says, for the next boot (NULL leaves the vmapple
+diff --git a/ios/Henge/NativeIslandSettings.swift b/ios/Henge/NativeIslandSettings.swift
+index 9cecad56ede223acb62d3b8b9b220e7244c6a1f1..b6c0dbe17a0ddb1a8e65493b9b9b71d4444c5fd6 100644
+--- a/ios/Henge/NativeIslandSettings.swift
++++ b/ios/Henge/NativeIslandSettings.swift
+@@ -28,7 +28,7 @@ struct NativeIslandSettings: View {
+                     .disabled(locked || InstantResume.hasSave(for: mac) || (!mac.supportsNativeIsland && !requested))
+                     .accessibilityIdentifier("native-m4-island")
+                 Text(mac.supportsNativeIsland
+-                    ? "Requests a built-in display at 2752 × 2064. macOS controls the top-center cutout. Apply after a full shutdown. Use a test copy."
++                    ? "Requests the K114sAP board and built-in panel at 2752 × 2064. macOS decides whether to show the island. Cold boot a test copy and check Session Details."
+                     : "Inactive. Requires macOS 27, the Mac17,13 profile and iPad Pro 13″ at 100% or native Retina. Your Mac identity stays unchanged.")
+                     .font(.system(size: 13)).foregroundStyle(Desk.dim)
+                 if InstantResume.hasSave(for: mac) {
+@@ -38,3 +38,21 @@ struct NativeIslandSettings: View {
+         }
+     }
+ }
++
++
++struct NativePanelDetails: View {
++    let flags: UInt32
++
++    var body: some View {
++        Section("Dynamic Island · panel diagnostics") {
++            LabeledContent("Board target", value: flags & 1 != 0 ? "K114sAP" : "Unconfirmed")
++            LabeledContent("Board and model list", value: flags & 2 != 0 ? "Matched" : "Unconfirmed")
++            LabeledContent("Guest chip label", value: flags & 4 != 0 ? "Apple M5 Pro" : "Unconfirmed")
++            LabeledContent("Cutout flag", value: flags & 8 != 0 ? "Present" : "Unconfirmed")
++            LabeledContent("Display ID", value: flags & 512 != 0 ? "0xa06e published" : "Unconfirmed")
++            LabeledContent("Display mode", value: flags & 1024 != 0 ? "Acknowledged" : "Unconfirmed")
++            Text("Boot observations 0x" + String(flags, radix: 16) + ". These describe the virtual hardware. macOS draws the menu bar.")
++                .font(.footnote).foregroundStyle(.secondary)
++        }
++    }
++}
+diff --git a/ios/Henge/SessionView.swift b/ios/Henge/SessionView.swift
+index c101911b50043a8ac6ccabd5c4b4a62d3b7a3c92..3625a888940d61973fcf2f680525e335fabda18b 100644
+--- a/ios/Henge/SessionView.swift
++++ b/ios/Henge/SessionView.swift
+@@ -58,6 +58,7 @@ struct SessionView: View {
+     @State private var manualError: String?
+     @State private var pauseRequested = false
+     @State private var processSample = ""
++    @State private var panelFlags: UInt32 = 0
+     @AppStorage(EngineTuning.heatTraceKey) private var activityEnabled = false
+     @State private var zoomCentre = CGPoint(x: 0.5, y: 0.5) // where the zoomed view is, 0...1 of the Mac's screen
+     @State private var map: UIImage?
+@@ -884,6 +885,9 @@ struct SessionView: View {
+                     Text(L10n.text("Adjusts front UVC webcam resolution sent to macOS. 1080p is crispest; 720p/480p saves bandwidth."))
+                         .font(.footnote).foregroundStyle(.secondary)
+                 }
++                if (runningMac ?? mac).nativeIslandEnabled {
++                    NativePanelDetails(flags: panelFlags)
++                }
+                 Section(L10n.text("Display")) {
+                     Text("Controls start hidden. Tap halfway down the right edge to show them.")
+                         .font(.footnote).foregroundStyle(.secondary)
+@@ -1176,7 +1180,9 @@ struct SessionView: View {
+             Machines.shared.update(configuredMac)
+             runningMac = configuredMac
+         }
+-        henge_vm_set_native_island(configuredMac.nativeIslandEnabled ? 1 : 0)
++        let observePanel = configuredMac.nativeIslandEnabled
++        panelFlags = 0
++        henge_vm_set_native_island(observePanel ? 1 : 0)
+         if configuredMac.nativeIslandEnabled {
+             HengeLog.log("display", "Native Island requested, guest Mac17,13 at 2752x2064")
+         }
+@@ -1298,6 +1304,13 @@ struct SessionView: View {
+                 break
+             }
+             tick += 1
++            if observePanel {
++                let observed = henge_vm_native_panel_status()
++                if observed != panelFlags {
++                    panelFlags = observed
++                    HengeLog.log("display", "Native panel observations 0x" + String(observed, radix: 16))
++                }
++            }
+             let report = tick % 10 == 0
+             if showDetails || report {
+                 let now = ProcessInfo.processInfo.systemUptime, blocks = henge_vm_blocks()
+diff --git a/ios/HengeJITHelper/Info.plist b/ios/HengeJITHelper/Info.plist
+index a2ec09a0d10a01884687d5f7a94e643fb995a194..b0382c54d863129c707f1a225e930d1de7ddfee9 100644
+--- a/ios/HengeJITHelper/Info.plist
++++ b/ios/HengeJITHelper/Info.plist
+@@ -23,7 +23,7 @@
+ 	<key>CFBundleShortVersionString</key>
+ 	<string>0.0.2</string>
+ 	<key>CFBundleVersion</key>
+-	<string>12</string>
++	<string>13</string>
+ 	<key>NSBonjourServices</key>
+ 	<array>
+ 		<string>_remotepairing._tcp</string>
+diff --git a/tests/test_dt_fixup.c b/tests/test_dt_fixup.c
+index b9b45adaa2478cc2767db17db6735887f22002e2..bad2d6b7d86151c4da3589341002c5aa60b499f3 100644
+--- a/tests/test_dt_fixup.c
++++ b/tests/test_dt_fixup.c
+@@ -619,9 +619,9 @@ static void test_final_display(void) {
+         CHECK(hv_dt_fixup_start(memory, size, 0x80000000, "MacBook Pro 14-inch", "Mac17,13") == 1);
+         for (int i=0; i<4; ++i) hv_dt_fixup_poll();
+         uint32_t published = (uint32_t)args[13];
+-        CHECK(published == apos + (enabled ? 296u : 0u));
++        CHECK(published == apos);
+         if (published > size - 0x8000) abort();
+-        CHECK(!!memmem(memory+0x8000, published, "partially-occluded-display", 26) == enabled);
++        CHECK(!memmem(memory+0x8000, published, "partially-occluded-display", 26));
+         CHECK(memmem(memory+0x8000, published, "arm-io,vmapple1", 15));
+         CHECK(memmem(memory+0x8000, published, "chosen", 6));
+         hv_dt_fixup_stop();
+@@ -629,7 +629,68 @@ static void test_final_display(void) {
+     }
+ }
+ 
++/* Regression for a native M4 boot with one scan, a 10-byte target-type,
++   lower-case compatible list, and a second tree copy. */
++static void test_panel_first_scan(void) {
++    static const char pair[] = "vma2macosap\0VirtualMac2,1\0AppleVirtualPlatformARM";
++    static const char result[] = "K114sAP\0Mac17,13\0AppleVirtualPlatformARM";
++    for (int slots=0;slots<=1;++slots) {
++        apos=0;
++        memset(adt,0,sizeof adt);
++        a_u32(3); a_u32(2);
++        a_prop("model","VirtualMac2,1",14);
++        a_prop("target-type","Mac17,13\0",10);
++        a_prop("compatible",pair,sizeof pair);
++        a_u32(2+slots); a_u32(0);
++        a_prop("name","product",8);
++        a_prop("product-soc-name","Apple M1 (Virtual)",19);
++        if (slots) a_prop("partially-occluded-display","\0\0\0",4);
++        a_u32(2); a_u32(0);
++        a_prop("name","arm-io",7);
++        a_prop("compatible",pair,sizeof pair);
++        const size_t size=0x20000;
++        uint8_t *memory=calloc(1,size);
++        if (!memory) abort();
++        memcpy(memory+0x8000,adt,apos);
++        memcpy(memory+0xc000,adt,apos);
++        uint64_t *args=(uint64_t *)(memory+0x1000);
++        args[0]=2|(2<<16); args[1]=0xfffffe0000000000ull;
++        args[2]=0x80000000; args[3]=size;
++        args[12]=args[1]+0x8000; args[13]=apos;
++        hv_dt_fixup_native_island(1);
++        CHECK(hv_dt_fixup_start(memory,size,0x80000000,"MacBook Pro 14-inch","Mac17,13")==1);
++        hv_dt_fixup_poll();
++        CHECK((uint32_t)args[13]==apos);
++        CHECK(hv_dt_fixup_panel_status()==(uint32_t)(0x87+(slots?8:0)));
++        CHECK(hv_dt_fixup_tree(0xc000,apos)==1);
++        for (int i=0;i<2;i++) {
++            uint8_t *t=memory+0x8000+0x4000*i;
++            CHECK(memmem(t,apos,result,sizeof result));
++            CHECK(memmem(t,apos,pair,sizeof pair));
++            CHECK(memmem(t,apos,"Apple M5 Pro",12));
++            CHECK(!memcmp(t+8+36+16+36,"K114sAP",8));
++            CHECK(t[apos]==0);
++        }
++        hv_dt_fixup_stop();
++        free(memory);
++    }
++    b_reset();
++    b_begin("");
++    b_prop_slot("target-type","vma2macosap",12);
++    b_prop_bytes("compatible",(const uint8_t*)pair,sizeof pair);
++    b_begin("product");
++    b_prop_slot("product-soc-name","Apple M1 (Virtual)",20);
++    b_end(); b_end(); b_finish();
++    hv_dt_fixup_native_island(1);
++    CHECK(hv_dt_fixup_start(blob,sizeof blob,0,"MacBook Pro 14-inch","Mac17,13")==1);
++    CHECK(hv_dt_fixup_tree(0,get32(blob+4))==1);
++    CHECK(memmem(blob,get32(blob+4),result,sizeof result));
++    CHECK(hv_dt_fixup_panel_status()==0x87);
++    hv_dt_fixup_stop();
++}
++
+ int main(void) {
++    test_panel_first_scan();
+     test_final_display();
+     test_identity_props();
+     test_identity_short_serial();
+diff --git a/tests/test_island_page.py b/tests/test_island_page.py
+index 611b4a1a8dae96aa78d05085b195ec2afde0595b..9419bc00c639de310c8e0c9322991bdc830ae79f 100644
+--- a/tests/test_island_page.py
++++ b/tests/test_island_page.py
+@@ -17,7 +17,7 @@ static void *hv_phys_ptr(void *m,uint64_t addr,size_t len) {
+ static uint32_t word(unsigned off) { uint32_t v; memcpy(&v,page+off,4); return v; }
+ """
+ src=Path('devices/pvg_lite.c').read_text()
+-code=src[src.index('static uint32_t display_w ='):src.index('static void display_ack(')]
++code=src[src.index('static uint32_t display_w ='):src.index('static int task_read(',src.index('static void display_ack('))]
+ test=r"""
+ int main(void) {
+     for(int enable=0;enable<=1;enable++)
+@@ -35,7 +35,8 @@ int main(void) {
+         display_set_page(&chip,0x4000);
+         assert(word(0x210)==(2064u<<16|2752) && word(0x208)==1);
+         assert(word(0x214)==(unsigned)hz<<16);
+-        assert(word(0x14)==(retina?(199u<<16|265):(300u<<16|400)));
++        assert(word(0x14)==(retina?(199u<<16|265):enable?(198u<<16|302):(300u<<16|400)));
++        assert(word(0x14)==hv_pvg_lite_panel_mm());
+         assert(word(0xa10)==0x3f800000 && word(0xa24)==0x3f800000 && word(0xa38)==0x3f800000);
+         if (!enable || legacy) {
+             assert(!word(0x60) && !word(0x7c));
+@@ -48,6 +49,15 @@ int main(void) {
+         island_attributes(&chip);
+         assert(word(0x7c)==2 && word(0x210)==(2064u<<16|2752));
+         assert(word(0x214)==(unsigned)hz<<16);
++        display_ack(&chip,1);
++        assert(hv_pvg_lite_panel_status()==7);
++        *((uint32_t *)(page+0x7c))=1;
++        island_attributes(&chip);
++        assert(word(0x7c)==2);
++        *((uint32_t *)(page+0x7c))=1;
++        *((uint32_t *)(page+0x80))=0xb00;
++        island_attributes(&chip);
++        assert(word(0x7c)==1 && word(0x80)==0xb00);
+         unsigned width=word(0x210)&65535;
+         assert(width/2==1376 && (width-118)/2==1317);
+     }
+diff --git a/tests/test_island_product.c b/tests/test_island_product.c
+index a45398e7d37b194c6a217c53a8d993dcb9cecf78..7a94a2e08d167b6a2dbfd4aa5a7edffa30f5f848 100644
+--- a/tests/test_island_product.c
++++ b/tests/test_island_product.c
+@@ -1,32 +1,33 @@
+-#include <stdio.h>
+ #include <assert.h>
++#include <stdio.h>
+ #include "native_island.h"
++
+ int main(void) {
+-    uint8_t buf[512] = {1}, backup[512];
+-    memcpy(buf+8,"name",5);
+-    buf[40] = 8;
+-    memcpy(buf+44,"product",8);
+-    memcpy(buf+52,"following child",16);
+-    uint64_t used = 68;
+-    memcpy(backup,buf,sizeof buf);
+-    for (int i=0;i<296;++i) {
+-        assert(island_product(buf,&used,used+i)==-1);
+-        assert(!memcmp(backup,buf,sizeof buf) && used==68);
++    uint8_t dst[64] = {0};
++    uint32_t fields=0;
++    assert(panel_product("partially-occluded-display",dst,4,&fields)==1 && fields==8);
++    assert(panel_product("partially-occluded-display",dst,4,&fields)==0);
++    assert(panel_product("artwork-scale-factor",dst+4,4,&fields)==1 && dst[4]==2);
++    assert(panel_product("artwork-device-subtype",dst+8,4,&fields)==1 && dst[8]==194 && dst[9]==7);
++    assert(panel_product("front-cam-offset-from-center",dst+12,20,&fields)==1 && fields==120);
++    assert(dst[16]==0xe1 && dst[17]==0x2a && dst[32]==0);
++    assert(!panel_product("artwork-scale-factor",dst,1,&fields) && dst[0]==1);
++    assert(!panel_product("other",dst,4,&fields) && dst[0]==1);
++    assert(!panel_string(dst,7,ISLAND_BOARD) && dst[0]==1);
++    assert(panel_string(dst,10,ISLAND_BOARD) && !memcmp(dst,"K114sAP\0",8));
++    static const char original[]="vma2macosap\0VirtualMac2,1\0AppleVirtualPlatformARM";
++    static const char expected[]="K114sAP\0Mac17,13\0AppleVirtualPlatformARM";
++    for (unsigned size=0; size<sizeof original; ++size) {
++        memcpy(dst,original,sizeof original);
++        assert(!panel_compatible(dst,size) && !memcmp(dst,original,sizeof original));
+     }
+-    buf[363]=1;
+-    assert(island_product(buf,&used,sizeof buf)==-1 && used==68);
+-    buf[363]=0;
+-    assert(island_product(buf,&used,sizeof buf)==7 && used==364);
+-    assert(buf[0]==8 && !memcmp(buf+348,"following child",16));
+-    assert(island_read32(buf+88)==1 && island_read32(buf+248)==1986 && island_read32(buf+288)==2);
+-    assert(island_read32(buf+332)==0x2ae1);
+-    assert(island_product(buf,&used,used)==0);
+-    buf[88]=0;
+-    assert(island_product(buf,&used,used)==1 && buf[88]==1 && used==364);
+-    buf[84]=8;
+-    assert(island_product(buf,&used,sizeof buf)==-1);
+-    buf[84]=4;
+-    buf[44]='z';
+-    assert(island_product(buf,&used,sizeof buf)==-1);
+-    puts("Island product: bounded growth, sentinel, idempotence, correction and invalid layout passed");
++    memset(dst,0,sizeof dst);
++    memcpy(dst,original,sizeof original);
++    dst[52]=0x69;
++    assert(panel_compatible(dst,52)==1 && !memcmp(dst,expected,sizeof expected));
++    assert(dst[52]==0x69 && !panel_compatible(dst,52));
++    memcpy(dst,"VMA2MACOSAP",12);
++    memcpy(dst+12,original+12,sizeof original-12);
++    assert(panel_compatible(dst,52)==1 && !memcmp(dst,expected,sizeof expected));
++    puts("Panel: lowercase and uppercase slots, malformed lengths, 10-byte target, family and sentinel passed");
+ }
