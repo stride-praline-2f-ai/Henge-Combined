@@ -1,0 +1,628 @@
+diff --git a/devices/pvg_lite.c b/devices/pvg_lite.c
+index c14dd4f1a1c0064e862782523e480ac6470f5c2e..a25356df52a8dff42d42b5d91940504102882011 100644
+--- a/devices/pvg_lite.c
++++ b/devices/pvg_lite.c
+@@ -81,6 +81,7 @@ struct HvPvgLite {
+     int layer_set; /* an explicit NULL also overrides the renderer's Mac test layer */
+     uint32_t task_root[512]; /* page of each task's root, by the id in commands */
+     uint64_t task_objects[512], task_placement[512]; /* task offsets of its object lists */
++    int native_island; /* Immutable for this machine, also part of the snapshot identity. */
+     int old_driver; /* macOS 14's (and older?) GPU driver: object lists at a fixed place, compact surface descriptions */
+     uint8_t obj_seen[512][8192];
+     int tally;
+@@ -191,6 +192,27 @@ uint32_t hv_pvg_lite_panel_mm(void) {
+     return ((display_w ? 400 * display_h / display_w : 225) << 16) | 400;
+ }
+ 
++/* Adapted from BlkDev9/Henge a2e3079. Keep the original single mode,
++   physical touch axes, refresh interval and color matrix. macOS positions
++   its own cutout in this mode from the built-in panel description. */
++int hv_pvg_lite_native_island(HvPvgLite *p, int requested) {
++    if (!p) return 0;
++    p->native_island = requested && display_w == 2752 && display_h == 2064;
++    if (p->native_island)
++        fprintf(stderr, "iDream: built-in DisplayID 0xa06e 2752x2064 center x=1376\n");
++    return p->native_island;
++}
++
++static void island_attributes(HvPvgLite *p) {
++    if (!p->native_island || p->old_driver || !p->display_pa || (p->display_pa & 0x3fff)) return;
++    uint8_t *d = hv_phys_ptr(p->m, p->display_pa, 0x4000);
++    if (!d || __atomic_load_n((uint32_t *)(d + 0x7c), __ATOMIC_ACQUIRE) != 0) return;
++    const uint32_t attr[] = { (1u << 16) | 16, 1, (1u << 16) | 55, 0xa06e };
++    memcpy(d + 0xc00, attr, sizeof attr);
++    *(uint32_t *)(d + 0x80) = 0xc00;
++    __atomic_store_n((uint32_t *)(d + 0x7c), 2, __ATOMIC_RELEASE);
++}
++
+ static void display_set_page(HvPvgLite *p, uint64_t pa) {
+     uint8_t *d = hv_phys_ptr(p->m, pa, 0x4000);
+     if (!d) return;
+@@ -206,6 +228,10 @@ static void display_set_page(HvPvgLite *p, uint64_t pa) {
+     PUT32(0x20, 3);
+     PUTF(0x24, (float)width_mm);
+     PUTF(0x28, (float)height_mm);
++    if (p->native_island && !p->old_driver) {
++        PUT32(0x60, 1);
++        island_attributes(p);
++    }
+     PUT32(0x208, 1); /* one mode: */
+     PUT32(0x210, display_h << 16 | display_w);
+     configure_refresh(p, d);
+@@ -811,6 +837,7 @@ static void vblank(HvPvgLite *p) {
+ 
+ void hv_pvg_lite_poll(HvPvgLite *p) {
+     if (!p) return;
++    if (p->native_island) island_attributes(p); /* guest setup clears the list */
+     vblank(p);
+     uint32_t chans = p->chan_pending;
+     if (chans) {
+@@ -833,6 +860,9 @@ static uint64_t gfx_read(void *opaque, uint64_t off, unsigned size) {
+         v = __atomic_exchange_n(&p->status, 0, __ATOMIC_ACQ_REL);
+         break;
+     case 0x122c: v = 1; break;
++    case 0x1234:
++        v = p->native_island && !p->old_driver ? 1 : p->regs[(off - 0x1000) / 4];
++        break;
+     default:
+         if (off >= 0x1000 && off < 0x2000) v = p->regs[(off - 0x1000) / 4];
+         break;
+diff --git a/devices/pvg_lite.h b/devices/pvg_lite.h
+index 229661638a192dc0a436895e415ff6649a4cc47f..f834b316377747f7cb02c4d5357b754d1b5251c6 100644
+--- a/devices/pvg_lite.h
++++ b/devices/pvg_lite.h
+@@ -61,6 +61,7 @@ void hv_pvg_lite_complete(HvPvgLite *p, uint32_t channel, uint32_t stamp);
+ int hv_pvg_trace_on(void);
+ 
+ /* The size macOS is told its screen is. Set before the machine starts; default 1920 x 1080. */
++int hv_pvg_lite_native_island(HvPvgLite *p, int requested);
+ void hv_pvg_lite_set_mode(uint32_t width, uint32_t height);
+ uint32_t hv_pvg_lite_panel_mm(void);
+ void hv_pvg_lite_set_size_mm(uint32_t width_mm, uint32_t height_mm);
+diff --git a/host/dt_fixup.c b/host/dt_fixup.c
+index 664f9657a841bcca23858a4c7d66c4e4b4cdecdd..a0a635fd2ae3b0875b6872e295037d98f94ba6a3 100644
+--- a/host/dt_fixup.c
++++ b/host/dt_fixup.c
+@@ -2,6 +2,7 @@
+ #define _GNU_SOURCE
+ #endif
+ #include "dt_fixup.h"
++#include "native_island.h"
+ 
+ #include <pthread.h>
+ #include <stdatomic.h>
+@@ -26,6 +27,7 @@
+ #define GIVE_UP 120.0
+ 
+ static uint8_t *ram;
++static int panel_pending, panel_enabled;
+ static uint64_t ram_size, ram_base;
+ static char want_name[32], want_model[32];
+ /* The machine's identity (hv_dt_fixup_set_identity): taken by start() and cleared there, so it
+@@ -490,6 +492,8 @@ static void wait_thread_done(void);
+ 
+ int hv_dt_fixup_start(uint8_t *r, uint64_t size, uint64_t base, const char *product_name, const char *model_id) {
+     wait_thread_done(); /* never re-point ram under a thread that still reads the old one */
++    panel_enabled = panel_pending && model_id && !strcmp(model_id, "Mac17,13");
++    panel_pending = 0;
+     ram = r;
+     ram_size = size;
+     ram_base = base;
+@@ -575,6 +579,8 @@ static int in_tracked_adt(uint64_t hoff) {
+ }
+ 
+ /* Rewrite the held final tree in its own format. */
++void hv_dt_fixup_native_island(int enabled) { panel_pending = !!enabled; }
++
+ static int patch_final(void) {
+     if (have_final_ba_off) patch_boot_args_cmdline(final_ba_off);
+     patch_real = 1; /* the final tree is this machine's, named by boot_args */
+@@ -586,10 +592,33 @@ static int patch_final(void) {
+         if (bound > ram_size - final_off) bound = ram_size - final_off;
+         int ch = adt_patch(ram + final_off, bound, bound, &span);
+         if (ch < 0) return 0;
++        /* Only the final published Apple tree qualifies. Do not change
++           templates, scanned copies, or a guest with no room for the panel. */
++        if (panel_enabled && have_final_ba_off && have_final_len_off && span <= (1u << 20)) {
++            uint64_t pos = 0;
++            uint8_t *node = adt_find_path(ram + final_off, span, "/product", &pos);
++            if (node && pos < span) {
++                uint64_t limit = ram_size - final_off;
++                if (limit > span + 296) limit = span + 296;
++                uint64_t used = span - pos;
++                int applied = island_product(node, &used, limit - pos);
++                if (applied > 0) {
++                    span = pos + used;
++                    ch += applied;
++                    fprintf(stderr, "iDream: Mac17,13 panel properties applied (%d)\n", applied);
++                } else if (applied < 0) {
++                    fprintf(stderr, "iDream: island properties skipped, incompatible layout or insufficient space\n");
++                }
++                panel_enabled = 0;
++            }
++        }
+         /* A grown tree is longer than the length boot_args published: publish
+            the new length there too, or the kernel copies a tree missing its tail. */
+         if (span > final_pub_len && have_final_len_off) {
+-            memcpy(ram + final_len_off, &span, 8);
++            /* The published length is a 32-bit field. Keep the adjacent
++               four bytes intact when appending display metadata. */
++            uint32_t published = (uint32_t)span;
++            memcpy(ram + final_len_off, &published, sizeof published);
+             final_pub_len = span;
+         }
+         if (span > final_len) final_len = span;
+diff --git a/host/dt_fixup.h b/host/dt_fixup.h
+index 6604498d9dc8871c9f5dc89ecc31eba03f72567b..4a49e99ccfac731d2aef24e777c59ee09399ba32 100644
+--- a/host/dt_fixup.h
++++ b/host/dt_fixup.h
+@@ -31,6 +31,7 @@ int hv_dt_fixup_start(uint8_t *ram, uint64_t ram_size, uint64_t ram_base, const
+    is left alone, so this adds nothing a firmware does not already carry. The installer keeps the
+    stock identity. Call before hv_dt_fixup_start; it applies to that start only, so a later machine
+    does not inherit it. */
++void hv_dt_fixup_native_island(int enabled);
+ void hv_dt_fixup_set_identity(const HvPlatformId *id);
+ /* Start the background scan thread (does not stall the guest's CPU). */
+ void hv_dt_fixup_run(void);
+diff --git a/host/native_island.h b/host/native_island.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..af99242e643ef737e457586ce4dc792d2230eb3f
+--- /dev/null
++++ b/host/native_island.h
+@@ -0,0 +1,86 @@
++#ifndef IDREAM_NATIVE_ISLAND_H
++#define IDREAM_NATIVE_ISLAND_H
++/* Mac17,13 panel values from BlkDev9/Henge a2e3079, host/dt_fixup.c.
++   These describe the panel family. The framebuffer remains 2752 x 2064.
++   The caller supplies only the /product node of a measured final tree. */
++#include <stdint.h>
++#include <string.h>
++
++static inline uint32_t island_read32(const uint8_t *at) {
++    uint32_t v;
++    memcpy(&v, at, sizeof v);
++    return v;
++}
++
++/* Validate every slot and all space before writing. Never resize existing
++   properties. Return -1 for an incompatible tree, 0 for an identical one. */
++static inline int island_product(uint8_t *node, uint64_t *used, uint64_t room) {
++    static const struct {
++        const char *name;
++        uint32_t size;
++        uint32_t words[5];
++    } fields[] = {
++        {"partially-occluded-display", 4, {1}},
++        {"has-round-cornered-mac-display", 4, {1}},
++        {"oled-display", 4, {1}},
++        {"supports-burnin-mitigation", 4, {1}},
++        {"artwork-device-subtype", 4, {1986}},
++        {"artwork-scale-factor", 4, {2}},
++        {"front-cam-offset-from-center", 20, {0, 0x2ae1, 0xe2, 0x64, 0}},
++    };
++    enum { count = sizeof fields / sizeof fields[0] };
++    if (!node || !used || *used > room || *used < 8 || room > (1u << 21)) return -1;
++    uint32_t n = island_read32(node);
++    if (!n || n > 4096) return -1;
++    uint8_t *slot[count] = {0};
++    uint64_t end = 8;
++    int product = 0;
++    for (uint32_t i = 0; i < n; ++i) {
++        if (*used - end < 36 || !memchr(node + end, 0, 32)) return -1;
++        const char *key = (const char *)node + end;
++        uint32_t len = island_read32(node + end + 32) & 0x7fffffff;
++        end += 36;
++        uint64_t span = ((uint64_t)len + 3) & ~3ull;
++        if (span > *used - end) return -1;
++        if (!strcmp(key, "name")) {
++            if (product || len < 8 || memcmp(node + end, "product", 8)) return -1;
++            product = 1;
++        }
++        for (int k = 0; k < count; k++) {
++            if (strcmp(key, fields[k].name)) continue;
++            if (slot[k] || len != fields[k].size) return -1;
++            slot[k] = node + end;
++        }
++        end += span;
++    }
++    if (!product) return -1;
++    uint32_t extra = 0, added = 0;
++    for (int k = 0; k < count; ++k)
++        if (!slot[k]) { extra += 36 + fields[k].size; ++added; }
++    if (n + added > 4096 || extra > room - *used) return -1;
++    for (uint32_t i = 0; i < extra; ++i) if (node[*used + i]) return -1;
++    if (extra) {
++        memmove(node + end + extra, node + end, *used - end);
++        memset(node + end, 0, extra);
++    }
++    int changed = 0;
++    for (int k = 0; k < count; ++k) {
++        if (!slot[k]) {
++            memcpy(node + end, fields[k].name, strlen(fields[k].name));
++            memcpy(node + end + 32, &fields[k].size, 4);
++            slot[k] = node + end + 36;
++            end += 36 + fields[k].size;
++        }
++        if (memcmp(slot[k], fields[k].words, fields[k].size)) {
++            memcpy(slot[k], fields[k].words, fields[k].size);
++            ++changed;
++        }
++    }
++    if (extra) {
++        n += added;
++        memcpy(node, &n, 4);
++        *used += extra;
++    }
++    return changed;
++}
++#endif
+diff --git a/host/vm.c b/host/vm.c
+index 0db81b1bc6f0504adcfb2c1c69aedc9d1aa78434..9559a2093a6460f8afe3bfe8319155ca56eec448 100644
+--- a/host/vm.c
++++ b/host/vm.c
+@@ -330,6 +330,9 @@ int hv_vm_create(const HvVmConfig *c, char *err, size_t errlen) {
+     if (hv_vmapple_load_rom(&board, c->rom) != 0) return fail(err, errlen, "Cannot read the ROM (AVPBooter.vmapple2.bin).");
+     hv_vmapple_reset_cpu(&board);
+     hv_legacy_vmm_configure(&m);
++    int island = board.pvg && hv_pvg_lite_native_island(board.pvg,
++        !c->installer && c->native_island && c->model_id && !strcmp(c->model_id, "Mac17,13"));
++    hv_dt_fixup_native_island(island);
+     hv_dt_fixup_set_identity(c->installer ? NULL : &id);
+     dt_fixup_on = !c->installer && hv_dt_fixup_start(board.ram, board.ram_size, VMAPPLE_MEM,
+                                                      c->product_name && *c->product_name ? c->product_name : id.product_name,
+diff --git a/host/vm.h b/host/vm.h
+index d2f538dbc91501ec497d33eb38f560e58aeccd1e..515e371079474eaa3abf94acef698bad63709fe2 100644
+--- a/host/vm.h
++++ b/host/vm.h
+@@ -19,6 +19,7 @@ typedef struct HvVmConfig {
+     int ncpus;
+     int log;                  /* m->log */
+     int no_net, no_sound;
++    int native_island; /* Opt-in native 13-inch M4 panel identity. */
+     int installer;            /* boot the ROM in DFU mode with the USB device port (installing macOS) */
+     /* What the guest says it is (NULL: the vmapple defaults). serial, model and
+        soc_name go through the config region; product_name, model_id and mlb are
+diff --git a/ios/Henge/Info.plist b/ios/Henge/Info.plist
+index 1b1a0086c2c54ff4fd4c37f5336a774d20cb4e06..82caafa212c018e3e378a8642f92fd8bbe1c2302 100644
+--- a/ios/Henge/Info.plist
++++ b/ios/Henge/Info.plist
+@@ -41,7 +41,7 @@
+ 		</dict>
+ 	</array>
+ 	<key>CFBundleVersion</key>
+-	<string>10</string>
++	<string>12</string>
+ 	<key>GCSupportsGameMode</key>
+ 	<true/>
+ 	<key>LSApplicationCategoryType</key>
+diff --git a/ios/Henge/InstantResume.swift b/ios/Henge/InstantResume.swift
+index 79b08aff55139cc87a068dedd106271dc1ce4a68..8987b8bc0bd607d8b040e057e88f28cc394efbba 100644
+--- a/ios/Henge/InstantResume.swift
++++ b/ios/Henge/InstantResume.swift
+@@ -25,6 +25,7 @@ enum InstantResume {
+         let stamp = info["HengeBuildDate"] as? String ?? "?"
+         return "Henge \(version) (\(build)) \(commit) \(stamp) mac \(mac.id.uuidString) ram \(ramMB) cpus \(cpus) "
+             + "screen \(mac.screen.width)x\(mac.screen.height) retina \(mac.isRetina) "
++            + (mac.nativeIslandEnabled ? "panel a06e " : "")
+             + "host \(Device.modelIdentifier) phys \(ProcessInfo.processInfo.physicalMemory >> 20)"
+     }
+ 
+diff --git a/ios/Henge/MacSettingsView.swift b/ios/Henge/MacSettingsView.swift
+index 4472bcc3518f0181ff8e4dd464ca28f83a069756..7570c22fca84c8a2111aa84dcc8039a3e0e4ab5e 100644
+--- a/ios/Henge/MacSettingsView.swift
++++ b/ios/Henge/MacSettingsView.swift
+@@ -404,6 +404,7 @@ struct MacSettingsView: View {
+ 
+                     DeskHeading(L10n.text("Display"))
+                     VStack(alignment: .leading, spacing: 14) {
++                        NativeIslandSettings(mac: mac, locked: hardwareLocked)
+                         if mac.adaptsToHost {
+                             if Device.isPad {
+                                 Toggle(L10n.text("Retina High Resolution"), isOn: Binding(get: { mac.isRetina }, set: { mac.retina = $0; save() }))
+@@ -414,7 +415,7 @@ struct MacSettingsView: View {
+                                 .font(.system(size: 13)).foregroundStyle(Desk.dim)
+                         } else {
+                             let resolutionGroups: [(String, [(String, Int, Int)])] = [
+-                                ("iPad Pro 13″ (M5)", [("100%", 2752, 2064), ("60%", 1652, 1238), ("50%", 1376, 1032)]),
++                                ("iPad Pro 13″ (M4 / M5)", [("100%", 2752, 2064), ("60%", 1652, 1238), ("50%", 1376, 1032)]),
+                                 ("iPad Pro 11″ (M5)", [("100%", 2420, 1668), ("60%", 1452, 1002), ("50%", 1210, 834)]),
+                                 ("iPad mini (A20 Pro)", [("100%", 2316, 1512), ("60%", 1390, 908), ("50%", 1158, 756)]),
+                                 ("iPhone Duo (Unfolded)", [("100%", 2670, 1878), ("60%", 1602, 1128), ("50%", 1336, 940)]),
+diff --git a/ios/Henge/Native/henge-vm.c b/ios/Henge/Native/henge-vm.c
+index 86e5c6db216ffb2038f9ae7b526eb12ca506cd50..1402c5105da81b8ba156c0296e1d908e4b6e88d1 100644
+--- a/ios/Henge/Native/henge-vm.c
++++ b/ios/Henge/Native/henge-vm.c
+@@ -33,6 +33,8 @@ static _Atomic int state;
+ static int exit_reason, exit_outcome;
+ static pthread_rwlock_t api_lock = PTHREAD_RWLOCK_INITIALIZER;
+ static _Atomic uint64_t generation;
++static int native_island;
++void henge_vm_set_native_island(int enabled) { native_island = !!enabled; }
+ static int installer_session;
+ static uint64_t stopped_blocks, stopped_tx, stopped_rx;
+ static const char *exit_description(void);
+@@ -243,6 +245,7 @@ static int boot_or_resume(const char *rom, const char *disk, const char *aux, ui
+                     .model = identity_model[0] ? identity_model : NULL,
+                     .soc_name = identity_soc[0] ? identity_soc : NULL,
+                     .product_name = identity_name[0] ? identity_name : NULL,
++                    .native_island = native_island && !recovery_boot,
+                     .model_id = identity_model[0] ? identity_model : NULL,
+                     .mlb = identity_mlb[0] ? identity_mlb : NULL,
+                     .has_mac_en0 = identity_has_mac,
+diff --git a/ios/Henge/Native/henge-vm.h b/ios/Henge/Native/henge-vm.h
+index 98278d847d8e5fee0eb671ec12fed928827eccd0..4c934e74f545ef5a87e5d059001b9037850aa246 100644
+--- a/ios/Henge/Native/henge-vm.h
++++ b/ios/Henge/Native/henge-vm.h
+@@ -94,6 +94,7 @@ int henge_vm_camera_push(const uint8_t *jpeg, uint32_t len);
+ 
+ 
+ /* The size macOS is told its screen is. Before henge_vm_boot. */
++void henge_vm_set_native_island(int enabled);
+ void henge_vm_set_display(uint32_t width, uint32_t height);
+ /* What the guest's About This Mac says, for the next boot (NULL leaves the vmapple
+    identity): the chip's name, the product name, and — experimental — the model
+diff --git a/ios/Henge/NativeIsland.swift b/ios/Henge/NativeIsland.swift
+new file mode 100644
+index 0000000000000000000000000000000000000000..50b34effc141b1808e721b07e478dfedb37de4a5
+--- /dev/null
++++ b/ios/Henge/NativeIsland.swift
+@@ -0,0 +1,12 @@
++import Foundation
++
++/// The guest draws the island. Keep the iPad grid independent of MacBook panel metadata.
++enum NativeIsland {
++    static func key(_ id: UUID) -> String { "idream.nativeIsland." + id.uuidString }
++    static func isHost(_ host: String) -> Bool { host == "iPad16,5" || host == "iPad16,6" }
++    static func compatible(host: String, guest: String?, model: String, width: Int, height: Int) -> Bool {
++        let os = guest ?? ""
++        return isHost(host) && (os == "macOS 27" || os.hasPrefix("macOS 27.")) &&
++            model == "Mac17,13" && width == 2752 && height == 2064
++    }
++}
+diff --git a/ios/Henge/NativeIslandSettings.swift b/ios/Henge/NativeIslandSettings.swift
+new file mode 100644
+index 0000000000000000000000000000000000000000..9cecad56ede223acb62d3b8b9b220e7244c6a1f1
+--- /dev/null
++++ b/ios/Henge/NativeIslandSettings.swift
+@@ -0,0 +1,40 @@
++import SwiftUI
++
++extension VirtualMac {
++    var supportsNativeIsland: Bool {
++        NativeIsland.compatible(host: Device.modelIdentifier, guest: osName, model: resolvedModelID,
++                                width: screen.width, height: screen.height)
++    }
++    var nativeIslandEnabled: Bool {
++        supportsNativeIsland && UserDefaults.standard.bool(forKey: NativeIsland.key(id))
++    }
++}
++
++struct NativeIslandSettings: View {
++    let mac: VirtualMac
++    let locked: Bool
++    @AppStorage private var requested: Bool
++
++    init(mac: VirtualMac, locked: Bool) {
++        self.mac = mac
++        self.locked = locked
++        _requested = AppStorage(wrappedValue: false, NativeIsland.key(mac.id))
++    }
++
++    var body: some View {
++        if NativeIsland.isHost(Device.modelIdentifier) {
++            VStack(alignment: .leading, spacing: 8) {
++                Toggle("Dynamic Island (Experimental)", isOn: $requested)
++                    .disabled(locked || InstantResume.hasSave(for: mac) || (!mac.supportsNativeIsland && !requested))
++                    .accessibilityIdentifier("native-m4-island")
++                Text(mac.supportsNativeIsland
++                    ? "Requests a built-in display at 2752 × 2064. macOS controls the top-center cutout. Apply after a full shutdown. Use a test copy."
++                    : "Inactive. Requires macOS 27, the Mac17,13 profile and iPad Pro 13″ at 100% or native Retina. Your Mac identity stays unchanged.")
++                    .font(.system(size: 13)).foregroundStyle(Desk.dim)
++                if InstantResume.hasSave(for: mac) {
++                    Text("Resume and shut down the Mac before changing this setting.").font(.footnote)
++                }
++            }
++        }
++    }
++}
+diff --git a/ios/Henge/SessionView.swift b/ios/Henge/SessionView.swift
+index 8ce6b37a7083bc0e9a6f92446d0e0fcc5aa76acb..c101911b50043a8ac6ccabd5c4b4a62d3b7a3c92 100644
+--- a/ios/Henge/SessionView.swift
++++ b/ios/Henge/SessionView.swift
+@@ -1176,6 +1176,10 @@ struct SessionView: View {
+             Machines.shared.update(configuredMac)
+             runningMac = configuredMac
+         }
++        henge_vm_set_native_island(configuredMac.nativeIslandEnabled ? 1 : 0)
++        if configuredMac.nativeIslandEnabled {
++            HengeLog.log("display", "Native Island requested, guest Mac17,13 at 2752x2064")
++        }
+         henge_vm_set_hardware_identity(
+             configuredMac.resolvedChipName,
+             configuredMac.resolvedProductName,
+diff --git a/ios/HengeJITHelper/Info.plist b/ios/HengeJITHelper/Info.plist
+index 4ed6f0f2bffba018d19abf7439e41a4097e1c441..a2ec09a0d10a01884687d5f7a94e643fb995a194 100644
+--- a/ios/HengeJITHelper/Info.plist
++++ b/ios/HengeJITHelper/Info.plist
+@@ -23,7 +23,7 @@
+ 	<key>CFBundleShortVersionString</key>
+ 	<string>0.0.2</string>
+ 	<key>CFBundleVersion</key>
+-	<string>10</string>
++	<string>12</string>
+ 	<key>NSBonjourServices</key>
+ 	<array>
+ 		<string>_remotepairing._tcp</string>
+diff --git a/tests/test_dt_fixup.c b/tests/test_dt_fixup.c
+index 5c47656524f23dae13018160f402e735119b80d0..b9b45adaa2478cc2767db17db6735887f22002e2 100644
+--- a/tests/test_dt_fixup.c
++++ b/tests/test_dt_fixup.c
+@@ -602,7 +602,35 @@ static void test_adt_by_string(void) {
+     free(ram);
+ }
+ 
++static void test_final_display(void) {
++    for (int enabled = 1; enabled >= 0; --enabled) {
++        size_t size = 0x20000;
++        uint8_t *memory = calloc(1, size);
++        uint64_t *args = (uint64_t *)(memory + 0x1000);
++        build_tree_adt();
++        memcpy(memory + 0x8000, adt, apos);
++        args[0] = 2 | (2 << 16);
++        args[1] = 0xfffffe0000000000ull;
++        args[2] = 0x80000000;
++        args[3] = size;
++        args[12] = args[1] + 0x8000;
++        args[13] = apos;
++        if (enabled) hv_dt_fixup_native_island(1);
++        CHECK(hv_dt_fixup_start(memory, size, 0x80000000, "MacBook Pro 14-inch", "Mac17,13") == 1);
++        for (int i=0; i<4; ++i) hv_dt_fixup_poll();
++        uint32_t published = (uint32_t)args[13];
++        CHECK(published == apos + (enabled ? 296u : 0u));
++        if (published > size - 0x8000) abort();
++        CHECK(!!memmem(memory+0x8000, published, "partially-occluded-display", 26) == enabled);
++        CHECK(memmem(memory+0x8000, published, "arm-io,vmapple1", 15));
++        CHECK(memmem(memory+0x8000, published, "chosen", 6));
++        hv_dt_fixup_stop();
++        free(memory);
++    }
++}
++
+ int main(void) {
++    test_final_display();
+     test_identity_props();
+     test_identity_short_serial();
+     test_identity_by_serial_anchor();
+diff --git a/tests/test_island_page.py b/tests/test_island_page.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..611b4a1a8dae96aa78d05085b195ec2afde0595b
+--- /dev/null
++++ b/tests/test_island_page.py
+@@ -0,0 +1,61 @@
++"""Exercise real page code for native 13-inch M4 without a guest or Metal runtime."""
++from pathlib import Path
++import tempfile,subprocess
++harness=r"""
++#include <stdint.h>
++#include <stdlib.h>
++#include <stdio.h>
++#include <assert.h>
++#include <string.h>
++#include "sustained.h"
++static _Alignas(16) unsigned char page[0x4000];
++typedef struct { int native_island, old_driver, vblank_enabled; void *m; uint64_t display_pa, vblank_period, next_vblank; } HvPvgLite;
++static void *hv_phys_ptr(void *m,uint64_t addr,size_t len) {
++    assert(addr==0x4000 && len==sizeof(page));
++    return page;
++}
++static uint32_t word(unsigned off) { uint32_t v; memcpy(&v,page+off,4); return v; }
++"""
++src=Path('devices/pvg_lite.c').read_text()
++code=src[src.index('static uint32_t display_w ='):src.index('static void display_ack(')]
++test=r"""
++int main(void) {
++    for(int enable=0;enable<=1;enable++)
++    for(int legacy=0;legacy<=1;legacy++)
++    for(int retina=0;retina<=1;retina++)
++    for(int hz=60;hz<=120;hz+=60) {
++        HvPvgLite chip={.old_driver=legacy};
++        hv_pvg_lite_set_mode(1376,1032);
++        assert(!hv_pvg_lite_native_island(&chip,enable));
++        hv_pvg_lite_set_mode(2752,2064);
++        hv_pvg_lite_set_size_mm(retina?265:0,retina?199:0);
++        assert(hv_pvg_lite_native_island(&chip,enable)==enable);
++        setenv("HV_HZ",hz==60?"60":"120",1);
++        memset(page,0,sizeof page);
++        display_set_page(&chip,0x4000);
++        assert(word(0x210)==(2064u<<16|2752) && word(0x208)==1);
++        assert(word(0x214)==(unsigned)hz<<16);
++        assert(word(0x14)==(retina?(199u<<16|265):(300u<<16|400)));
++        assert(word(0xa10)==0x3f800000 && word(0xa24)==0x3f800000 && word(0xa38)==0x3f800000);
++        if (!enable || legacy) {
++            assert(!word(0x60) && !word(0x7c));
++            continue;
++        }
++        assert(word(0x60)==1 && word(0x7c)==2 && word(0x80)==0xc00);
++        assert(word(0xc00)==(1u<<16|16) && word(0xc04)==1);
++        assert(word(0xc08)==(1u<<16|55) && word(0xc0c)==0xa06e);
++        memset(page+0x7c,0,4);
++        island_attributes(&chip);
++        assert(word(0x7c)==2 && word(0x210)==(2064u<<16|2752));
++        assert(word(0x214)==(unsigned)hz<<16);
++        unsigned width=word(0x210)&65535;
++        assert(width/2==1376 && (width-118)/2==1317);
++    }
++    puts("Native panel: 16 variants passed. Single 2752 x 2064 mode at 60/120 Hz, centerline x=1376");
++    return 0;
++}
++"""
++with tempfile.TemporaryDirectory() as tmp:
++    exe=Path(tmp)/'panel'
++    subprocess.run(['cc','-std=gnu11','-Icore','-x','c','-','-o',exe],input=harness+code+test,text=True,check=True)
++    subprocess.run([exe],check=True)
+diff --git a/tests/test_island_product.c b/tests/test_island_product.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..a45398e7d37b194c6a217c53a8d993dcb9cecf78
+--- /dev/null
++++ b/tests/test_island_product.c
+@@ -0,0 +1,32 @@
++#include <stdio.h>
++#include <assert.h>
++#include "native_island.h"
++int main(void) {
++    uint8_t buf[512] = {1}, backup[512];
++    memcpy(buf+8,"name",5);
++    buf[40] = 8;
++    memcpy(buf+44,"product",8);
++    memcpy(buf+52,"following child",16);
++    uint64_t used = 68;
++    memcpy(backup,buf,sizeof buf);
++    for (int i=0;i<296;++i) {
++        assert(island_product(buf,&used,used+i)==-1);
++        assert(!memcmp(backup,buf,sizeof buf) && used==68);
++    }
++    buf[363]=1;
++    assert(island_product(buf,&used,sizeof buf)==-1 && used==68);
++    buf[363]=0;
++    assert(island_product(buf,&used,sizeof buf)==7 && used==364);
++    assert(buf[0]==8 && !memcmp(buf+348,"following child",16));
++    assert(island_read32(buf+88)==1 && island_read32(buf+248)==1986 && island_read32(buf+288)==2);
++    assert(island_read32(buf+332)==0x2ae1);
++    assert(island_product(buf,&used,used)==0);
++    buf[88]=0;
++    assert(island_product(buf,&used,used)==1 && buf[88]==1 && used==364);
++    buf[84]=8;
++    assert(island_product(buf,&used,sizeof buf)==-1);
++    buf[84]=4;
++    buf[44]='z';
++    assert(island_product(buf,&used,sizeof buf)==-1);
++    puts("Island product: bounded growth, sentinel, idempotence, correction and invalid layout passed");
++}
+diff --git a/tests/test_native_island.swift b/tests/test_native_island.swift
+new file mode 100644
+index 0000000000000000000000000000000000000000..4dd0dd29534949947cdd0bb74cace0a93fb5b646
+--- /dev/null
++++ b/tests/test_native_island.swift
+@@ -0,0 +1,22 @@
++import Foundation
++
++@main
++struct NativeIslandTests {
++    static func main() {
++        for host in ["iPad16,5", "iPad16,6", "iPad16,3", "iPad16,4", "iPad14,5", "unknown"] {
++            for size in [(2752,2064),(2064,2752),(1376,1032),(3024,1986),(0,0)] {
++                for name in ["macOS 27.3","macOS 27.2","macOS 26.6","macOS 270",""] {
++                    for model in ["Mac17,13","Macmini9,1"] {
++                        let want = ["iPad16,5","iPad16,6"].contains(host) && size.0 == 2752 && size.1 == 2064
++                            && ["macOS 27.2","macOS 27.3"].contains(name) && model == "Mac17,13"
++                        precondition(NativeIsland.compatible(host: host, guest: name, model: model,
++                            width: size.0, height: size.1) == want)
++                    }
++                }
++            }
++        }
++        let first = UUID(), second = UUID()
++        precondition(NativeIsland.key(first) != NativeIsland.key(second))
++        print("Native Island: 300 host, OS, model and resolution combinations plus per-VM keys passed")
++    }
++}

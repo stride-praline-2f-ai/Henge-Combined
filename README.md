@@ -1,3 +1,9 @@
+# Build 12 · 13-inch iPad Pro M4 display experiment
+
+Built on [Build 10](https://github.com/stride-praline-2f-ai/Henge-Combined/commit/ade48f07e6d7839b4d020fe60f1a32745f6b75c3) plus `island12.patch`. Uses [BlkDev9/Henge panel metadata](https://github.com/BlkDev9/Henge/blob/a2e307953a8a4428d5648c5f5063f64c2f834fef/docs/architecture.md#L157-L193). The original single display mode, touch geometry, color matrix, refresh and guest identifiers are retained.
+
+Use a backup and cold boot a copy of a macOS 27 VM already configured as Mac17,13. In Mac settings → Display choose iPad Pro 13″ at 100% (2752 × 2064), then enable Dynamic Island (Experimental). This per-Mac switch starts off. It does not change your VM model, board ID, serial or disk. Install and recovery sessions do not request the panel. The app submits the panel description. The guest decides what to draw. Check the top center and both sides of the menu bar after login. If it fails, disable the switch and cold boot. No on-device rendering claim.
+
 # iDream M4 Build 10
 
 This candidate keeps [Build 9](https://github.com/stride-praline-2f-ai/Henge-Combined/tree/4ee196e35674f96f67276878c2ed66e3937e1d3f) and applies `build10.patch` last. Use the original signing and JIT procedure. Fully shut down and back up your virtual Mac before changing builds. Use a copy for testing. Do not carry a suspended session across versions.
