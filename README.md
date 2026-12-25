@@ -1,3 +1,11 @@
+# Build 16 · Touch recovery
+
+Based on Duo Build 15. Shut down and back up the Mac before updating. Install the IPA using your existing signing and JIT process. In the guest open Terminal, then use Session Details → Clipboard & Folder Sharing → Type Setup or Repair in Terminal. Review and run the command to update both guest helpers.
+
+The companion retries delayed display properties, checks the event service more frequently and rejects loss of a previously verified service UUID. The host allows longer for login, restore and USB setup. Temporary UUID and network failures no longer immediately force the five-contact mode. Session diagnostics separate polling, USB reads and AppKit test results.
+
+For a delivery check, select Test direct touch in macOS and tap the guest test window within 30 seconds. If the test ends without confirmation, pointer controls remain available until reconnect or retest. This test starts a fresh connection and verifies only the test window. A USB read alone cannot establish that an app processed a tap.
+
 # Build 15 · iPhone Duo
 
 Based on Build 14 (3d4295e), including power monitoring, touch recovery and Shift-L. Shut down the guest fully and back up the VM before updating. Use the same signing and JIT setup.

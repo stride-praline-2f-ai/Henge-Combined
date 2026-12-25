@@ -1,0 +1,396 @@
+diff --git a/devices/xhci.c b/devices/xhci.c
+index d593c60..317cb35 100644
+--- a/devices/xhci.c
++++ b/devices/xhci.c
+@@ -190,7 +190,7 @@ static void ts_descriptor(uint8_t *out, const uint8_t *source, size_t size) {
+ static uint64_t touchscreen_now(void);
+ /* Before association the contact watchdog is idle. Bound the feature hold
+    independently of helper startup. Never infer a mapping on timeout. */
+-#define TS_FEATURE_WAIT_NS 750000000ull
++#define TS_FEATURE_WAIT_NS 2500000000ull
+ static unsigned ts_size(const HvXhci *x) { return x->ts_hz ? HV_V2_BYTES : HV_TS_REPORT_LEN; }
+ static unsigned ts_count(const HvXhci *x) { return x->ts_hz ? HV_V2_COUNT : 31; }
+ static unsigned ts_stride(const HvXhci *x) { return x->ts_hz ? HV_V2_STRIDE : 6; }
+diff --git a/host/native_touch.c b/host/native_touch.c
+index 95c3d32..f191340 100644
+--- a/host/native_touch.c
++++ b/host/native_touch.c
+@@ -31,7 +31,7 @@ static char reason[HV_TOUCH_REASON_MAX];
+ static double now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec / 1e9; }
+ /* The windows may be set at build time (the timeout tests do) or at run time. */
+ #ifndef HV_TOUCH_ABSENT_SECONDS
+-#define HV_TOUCH_ABSENT_SECONDS 5.0
++#define HV_TOUCH_ABSENT_SECONDS 12.0
+ #endif
+ #ifndef HV_TOUCH_SETUP_SECONDS
+ #define HV_TOUCH_SETUP_SECONDS 90.0
+@@ -406,7 +406,8 @@ static void expire_locked(void) {
+             }
+             return;
+         }
+-        double limit = idle ? 8.0 : HV_TOUCH_READY_SECONDS;
++        /* Allow a slow legacy companion more time only with no held contact. */
++        double limit = idle ? 15.0 : HV_TOUCH_READY_SECONDS;
+         if (age <= env_seconds("HV_TOUCH_READY_SECONDS", limit)) return;
+         fprintf(stderr, "hengevm: native touch: companion silent %.1f s (epoch %u)\n", t-last_helper, epoch);
+         snprintf(reason, sizeof reason, "touch companion stopped replying");
+@@ -424,7 +425,7 @@ static void expire_locked(void) {
+             if (drain < 0) { fail_direct_locked("USB mapping lost during rejoin"); return; }
+             if (drain) { probe_reader_locked(0); return; }
+         }
+-        double limit = panel.verifying ? env_seconds("HV_TOUCH_REJOIN_SECONDS", 8.0) :
++        double limit = panel.verifying ? env_seconds("HV_TOUCH_REJOIN_SECONDS", panel.restoring ? 24.0 : 8.0) :
+             (taken ? env_seconds("HV_TOUCH_SETUP_SECONDS", HV_TOUCH_SETUP_SECONDS)
+                    : env_seconds("HV_TOUCH_ABSENT_SECONDS", HV_TOUCH_ABSENT_SECONDS));
+         if (t - ((!panel.verifying && taken) ? picked : started) > limit) {
+diff --git a/ios/Henge/Info.plist b/ios/Henge/Info.plist
+index 47e1231..873054f 100644
+--- a/ios/Henge/Info.plist
++++ b/ios/Henge/Info.plist
+@@ -41,7 +41,7 @@
+ 		</dict>
+ 	</array>
+ 	<key>CFBundleVersion</key>
+-	<string>15</string>
++	<string>16</string>
+ 	<key>GCSupportsGameMode</key>
+ 	<true/>
+ 	<key>LSApplicationCategoryType</key>
+diff --git a/ios/Henge/NativeTouchSession.swift b/ios/Henge/NativeTouchSession.swift
+index 88212f9..a582327 100644
+--- a/ios/Henge/NativeTouchSession.swift
++++ b/ios/Henge/NativeTouchSession.swift
+@@ -80,10 +80,15 @@ final class NativeTouchSession {
+     static let integratedKey = "nativeTouchIntegratedPanel"
+     private(set) var direct = false
+     private var integrated = false
++    private(set) var pointerFallback = false
++    private(set) var companionRecent = false
++    private var lastHealthLog: TimeInterval = -Double.infinity
++    private var loggedBegan: UInt32 = 0
+     private var probePending = false
+     private(set) var lastCheck = ""
+ 
+     func requestProbe() {
++        pointerFallback = false
+         stop()
+         probePending = true
+         lastCheck = ""
+@@ -220,6 +225,7 @@ final class NativeTouchSession {
+     }
+ 
+     func changedRequest() {
++        pointerFallback = false
+         stop()
+         compatibility = false
+         status = 0
+@@ -246,6 +252,8 @@ final class NativeTouchSession {
+             lastCheck = ""
+         }
+         if !requested || !direct { probePending = false }
++        companionRecent = hv_native_touch_agent_recent() != 0
++        if pointerFallback { return }
+         let wantsInput = requested && active
+         if !wantsInput {
+             if wasActive { stop() }
+@@ -298,6 +306,8 @@ final class NativeTouchSession {
+             attempted = false
+         }
+         if !attempted {
++            loggedBegan = 0
++            lastHealthLog = -Double.infinity
+             attempted = true
+             activeConnection = false
+             enhanced = direct && wantsEnhanced && !compatibility
+@@ -316,6 +326,28 @@ final class NativeTouchSession {
+         }
+         status = hv_native_touch_status()
+         ready = status == 2
++        if ready && direct {
++            let bits = hv_native_touch_evidence()
++            // Explicit test only. A USB read cannot tell us whether AppKit
++            // received the gesture. Keep pointer input until a deliberate retry.
++            if bits & 224 == 128 {
++                recordEvidence()
++                stop()
++                pointerFallback = true
++                status = 0
++                lastFailure = "Direct touch test ended without confirmation. Using pointer input. Reconnect or run the test again."
++                HengeLog.log("input", lastFailure)
++                return
++            }
++            if enhanced && now() - lastHealthLog >= 10 {
++                let h = hv_native_touch_health()
++                if h.began != loggedBegan {
++                    HengeLog.log("input", "Touch path epoch=\(hv_native_touch_epoch()) starts=\(h.began) filtered=\(h.filtered) presses=\(h.presses) USBreads=\(h.reads) stalls=\(h.stalls) companionRecent=\(companionRecent) HID=\(bits)")
++                    loggedBegan = h.began
++                    lastHealthLog = now()
++                }
++            }
++        }
+         if ready && direct && !resuming && delivery.hasMisses {
+             let allowed = defaults.object(forKey: Self.autoKey) as? Bool ?? true
+             if !allowed {
+@@ -344,7 +376,9 @@ final class NativeTouchSession {
+         // Back off to 30 seconds. Permission and version errors stay stopped.
+         if status == 5 || status == 6 {
+             retries = min(6, retries + 1)
+-            if enhanced && status == 5 && !activeConnection && retries >= 2 {
++            let cause = String(cString: hv_native_touch_last_reason())
++            let transient = cause.contains("USB display UUID") || cause.contains("NSURLError") || cause.contains("network connection")
++            if enhanced && status == 5 && !transient && !activeConnection && retries >= 2 {
+                 compatibility = true
+                 HengeLog.log("input", "Retrying with the five-contact digitiser")
+             }
+@@ -386,7 +420,7 @@ final class NativeTouchSession {
+         switch status {
+         case 0: return "off"
+         case 1: return "waiting for Henge Helper on the Mac"
+-        case 2: return "ready"
++        case 2: return "transport ready (app delivery separate)"
+         case 3: return "the Mac is older than 27.2"
+         case 4: return "Accessibility is not allowed in the Mac"
+         case 5: return "the Mac could not connect its touchscreen"
+diff --git a/ios/Henge/SessionView.swift b/ios/Henge/SessionView.swift
+index 8a36bac..ba0037e 100644
+--- a/ios/Henge/SessionView.swift
++++ b/ios/Henge/SessionView.swift
+@@ -694,6 +694,7 @@ struct SessionView: View {
+     @ViewBuilder private func touchModeSwitch(onGlass: Bool) -> some View {
+         if nativeTouch.ready {
+             Menu {
++                Button("Reconnect touch helper") { nativeTouch.reconnect() }
+                 Button("Switch to Trackpad") {
+                     nativeTouchEnabled = false
+                     selectTouchMode(.trackpad)
+@@ -997,7 +998,7 @@ struct SessionView: View {
+                                 showDetails = false
+                             }
+                             .disabled((!Sharing.helperRunning && hv_native_touch_agent_recent() == 0) || display.isExternal)
+-                            Text("Tap the test window with a finger within 30 seconds. Then check Finder menus, window controls and System Settings → Touch Display.")
++                            Text("Tap the Mac test window within 30 seconds. If it closes without a direct tap, pointer input takes over until you reconnect or retest.")
+                                 .font(.footnote).foregroundStyle(.secondary)
+                         }
+                         Text("Setup is once per Mac user. Keep the login item enabled. After login or a connection loss, the touch helper reconnects automatically.")
+@@ -1007,7 +1008,9 @@ struct SessionView: View {
+                             showDetails = false
+                         }
+                         .disabled(display.isExternal)
+-                        if !nativeTouch.ready && !Sharing.helperRunning && hv_native_touch_agent_recent() == 0 {
++                        if nativeTouch.pointerFallback {
++                            Text(nativeTouch.lastFailure)
++                        } else if !nativeTouch.ready && !Sharing.helperRunning && hv_native_touch_agent_recent() == 0 {
+                             Text("Waiting for the login helper. Sign in to the Mac. If setup is needed, see Clipboard & Folder Sharing below.")
+                         } else if !nativeTouch.lastFailure.isEmpty {
+                             Text(nativeTouch.lastFailure)
+@@ -1015,7 +1018,7 @@ struct SessionView: View {
+                             Text("Checking display association and USB reader. Input resumes after verification.")
+                                 .font(.footnote)
+                         } else {
+-                            Text(nativeTouch.ready ? "Digitiser connected. Close Details to try touch." : "Waiting for the touch helper. Reconnection is automatic.")
++                            Text(nativeTouch.ready ? "USB transport ready. Use the direct touch test to check macOS delivery." : "Waiting for the touch helper. Reconnection is automatic.")
+                                 .font(.footnote)
+                         }
+                     }
+@@ -1112,8 +1115,7 @@ struct SessionView: View {
+                 Section(L10n.text("Clipboard & Folder Sharing")) {
+                     LabeledContent(L10n.text("Status"), value: !helperRunning ? "Waiting for clipboard helper" : (helperOutdated ? L10n.text("Update Required") : L10n.text("Active")))
+                     if nativeTouchEnabled {
+-                        LabeledContent("Touch helper", value: nativeTouch.ready ? "Connected" :
+-                            (hv_native_touch_agent_recent() != 0 ? "Checking display" : "Waiting for login helper"))
++                        LabeledContent("Touch companion", value: nativeTouch.companionRecent ? "Recently polled" : "No recent poll")
+                     }
+                     Text("The helper starts at login. Keep its background item enabled. For first use or repair, open Terminal inside the Mac, tap below, review the command and press Return.")
+                         .font(.footnote).foregroundStyle(.secondary)
+diff --git a/ios/HengeJITHelper/Info.plist b/ios/HengeJITHelper/Info.plist
+index bdc3a2a..2665379 100644
+--- a/ios/HengeJITHelper/Info.plist
++++ b/ios/HengeJITHelper/Info.plist
+@@ -23,7 +23,7 @@
+ 	<key>CFBundleShortVersionString</key>
+ 	<string>0.0.2</string>
+ 	<key>CFBundleVersion</key>
+-	<string>15</string>
++	<string>16</string>
+ 	<key>NSBonjourServices</key>
+ 	<array>
+ 		<string>_remotepairing._tcp</string>
+diff --git a/tests/test_native_touch_session.swift b/tests/test_native_touch_session.swift
+index f84d31c..b971e11 100644
+--- a/tests/test_native_touch_session.swift
++++ b/tests/test_native_touch_session.swift
+@@ -265,6 +265,21 @@ import CoreGraphics
+         hv_native_touch_report_info(repaired, 2, 31)
+         session.poll(active: true, helperRunning: true)
+         precondition(session.ready && session.autoRefreshes == 1)
++        hv_native_touch_report_info(repaired, 2, 13)
++        session.poll(active: true, helperRunning: true)
++        precondition(session.ready && session.lastCheck.contains("untested"))
++        hv_native_touch_report_info(repaired, 2, 13 | 32)
++        session.poll(active: true, helperRunning: true)
++        precondition(session.ready && session.lastCheck.contains("received a direct tap"))
++        hv_native_touch_report_info(repaired, 2, 13 | 128)
++        session.poll(active: true, helperRunning: true)
++        precondition(!session.ready && session.pointerFallback && hv_native_touch_status() == 0)
++        time += 60
++        session.poll(active: true, helperRunning: true)
++        precondition(session.pointerFallback && hv_native_touch_status() == 0)
++        session.requestProbe()
++        session.poll(active: true, helperRunning: true)
++        precondition(!session.pointerFallback && session.status == 1)
+         session.stop()
+         hv_native_touch_set_usb(nil)
+         let watch = TouchDeliveryWatch()
+diff --git a/tools/henge-agent.m b/tools/henge-agent.m
+index 536cfb0..807c739 100644
+--- a/tools/henge-agent.m
++++ b/tools/henge-agent.m
+@@ -377,14 +377,14 @@ static NSTask *launchTouch(NSString *bin) {
+     [inP.fileHandleForWriting closeAndReturnError:NULL]; [outP.fileHandleForReading closeAndReturnError:NULL];
+     NSLock *lk = [NSLock new]; NSFileHandle *rd = inP.fileHandleForReading, *wr = outP.fileHandleForWriting;
+     [NSThread detachNewThreadWithBlock:^{
+-        // Count actual idle polls. Guest sleep does not count as 30 polls.
++        // Count actual idle polls. Guest sleep does not count as 12 polls.
+         unsigned idle = 0;
+         NSMutableData *buf = [NSMutableData data]; NSData *nl = [NSData dataWithBytes:"\n" length:1];
+         for (;;) { @autoreleasepool {
+             struct pollfd p = {.fd = rd.fileDescriptor, .events = POLLIN};
+             int rc = poll(&p, 1, 1000);
+             if (rc < 0 && errno == EINTR) continue;
+-            if (rc == 0 && ++idle < 30) continue;
++            if (rc == 0 && ++idle < 12) continue;
+             if (rc <= 0) break;
+             uint8_t chunk[4096];
+             ssize_t n = read(p.fd, chunk, sizeof chunk);
+diff --git a/tools/henge-touch-agent.swift b/tools/henge-touch-agent.swift
+index dff2566..cff123b 100644
+--- a/tools/henge-touch-agent.swift
++++ b/tools/henge-touch-agent.swift
+@@ -107,7 +107,7 @@ private enum TouchAgent {
+                     state.display = CGMainDisplayID()
+                     state.bounds = CGDisplayBounds(state.display)
+                     state.checkedChallenge = command.challenge
+-                    state.nextCheck = state.lastCommand + 10
++                    state.nextCheck = state.lastCommand + 4
+                     state.mappingMisses = 0
+                     state.neutralRequired = true
+                     diagnostic("verified the saved touchscreen service on the current display")
+@@ -143,7 +143,7 @@ private enum TouchAgent {
+                                 try await next.start(displayID: state.display)
+                                 state.device = next; state.reason = nil
+                                 state.checkedChallenge = command.challenge
+-                                state.nextCheck = ProcessInfo.processInfo.systemUptime + 10
++                                state.nextCheck = ProcessInfo.processInfo.systemUptime + 4
+                                 diagnostic("touchscreen ready (USB); \(next.note)")
+                             } catch {
+                                 // The phase that ran out (the old device detaching, the new one
+@@ -177,7 +177,7 @@ private enum TouchAgent {
+                             state.display = display
+                             state.bounds = bounds
+                             state.checkedChallenge = command.challenge
+-                            state.nextCheck = state.lastCommand + 10
++                            state.nextCheck = state.lastCommand + 4
+                             state.mappingMisses = 0
+                         } else {
+                             state.mappingMisses += 1
+diff --git a/tools/native-touch/USBTouchTransport.swift b/tools/native-touch/USBTouchTransport.swift
+index b97d3cc..d96dc95 100644
+--- a/tools/native-touch/USBTouchTransport.swift
++++ b/tools/native-touch/USBTouchTransport.swift
+@@ -16,7 +16,17 @@ private final class USBDisplayMapper {
+     private var priorServices: Set<UInt64> = []
+     private var binding: TouchBinding?
+     private var armed = false
+-    private var tried = Set<UInt64>()
++    private var hadServiceUUID = false
++    // A publish notification can precede writable properties. Retry only
++    // this attachment, with a cap per registry object and no conflicting IDs.
++    private var attempts: [UInt64: (count: Int, next: TimeInterval)] = [:]
++    private func canWrite(_ id: UInt64) -> Bool {
++        let now = ProcessInfo.processInfo.systemUptime
++        let last = attempts[id] ?? (count: 0, next: 0.0)
++        guard last.count < 5, now >= last.next else { return false }
++        attempts[id] = (last.count + 1, now + 0.25 * Double(last.count + 1))
++        return true
++    }
+     private(set) var description = ""
+     private(set) var evidence: UInt32 = 0
+ 
+@@ -100,7 +110,7 @@ private final class USBDisplayMapper {
+         return iterator
+     }
+ 
+-    func disarm() { armed = false; binding = nil; evidence = 0 }
++    func disarm() { hadServiceUUID = false; armed = false; binding = nil; evidence = 0 }
+ 
+     // A relaunched companion may observe the exact already-mapped service.
+     // Do not set properties or bind any new device on this path.
+@@ -115,7 +125,7 @@ private final class USBDisplayMapper {
+         retaining = false
+         disarm()
+         self.integrated = integrated
+-        tried.removeAll()
++        attempts.removeAll()
+         priorDevices.removeAll()
+         priorServices.removeAll()
+         visit("IOHIDDevice") { priorDevices.insert(id($0)) }
+@@ -144,13 +154,12 @@ private final class USBDisplayMapper {
+             binding = TouchBinding(provider: number, display: displayUUID, previous: [])
+             return
+         }
+-        if tried.contains(number) {
++        if !canWrite(number) {
+             if (local(device, "displayUUID") as? String)?.lowercased() == displayUUID.lowercased() {
+                 binding = TouchBinding(provider: number, display: displayUUID, previous: priorServices)
+             }
+             return
+         }
+-        tried.insert(number)
+         description += " device=\(number)"
+         if integrated {
+             for key in ["DigitizerCollectionDispatch", "DisplayIntegrated", "Built-In"] {
+@@ -187,7 +196,7 @@ private final class USBDisplayMapper {
+               binding.owns(service: number, ancestors: ancestors(service),
+                            page: local(service, "PrimaryUsagePage") as? Int,
+                            usage: local(service, "PrimaryUsage") as? Int) else { return }
+-        if !retaining && local(service, "displayUUID") == nil && tried.insert(number).inserted {
++        if !retaining && local(service, "displayUUID") == nil && canWrite(number) {
+             let result = IORegistryEntrySetCFProperty(service, "displayUUID" as CFString, displayUUID as CFString)
+             description += " service=\(number) UUID write=\(result)"
+         }
+@@ -208,6 +217,10 @@ private final class USBDisplayMapper {
+         evidence = 0
+         guard mapped else { return false }
+         visit("IOHIDEventService") { inspect($0) }
++        // Never silently downgrade an established service binding to a
++        // provider-only match. Let the companion recheck before reconnecting.
++        if evidence & 16 != 0 { hadServiceUUID = true }
++        if hadServiceUUID && evidence & 16 == 0 { return false }
+         return evidence != 0 && (!integrated || TouchBinding.panelMatched(evidence))
+     }
+ 
+@@ -321,6 +334,9 @@ final class USBTouchTransport {
+         mapper.disarm()
+         try await setConnected(false)
+         try await wait(for: "USB detach") { try await state().connected }
++        // xHCI can finish the disconnect before IOKit retires the old service.
++        // Never adopt it as the new attachment.
++        try await Task.sleep(for: .milliseconds(250))
+         mapper.prepareAttachment(integrated: panel)
+         try await setConnected(true)
+         try await wait(for: "USB display UUID") { !mapper.mapped }
+@@ -330,6 +346,14 @@ final class USBTouchTransport {
+         try await wait(for: panel ? "integrated HID service" : "USB touch service") {
+             !mapper.associated()
+         }
++        // Allow delayed service properties to settle on standard USB too.
++        if !panel && mapper.evidence & 16 == 0 {
++            for _ in 0..<5 {
++                try await Task.sleep(for: .milliseconds(260))
++                if mapper.associated() && mapper.evidence & 16 != 0 { break }
++            }
++            guard mapper.associated() else { throw URLError(.resourceUnavailable) }
++        }
+     }
+ 
+     // Up to six phases including the standard USB retry, within the 90s host lease.
