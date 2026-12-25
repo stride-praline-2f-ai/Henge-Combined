@@ -132,3 +132,8 @@ int main(void) {
 void hv_pci_init(HvPciDev *d, uint16_t v, uint16_t id, uint32_t rev, uint16_t sv, uint16_t sid) { abort(); }
 void hv_pci_add_bar(HvPciDev *d,int bar,uint64_t size,int wide) { abort(); }
 int hv_pcie_attach(HvPcie *p,HvPciDev *d) { abort(); }
+/* RX harness substitutes RAM. A dedicated test checks DMA notification order. */
+void hv_dma_written(HvMachine *m, uint64_t pa, uint64_t len) {
+    (void)m;
+    assert(len && pa < sizeof ram && len <= sizeof ram - pa);
+}

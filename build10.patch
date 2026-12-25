@@ -1,0 +1,1511 @@
+diff --git a/core/classify.c b/core/classify.c
+index f98dd9e743d931210068140f10ad9eac0e7eaf0d..c5144ccad7436359154147b08aeeab68f0a181ce 100644
+--- a/core/classify.c
++++ b/core/classify.c
+@@ -98,7 +98,10 @@ HvInsnKind hv_classify(uint32_t insn) {
+     if ((op0 & 0xe) == 0xa) return classify_branch_group(insn); /* 101x */
+     if ((op0 & 0x5) == 0x4) return classify_memory(insn);       /* x1x0 */
+     if ((op0 & 0x7) == 0x5) return classify_dp_register(insn);  /* x101 */
+-    if ((op0 & 0x7) == 0x7) return HV_INSN_COPY;                /* x111: SIMD and FP */
++    /* x111: SIMD and FP, copied as they are. Its op0 (bits 31..28) 1111 is unallocated: a word with 0xfe or 0xff on
++       top is undefined, and copied it is undefined on the host, which kills the whole machine. Those are what an
++       opaque pixel (0xffRRGGBB) looks like, so a block made from a page of pixels ends up full of them. */
++    if ((op0 & 0x7) == 0x7) return insn >> 25 == 0x7f ? HV_INSN_UNDEFINED : HV_INSN_COPY;
+     return HV_INSN_UNDEFINED;
+ }
+ 
+diff --git a/devices/pvg_lite.c b/devices/pvg_lite.c
+index 5529d9240a4beb313023c8d2104e692f6b414a2e..c14dd4f1a1c0064e862782523e480ac6470f5c2e 100644
+--- a/devices/pvg_lite.c
++++ b/devices/pvg_lite.c
+@@ -92,6 +92,9 @@ struct HvPvgLite {
+     uint32_t stamps_pending; /* channels Metal finished, for the next poll */
+     uint64_t vblank_period, next_vblank;
+     int vblank_enabled;
++    /* Transient. Quiesce drains the completion group before taking a snapshot. */
++    os_unfair_lock mapper_lock;
++    uint64_t mapper_seen, mapper_generation, mapper_waiting;
+     uint64_t vblanks;        /* refresh events sent (HV_PVG_VBLANK) */
+ };
+ 
+@@ -716,11 +719,36 @@ static void do_channel(HvPvgLite *p, uint32_t ch) {
+     }
+ }
+ 
++/* Doorbells run under the device lock. The worker needs only this short
++   index lock and must never wait for the device lock to signal the guest. */
++static void mapper_reset(HvPvgLite *p, uint64_t done) {
++    os_unfair_lock_lock(&p->mapper_lock);
++    p->mapper_generation++;
++    p->mapper_waiting = 0;
++    p->mapper_seen = done;
++    __atomic_store_n(&p->io_regs[4], done, __ATOMIC_RELEASE);
++    os_unfair_lock_unlock(&p->mapper_lock);
++}
++
++void hv_pvg_lite_mapper_done(HvPvgLite *p, uint64_t index, uint64_t generation) {
++    os_unfair_lock_lock(&p->mapper_lock);
++    int current = generation == p->mapper_generation && p->mapper_waiting;
++    if (current) {
++        uint64_t done = __atomic_load_n(&p->io_regs[4], __ATOMIC_ACQUIRE);
++        if (index > done) __atomic_store_n(&p->io_regs[4], index, __ATOMIC_RELEASE);
++        p->mapper_waiting--;
++    }
++    os_unfair_lock_unlock(&p->mapper_lock);
++    if (!current) return;
++    hv_gicv3_pend(p->gic, p->iosfc_irq);
++    if (p->m->ncpus == 1) hv_machine_wake(p->m);
++}
++
+ /* The mapper's ring: surfaces coming and going. The guest waits for its interrupt. */
+ static void do_mapper(HvPvgLite *p) {
+     if (p->tally) {
+         uint64_t ring = p->io_regs[0], table = p->io_regs[0x10 / 8], size = p->io_regs[0x8 / 8], want = p->io_regs[0x18 / 8];
+-        for (uint64_t i = p->io_regs[0x20 / 8]; i < want && size; i++) {
++        for (uint64_t i = p->mapper_seen; i < want && size; i++) {
+             uint32_t *e = hv_phys_ptr(p->m, ring + (i % size) * 16, 16);
+             uint32_t *t = table ? hv_phys_ptr(p->m, table, 64) : NULL;
+             if (!e || !t) continue;
+@@ -735,14 +763,32 @@ static void do_mapper(HvPvgLite *p) {
+             }
+         }
+     }
+-    if (p->metal) {
+-        uint64_t ring = p->io_regs[0], size = p->io_regs[0x8 / 8], want = p->io_regs[0x18 / 8];
+-        for (uint64_t i = p->io_regs[0x20 / 8]; i < want && size; i++) {
++    HvPvgMetal *metal = atomic_load_explicit(&p->metal, memory_order_acquire);
++    uint64_t want = p->io_regs[3];
++    if (want < p->mapper_seen) mapper_reset(p, 0);
++    int unmap = 0;
++    if (metal) {
++        uint64_t ring = p->io_regs[0], size = p->io_regs[1];
++        for (uint64_t i = p->mapper_seen; i < want && size; ++i) {
+             uint32_t *e = hv_phys_ptr(p->m, ring + (i % size) * 16, 16);
+-            if (e && e[0] == 2) hv_pvg_metal_unmap(p->metal, e[1]);
++            if (e && e[0] == 2) {
++                hv_pvg_metal_unmap(metal, e[1]);
++                unmap = 1;
++            }
+         }
+     }
+-    p->io_regs[0x20 / 8] = p->io_regs[0x18 / 8];
++    /* Never let later map-only submissions overtake an outstanding fence. */
++    os_unfair_lock_lock(&p->mapper_lock);
++    p->mapper_seen = want;
++    uint64_t generation = p->mapper_generation;
++    int defer = metal && (unmap || p->mapper_waiting);
++    if (defer) p->mapper_waiting++;
++    else __atomic_store_n(&p->io_regs[4], want, __ATOMIC_RELEASE);
++    os_unfair_lock_unlock(&p->mapper_lock);
++    if (defer) {
++        hv_pvg_metal_after_gpu(metal, p, want, generation);
++        return;
++    }
+     hv_gicv3_pend(p->gic, p->iosfc_irq);
+ }
+ 
+@@ -816,19 +862,26 @@ static uint64_t iosfc_read(void *opaque, uint64_t off, unsigned size) {
+     HvPvgLite *p = opaque;
+     (void)size;
+     if (off == 0x1028) return 1;
++    if (off == 0x1020) return __atomic_load_n(&p->io_regs[4], __ATOMIC_ACQUIRE);
+     return off >= 0x1000 && off < 0x1040 ? p->io_regs[(off - 0x1000) / 8] : 0;
+ }
+ 
+ static void iosfc_write(void *opaque, uint64_t off, uint64_t v, unsigned size) {
+     HvPvgLite *p = opaque;
+     (void)size;
+-    if (off >= 0x1000 && off < 0x1040) p->io_regs[(off - 0x1000) / 8] = v;
++    if (off >= 0x1000 && off < 0x1040) {
++        unsigned slot = (unsigned)((off - 0x1000) / 8);
++        if (slot == 4) { mapper_reset(p, v); return; }
++        if (slot == 0 && p->io_regs[0] != v) mapper_reset(p, 0);
++        p->io_regs[slot] = v;
++    }
+     if (off == 0x1018) do_mapper(p);
+ }
+ 
+ HvPvgLite *hv_pvg_lite_create(HvMachine *m, HvGic *gic, uint64_t gfx_pa, uint64_t iosfc_pa, int gfx_irq, int iosfc_irq) {
+     HvPvgLite *p = calloc(1, sizeof *p);
+     p->layer_lock = OS_UNFAIR_LOCK_INIT;
++    p->mapper_lock = OS_UNFAIR_LOCK_INIT;
+     atomic_init(&p->metal, NULL);
+     p->m = m;
+     p->gic = gic;
+@@ -884,6 +937,7 @@ int hv_pvg_lite_set_state(HvPvgLite *p, const void *in, size_t len) {
+     const PvgState *s = in;
+     memcpy(p->regs, s->regs, sizeof s->regs);
+     memcpy(p->io_regs, s->io_regs, sizeof s->io_regs);
++    mapper_reset(p, s->io_regs[4]);
+     p->root_rp = s->root_rp, p->status = s->status, p->chan_pending = s->chan_pending;
+     p->draining = s->draining, p->stamps_pending = s->stamps_pending;
+     p->root_pending = s->root_pending, p->iosfc_pending = s->iosfc_pending, p->old_driver = s->old_driver;
+diff --git a/devices/pvg_lite.h b/devices/pvg_lite.h
+index c5305b22ed4f55cb09e8930fc79cff5cec86f121..229661638a192dc0a436895e415ff6649a4cc47f 100644
+--- a/devices/pvg_lite.h
++++ b/devices/pvg_lite.h
+@@ -36,6 +36,8 @@ int hv_pvg_lite_old_driver(HvPvgLite *p);
+ /* A surface's descriptor (1 KB), or NULL if the mapper has none for it. */
+ const uint8_t *hv_pvg_lite_surface(HvPvgLite *p, uint32_t mapping);
+ void hv_pvg_metal_unmap(HvPvgMetal *m, uint32_t mapping);
++void hv_pvg_metal_after_gpu(HvPvgMetal *m, HvPvgLite *lite, uint64_t index, uint64_t generation);
++void hv_pvg_lite_mapper_done(HvPvgLite *p, uint64_t index, uint64_t generation);
+ void hv_pvg_metal_cursor_moved(HvPvgMetal *m);
+ void hv_pvg_metal_touch_cursor(HvPvgMetal *m, int hidden);
+ void hv_pvg_metal_set_cursor_style(HvPvgMetal *m, int scale, int sharp);
+diff --git a/devices/pvg_metal.m b/devices/pvg_metal.m
+index a1d8515cbe0bd1cfcbe285077c19d4702b852bdd..6ca50537091b491cd6273f789d406eb335544063 100644
+--- a/devices/pvg_metal.m
++++ b/devices/pvg_metal.m
+@@ -78,6 +78,7 @@ static BOOL cursor_sharp(void) {
+ #include <string.h>
+ 
+ #include "pvg_lite.h"
++#include "pvg_surface_pages.h"
+ #include "pvg_page_runs.h"
+ #include "pvg_command_copy.h"
+ #define HV_PVG_DEFINE_OBJECT_TABLE
+@@ -1044,6 +1045,10 @@ static void sync_iosurface(HvObject *s) {
+         memcpy(&a32, desc + 0x10, 4), memcpy(&r32, desc + 0x1c, 4);
+         alloc = a32, row = r32, first = 0;
+     }
++    if (!alloc || alloc > UINT64_MAX - first - 0x3fff) {
++        [self complain:@"invalid surface extent"];
++        return nil;
++    }
+     surface = [HvObject new];
+     if (compact) memcpy(surface->described, desc, sizeof surface->described);
+     surface->length = (alloc + first + 0x3fff) & ~0x3fffull;
+@@ -1059,11 +1064,13 @@ static void sync_iosurface(HvObject *s) {
+     surface->surface_w = (uint32_t)sw, surface->surface_h = (uint32_t)sh;
+     uint64_t n = surface->length >> 14;
+     vm_address_t mapped_base = 0;
+-    const uint32_t *pages = (list & 1) ? hv_pvg_lite_phys(lite, (uint64_t)(list & ~1u) << 12, n * 4) : NULL;
++    uint32_t *pages = hv_surface_pages(lite, list, n);
+     if (!pages || vm_allocate(mach_task_self(), &mapped_base, surface->length, VM_FLAGS_ANYWHERE) != KERN_SUCCESS) {
++        free(pages);
+         [self complain:[NSString stringWithFormat:@"surface %llu has no pages", mapping]];
+         return nil;
+     }
++    uint32_t firstPage = pages[0];
+     surface->mapped = (uint8_t *)mapped_base;
+     HvPvgPageRun run = {0};
+     kern_return_t kr = KERN_SUCCESS;
+@@ -1075,6 +1082,7 @@ static void sync_iosurface(HvObject *s) {
+         if (kr != KERN_SUCCESS) break;
+     }
+     if (kr == KERN_SUCCESS) kr = hv_pvg_flush_run(&run, hv_pvg_remap);
++    free(pages);
+     if (kr != KERN_SUCCESS) {
+         [self complain:[NSString stringWithFormat:@"surface %llu: cannot map guest pages (%d)", mapping, kr]];
+         return nil; /* surface still owns the entire reservation, including any pages already remapped */
+@@ -1091,7 +1099,7 @@ static void sync_iosurface(HvObject *s) {
+            the hashes it shares: a video decoder's process writes frames with the CPU and never uses the GPU, so
+            nothing had copied them, and the first process to draw with one (the wallpaper's lock-screen image
+            during Setup) read an empty frame: solid green. */
+-        NSString *pk = [NSString stringWithFormat:@"%x/%08x/%llux%llu/%llu", pages[0] & ~1u, surface->fourcc,
++        NSString *pk = [NSString stringWithFormat:@"%x/%08x/%llux%llu/%llu", firstPage & ~1u, surface->fourcc,
+                         (unsigned long long)sw, (unsigned long long)sh, (unsigned long long)alloc];
+         id shared = planar[pk];
+         if (shared && made) {
+@@ -3143,6 +3151,31 @@ void hv_pvg_metal_unmap(HvPvgMetal *m, uint32_t mapping) {
+     });
+ }
+ 
++/* Adapted from Leviidev/Henge #207. Same ordered Metal queue, no GPU
++   wait on the VM thread. Shutdown and snapshot drain this group too. */
++void hv_pvg_metal_after_gpu(HvPvgMetal *m, HvPvgLite *lite, uint64_t index, uint64_t generation) {
++    HvReplay *r = (__bridge HvReplay *)m;
++    dispatch_group_enter(r->completions);
++    dispatch_async(r->worker, ^{
++        @autoreleasepool {
++            id<MTLCommandBuffer> fence = [r->queue commandBuffer];
++            if (!fence) {
++                [r->last_cb waitUntilCompleted];
++                hv_pvg_lite_mapper_done(lite, index, generation);
++                dispatch_group_leave(r->completions);
++                return;
++            }
++            [fence addCompletedHandler:^(id<MTLCommandBuffer> done) {
++                (void)done;
++                hv_pvg_lite_mapper_done(lite, index, generation);
++                dispatch_group_leave(r->completions);
++            }];
++            [fence commit];
++            r->last_cb = fence;
++        }
++    });
++}
++
+ /* A small picture of what the display shows, BGRA with no padding, for the app's home screen.
+    Read straight from the surface's memory, nearest pixel: it may catch a frame being drawn, which
+    does not matter at this size. -1 before anything has been shown. */
+diff --git a/devices/pvg_surface_pages.h b/devices/pvg_surface_pages.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..edd73db21072e0d44fc6ecf4d692f77399f6ac6c
+--- /dev/null
++++ b/devices/pvg_surface_pages.h
+@@ -0,0 +1,33 @@
++#ifndef HV_PVG_SURFACE_PAGES_H
++#define HV_PVG_SURFACE_PAGES_H
++#include <stdint.h>
++#include <stdlib.h>
++#include <string.h>
++
++/* Adapted from Elvis-Luo, Leviidev/Henge #207. One 16 KiB page holds
++   4096 entries. Beyond 64 MiB the first page is a directory. Never
++   treat its pointers or the memory following it as surface data. */
++static inline uint32_t *hv_surface_pages(HvPvgLite *lite, uint32_t list, uint64_t n) {
++    enum { entries = 4096 };
++    if (!(list & 1) || !n || n > entries * entries) return NULL;
++    const uint64_t at = (uint64_t)(list & ~1u) << 12;
++    const uint64_t roots = n <= entries ? n : (n + entries - 1) / entries;
++    const uint32_t *root = hv_pvg_lite_phys(lite, at, roots * sizeof(*root));
++    if (!root) return NULL;
++    uint32_t *out = calloc(n, sizeof(*out));
++    if (!out) return NULL;
++    if (n <= entries) {
++        memcpy(out, root, n * sizeof(*out));
++        return out;
++    }
++    for (uint64_t k = 0; k < roots; k++) {
++        uint32_t entry = root[k];
++        if ((entry & 3) != 3) continue;
++        uint64_t start = k * entries, count = n - start;
++        if (count > entries) count = entries;
++        const void *leaf = hv_pvg_lite_phys(lite, (uint64_t)(entry & ~3u) << 12, count * sizeof(*out));
++        if (leaf) memcpy(out + start, leaf, count * sizeof(*out));
++    }
++    return out;
++}
++#endif
+diff --git a/devices/virtio.c b/devices/virtio.c
+index 017f2844cfad2343794a8fe246a92a1054a01415..4311d9a37286c20c709f8dcff943d16874e69942 100644
+--- a/devices/virtio.c
++++ b/devices/virtio.c
+@@ -268,8 +268,10 @@ static uint32_t copy(HvVirtio *v, const HvVirtqElem *e, int writable, uint32_t o
+         if (n > len - done) n = len - done;
+         uint8_t *p = hv_phys_ptr(v->m, g->addr + off, n);
+         if (!p) break;
+-        if (writable) memcpy(p, buf + done, n);
+-        else memcpy(buf + done, p, n);
++        if (writable) {
++            memcpy(p, buf + done, n);
++            hv_dma_written(v->m, g->addr + off, n); /* after the copy: what was translated from the page is out of date */
++        } else memcpy(buf + done, p, n);
+         done += n;
+         off = 0;
+     }
+diff --git a/ios/Henge/EngineTuning.swift b/ios/Henge/EngineTuning.swift
+index a141a1a0079c69623b0688e5dab5364b14ff3a8e..28741f62ae59e14144fa6bf9db5947c07d858aeb 100644
+--- a/ios/Henge/EngineTuning.swift
++++ b/ios/Henge/EngineTuning.swift
+@@ -31,6 +31,11 @@ enum EngineTuning {
+         "HV_STATS": "0",       // detailed CPU/MMU profiling adds work per event; opt in via henge-env.txt
+     ]
+ 
++    // A saved machine must be checked against the same topology used to boot it.
++    static func sessionCPUs(requested: Int, memoryGB: Int, safeLimit: Int, allowAll: Bool) -> Int {
++        memoryGB <= 8 && !allowAll ? min(requested, safeLimit) : requested
++    }
++
+     static func apply(defaults d: UserDefaults = .standard, documents: URL? = nil) {
+         var env = defaults
+         let adaptive = (d.object(forKey: adaptiveKey) as? Bool) ?? true
+diff --git a/ios/Henge/Hardware.swift b/ios/Henge/Hardware.swift
+index bcedc0df41f2c144abbffb3c30a994c9a251cef1..35af1c1f9f3d4f9b8da01b117c15ac48b8678638 100644
+--- a/ios/Henge/Hardware.swift
++++ b/ios/Henge/Hardware.swift
+@@ -123,10 +123,9 @@ enum Device {
+ /// A keyboard attached to the device. iOS reports each key going down and coming up by its HID usage,
+ /// which is what the Mac's USB keyboard sends, so every key and modifier goes straight across.
+ enum HardwareKeys {
+-    private static var held: Set<UInt8> = []
++    private static var mapper = HardwareShortcutMapper()
+     static func showSpotlight() {
+-        // A shortcut must never release a modifier owned by the physical keyboard.
+-        guard held.isEmpty else { return }
++        guard mapper.isIdle, StickyKeys.shared.down.isEmpty else { return }
+         Keys.chord(Keys.command, " ")
+     }
+     private static var lastKey: CFTimeInterval = 0
+@@ -134,7 +133,7 @@ enum HardwareKeys {
+     /// With the on-screen keyboard's view holding the keyboard, iOS may also offer a hardware key as
+     /// text, and again as it repeats. The Mac has the key already, and repeats it itself.
+     static var keyJustPressed: Bool {
+-        held.contains { $0 < 0xe0 } || CACurrentMediaTime() - lastKey < 0.1
++        mapper.hasHeldKey || CACurrentMediaTime() - lastKey < 0.1
+     }
+ 
+     /// Sends the presses that are keys, and returns the rest.
+@@ -150,20 +149,22 @@ enum HardwareKeys {
+             if aModifier != bModifier { return down ? aModifier : !aModifier }
+             return aCode < bCode
+         }
++        let defaults = UserDefaults.standard
+         for press in ordered {
+             guard let raw = press.key?.keyCode.rawValue, raw >= 0x04, raw <= 0xe7 else {
+                 rest.insert(press)
+                 continue
+             }
+             let usage = UInt8(raw)
+-            henge_vm_key_hid(usage, down ? 1 : 0)
+-            if usage < 0xe0 { lastKey = CACurrentMediaTime() }
+-            if down {
+-                held.insert(usage)
+-            } else {
+-                held.remove(usage)
+-                if usage < 0xe0 { StickyKeys.shared.releaseAll() } // one key after a tap on ⌃, ⌥ or ⌘
++            let events = mapper.event(usage, down: down) { shortcut in
++                // The keys above the on-screen keyboard can already be holding a modifier in the Mac.
++                StickyKeys.shared.down.isEmpty && defaults.bool(forKey: shortcut.defaultsKey)
+             }
++            for event in events {
++                henge_vm_key_hid(event.usage, event.down ? 1 : 0)
++            }
++            if usage < 0xe0 { lastKey = CACurrentMediaTime() }
++            if !down && usage < 0xe0 { StickyKeys.shared.releaseAll() } // one key after a tap on ⌃, ⌥ or ⌘
+         }
+         return rest
+     }
+@@ -171,8 +172,7 @@ enum HardwareKeys {
+     /// iPadOS can keep a key's release when it takes over, as it does for ⌘-Tab: the Mac must not
+     /// go on thinking the key is down.
+     static func releaseAll() {
+-        for usage in held { henge_vm_key_hid(usage, 0) }
+-        held.removeAll()
++        for event in mapper.releaseAll() { henge_vm_key_hid(event.usage, 0) }
+     }
+ }
+ 
+diff --git a/ios/Henge/HardwareShortcutMapper.swift b/ios/Henge/HardwareShortcutMapper.swift
+new file mode 100644
+index 0000000000000000000000000000000000000000..d4b7499f96650ad3e163d56f9979e6670ee85ac9
+--- /dev/null
++++ b/ios/Henge/HardwareShortcutMapper.swift
+@@ -0,0 +1,113 @@
++import Foundation
++
++/// Sends Command in place of Control for selected shortcuts on a physical keyboard.
++struct HardwareShortcutMapper {
++    enum Shortcut: UInt8 {
++        case appSwitcher = 0x2b
++        case quit = 0x14
++        case spotlight = 0x2c
++
++        var defaultsKey: String {
++            switch self {
++            case .appSwitcher: "henge.keyboard.controlTab"
++            case .quit: "henge.keyboard.controlQ"
++            case .spotlight: "henge.keyboard.controlSpace"
++            }
++        }
++    }
++
++    /// The old switch covered Tab and Q together. Keep that choice for both.
++    static func migrateSettings(in defaults: UserDefaults = .standard) {
++        let oldKey = "henge.keyboard.controlMacShortcuts"
++        guard defaults.object(forKey: oldKey) != nil else { return }
++        for shortcut in [Shortcut.appSwitcher, .quit] where defaults.object(forKey: shortcut.defaultsKey) == nil {
++            defaults.set(defaults.bool(forKey: oldKey), forKey: shortcut.defaultsKey)
++        }
++        defaults.removeObject(forKey: oldKey)
++    }
++
++    struct KeyEvent: Equatable {
++        let usage: UInt8
++        let down: Bool
++    }
++
++    private static let leftControl: UInt8 = 0xe0
++    private static let rightControl: UInt8 = 0xe4
++    private static let leftCommand: UInt8 = 0xe3
++    private static let rightCommand: UInt8 = 0xe7
++
++    private var activeShortcut: Shortcut?
++    private var physical: Set<UInt8> = []
++    private var guest: Set<UInt8> = []
++
++    var isIdle: Bool { physical.isEmpty && guest.isEmpty }
++    var hasHeldKey: Bool { physical.contains { $0 < 0xe0 } }
++
++    private var controlHeld: Bool {
++        physical.contains(Self.leftControl) || physical.contains(Self.rightControl)
++    }
++
++    private mutating func send(_ usage: UInt8, _ down: Bool, into events: inout [KeyEvent]) {
++        let changed = down ? guest.insert(usage).inserted : guest.remove(usage) != nil
++        if changed { events.append(KeyEvent(usage: usage, down: down)) }
++    }
++
++    private mutating func endMapping(into events: inout [KeyEvent]) {
++        activeShortcut = nil
++        if !physical.contains(Self.leftCommand) { send(Self.leftCommand, false, into: &events) }
++        for control in [Self.leftControl, Self.rightControl] where physical.contains(control) {
++            send(control, true, into: &events)
++        }
++    }
++
++    mutating func event(_ usage: UInt8, down: Bool, enabled: (Shortcut) -> Bool) -> [KeyEvent] {
++        var events: [KeyEvent] = []
++        let changed = down ? physical.insert(usage).inserted : physical.remove(usage) != nil
++        guard changed else { return events }
++
++        if usage == Self.leftControl || usage == Self.rightControl {
++            if activeShortcut != nil {
++                if !controlHeld { endMapping(into: &events) }
++            } else {
++                send(usage, down, into: &events)
++            }
++            return events
++        }
++
++        // Let the next key see Control again, even if the shortcut key is still down.
++        if down, let activeShortcut, usage < 0xe0, usage != activeShortcut.rawValue {
++            endMapping(into: &events)
++        }
++
++        let noCommandOrOption = physical.isDisjoint(with: [Self.leftCommand, Self.rightCommand, 0xe2, 0xe6])
++        let noOtherKey = !physical.contains { $0 < 0xe0 && $0 != usage }
++        let noShift = physical.isDisjoint(with: [0xe1, 0xe5])
++        if down, activeShortcut == nil, controlHeld, noCommandOrOption, noOtherKey,
++           let shortcut = Shortcut(rawValue: usage), shortcut == .appSwitcher || noShift, enabled(shortcut) {
++            for control in [Self.leftControl, Self.rightControl] { send(control, false, into: &events) }
++            activeShortcut = shortcut
++            send(Self.leftCommand, true, into: &events)
++        }
++
++        // Releasing the physical Command doesn't lift the Command held by the shortcut.
++        if usage != Self.leftCommand || down || activeShortcut == nil {
++            send(usage, down, into: &events)
++        }
++        // Leave Command down between Tab presses so the app switcher stays open.
++        if !down, let activeShortcut, activeShortcut != .appSwitcher, usage == activeShortcut.rawValue {
++            endMapping(into: &events)
++        }
++        return events
++    }
++
++    mutating func releaseAll() -> [KeyEvent] {
++        let releases = guest.sorted { a, b in
++            let am = a >= 0xe0, bm = b >= 0xe0
++            return am != bm ? !am : a < b
++        }.map { KeyEvent(usage: $0, down: false) }
++        physical.removeAll()
++        guest.removeAll()
++        activeShortcut = nil
++        return releases
++    }
++}
+diff --git a/ios/Henge/HengeAppDelegate.swift b/ios/Henge/HengeAppDelegate.swift
+index 11bc6f85318890fd05366607edc6f9fe6f81644b..409b0a20defcf76638c57caa01e7769a5615dba9 100644
+--- a/ios/Henge/HengeAppDelegate.swift
++++ b/ios/Henge/HengeAppDelegate.swift
+@@ -2,6 +2,11 @@ import UIKit
+ 
+ /// The app's UIKit delegate, for what SwiftUI's App cannot express.
+ final class HengeAppDelegate: NSObject, UIApplicationDelegate {
++    func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
++        QuickActions.clear()
++        return true
++    }
++
+     /// Before iOS 27 the external display scene connects through Info.plist's
+     /// UIWindowSceneSessionRoleExternalDisplayNonInteractive entry (ExternalDisplaySceneDelegate).
+     /// With the SwiftUI lifecycle UIKit asks here for the application role only, never for that
+@@ -13,6 +18,7 @@ final class HengeAppDelegate: NSObject, UIApplicationDelegate {
+         if session.role == .windowExternalDisplayNonInteractive, LegacyExternalDisplay.offeredToAppDelegate {
+             config.delegateClass = ExternalDisplaySceneDelegate.self
+         }
++        if session.role == .windowApplication { config.delegateClass = HengeSceneDelegate.self }
+         return config
+     }
+ }
+diff --git a/ios/Henge/HomeView.swift b/ios/Henge/HomeView.swift
+index 2d2b20e97bf47825ff2cbcca1b32ea32fe2aa781..f5a9ea252e7234c05b993948fd88f22e171ea4db 100644
+--- a/ios/Henge/HomeView.swift
++++ b/ios/Henge/HomeView.swift
+@@ -339,7 +339,7 @@ private struct MacHero: View {
+                             .padding(.top, 10)
+                     }
+                     Button(action: start) {
+-                        if InstantResume.enabled && InstantResume.hasSave(for: mac) {
++                        if (InstantResume.enabled || InstantResume.hasManualSave(mac)) && InstantResume.hasSave(for: mac) {
+                             Label(L10n.text("Resume"), systemImage: "play.fill")
+                         } else {
+                             Label(L10n.text("Start"), systemImage: "play.fill")
+diff --git a/ios/Henge/Info.plist b/ios/Henge/Info.plist
+index f45d61b6ee62d92ccc3b83d7d04f0a602b66e559..1b1a0086c2c54ff4fd4c37f5336a774d20cb4e06 100644
+--- a/ios/Henge/Info.plist
++++ b/ios/Henge/Info.plist
+@@ -41,7 +41,7 @@
+ 		</dict>
+ 	</array>
+ 	<key>CFBundleVersion</key>
+-	<string>9</string>
++	<string>10</string>
+ 	<key>GCSupportsGameMode</key>
+ 	<true/>
+ 	<key>LSApplicationCategoryType</key>
+diff --git a/ios/Henge/InstantResume.swift b/ios/Henge/InstantResume.swift
+index 64c5087f34460241184d77121b96bae371d15858..79b08aff55139cc87a068dedd106271dc1ce4a68 100644
+--- a/ios/Henge/InstantResume.swift
++++ b/ios/Henge/InstantResume.swift
+@@ -65,6 +65,7 @@ enum InstantResume {
+     static func discard(for mac: VirtualMac) throws {
+         let location = try location(for: mac)
+         _ = try MachineStorageSafety.removeRegularFile(file(for: mac), approvedRoot: location.root, validating: location.target)
++        clearManual(mac)
+     }
+ 
+     /// A killed save may leave gigabytes of staging data. Never clean while a writer can be active.
+@@ -124,6 +125,7 @@ enum InstantResume {
+             if rc == 0 { rc = henge_vm_save(path, id, &buffer, buffer.count) }
+             let took = String(format: "%.1f", Date().timeIntervalSince(t0))
+             if rc == 0 {
++                clearManual(mac)
+                 let bytes = (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? Int64) ?? 0
+                 HengeLog.log("resume", "saved the Mac in \(took) s (\(ByteText.string(UInt64(max(bytes, 0)))))")
+             } else {
+@@ -149,6 +151,68 @@ enum InstantResume {
+         }
+     }
+ 
++    private static func manualKey(_ mac: VirtualMac) -> String { "idream.saved." + mac.id.uuidString }
++
++    static func clearManual(_ mac: VirtualMac) {
++        UserDefaults.standard.removeObject(forKey: manualKey(mac))
++    }
++
++    static func hasManualSave(_ mac: VirtualMac) -> Bool {
++        UserDefaults.standard.string(forKey: manualKey(mac)) != nil
++    }
++
++    static func canResume(_ mac: VirtualMac, ramMB: UInt64, cpus: Int) -> Bool {
++        enabled || UserDefaults.standard.string(forKey: manualKey(mac)) == ident(for: mac, ramMB: ramMB, cpus: cpus)
++    }
++
++    /// Use the same queue as background saves. A manual save completes before
++    /// releasing RAM, and never takes the destructive forceStop path.
++    static func manual(_ action: ManualSessionAction, mac: VirtualMac, ramMB: UInt64, cpus: Int,
++                       completion: @escaping (ManualSessionAction.Outcome) -> Void) {
++        let generation = henge_vm_generation()
++        let path = file(for: mac).path
++        let identity = ident(for: mac, ramMB: ramMB, cpus: cpus)
++        var task = UIBackgroundTaskIdentifier.invalid
++        if action == .saveAndClose {
++            task = UIApplication.shared.beginBackgroundTask(withName: "Save Mac") {
++                if task != .invalid { UIApplication.shared.endBackgroundTask(task) }
++                task = .invalid
++            }
++        }
++        queue.async {
++            let result = action.perform(current: { henge_vm_generation() == generation }, state: { henge_vm_state() },
++                pause: {
++                    var message = [CChar](repeating: 0, count: 512)
++                    return henge_vm_pause(&message, message.count) == 0 ? nil : String(cString: message)
++                }, resume: {
++                    guard henge_vm_continue() == 0 else { return "The Mac could not resume. Any saved session was retained." }
++                    discardConsumed(for: mac)
++                    return nil
++                }, save: {
++                    do {
++                        _ = try snapshotExists(for: mac)
++                        guard file(for: mac).path == path else { return "The Mac's storage location changed." }
++                    } catch { return error.localizedDescription }
++                    var message = [CChar](repeating: 0, count: 512)
++                    return henge_vm_save(path, identity, &message, message.count) == 0 ? nil : String(cString: message)
++                }, verify: {
++                    guard (try? snapshotExists(for: mac)) == true, file(for: mac).path == path else { return false }
++                    var bytes: UInt64 = 0
++                    return henge_vm_saved_ok(path, identity, &bytes, nil) == 0 && bytes > 0
++                }, close: {
++                    UserDefaults.standard.set(identity, forKey: manualKey(mac))
++                    henge_vm_stop()
++                    return henge_vm_can_start() != 0 && henge_vm_state() == 2 &&
++                        henge_vm_exit_outcome() == Int32(HENGE_VM_OUTCOME_HOST_STOP.rawValue)
++                })
++            DispatchQueue.main.async {
++                if task != .invalid { UIApplication.shared.endBackgroundTask(task) }
++                task = .invalid
++                completion(henge_vm_generation() == generation ? result : .stale)
++            }
++        }
++    }
++
+     static func forceStop(_ mac: VirtualMac) {
+         let generation = henge_vm_generation()
+         queue.async {
+diff --git a/ios/Henge/ManualSessionAction.swift b/ios/Henge/ManualSessionAction.swift
+new file mode 100644
+index 0000000000000000000000000000000000000000..32666d73ec63dd3b3586863b29ee34e7a2dcb9c3
+--- /dev/null
++++ b/ios/Henge/ManualSessionAction.swift
+@@ -0,0 +1,31 @@
++/// Synchronous transaction executed only on InstantResume's serial queue.
++/// In particular, a close is never issued for a partial or unreadable save.
++enum ManualSessionAction: Equatable {
++    case pause, resume, saveAndClose
++
++    enum Outcome: Equatable {
++        case paused, running, saved, failed(String), stale
++    }
++
++    func perform(current: () -> Bool, state: () -> Int32,
++                 pause: () -> String?, resume: () -> String?,
++                 save: () -> String?, verify: () -> Bool, close: () -> Bool) -> Outcome {
++        guard current() else { return .stale }
++        if self == .resume {
++            guard state() == 4 else { return .failed("The Mac is no longer paused.") }
++            if let reason = resume() { return .failed(reason) }
++            return .running
++        }
++        if state() == 1, let reason = pause() { return .failed(reason) }
++        guard current() else { return .stale }
++        guard state() == 4 else { return .failed("The Mac could not be paused.") }
++        if self == .pause { return .paused }
++        if let reason = save() { return .failed(reason) }
++        guard current() else { return .stale }
++        guard verify() else {
++            return .failed("Could not verify the saved session. Check available storage and try again.")
++        }
++        guard current(), state() == 4 else { return .stale }
++        return close() ? .saved : .failed("The Mac could not close cleanly. The snapshot was retained.")
++    }
++}
+diff --git a/ios/Henge/ProcessActivity.swift b/ios/Henge/ProcessActivity.swift
+new file mode 100644
+index 0000000000000000000000000000000000000000..7dda1a478883151b83878b6414fd9f1c42d1a384
+--- /dev/null
++++ b/ios/Henge/ProcessActivity.swift
+@@ -0,0 +1,43 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++// CPU time and task wakeup counters adapted from BlkDev9/Henge 2974f76
++// and Martin Hartl's 05ad9a1. Report deltas only, never battery estimates.
++import Foundation
++#if canImport(Darwin)
++import Darwin
++#endif
++
++struct ProcessActivity {
++    let cpuNS: UInt64
++    let interrupt: UInt64?
++    let idle: UInt64?
++
++    static func capture() -> Self {
++#if canImport(Darwin)
++        let cpu = clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID)
++        var info = task_power_info_v2_data_t()
++        let capacity = MemoryLayout.size(ofValue: info) / MemoryLayout<integer_t>.stride
++        var count = mach_msg_type_number_t(capacity)
++        let result = withUnsafeMutablePointer(to: &info) { pointer in
++            pointer.withMemoryRebound(to: integer_t.self, capacity: capacity) {
++                task_info(mach_task_self_, task_flavor_t(TASK_POWER_INFO_V2), $0, &count)
++            }
++        }
++        guard result == KERN_SUCCESS, count == mach_msg_type_number_t(capacity) else {
++            return Self(cpuNS: cpu, interrupt: nil, idle: nil)
++        }
++        return Self(cpuNS: cpu, interrupt: UInt64(info.cpu_energy.task_interrupt_wakeups),
++                    idle: UInt64(info.cpu_energy.task_platform_idle_wakeups))
++#else
++        return Self(cpuNS: 0, interrupt: nil, idle: nil)
++#endif
++    }
++
++    func report(since start: Self?) -> String {
++        guard let start, cpuNS >= start.cpuNS else { return "process sample reset" }
++        var text = "process CPU ms \((cpuNS - start.cpuNS) / 1_000_000)"
++        guard let interrupt, let idle, let prevIRQ = start.interrupt, let prevIdle = start.idle,
++              interrupt >= prevIRQ, idle >= prevIdle else { return text + ", wakeups unavailable" }
++        text += ", interrupt wakeups \(interrupt - prevIRQ), idle wakeups \(idle - prevIdle)"
++        return text
++    }
++}
+diff --git a/ios/Henge/QuickActions.swift b/ios/Henge/QuickActions.swift
+new file mode 100644
+index 0000000000000000000000000000000000000000..0f50731a77a7f0df82a386851fb3d4d834afb284
+--- /dev/null
++++ b/ios/Henge/QuickActions.swift
+@@ -0,0 +1,42 @@
++import UIKit
++
++/// The Home Screen's quick actions (touch and hold Henge's icon). While a Mac runs there is one, Save & Close Mac: the way to
++/// pause it when the session's controls are hidden. It opens Henge, which pauses and saves the Mac (InstantResume) and
++/// goes back to the Macs, where Resume picks it up.
++enum QuickActions {
++    static let pauseType = "henge.pause-mac"
++    /// Posted on the main thread when Pause Mac is chosen; the running session pauses its Mac.
++    static let pauseRequested = Notification.Name("henge.quickActions.pauseRequested")
++
++    /// While `mac` runs.
++    static func offerPause(for mac: VirtualMac) {
++        UIApplication.shared.shortcutItems = [
++            UIApplicationShortcutItem(type: pauseType, localizedTitle: "Save & Close Mac", localizedSubtitle: mac.name,
++                                      icon: UIApplicationShortcutIcon(systemImageName: "pause.circle"), userInfo: nil),
++        ]
++    }
++
++    /// No Mac running (also at launch: iOS keeps the last list even after Henge was closed with a Mac running).
++    static func clear() {
++        if UIApplication.shared.shortcutItems?.isEmpty == false { UIApplication.shared.shortcutItems = [] }
++    }
++
++    /// Whether Henge knows the action. Chosen with no Mac running (Henge was closed meanwhile), there is nothing to do.
++    @discardableResult
++    static func perform(_ item: UIApplicationShortcutItem) -> Bool {
++        guard item.type == pauseType else { return false }
++        HengeLog.log("app", "Home Screen action: Pause Mac (Mac state \(henge_vm_state()))")
++        NotificationCenter.default.post(name: pauseRequested, object: nil)
++        return true
++    }
++}
++
++/// The app's own window scene. SwiftUI still makes and owns its window (so this leaves scene(_:willConnectTo:) alone);
++/// it only takes the quick actions chosen while Henge runs, which reach a scene delegate and nothing else in the
++/// SwiftUI lifecycle. One chosen while Henge was not running comes with the launch, when there is no Mac to pause.
++final class HengeSceneDelegate: UIResponder, UIWindowSceneDelegate {
++    func windowScene(_ windowScene: UIWindowScene, performActionFor shortcutItem: UIApplicationShortcutItem,
++                     completionHandler: @escaping (Bool) -> Void) {
++        completionHandler(QuickActions.perform(shortcutItem))
++    }
++}
+diff --git a/ios/Henge/SessionView.swift b/ios/Henge/SessionView.swift
+index 84a7ef19713fac7f3c54e5cec79b38759497139a..8ce6b37a7083bc0e9a6f92446d0e0fcc5aa76acb 100644
+--- a/ios/Henge/SessionView.swift
++++ b/ios/Henge/SessionView.swift
+@@ -53,6 +53,12 @@ struct SessionView: View {
+     @AppStorage("henge.tips.stillWallpaperShown") private var stillWallpaperTipShown = false
+     @State private var showWallpaperTip = false
+     @State private var confirmStop = false
++    @State private var manualBusy: ManualSessionAction?
++    @State private var manualPaused = false
++    @State private var manualError: String?
++    @State private var pauseRequested = false
++    @State private var processSample = ""
++    @AppStorage(EngineTuning.heatTraceKey) private var activityEnabled = false
+     @State private var zoomCentre = CGPoint(x: 0.5, y: 0.5) // where the zoomed view is, 0...1 of the Mac's screen
+     @State private var map: UIImage?
+     @State private var zoomFollowing: Task<Void, Never>?
+@@ -275,11 +281,24 @@ struct SessionView: View {
+         .statusBarHidden(controlsHidden || zoomed || Device.isPad)
+         .persistentSystemOverlays(.hidden)
+         .defersSystemGestures(on: sessionEdges ? .all : [])
++        .overlay { if manualPaused || manualBusy != nil { manualControls } }
++        .alert("Mac session", isPresented: Binding(get: { manualError != nil }, set: { if !$0 { manualError = nil } })) {
++            Button("OK") { manualError = nil }
++        } message: { Text(manualError ?? "") }
++        .onReceive(NotificationCenter.default.publisher(for: QuickActions.pauseRequested)) { _ in
++            guard manualBusy == nil else { return }
++            pauseRequested = true
++            handlePauseRequest()
++        }
+         .sheet(isPresented: $showDetails) { details }
+-        .confirmationDialog(L10n.format("Force shut down \"%@\"?", String(describing: mac.name)), isPresented: $confirmStop, titleVisibility: .visible) {
++        .confirmationDialog(mac.name, isPresented: $confirmStop, titleVisibility: .visible) {
++            if !manualPaused && bootRAM > 0 {
++                Button("Pause Mac") { manualAction(.pause) }
++                Button("Save & Close") { manualAction(.saveAndClose) }
++            }
+             Button(L10n.text("Force Shut Down"), role: .destructive) { finish() }
+         } message: {
+-            Text(L10n.text("This immediately cuts power to the virtual Mac. Any unsaved files or progress will be lost."))
++            Text("Save & Close writes the session to disk. Force Shut Down loses unsaved work.")
+         }
+         .onChange(of: zoomed) { on in
+             zoomFollowing?.cancel()
+@@ -308,6 +327,13 @@ struct SessionView: View {
+             if current != thermalState { applyHostHeat(current) }
+         }
+         .onChange(of: scenePhase) { phase in
++            if phase == .active && pauseRequested { handlePauseRequest() }
++            guard !manualPaused && manualBusy == nil else {
++                if phase == .background && manualPaused && manualBusy == nil {
++                    InstantResume.suspend(runningMac ?? mac, ramMB: bootRAM, cpus: bootCPUs)
++                }
++                return
++            }
+             let currentMac = runningMac ?? mac
+             guard phase != .active else {
+                 applyHostHeat(ProcessInfo.processInfo.thermalState)
+@@ -357,6 +383,7 @@ struct SessionView: View {
+             StickyKeys.shared.releaseAll()
+             HardwareKeys.releaseAll()
+             sillKeyboard.releaseAll()
++            QuickActions.clear()
+             HardwareMouse.shared.stop()
+             henge_vm_absolute_cancel()
+             VolumeClicks.shared.stop()
+@@ -398,10 +425,10 @@ struct SessionView: View {
+                                  foreground: scenePhase == .active, modal: pointerNeeded)
+     }
+     private var keepPanelBehindModal: Bool {
+-        (showDetails || confirmStop) && directUSB && error == nil && state != 2
++        (showDetails || confirmStop || manualPaused || manualBusy != nil) && directUSB && error == nil && state != 2
+     }
+ 
+-    private var pointerNeeded: Bool { state == 2 || showDetails || confirmStop || error != nil }
++    private var pointerNeeded: Bool { manualPaused || manualBusy != nil || state == 2 || showDetails || confirmStop || error != nil }
+ 
+     // MARK: Layout
+ 
+@@ -838,6 +865,9 @@ struct SessionView: View {
+                         }
+                     }
+                 }
++                if activityEnabled && !processSample.isEmpty {
++                    Section("Process activity · last interval") { Text(processSample).font(.footnote) }
++                }
+                 Section(L10n.text("Memory Status")) {
+                     MemoryStatusView(ramMB: requestedRAMMB)
+                 }
+@@ -1155,7 +1185,10 @@ struct SessionView: View {
+             configuredMac.resolvedMacAddress,
+             configuredMac.resolvedMLB
+         )
+-        let activeCPUs = configuredMac.effectiveCPUs
++        // Use the same effective count for initial boot, save and restore on 8 GB iPads.
++        let activeCPUs = EngineTuning.sessionCPUs(requested: configuredMac.effectiveCPUs,
++            memoryGB: Device.physicalMemoryGB, safeLimit: Device.maxSafeCPUs,
++            allowAll: ProcessInfo.processInfo.environment["HV_ALLOW_ALL_CPUS"] != nil)
+         if activeCPUs != configuredMac.configuredCPUs {
+             HengeLog.log("session", "adaptive CPU count: \(activeCPUs) of configured \(configuredMac.configuredCPUs) for host")
+         }
+@@ -1172,7 +1205,7 @@ struct SessionView: View {
+         henge_vm_set_recovery(wantRecovery ? 1 : 0)
+         let rc: Int32
+         if hasSnapshot && !wantRecovery {
+-            guard InstantResume.enabled else {
++            guard InstantResume.canResume(configuredMac, ramMB: ram, cpus: activeCPUs) else {
+                 retainedSnapshot = true
+                 error = L10n.text("\"Auto-Save State on Background\" is disabled. Your snapshot is preserved; re-enable it in Settings to resume.")
+                 return
+@@ -1189,6 +1222,7 @@ struct SessionView: View {
+             rc = henge_vm_resume(configuredMac.rom.path, configuredMac.disk.path, configuredMac.aux.path, configuredMac.ecid, configuredMac.seed, ram, Int32(activeCPUs),
+                                  InstantResume.file(for: configuredMac).path, InstantResume.ident(for: configuredMac, ramMB: ram, cpus: activeCPUs), &buffer, buffer.count)
+             if rc == 0 {
++                InstantResume.clearManual(configuredMac)
+                 if restoreHz != 0 { nativeTouch.adoptSavedPanel() }
+                 HengeLog.log("resume", String(format: "resumed in %.1f s", Date().timeIntervalSince(t0)))
+             } else {
+@@ -1199,16 +1233,7 @@ struct SessionView: View {
+                 return
+             }
+         } else {
+-            let bootCPUCount: Int
+-            let safeCap = Device.maxSafeCPUs
+-            if Device.physicalMemoryGB <= 8,
+-               ProcessInfo.processInfo.environment["HV_ALLOW_ALL_CPUS"] == nil,
+-               activeCPUs > safeCap {
+-                bootCPUCount = safeCap
+-                HengeLog.log("session", "balancing vCPUs \(activeCPUs) -> \(safeCap) cores to reserve host headroom for Metal GPU & I/O")
+-            } else {
+-                bootCPUCount = activeCPUs
+-            }
++            let bootCPUCount = activeCPUs
+             rc = henge_vm_boot(configuredMac.rom.path, configuredMac.disk.path, configuredMac.aux.path, configuredMac.ecid, configuredMac.seed, ram, Int32(bootCPUCount), &buffer, buffer.count)
+             if rc == 0 {
+                 bootCPUs = bootCPUCount
+@@ -1230,9 +1255,16 @@ struct SessionView: View {
+         var lastBlocks = henge_vm_blocks()
+         var lastTime = ProcessInfo.processInfo.systemUptime
+         var lastGPUSample = lastTime
++        QuickActions.offerPause(for: configuredMac)
++        var previousActivity: ProcessActivity?
+         var lastGPUFrames = henge_vm_gpu_frames()
+         var tick = 0
+         while !Task.isCancelled {
++            if manualBusy != nil {
++                previousActivity = nil
++                try? await Task.sleep(nanoseconds: 100_000_000)
++                continue
++            }
+             state = henge_vm_state()
+             if state == 3 || state == 4 { /* starting, stopping, or paused while Henge is in the background */
+                 try? await Task.sleep(nanoseconds: 100_000_000)
+@@ -1243,6 +1275,8 @@ struct SessionView: View {
+                 applyHostHeat(heat)
+             }
+             if state == 2 {
++                QuickActions.clear()
++                manualPaused = false
+                 keyboard = .none
+                 showDetails = false
+                 confirmStop = false
+@@ -1280,6 +1314,12 @@ struct SessionView: View {
+                 }
+                 if report {
+                     let gpuFrames = henge_vm_gpu_frames()
++                    if activityEnabled {
++                        let activity = ProcessActivity.capture()
++                        processSample = activity.report(since: now - lastGPUSample <= 15 ? previousActivity : nil)
++                        HengeLog.log("activity", processSample)
++                        previousActivity = activity
++                    } else { previousActivity = nil; processSample = "" }
+                     HengeLog.log("perf", "blocks/s \(String(format: "%.0f", rate)), GPU frame updates \(gpuFrames &- lastGPUFrames) in \(String(format: "%.2f", now - lastGPUSample))s, "
+                                  + "network tx \(tx), rx \(rx), dns \(henge_vm_dns(0)) answered \(henge_vm_dns(2)) unanswered, "
+                                  + "thermal \(Self.thermalLabel(heat))")
+@@ -1298,6 +1338,90 @@ struct SessionView: View {
+         }
+     }
+ 
++    private func handlePauseRequest() {
++        guard scenePhase == .active, pauseRequested else { return }
++        pauseRequested = false
++        manualAction(.saveAndClose)
++    }
++
++    private func manualAction(_ action: ManualSessionAction) {
++        guard manualBusy == nil, bootRAM > 0, scenePhase == .active,
++              henge_vm_state() == 1 || henge_vm_state() == 4 else { return }
++        let current = runningMac ?? mac
++        manualBusy = action
++        manualError = nil
++        showDetails = false
++        keyboard = .none
++        resumeTicket &+= 1
++        inputSuspended = true
++        HardwareKeys.releaseAll()
++        StickyKeys.shared.releaseAll()
++        sillKeyboard.releaseAll()
++        HardwareMouse.shared.releaseButtons()
++        henge_vm_absolute_cancel()
++        VolumeClicks.shared.releaseButtons()
++        nativeTouch.suspendInput()
++        if henge_vm_state() == 1 { MacPreview.saveNow(for: current) }
++        InstantResume.manual(action, mac: current, ramMB: bootRAM, cpus: bootCPUs) { result in
++            manualBusy = nil
++            if result == .stale { return }
++            if result == .saved { QuickActions.clear(); close(); return }
++            state = henge_vm_state()
++            manualPaused = state == 4
++            UIApplication.shared.isIdleTimerDisabled = state == 1
++            if case .failed(let reason) = result { manualError = reason }
++            if state == 1 {
++                if scenePhase == .active {
++                    display.refresh()
++                    applyHostHeat(ProcessInfo.processInfo.thermalState)
++                    nativeTouch.resumeInput()
++                    inputSuspended = false
++                } else { InstantResume.pause() }
++            }
++            if scenePhase == .background && (state == 1 || state == 4) {
++                InstantResume.suspend(current, ramMB: bootRAM, cpus: bootCPUs)
++            }
++        }
++    }
++
++    private var manualControls: some View {
++        ZStack {
++            Color.black.opacity(0.65).ignoresSafeArea()
++            ScrollView {
++                VStack(spacing: 16) {
++                    if let busy = manualBusy {
++                        ProgressView().controlSize(.large)
++                        Text(busy == .saveAndClose ? "Saving Mac…" : busy == .resume ? "Resuming Mac…" : "Pausing Mac…")
++                            .font(.headline)
++                        if busy == .saveAndClose {
++                            Text("Keep iDream open until saving finishes.").font(.subheadline)
++                        }
++                    } else {
++                        Label("Mac paused", systemImage: "pause.circle.fill").font(.title2.bold())
++                        Text("Pause keeps your session in memory. Save it before closing iDream.")
++                            .font(.subheadline)
++                        Button { manualAction(.resume) } label: {
++                            Label("Resume Mac", systemImage: "play.fill").frame(maxWidth: .infinity)
++                        }.buttonStyle(.borderedProminent)
++                        Button { manualAction(.saveAndClose) } label: {
++                            Label("Save & Close", systemImage: "square.and.arrow.down").frame(maxWidth: .infinity)
++                        }.buttonStyle(.bordered)
++                        Button("Force Shut Down", role: .destructive) { confirmStop = true }.font(.footnote)
++                    }
++                }
++                .multilineTextAlignment(.center)
++                .padding(22)
++                .frame(maxWidth: 350)
++                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22))
++                .padding()
++                .frame(maxWidth: .infinity)
++            }
++            .scrollBounceBehavior(.basedOnSize)
++            .defaultScrollAnchor(.center)
++        }
++        .accessibilityAddTraits(.isModal)
++    }
++
+     private func stopTapped() {
+         switch SessionPowerAction.onTap(nativeState: henge_vm_state(), displayedState: state) {
+         case .confirm: confirmStop = true
+@@ -1307,6 +1431,7 @@ struct SessionView: View {
+     }
+ 
+     private func finish() {
++        guard manualBusy == nil else { return }
+         let currentMac = runningMac ?? mac
+         MacPreview.saveNow(for: currentMac)
+         InstantResume.forceStop(currentMac)
+diff --git a/ios/Henge/SettingsView.swift b/ios/Henge/SettingsView.swift
+index 1c7b861f1158ef48c5f59b30c750a58b18f57820..8e7fb1406f51be122e684eff6a324f8ec22eeebd 100644
+--- a/ios/Henge/SettingsView.swift
++++ b/ios/Henge/SettingsView.swift
+@@ -149,6 +149,7 @@ struct SettingsView: View {
+                     }
+                     .listRowBackground(Desk.card)
+                 }
++                PhysicalKeyboardSettings()
+                 Section(L10n.text("Performance & Engine Tuning")) {
+                     Picker(L10n.text("Display Refresh Rate"), selection: Binding(
+                         get: { refreshRate == 120 && Device.maxDisplayRefreshHz >= 120 ? 120 : 60 },
+@@ -372,3 +373,18 @@ private struct FastMemSettings: View {
+             .font(.footnote).foregroundStyle(.secondary)
+     }
+ }
++
++private struct PhysicalKeyboardSettings: View {
++    @AppStorage(HardwareShortcutMapper.Shortcut.appSwitcher.defaultsKey) private var tab = false
++    @AppStorage(HardwareShortcutMapper.Shortcut.quit.defaultsKey) private var quit = false
++    @AppStorage(HardwareShortcutMapper.Shortcut.spotlight.defaultsKey) private var spotlight = false
++    var body: some View {
++        Section("Physical keyboard") {
++            Toggle("Control-Tab switches Mac apps", isOn: $tab)
++            Toggle("Control-Q quits the Mac app", isOn: $quit)
++            Toggle("Control-Space opens Spotlight", isOn: $spotlight)
++            Text("Each enabled shortcut sends Command in place of Control. iPadOS may reserve some shortcuts.").font(.caption)
++        }
++        .listRowBackground(Desk.card)
++    }
++}
+diff --git a/ios/HengeJITHelper/Info.plist b/ios/HengeJITHelper/Info.plist
+index bf9ac19f9418f68b1b3762158b00efda4b939a31..4ed6f0f2bffba018d19abf7439e41a4097e1c441 100644
+--- a/ios/HengeJITHelper/Info.plist
++++ b/ios/HengeJITHelper/Info.plist
+@@ -23,7 +23,7 @@
+ 	<key>CFBundleShortVersionString</key>
+ 	<string>0.0.2</string>
+ 	<key>CFBundleVersion</key>
+-	<string>9</string>
++	<string>10</string>
+ 	<key>NSBonjourServices</key>
+ 	<array>
+ 		<string>_remotepairing._tcp</string>
+diff --git a/tests/test_classify.c b/tests/test_classify.c
+index 2abae16d3be611d99beab1fd136042954d9053f1..b35281bb2ef8fbbb18f6e6a18e45395b4f16b326 100644
+--- a/tests/test_classify.c
++++ b/tests/test_classify.c
+@@ -40,6 +40,20 @@ int main(void) {
+             failures++;
+         }
+     }
+-    printf("%zu cases, %d failures\n", count, failures);
++    /* Words with 0xfe or 0xff on top are unallocated (SIMD and FP op0 1111): an opaque pixel run as code must
++       raise the guest's undefined instruction, not be copied to the host. Real SIMD and FP code is still copied. */
++    static const struct { uint32_t insn; HvInsnKind kind; } more[] = {
++        {0xfff4f4f4, HV_INSN_UNDEFINED}, {0xffffffff, HV_INSN_UNDEFINED}, {0xfefefefe, HV_INSN_UNDEFINED},
++        {0xfe000000, HV_INSN_UNDEFINED}, {0x4e208400, HV_INSN_COPY} /* add v0.16b */, {0x1e220020, HV_INSN_COPY} /* scvtf */,
++        {0x9e220020, HV_INSN_COPY} /* scvtf s0, x1 */, {0xce608c00, HV_INSN_COPY} /* rax1 */,
++    };
++    for (size_t i = 0; i < sizeof more / sizeof more[0]; i++) {
++        HvInsnKind got = hv_classify(more[i].insn);
++        if (got != more[i].kind) {
++            printf("%08x is %s, expected %s\n", more[i].insn, hv_insn_kind_name(got), hv_insn_kind_name(more[i].kind));
++            failures++;
++        }
++    }
++    printf("%zu cases, %d failures\n", count + sizeof more / sizeof more[0], failures);
+     return failures != 0;
+ }
+diff --git a/tests/test_dma_notice.c b/tests/test_dma_notice.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..680e893e5fe3c3d6b8bc0d6dba608b535bc8e808
+--- /dev/null
++++ b/tests/test_dma_notice.c
+@@ -0,0 +1,29 @@
++#include "virtio.h"
++#include "classify.h"
++#include <assert.h>
++#include <stdio.h>
++#include <string.h>
++static uint8_t mem[32];
++static int calls;
++void *hv_phys_ptr(HvMachine *m, uint64_t addr, uint64_t len) {
++    (void)m;
++    return addr <= sizeof mem && len <= sizeof mem - addr ? mem + addr : NULL;
++}
++void hv_dma_written(HvMachine *m, uint64_t addr, uint64_t len) {
++    (void)m;
++    if (!calls) assert(addr == 6 && len == 2 && memcmp(mem+6, "ab", 2) == 0);
++    else assert(calls == 1 && addr == 16 && len == 3 && memcmp(mem+16, "cde", 3) == 0);
++    calls++;
++}
++int main(void) {
++    HvVirtio v = {0};
++    HvVirtqElem e = {.nseg=4, .seg={{4,4,1},{0,4,0},{16,3,1},{100,1,1}}};
++    char out[4];
++    assert(hv_virtq_write(&v,&e,2,"abcdef",6) == 5 && calls == 2);
++    assert(hv_virtq_write(&v,&e,0,"",0) == 0 && calls == 2);
++    assert(hv_virtq_read(&v,&e,0,out,sizeof out) == 4 && calls == 2);
++    assert(hv_classify(0xffffffff) == HV_INSN_UNDEFINED);
++    assert(hv_classify(0xfe000000) == HV_INSN_UNDEFINED);
++    assert(hv_classify(0x4e208400) == HV_INSN_COPY);
++    puts("Virtqueue partial writes, DMA notices and instruction classification passed");
++}
+diff --git a/tests/test_engine_tuning.swift b/tests/test_engine_tuning.swift
+index 1434ea4ff5a0696aea6fb457b597a0227e8ee14d..a0b6e282b9631ebbf39447f0da42d81aee4d64ff 100644
+--- a/tests/test_engine_tuning.swift
++++ b/tests/test_engine_tuning.swift
+@@ -29,6 +29,11 @@ struct EngineTuningTests {
+             getenv(key).map { String(cString: $0) }
+         }
+ 
++        for (count, gb, override, expected) in [(6, 8, false, 4), (2, 8, false, 2),
++                                                 (6, 16, false, 6), (6, 8, true, 6)] {
++            expect(EngineTuning.sessionCPUs(requested: count, memoryGB: gb, safeLimit: 4, allowAll: override) == expected,
++                   "Consistent boot and resume CPU count")
++        }
+         setenv("HV_RAM_TEST_SENTINEL", "over-physical-memory", 1)
+         EngineTuning.apply(defaults: preferences, documents: documents)
+         expect(environment("HV_ADAPTIVE_HEAT") == "1", "Adaptive scheduling default")
+diff --git a/tests/test_hardware_shortcuts.swift b/tests/test_hardware_shortcuts.swift
+new file mode 100644
+index 0000000000000000000000000000000000000000..b79c42d7a9d0e1f1b9e6fb2a2fdc8885fa78696a
+--- /dev/null
++++ b/tests/test_hardware_shortcuts.swift
+@@ -0,0 +1,132 @@
++import Foundation
++
++@main
++struct HardwareShortcutTests {
++    typealias E = HardwareShortcutMapper.KeyEvent
++    typealias Shortcut = HardwareShortcutMapper.Shortcut
++    static let control: UInt8 = 0xe0, rightControl: UInt8 = 0xe4
++    static let shift: UInt8 = 0xe1, command: UInt8 = 0xe3
++    static let tab: UInt8 = 0x2b, q: UInt8 = 0x14, a: UInt8 = 0x04, space: UInt8 = 0x2c
++    static let allShortcuts: Set<Shortcut> = [.appSwitcher, .quit, .spotlight]
++    static let noShortcuts: Set<Shortcut> = []
++
++    static func key(_ usage: UInt8, _ down: Bool) -> E { E(usage: usage, down: down) }
++
++    static func check(_ actual: [E], _ expected: [E], _ name: String) {
++        guard actual == expected else { fatalError("\(name): got \(actual), expected \(expected)") }
++    }
++
++    static func main() {
++        checkSettingsMigration()
++        var keys = HardwareShortcutMapper()
++        check(keys.event(control, down: true, enabled: noShortcuts.contains), [key(control, true)], "disabled control")
++        check(keys.event(tab, down: true, enabled: noShortcuts.contains), [key(tab, true)], "disabled tab")
++        check(keys.event(tab, down: false, enabled: noShortcuts.contains), [key(tab, false)], "disabled tab release")
++        check(keys.event(control, down: false, enabled: noShortcuts.contains), [key(control, false)], "disabled control release")
++
++        check(keys.event(control, down: true, enabled: allShortcuts.contains), [key(control, true)], "control")
++        check(keys.event(tab, down: true, enabled: allShortcuts.contains), [key(control, false), key(command, true), key(tab, true)], "start switcher")
++        check(keys.event(tab, down: false, enabled: allShortcuts.contains), [key(tab, false)], "keep switcher open")
++        check(keys.event(tab, down: true, enabled: allShortcuts.contains), [key(tab, true)], "cycle")
++        check(keys.event(tab, down: false, enabled: noShortcuts.contains), [key(tab, false)], "setting changed mid-chord")
++        check(keys.event(control, down: false, enabled: noShortcuts.contains), [key(command, false)], "finish switcher")
++        check(keys.releaseAll(), [], "switcher cleanup")
++
++        check(keys.event(rightControl, down: true, enabled: allShortcuts.contains), [key(rightControl, true)], "right control")
++        check(keys.event(shift, down: true, enabled: allShortcuts.contains), [key(shift, true)], "shift")
++        check(keys.event(tab, down: true, enabled: allShortcuts.contains), [key(rightControl, false), key(command, true), key(tab, true)], "reverse switcher")
++        check(keys.event(tab, down: false, enabled: allShortcuts.contains), [key(tab, false)], "reverse tab release")
++        check(keys.event(rightControl, down: false, enabled: allShortcuts.contains), [key(command, false)], "reverse control release")
++        check(keys.event(shift, down: false, enabled: allShortcuts.contains), [key(shift, false)], "reverse shift release")
++
++        check(keys.event(control, down: true, enabled: allShortcuts.contains), [key(control, true)], "quit control")
++        check(keys.event(q, down: true, enabled: allShortcuts.contains), [key(control, false), key(command, true), key(q, true)], "quit")
++        check(keys.event(q, down: false, enabled: allShortcuts.contains), [key(q, false), key(command, false), key(control, true)], "quit release restores control")
++        check(keys.event(a, down: true, enabled: allShortcuts.contains), [key(a, true)], "ordinary control shortcut")
++        check(keys.event(a, down: false, enabled: allShortcuts.contains), [key(a, false)], "ordinary release")
++        check(keys.event(control, down: false, enabled: allShortcuts.contains), [key(control, false)], "ordinary control release")
++
++        check(keys.event(control, down: true, enabled: allShortcuts.contains), [key(control, true)], "cleanup control")
++        check(keys.event(tab, down: true, enabled: allShortcuts.contains), [key(control, false), key(command, true), key(tab, true)], "cleanup switcher")
++        check(keys.releaseAll(), [key(tab, false), key(command, false)], "focus loss releases guest keys")
++        check(keys.event(tab, down: false, enabled: allShortcuts.contains), [], "late release ignored")
++        check(keys.releaseAll(), [], "cleanup is idempotent")
++
++        check(keys.event(control, down: true, enabled: allShortcuts.contains), [key(control, true)], "mixed control")
++        check(keys.event(command, down: true, enabled: allShortcuts.contains), [key(command, true)], "physical command")
++        check(keys.event(tab, down: true, enabled: allShortcuts.contains), [key(tab, true)], "existing command is not remapped")
++        _ = keys.releaseAll()
++        check(keys.event(control, down: true, enabled: allShortcuts.contains), [key(control, true)], "switch to other chord")
++        _ = keys.event(tab, down: true, enabled: allShortcuts.contains)
++        _ = keys.event(tab, down: false, enabled: allShortcuts.contains)
++        check(keys.event(a, down: true, enabled: allShortcuts.contains), [key(command, false), key(control, true), key(a, true)], "other key restores control")
++        _ = keys.releaseAll()
++
++        _ = keys.event(control, down: true, enabled: allShortcuts.contains)
++        _ = keys.event(rightControl, down: true, enabled: allShortcuts.contains)
++        check(keys.event(tab, down: true, enabled: allShortcuts.contains), [key(control, false), key(rightControl, false), key(command, true), key(tab, true)], "both controls suppressed")
++        check(keys.event(control, down: false, enabled: allShortcuts.contains), [], "one control still held")
++        check(keys.event(rightControl, down: false, enabled: allShortcuts.contains), [key(command, false)], "last control ends switcher")
++        check(keys.event(tab, down: false, enabled: allShortcuts.contains), [key(tab, false)], "tab released after control")
++        _ = keys.event(control, down: true, enabled: allShortcuts.contains)
++        _ = keys.event(shift, down: true, enabled: allShortcuts.contains)
++        check(keys.event(q, down: true, enabled: allShortcuts.contains), [key(q, true)], "shift-control-q remains unchanged")
++        _ = keys.releaseAll()
++
++        _ = keys.event(control, down: true, enabled: allShortcuts.contains)
++        _ = keys.event(tab, down: true, enabled: allShortcuts.contains)
++        check(keys.event(command, down: true, enabled: allShortcuts.contains), [], "physical command shares synthetic press")
++        check(keys.event(control, down: false, enabled: allShortcuts.contains), [], "physical command remains held")
++        check(keys.event(command, down: false, enabled: allShortcuts.contains), [key(command, false)], "physical command releases normally")
++        _ = keys.releaseAll()
++
++        _ = keys.event(control, down: true, enabled: allShortcuts.contains)
++        _ = keys.event(q, down: true, enabled: allShortcuts.contains)
++        check(keys.event(a, down: true, enabled: allShortcuts.contains),
++              [key(command, false), key(control, true), key(a, true)], "other key interrupts quit")
++        check(keys.event(q, down: false, enabled: allShortcuts.contains), [key(q, false)], "interrupted quit releases Q")
++        _ = keys.releaseAll()
++
++        let spotlightOnly: Set<Shortcut> = [.spotlight]
++        _ = keys.event(control, down: true, enabled: spotlightOnly.contains)
++        check(keys.event(tab, down: true, enabled: spotlightOnly.contains), [key(tab, true)], "Tab is off when only Spotlight is enabled")
++        _ = keys.event(tab, down: false, enabled: spotlightOnly.contains)
++        check(keys.event(q, down: true, enabled: spotlightOnly.contains), [key(q, true)], "Q is off when only Spotlight is enabled")
++        _ = keys.event(q, down: false, enabled: spotlightOnly.contains)
++        check(keys.event(space, down: true, enabled: spotlightOnly.contains),
++              [key(control, false), key(command, true), key(space, true)], "Spotlight")
++        check(keys.event(space, down: false, enabled: noShortcuts.contains),
++              [key(space, false), key(command, false), key(control, true)], "Spotlight restores Control after a settings change")
++        check(keys.event(space, down: true, enabled: noShortcuts.contains), [key(space, true)], "Space is off when Spotlight is disabled")
++        _ = keys.releaseAll()
++
++        _ = keys.event(control, down: true, enabled: spotlightOnly.contains)
++        _ = keys.event(shift, down: true, enabled: spotlightOnly.contains)
++        check(keys.event(space, down: true, enabled: spotlightOnly.contains), [key(space, true)], "shift-control-space remains unchanged")
++        _ = keys.releaseAll()
++
++        print("PASS: hardware shortcut mapping and release handling")
++    }
++
++    static func checkSettingsMigration() {
++        let suite = "Henge.HardwareShortcutTests.\(UUID().uuidString)"
++        guard let defaults = UserDefaults(suiteName: suite) else { fatalError("could not open test preferences") }
++        defer { defaults.removePersistentDomain(forName: suite) }
++        let oldKey = "henge.keyboard.controlMacShortcuts"
++
++        HardwareShortcutMapper.migrateSettings(in: defaults)
++        precondition(allShortcuts.allSatisfy { defaults.object(forKey: $0.defaultsKey) == nil })
++
++        defaults.set(true, forKey: oldKey)
++        HardwareShortcutMapper.migrateSettings(in: defaults)
++        precondition(defaults.bool(forKey: Shortcut.appSwitcher.defaultsKey))
++        precondition(defaults.bool(forKey: Shortcut.quit.defaultsKey))
++        precondition(!defaults.bool(forKey: Shortcut.spotlight.defaultsKey))
++
++        defaults.set(true, forKey: oldKey)
++        defaults.set(false, forKey: Shortcut.quit.defaultsKey)
++        HardwareShortcutMapper.migrateSettings(in: defaults)
++        precondition(!defaults.bool(forKey: Shortcut.quit.defaultsKey))
++        precondition(defaults.object(forKey: oldKey) == nil)
++    }
++}
+diff --git a/tests/test_manual_session.swift b/tests/test_manual_session.swift
+new file mode 100644
+index 0000000000000000000000000000000000000000..51cde7bda034bf23d40ee9f512cbffc7fc1d39f4
+--- /dev/null
++++ b/tests/test_manual_session.swift
+@@ -0,0 +1,68 @@
++import Foundation
++
++@main
++enum ManualSessionTests {
++    final class Machine {
++        var live = true
++        var state: Int32 = 1
++        var calls = [String]()
++        var failPause = false
++        var ioFailure = false
++        var valid = true
++        var replaceDuringWrite = false
++        var failClose = false
++        func run(_ action: ManualSessionAction) -> ManualSessionAction.Outcome {
++            calls = []
++            return action.perform(current: { live }, state: { state }, pause: {
++                calls.append("pause")
++                if failPause { return "busy" }
++                state = 4
++                return nil
++            }, resume: {
++                calls.append("resume")
++                state = 1
++                return nil
++            }, save: {
++                precondition(state == 4)
++                calls.append("save")
++                if replaceDuringWrite { live = false }
++                return ioFailure ? "disk full" : nil
++            }, verify: {
++                calls.append("verify")
++                return valid
++            }, close: {
++                calls.append("close")
++                state = 2
++                return !failClose
++            })
++        }
++    }
++
++    @MainActor static func main() {
++        let vm = Machine()
++        precondition(vm.run(.pause) == .paused && vm.calls == ["pause"])
++        precondition(vm.run(.pause) == .paused && vm.calls.isEmpty)
++        precondition(vm.run(.resume) == .running && vm.calls == ["resume"])
++        precondition(vm.run(.saveAndClose) == .saved && vm.calls == ["pause", "save", "verify", "close"])
++        precondition(vm.run(.saveAndClose) != .saved && vm.calls.isEmpty)
++        vm.state = 1
++        vm.failPause = true
++        precondition(vm.run(.saveAndClose) == .failed("busy") && vm.calls == ["pause"])
++        vm.failPause = false
++        vm.ioFailure = true
++        precondition(vm.run(.saveAndClose) == .failed("disk full") && vm.state == 4 && vm.calls == ["pause", "save"])
++        vm.ioFailure = false
++        vm.valid = false
++        precondition(vm.run(.saveAndClose) != .saved && vm.calls == ["save", "verify"] && vm.state == 4)
++        vm.valid = true
++        precondition(vm.run(.saveAndClose) == .saved && vm.calls == ["save", "verify", "close"])
++        vm.state = 4
++        vm.failClose = true
++        precondition(vm.run(.saveAndClose) != .saved)
++        vm.state = 1
++        vm.replaceDuringWrite = true
++        precondition(vm.run(.saveAndClose) == .stale && vm.calls == ["pause", "save"])
++        precondition(vm.run(.resume) == .stale && vm.calls.isEmpty)
++        print("Manual session: 12 pause, resume, save, verification, failure and generation checks passed")
++    }
++}
+diff --git a/tests/test_mapper_order.py b/tests/test_mapper_order.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..490a786f64bf9aecf7e87d6f64d6de3d0bd6b6a1
+--- /dev/null
++++ b/tests/test_mapper_order.py
+@@ -0,0 +1,67 @@
++"""Exercise the real mapper doorbell and callbacks with a manually advanced GPU."""
++from pathlib import Path
++import subprocess
++import tempfile
++
++c = Path("devices/pvg_lite.c").read_text()
++code = c[c.index("static void mapper_reset("):c.index("/* Device work no doorbell")]
++mock = """
++#include <stdint.h>
++#include <stdatomic.h>
++#include <stdio.h>
++#include <assert.h>
++typedef int HvPvgMetal;
++typedef struct { int ncpus; } Machine;
++typedef struct {
++    int mapper_lock, tally, iosfc_irq;
++    void *gic;
++    Machine *m;
++    _Atomic(HvPvgMetal *) metal;
++    uint64_t io_regs[8], mapper_generation, mapper_seen, mapper_waiting;
++} HvPvgLite;
++static unsigned irq, fences, unmaps;
++static uint32_t ring[4][4] = {{1,1},{2,1},{1,2},{2,2}};
++void *hv_phys_ptr(Machine *m, uint64_t addr, uint64_t len) {
++    assert(addr+len <= sizeof ring);
++    return (char *)ring + addr;
++}
++void os_unfair_lock_lock(int *lock) { assert(!*lock); *lock=1; }
++void os_unfair_lock_unlock(int *lock) { assert(*lock); *lock=0; }
++void hv_gicv3_pend(void *gic, int n) { irq++; }
++void hv_machine_wake(Machine *m) {}
++void hv_pvg_metal_unmap(HvPvgMetal *m, uint32_t id) { unmaps++; }
++void hv_pvg_metal_after_gpu(HvPvgMetal *m, HvPvgLite *p, uint64_t index, uint64_t gen) {
++    assert(!p->mapper_lock && index == p->io_regs[3] && gen == p->mapper_generation);
++    fences++;
++}
++"""
++test = """
++int main(void) {
++    Machine m = {8};
++    HvPvgMetal metal = 1;
++    HvPvgLite p = {.m=&m};
++    atomic_init(&p.metal, &metal);
++    p.io_regs[1] = 4;
++    p.io_regs[3] = 1; do_mapper(&p);
++    assert(irq==1 && !fences && p.io_regs[4]==1);
++    p.io_regs[3] = 2; do_mapper(&p);
++    p.io_regs[3] = 3; do_mapper(&p);
++    assert(unmaps==1 && fences==2 && irq==1 && p.io_regs[4]==1);
++    hv_pvg_lite_mapper_done(&p,3,0);
++    hv_pvg_lite_mapper_done(&p,2,0);
++    assert(p.io_regs[4]==3 && !p.mapper_waiting && irq==3);
++    p.io_regs[3] = 4; do_mapper(&p);
++    assert(unmaps==2 && p.mapper_waiting==1);
++    mapper_reset(&p,0);
++    hv_pvg_lite_mapper_done(&p,4,0);
++    assert(!p.mapper_waiting && !p.io_regs[4] && irq==3);
++    p.io_regs[3] = 1; do_mapper(&p);
++    assert(irq==4 && p.io_regs[4]==1);
++    puts("PVG: pending unmap, ordered progress and stale completion after reset passed");
++}
++"""
++with tempfile.TemporaryDirectory() as tmp:
++    exe = Path(tmp) / "order"
++    subprocess.run(["cc", "-std=c11", "-x", "c", "-", "-o", str(exe)],
++                   input=mock + code + test, text=True, check=True)
++    subprocess.run([str(exe)], check=True)
+diff --git a/tests/test_surface_pages.c b/tests/test_surface_pages.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..64a549b28f33099460a12cc4c35bb070afb55c8f
+--- /dev/null
++++ b/tests/test_surface_pages.c
+@@ -0,0 +1,53 @@
++#include <assert.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <stdlib.h>
++typedef struct {
++    uint32_t pages[3][4096];
++    uint64_t bytes[3];
++    unsigned calls;
++} HvPvgLite;
++static void *hv_pvg_lite_phys(HvPvgLite *p, uint64_t pa, uint64_t len) {
++    assert(!(pa % 16384) && len && len <= 16384);
++    if (!pa || pa > 3 * 16384) return NULL;
++    unsigned i = pa / 16384 - 1;
++    p->bytes[i] = len;
++    p->calls++;
++    return p->pages[i];
++}
++#include "pvg_surface_pages.h"
++
++int main(void) {
++    HvPvgLite p = {0};
++    assert(!hv_surface_pages(&p, 5, 0));
++    assert(!hv_surface_pages(&p, 4, 1));
++    assert(!hv_surface_pages(&p, 5, 4096ull * 4096 + 1));
++    assert(!hv_surface_pages(&p, 17, 4096));
++    assert(!p.calls);
++    for (unsigned i = 0; i < 4096; i++) {
++        p.pages[0][i] = 0xad000001 + 4*i;
++        p.pages[1][i] = 0x10001 + 4*i;
++        p.pages[2][i] = 0x14001 + 4*i;
++    }
++    uint32_t *v = hv_surface_pages(&p, 5, 4096);
++    assert(v && p.calls == 1 && !memcmp(v, p.pages[0], 16384));
++    free(v);
++    p.pages[0][0] = 11;
++    p.pages[0][1] = 15;
++    unsigned cases[] = {4097, 5184, 5853, 8192};
++    for (unsigned j = 0; j < sizeof cases / sizeof *cases; j++) {
++        unsigned n = cases[j];
++        v = hv_surface_pages(&p, 5, n);
++        assert(v && p.bytes[0] == 8 && p.bytes[1] == 16384 && p.bytes[2] == (n - 4096) * 4);
++        for (unsigned i = 0; i < n; i++) assert(v[i] == 0x10001 + 4*i);
++        free(v);
++    }
++    unsigned holes[] = {0, 12, 13, 14, 19};
++    for (unsigned j = 0; j < sizeof holes / sizeof *holes; j++) {
++        p.pages[0][1] = holes[j];
++        v = hv_surface_pages(&p, 5, 5853);
++        assert(v && v[4095] == 0x13ffd && v[4096] == 0 && v[5852] == 0);
++        free(v);
++    }
++    puts("PVG: flat limit, directory bounds, flags, sparse leaves and partial tails passed");
++}
