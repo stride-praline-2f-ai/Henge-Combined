@@ -1,0 +1,551 @@
+diff --git a/devices/oled_meter.h b/devices/oled_meter.h
+new file mode 100644
+index 0000000..398f606
+--- /dev/null
++++ b/devices/oled_meter.h
+@@ -0,0 +1,25 @@
++#pragma once
++#include "oled_color.h"
++typedef struct {
++    unsigned extended, gamut, highlights, invalid;
++    float peak;
++} OledSamples;
++
++// Classify before the output shoulder. A negative sRGB component is
++// strong evidence of chromaticity outside sRGB, independent of intensity.
++static inline void oled_count(OledSamples *s, float v[3], int mode) {
++    for (int i=0;i<3;i++) if (!isfinite(v[i])) { s->invalid++; return; }
++    for (int i=0;i<3;i++) if (v[i]<-.002f || v[i]>1.002f) { s->extended++; break; }
++    if (mode<2) return;
++    oled_linear(v,mode);
++    float r=v[0],g=v[1],b=v[2];
++    if (mode&1) {
++        r=1.224940176f*v[0]-.224940176f*v[1];
++        g=-.042056955f*v[0]+1.042056955f*v[1];
++        b=-.019637555f*v[0]-.078636046f*v[1]+1.098273601f*v[2];
++    }
++    if (fminf(r,fminf(g,b))<-.002f) s->gamut++;
++    float y=.212639f*r+.715169f*g+.072192f*b;
++    if (y>1.01f) s->highlights++;
++    if (y>s->peak) s->peak=y;
++}
+diff --git a/devices/oled_shader.h b/devices/oled_shader.h
+index 884a6b8..ec96102 100644
+--- a/devices/oled_shader.h
++++ b/devices/oled_shader.h
+@@ -18,4 +18,7 @@ static NSString *const oled_shaders = @"#include <metal_stdlib>\n"
+     "  return float4(oled_rgb(t.read(uint2(v.at.xy)).rgb,int(cfg.x),cfg.y),1); }\n"
+     "fragment float4 oled_cursor(V v [[stage_in]], texture2d<float> t [[texture(0)]], sampler s [[sampler(0)]]) {\n"
+     "  float4 c=t.sample(s,v.uv); if(c.a<=0) return float4(0);\n"
+-    "  return float4(oled_rgb(c.rgb/c.a,2,1.f)*c.a,c.a); }\n";
++    "  return float4(oled_rgb(c.rgb/c.a,2,1.f)*c.a,c.a); }\n"
++    "kernel void oled_grid(texture2d<float,access::read> src [[texture(0)]], device float4 *out [[buffer(0)]], uint2 pos [[thread_position_in_grid]]) {\n"
++    "  uint2 size=uint2(src.get_width(),src.get_height());\n"
++    "  out[pos.y*64+pos.x]=src.read((pos*2u+1u)*size/uint2(128,72)); }\n";
+diff --git a/devices/oled_stats.h b/devices/oled_stats.h
+new file mode 100644
+index 0000000..dec3cc9
+--- /dev/null
++++ b/devices/oled_stats.h
+@@ -0,0 +1,46 @@
++// One sparse sample per second while requested. Keep only aggregate values.
++#include "oled_meter.h"
++#include <stdio.h>
++static _Atomic int meterEnabled;
++static _Atomic uint64_t meterFrames, meterBytes;
++static os_unfair_lock meterLock = OS_UNFAIR_LOCK_INIT;
++static char meterText[320];
++void henge_meter_enable(int on) {
++    atomic_store(&meterEnabled,on);
++    os_unfair_lock_lock(&meterLock);
++    meterText[0]=0;
++    os_unfair_lock_unlock(&meterLock);
++}
++uint64_t henge_meter_frames(void) { return atomic_load(&meterFrames); }
++uint64_t henge_meter_bytes(void) { return atomic_load(&meterBytes); }
++void henge_meter_read(char *dst, int size) {
++    if (!dst || size<=0) return;
++    os_unfair_lock_lock(&meterLock);
++    snprintf(dst,size,"%s",meterText);
++    os_unfair_lock_unlock(&meterLock);
++}
++static void meterSample(id<MTLCommandBuffer> cb, id<MTLTexture> tex,
++                        id<MTLComputePipelineState> pipe, int mode, BOOL fp) {
++    if (!pipe) return;
++    id<MTLBuffer> samples=[tex.device newBufferWithLength:64*36*16 options:MTLResourceStorageModeShared];
++    if (!samples) return;
++    id<MTLComputeCommandEncoder> enc=[cb computeCommandEncoder];
++    if (!enc) return;
++    [enc setComputePipelineState:pipe];
++    [enc setTexture:tex atIndex:0];
++    [enc setBuffer:samples offset:0 atIndex:0];
++    [enc dispatchThreadgroups:MTLSizeMake(8,9,1) threadsPerThreadgroup:MTLSizeMake(8,4,1)];
++    [enc endEncoding];
++    [cb addCompletedHandler:^(id<MTLCommandBuffer> done) {
++        if (done.status!=MTLCommandBufferStatusCompleted || !atomic_load(&meterEnabled)) return;
++        OledSamples s={0};
++        float *p=samples.contents;
++        for (int i=0;i<64*36;i++) oled_count(&s,p+4*i,mode);
++        os_unfair_lock_lock(&meterLock);
++        snprintf(meterText,sizeof meterText,
++                 "%s · %s · 2304 samples\nOutside 0–1 %u · Invalid %u\nOutside sRGB %u · Above white %u · Peak Y %.3fx",
++                 fp?"RGBA16F":"BGRA8",mode>=4?"linear":"encoded",
++                 s.extended,s.invalid,s.gamut,s.highlights,s.peak);
++        os_unfair_lock_unlock(&meterLock);
++    }];
++}
+diff --git a/devices/pvg_metal.m b/devices/pvg_metal.m
+index 11a6eab..cf86c3c 100644
+--- a/devices/pvg_metal.m
++++ b/devices/pvg_metal.m
+@@ -22,18 +22,21 @@
+ #include <math.h>
+ #include <sys/utsname.h>
+ #include "oled_shader.h"
++#include "oled_stats.h"
++#define OLED_XR (1 << 16)
+ 
+ // Store the request on its own layer, including inactive external displays.
+ // Only the serial presenter touches Metal formats, color tags and pipelines.
+ static char oledKey;
+ static _Atomic int oledOutput;
+ int henge_display_output(void) { return atomic_load(&oledOutput); }
+-int henge_display_configure(void *ptr, int source, int edr, float room) {
++int henge_display_configure(void *ptr, int source, int edr, float room, int compact) {
+     if (!ptr || source < 0 || source > 5) return 0;
+     CAMetalLayer *target = (__bridge CAMetalLayer *)ptr;
+     int hdr = edr && source >= 2;
+     int quantized = hdr && isfinite(room) ? (int)(fminf(16,fmaxf(1,room))*64) : 64;
+     int value = source | (hdr << 3) | (quantized << 4);
++    if (compact && !hdr && source>=2) value |= OLED_XR;
+     NSNumber *old = objc_getAssociatedObject(target, &oledKey);
+     if (old && old.intValue == value) return 0;
+     objc_setAssociatedObject(target, &oledKey, @(value), OBJC_ASSOCIATION_RETAIN);
+@@ -263,7 +266,9 @@ enum { OBJ_BUFFER = 1, OBJ_TEXTURE = 2, OBJ_FUNCTION = 6, OBJ_SERIALIZED = 7, OB
+     uint64_t layer_generation;
+     __weak CAMetalLayer *prepared_layer; /* presenter only: each target needs its own setup */
+     id<MTLRenderPipelineState> screen_pipe, linear_pipe, cursor_pipe;
+-    id<MTLRenderPipelineState> oledPipe, oledCursor;
++    id<MTLRenderPipelineState> oledPipe, oledCursor, xrPipe, xrCursor;
++    id<MTLComputePipelineState> meterPipe;
++    CFTimeInterval meterLast;
+     BOOL oledFailed;
+     int requestedColor, preparedColor;
+     _Atomic int snapshotColor;
+@@ -2591,7 +2596,19 @@ static NSString *const screen_shaders = @"#include <metal_stdlib>\n"
+             a.sourceRGBBlendFactor = a.sourceAlphaBlendFactor = MTLBlendFactorOne;
+             a.destinationRGBBlendFactor = a.destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+             oledCursor = [device newRenderPipelineStateWithDescriptor:d error:&err];
+-            if (oledCursor) return YES;
++            if (oledCursor) {
++                meterPipe = [device newComputePipelineStateWithFunction:[lib newFunctionWithName:@"oled_grid"] error:NULL];
++#if TARGET_OS_IOS
++                if ([device supportsFamily:MTLGPUFamilyApple4]) {
++                    a.pixelFormat = MTLPixelFormatBGR10_XR_sRGB;
++                    xrCursor = [device newRenderPipelineStateWithDescriptor:d error:&err];
++                    a.blendingEnabled = NO;
++                    d.fragmentFunction = [lib newFunctionWithName:@"oled_screen"];
++                    xrPipe = [device newRenderPipelineStateWithDescriptor:d error:&err];
++                }
++#endif
++                return YES;
++            }
+         }
+     }
+     oledFailed = YES;
+@@ -2628,15 +2645,19 @@ static NSString *const screen_shaders = @"#include <metal_stdlib>\n"
+     }
+     // Pipelines are shared, but a newly connected monitor has a fresh layer.
+     if ((color & 7) >= 2 && ![self prepareOLED]) color = 1;
++    if (!xrPipe || !xrCursor || cp.on || getenv("HV_PVG_GPU_TEST")) color &= ~OLED_XR;
+     if (prepared_layer != target || preparedColor != color) {
+         BOOL wide = (color & 7) >= 2;
+-        CGColorSpaceRef cs = wide ? CGColorSpaceCreateWithName(kCGColorSpaceExtendedLinearDisplayP3) : NULL;
++        CGColorSpaceRef cs = wide ? CGColorSpaceCreateWithName((color & OLED_XR) ? kCGColorSpaceDisplayP3 : kCGColorSpaceExtendedLinearDisplayP3) : NULL;
+         if (wide && !cs) { wide = NO; color = 1; oledFailed = YES; }
+         if (!wide && (color & 7)) cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+         [CATransaction begin];
+         [CATransaction setDisableActions:YES];
+         target.device = device;
+         target.pixelFormat = wide ? MTLPixelFormatRGBA16Float : MTLPixelFormatBGRA8Unorm;
++#if TARGET_OS_IOS
++        if (color & OLED_XR) target.pixelFormat = MTLPixelFormatBGR10_XR_sRGB;
++#endif
+         target.colorspace = cs;
+         if (cs) CGColorSpaceRelease(cs);
+         if (@available(iOS 16.0, macOS 10.15, *)) target.wantsExtendedDynamicRangeContent = wide && (color & 8);
+@@ -2647,7 +2668,7 @@ static NSString *const screen_shaders = @"#include <metal_stdlib>\n"
+         prepared_layer = target;
+         preparedColor = color;
+         fprintf(stderr, "iDream OLED: input=%d output=%s edr=%d\n", color & 7,
+-                wide ? "linear-P3-16F" : "BGRA8", !!(color & 8));
++                (color & OLED_XR) ? "P3-XR10" : wide ? "linear-P3-16F" : "BGRA8", !!(color & 8));
+         fprintf(stderr, "hengevm: pvg-metal: half-float display surfaces are shown %s (HV_PVG_HALF=%s)\n",
+                 hv_half_mode_get() == 1 ? "as LINEAR light with an sRGB encode" : "as display-encoded values, passed through", hv_half_mode_get() == 1 ? "linear" : "encoded/default");
+         if (cp.on) cp_log_layer(self, target);
+@@ -2843,6 +2864,12 @@ static NSString *const screen_shaders = @"#include <metal_stdlib>\n"
+             continue;
+         }
+         id<MTLCommandBuffer> cb = [queue commandBuffer];
++        BOOL compact = (preparedColor & OLED_XR) != 0;
++        BOOL measuring = atomic_load(&meterEnabled);
++        if (measuring && (preparedColor & 7)>=2 && CACurrentMediaTime()-meterLast >= 1) {
++            meterLast = CACurrentMediaTime();
++            meterSample(cb,tex,meterPipe,preparedColor & 7,half);
++        }
+         MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+         pass.colorAttachments[0].texture = drawable.texture;
+         pass.colorAttachments[0].loadAction = MTLLoadActionDontCare;
+@@ -2851,7 +2878,7 @@ static NSString *const screen_shaders = @"#include <metal_stdlib>\n"
+         int mode = preparedColor & 7;
+         BOOL wide = mode >= 2;
+         float room = half && (color & 8) ? (color >> 4)/64.f : 1.f;
+-        [e setRenderPipelineState:wide ? oledPipe : (half ? linear_pipe : screen_pipe)];
++        [e setRenderPipelineState:compact ? xrPipe : wide ? oledPipe : (half ? linear_pipe : screen_pipe)];
+         float rect[4] = {-1, -1, 2, 2};
+         [e setVertexBytes:rect length:sizeof rect atIndex:0];
+         [e setFragmentTexture:tex atIndex:0];
+@@ -2871,7 +2898,7 @@ static NSString *const screen_shaders = @"#include <metal_stdlib>\n"
+             float x = (float)(where & 0xffff) - hx * scale, y = (float)(where >> 16) - hy * scale;
+             float cw = cw0 * scale, ch = ch0 * scale;
+             float r[4] = {x / W * 2 - 1, 1 - (y + ch) / H * 2, cw / W * 2, ch / H * 2};
+-            [e setRenderPipelineState:wide ? oledCursor : cursor_pipe];
++            [e setRenderPipelineState:compact ? xrCursor : wide ? oledCursor : cursor_pipe];
+             [e setVertexBytes:r length:sizeof r atIndex:0];
+             [e setFragmentTexture:ctex atIndex:0];
+             [e setFragmentSamplerState:cursor_sharp() ? cursor_sampler : screen_sampler atIndex:0];
+@@ -2919,7 +2946,11 @@ static NSString *const screen_shaders = @"#include <metal_stdlib>\n"
+             }
+ #endif
+             atomic_store(&snapshotColor, mode);
+-            atomic_store(&oledOutput, wide ? (room > 1 ? 3 : 2) : 1);
++            if (measuring) {
++                atomic_fetch_add(&meterFrames,1);
++                atomic_fetch_add(&meterBytes,(uint64_t)W*H*(wide && !compact ? 8 : 4));
++            }
++            atomic_store(&oledOutput, compact ? 4 : wide ? (room > 1 ? 3 : 2) : 1);
+             [cb presentDrawable:drawable];
+             [cb commit];
+             gpu_frames++;
+diff --git a/host/share.c b/host/share.c
+index 89c930b..5ce8221 100644
+--- a/host/share.c
++++ b/host/share.c
+@@ -951,7 +951,7 @@ static int serve_henge(Conn *c, Request *r, size_t prefix_len) {
+         size_t n = 0;
+         char *b = body_small(c,r,&n);
+         if (!b) return -1;
+-        int ok = n == 3 && b[0] == '1' && b[1] >= '1' && b[1] <= '5' && (b[2]=='0' || b[2]=='1');
++        int ok = n == 3 && b[0] == '1' && b[1] >= '1' && b[1] <= '7' && (b[2]=='0' || (b[1]<='5' && b[2]=='1'));
+         if (ok) {
+             pthread_mutex_lock(&color_mu);
+             color_code = b[1]-'0' + (b[2]=='1' ? 8 : 0);
+diff --git a/ios/Henge/BootDisplay.swift b/ios/Henge/BootDisplay.swift
+index b477bfd..06f60bc 100644
+--- a/ios/Henge/BootDisplay.swift
++++ b/ios/Henge/BootDisplay.swift
+@@ -18,6 +18,7 @@ struct BootDisplay: View {
+     @AppStorage("henge.display.oled") private var oled = false
+     @AppStorage("henge.display.source") private var source = 0
+     @AppStorage("henge.display.edr") private var edr = false
++    @AppStorage("henge.display.compact") private var compact = false
+     @State private var guestColor = 0
+     @AppStorage("henge.matchScreenColors") private var matchScreenColors = true
+     @AppStorage("henge.display.brightness") private var screenBrightness = 1.0
+@@ -42,7 +43,7 @@ struct BootDisplay: View {
+                 }
+                 GPUScreen(display: display, role: role, surface: surface,
+                           gpuLive: gpuLive, matchScreenColors: matchScreenColors, brightness: screenBrightness,
+-                          oled: oled, source: source, edr: edr, guest: guestColor)
++                          oled: oled, source: source, edr: edr, compact: compact, guest: guestColor)
+                     .allowsHitTesting(false)
+             }
+         }
+@@ -92,6 +93,7 @@ private struct GPUScreen: UIViewRepresentable {
+     let oled: Bool
+     let source: Int
+     let edr: Bool
++    let compact: Bool
+     let guest: Int
+ 
+     final class Screen: UIView {
+@@ -106,7 +108,9 @@ private struct GPUScreen: UIViewRepresentable {
+         private var hdr = false
+         private var monitor: Timer?
+ 
+-        func configure(mode: Int, hdr: Bool) {
++        private var compact = false
++        func configure(mode: Int, hdr: Bool, compact: Bool) {
++            self.compact = compact
+             self.mode = mode
+             self.hdr = hdr
+             updatePresentation()
+@@ -119,7 +123,7 @@ private struct GPUScreen: UIViewRepresentable {
+             let wantsEDR = hdr && active >= 2 && screen.potentialEDRHeadroom > 1
+             let room = wantsEDR ? Float(screen.currentEDRHeadroom) : 1
+             let changed = henge_display_configure(Unmanaged.passUnretained(layer).toOpaque(),
+-                                                   Int32(active), wantsEDR ? 1 : 0, room)
++                                                   Int32(active), wantsEDR ? 1 : 0, room, compact ? 1 : 0)
+             if changed != 0 && attached { display.refresh(id) }
+             if wantsEDR && monitor == nil {
+                 monitor = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+@@ -180,9 +184,9 @@ private struct GPUScreen: UIViewRepresentable {
+     private func setColorSpace(_ view: Screen) {
+         let metalLayer = view.layer as! CAMetalLayer
+         let detected = guest & 7
+-        let input = source == 0 ? detected : source
++        let input = source == 0 ? (detected >= 6 ? detected - 4 : detected) : source
+         let mode = oled ? ((2...5).contains(input) ? input : 1) : (matchScreenColors ? 1 : 0)
+-        view.configure(mode: mode, hdr: oled && edr && (guest & 8) != 0 && input == detected)
++        view.configure(mode: mode, hdr: oled && edr && (guest & 8) != 0 && input == detected, compact: compact)
+         let opaque = gpuLive && brightness >= 0.999
+         view.isOpaque = opaque
+         metalLayer.isOpaque = opaque
+diff --git a/ios/Henge/Native/henge-vm.h b/ios/Henge/Native/henge-vm.h
+index f7da523..19acb87 100644
+--- a/ios/Henge/Native/henge-vm.h
++++ b/ios/Henge/Native/henge-vm.h
+@@ -141,7 +141,11 @@ int henge_vm_snapshot(uint8_t *bgra, int width, int height);
+ /// Where the Mac's GPU frames go: a CAMetalLayer. Keep it alive while the machine runs.
+ void henge_vm_set_display_layer(void *layer);
+ int henge_display_profile(void);
+-int henge_display_configure(void *layer, int source, int edr, float headroom);
++int henge_display_configure(void *layer, int source, int edr, float headroom, int compact);
++void henge_meter_enable(int on);
++void henge_meter_read(char *dst, int size);
++uint64_t henge_meter_frames(void);
++uint64_t henge_meter_bytes(void);
+ int henge_display_output(void);
+ /// How many frames have gone to it.
+ uint64_t henge_vm_gpu_frames(void);
+diff --git a/ios/Henge/SessionView.swift b/ios/Henge/SessionView.swift
+index 925fa64..fcfca68 100644
+--- a/ios/Henge/SessionView.swift
++++ b/ios/Henge/SessionView.swift
+@@ -39,6 +39,13 @@ struct SessionView: View {
+     @AppStorage("henge.display.oled") private var oled = false
+     @AppStorage("henge.display.source") private var source = 0
+     @AppStorage("henge.display.edr") private var edr = false
++    @AppStorage("henge.display.compact") private var compact = false
++    @State private var metering = false
++    @State private var meterStart = 0.0
++    @State private var meterBase: UInt64 = 0
++    @State private var byteBase: UInt64 = 0
++    @State private var meterSummary = ""
++    @State private var meterPixels = ""
+     @State private var guestColor = 0
+     @State private var colorOutput = 0
+     @AppStorage("henge.matchScreenColors") private var matchScreenColors = true
+@@ -215,8 +222,43 @@ struct SessionView: View {
+         }
+     }
+ 
++    private func setMeter(_ on: Bool) {
++        metering = on
++        henge_meter_enable(on ? 1 : 0)
++        if on {
++            meterStart = ProcessInfo.processInfo.systemUptime
++            meterBase = henge_meter_frames()
++            byteBase = henge_meter_bytes()
++            meterSummary = ""
++            meterPixels = ""
++        }
++    }
++
++    private func pollMeter() {
++        let elapsed = ProcessInfo.processInfo.systemUptime - meterStart
++        guard metering, elapsed > 0.5 else { return }
++        let fps = Double(henge_meter_frames() &- meterBase) / elapsed
++        let rate = Double(henge_meter_bytes() &- byteBase) / elapsed / 1e9
++        meterSummary = String(format: "%.0f s · %.1f fps · %.2f GB/s · ", elapsed, fps, rate) + Self.thermalLabel(thermalState)
++        var bytes = [CChar](repeating: 0, count: 320)
++        henge_meter_read(&bytes, 320)
++        meterPixels = String(cString: bytes)
++    }
++
++    private var displayMeter: some View {
++        Group {
++            Toggle("Measure display", isOn: Binding(get: { metering }, set: { setMeter($0) }))
++            if metering || !meterSummary.isEmpty {
++                Text(meterSummary).monospacedDigit()
++                Text("Average submitted frames and estimated drawable writes. Idle frames are skipped.")
++                Text(meterPixels.isEmpty ? "Waiting for a P3 frame" : meterPixels).monospacedDigit()
++                Text("Last guest sample before conversion. Above white means relative luminance over 1.01 under the selected profile. This alone cannot confirm HDR.")
++            }
++        }
++    }
++
+     private var displayColorSettings: some View {
+-        let profiles = ["No report", "Custom or unknown", "sRGB", "Display P3", "Linear sRGB", "Linear Display P3"]
++        let profiles = ["No report", "Custom or unknown", "sRGB", "Display P3", "Linear sRGB", "Linear Display P3", "ICC ≈ sRGB", "ICC ≈ Display P3"]
+         let detected = guestColor & 7
+         return Group {
+             Toggle("Native OLED", isOn: $oled)
+@@ -227,7 +269,7 @@ struct SessionView: View {
+                 }
+                 LabeledContent("Guest report", value: profiles.indices.contains(detected) ? profiles[detected] : "Unknown")
+                 LabeledContent("Metal output", value: colorOutput == 0 ? "Waiting for a frame" :
+-                    colorOutput == 1 ? "8-bit compatibility" : colorOutput == 2 ? "Linear P3 · 16F" : "Linear P3 · 16F · EDR")
++                    colorOutput == 4 ? "Display P3 · XR10" : colorOutput == 1 ? "8-bit compatibility" : colorOutput == 2 ? "Linear P3 · 16F" : "Linear P3 · 16F · EDR")
+                 if source == 0 && detected < 2 {
+                     Text(detected == 0 ? "Run Setup or Repair in the Mac to update the helper. Until it connects, choose the exact Mac display profile here or use sRGB compatibility." :
+                          "Automatic uses sRGB compatibility for custom profiles. Choose a standard profile in macOS Displays for wide color.")
+@@ -236,6 +278,12 @@ struct SessionView: View {
+                     Text("Choose the profile used in macOS Displays. A mismatch can change color and contrast. Use 100% brightness for comparison.")
+                         .font(.footnote).foregroundStyle(.secondary)
+                 }
++                if detected >= 6 {
++                    Text("The guest ICC profile closely matches a standard SDR space on a sample grid. This is an approximation.")
++                }
++                Toggle("Prefer 10-bit SDR", isOn: $compact)
++                Text("Uses a smaller P3 drawable where supported. HDR uses 16-bit float.")
++                displayMeter
+                 Toggle("Allow HDR highlights", isOn: $edr)
+                 if edr {
+                     Text("Requires a matching guest report, active Mac HDR, a floating-point frame and available screen headroom. Otherwise the desktop stays SDR.")
+@@ -433,6 +481,7 @@ struct SessionView: View {
+                     .padding(.top, 38).padding(.horizontal, 12).allowsHitTesting(false)
+             }
+         }
++        .onChange(of: oled) { _, enabled in if !enabled { setMeter(false) } }
+         .onChange(of: measuringPower, initial: true) { _, enabled in powerMonitor.setActive(enabled) }
+         .overlay { if manualPaused || manualBusy != nil { manualControls } }
+         .overlay { launchOverlay }
+@@ -534,6 +583,7 @@ struct SessionView: View {
+             VolumeClicks.shared.start()
+         }
+         .onDisappear {
++            setMeter(false)
+             henge_focus_enable(0)
+             powerMonitor.setActive(false)
+             resumeTicket &+= 1
+@@ -1606,6 +1656,7 @@ struct SessionView: View {
+             }
+             tick += 1
+             let profile = Int(henge_display_profile())
++            if metering && tick % 4 == 0 { pollMeter() }
+             let output = Int(henge_display_output())
+             if guestColor != profile { guestColor = profile }
+             if colorOutput != output { colorOutput = output }
+diff --git a/tests/test_oled.c b/tests/test_oled.c
+index 6c5de01..661bdb8 100644
+--- a/tests/test_oled.c
++++ b/tests/test_oled.c
+@@ -1,9 +1,18 @@
++#include "oled_meter.h"
+ #include "oled_color.h"
+ #include <assert.h>
+ #include <stdio.h>
+ #include <string.h>
+ static void check(float a,float b){ assert(fabsf(a-b)<.00001f); }
+ int main(void) {
++    OledSamples s={0};
++    oled_count(&s,(float[]){1,0,0},3);
++    oled_count(&s,(float[]){1.09306636f,-.22674197f,-.15013458f},2);
++    assert(s.gamut==2 && s.extended==1 && !s.highlights);
++    oled_count(&s,(float[]){2,2,2},5);
++    oled_count(&s,(float[]){NAN,1,1},2);
++    assert(s.highlights==1 && s.invalid==1 && s.gamut==2);
++    check(s.peak,2);
+     assert(strstr(HV_OLED_SOURCE,"oled_decode"));
+     for(int i=0;i<256;i++){
+         float c=i/255.f, v[3]={c,c,c};
+diff --git a/tests/test_oled_metal.m b/tests/test_oled_metal.m
+index 53001d3..53dac67 100644
+--- a/tests/test_oled_metal.m
++++ b/tests/test_oled_metal.m
+@@ -17,6 +17,7 @@ int main(void) {
+             "out[2]=float4(oled_rgb(float3(0,1,2),5,3.f),1); }"];
+         id<MTLLibrary> lib=[device newLibraryWithSource:src options:opt error:&err];
+         if (!lib) { NSLog(@"%@",err); return 1; }
++        assert([device newComputePipelineStateWithFunction:[lib newFunctionWithName:@"oled_grid"] error:&err]);
+         for (NSString *name in @[@"oled_screen",@"oled_cursor"]) {
+             MTLRenderPipelineDescriptor *d=[MTLRenderPipelineDescriptor new];
+             d.vertexFunction=[lib newFunctionWithName:@"oled_v"];
+diff --git a/tests/test_touch_resume_http.c b/tests/test_touch_resume_http.c
+index 4079dc8..350bd85 100644
+--- a/tests/test_touch_resume_http.c
++++ b/tests/test_touch_resume_http.c
+@@ -58,6 +58,9 @@ int main(void) {
+     exchange("131",204); assert(henge_display_profile()==11);
+     exchange("109",400); exchange("231",400); exchange("16x",400);
+     assert(henge_display_profile()==11);
++    exchange("160",204); assert(henge_display_profile()==6);
++    exchange("170",204); assert(henge_display_profile()==7);
++    exchange("171",400); exchange("180",400);
+     exchange("120",204); assert(henge_display_profile()==2);
+     path="/.idream/text-focus";
+     assert(!strcmp(exchange(NULL,200),"00000000"));
+diff --git a/tools/henge-agent.m b/tools/henge-agent.m
+index 6be877d..c0c2e87 100644
+--- a/tools/henge-agent.m
++++ b/tools/henge-agent.m
+@@ -8,6 +8,7 @@
+ #include <fcntl.h>
+ #include <libproc.h>
+ #include <stdlib.h>
++#include <math.h>
+ #include <netinet/in.h>
+ #include <objc/message.h>
+ #include <poll.h>
+@@ -509,6 +510,34 @@ static void superviseTouch(NSString *bin) {
+ }
+ // Report only the main virtual display's standard color space and EDR availability.
+ // Never send an ICC file, user profile name, image or raw display identifier.
++// Compare unnamed RGB profiles locally using ColorSync via Core Graphics.
++// Keep custom data private and reject nonstandard curves and primaries.
++static int approximateICC(CGColorSpaceRef cs) {
++    if (CGColorSpaceGetModel(cs)!=kCGColorSpaceModelRGB) return 1;
++    CGColorSpaceRef dst=CGColorSpaceCreateWithName(kCGColorSpaceExtendedLinearDisplayP3);
++    if (!dst) return 1;
++    BOOL srgb=YES,p3=YES;
++    for (int i=0;i<125 && (srgb || p3);i++) {
++        CGFloat rgba[]={(i%5)/4.,(i/5%5)/4.,(i/25)/4.,1};
++        CGColorRef color=CGColorCreate(cs,rgba);
++        CGColorRef converted=color ? CGColorCreateCopyByMatchingToColorSpace(dst,kCGRenderingIntentRelativeColorimetric,color,NULL) : NULL;
++        if (color) CGColorRelease(color);
++        if (!converted) { srgb=p3=NO; break; }
++        const CGFloat *v=CGColorGetComponents(converted);
++        double x[3];
++        for (int j=0;j<3;j++) x[j]=rgba[j]==0 ? 0 : pow((rgba[j]+.055)/1.055,2.4);
++        double ref[]={.822462*x[0]+.177538*x[1],.033194*x[0]+.966806*x[1],
++                      .017083*x[0]+.072397*x[1]+.910520*x[2]};
++        for (int j=0;j<3;j++) {
++            srgb &= fabs(v[j]-ref[j])<=.003;
++            p3 &= fabs(v[j]-x[j])<=.003;
++        }
++        CGColorRelease(converted);
++    }
++    CGColorSpaceRelease(dst);
++    return srgb ? 6 : p3 ? 7 : 1;
++}
++
+ static void reportDisplay(void) {
+     static atomic_flag busy = ATOMIC_FLAG_INIT;
+     if (atomic_flag_test_and_set(&busy)) return;
+@@ -528,6 +557,16 @@ static void reportDisplay(void) {
+             if (same) { code = ids[i]; break; }
+         }
+         if (name) CFRelease(name);
++        if (code==1) {
++            static CGColorSpaceRef previous;
++            static int cached;
++            if (!previous || !CFEqual(previous,cs)) {
++                if (previous) CGColorSpaceRelease(previous);
++                previous=CGColorSpaceRetain(cs);
++                cached=approximateICC(cs);
++            }
++            code=cached;
++        }
+         CGColorSpaceRelease(cs);
+     }
+     BOOL edr = NO;
+@@ -536,7 +575,7 @@ static void reportDisplay(void) {
+             edr = screen.maximumExtendedDynamicRangeColorComponentValue > 1.0;
+     }
+     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0), ^{ @autoreleasepool {
+-        char bytes[] = {'1', (char)('0'+code), edr ? '1' : '0'};
++        char bytes[] = {'1', (char)('0'+code), (edr && code<=5) ? '1' : '0'};
+         int status = 0;
+         request(@"PUT", @"/.idream/display-color", [NSData dataWithBytes:bytes length:3], &status, NULL);
+         atomic_flag_clear(&busy);
