@@ -1,0 +1,641 @@
+diff --git a/core/dispatch.c b/core/dispatch.c
+index 292c4c8..29fdbb2 100644
+--- a/core/dispatch.c
++++ b/core/dispatch.c
+@@ -37,6 +37,7 @@ void hv_flush_blocks(HvMachine *m) {
+             hv_ijc_reset(m->cpus[i], 1);
+             hv_ret_clear(m->cpus[i]); /* they point at code that is going */
+             memset(m->percpu[i].jc, 0, sizeof m->percpu[i].jc);
++            memset(m->percpu[i].victim, 0, sizeof m->percpu[i].victim);
+         }
+     memset(m->hash, 0, sizeof m->hash);
+     m->nblocks = 0;
+@@ -132,9 +133,17 @@ static void block_dump(const HvBlock *b, const uint32_t *code) {
+     pthread_mutex_unlock(&mu);
+ }
+ 
++static uint64_t b27_thread_clock(HvCpu *cpu) {
++    hv_fp_leave(cpu);
++    __asm__ volatile("msr fpcr, xzr");
++    uint64_t t=clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID);
++    hv_fp_enter(cpu);
++    return t;
++}
++
+ static HvBlock *lookup(HvCpu *cpu, uint64_t va, uint64_t pa, uint32_t flags, const uint32_t *code, uint32_t avail) {
+     HvMachine *m = cpu->m;
+-    uint32_t j = (uint32_t)((va >> 2) ^ (va >> 18) ^ ((uint64_t)flags << 13)) & ((1u << HV_JC_BITS) - 1);
++    uint32_t j = b27_front(va,flags);
+     __typeof__(cpu->pc_state->jc[0]) *jc = cpu->pc_state->jc;
+     HvBlock *c = jc[j].va == va ? jc[j].b : NULL;
+     if (c && c->pa == pa && c->flags == flags && __atomic_load_n(&c->ram->page_gen[c->pg],__ATOMIC_ACQUIRE)==c->gen) {
+@@ -146,9 +155,11 @@ static HvBlock *lookup(HvCpu *cpu, uint64_t va, uint64_t pa, uint32_t flags, con
+     HvRam *ram = hv_ram_lookup(m, pa);
+     uint64_t pg = (pa - ram->pa) >> HV_TLB_PAGE_BITS;
+     uint32_t gen = __atomic_load_n(&ram->page_gen[pg], __ATOMIC_ACQUIRE);
+-    HvBlock *b = find(m, h, va, pa, flags, gen);
++    HvBlock *b=m->efficiency27 ? b27_lookup(cpu->pc_state,va,pa,flags,gen) : NULL;
++    if (b && m->heat_trace) cpu->pc_state->sustained.victim_hits++;
++    if (!b) b = find(m, h, va, pa, flags, gen);
+     if (b) {
+-        jc[j].va = va, jc[j].b = b;
++        b27_install(cpu->pc_state,j,b,m->efficiency27);
+         return b;
+     }
+ 
+@@ -171,7 +182,28 @@ static HvBlock *lookup(HvCpu *cpu, uint64_t va, uint64_t pa, uint32_t flags, con
+     if (cpu->pc_state) __atomic_store_n(&cpu->pc_state->phase, HV_PHASE_TRANSLATE, __ATOMIC_RELAXED);
+     HvSustainedSample *sample = m->heat_trace && cpu->pc_state ? &cpu->pc_state->sustained : NULL;
+     uint64_t measuring = sample && (++sample->attempts & 63) == 0 ? mach_absolute_time() : 0;
+-    int failed = hv_translate_emit(m, &nb, code, avail) != 0;
++    /* Reuse an already published tail via the normal chaining path. No
++       relocation, branch patch or code pointer survives a page change.
++       Check only the nearby owner cache and never splice a grouped block. */
++    uint32_t limit=avail;
++    if (m->efficiency27 && m->chain && !m->trace && !hv_knob[HV_K_GROUPS]) {
++        for (uint32_t k=1;k<avail && k<=12;k++) {
++            uint64_t v=va+4*k;
++            if ((va^v)>>HV_TLB_PAGE_BITS) break;
++            unsigned q=b27_front(v,flags);
++            if (jc[q].va!=v) continue;
++            HvBlock *tail=jc[q].b;
++            if (tail && tail->pa==pa+4*k && tail->flags==flags && tail->gen==gen &&
++                tail->ram==ram && tail->pg==pg && tail->maker==nb.maker && tail->ninsns>=6 &&
++                tail->jit_gen==nb.jit_gen && v!=m->stop_pc && v!=m->stop_pc2) {
++                limit=k;
++                break;
++            }
++        }
++    }
++    uint64_t start_cpu=0;
++    if (measuring && !(sample->attempts&511)) start_cpu=b27_thread_clock(cpu);
++    int failed = hv_translate_emit(m, &nb, code, limit) != 0;
+     if (cpu->pc_state) __atomic_store_n(&cpu->pc_state->phase, phase0, __ATOMIC_RELAXED);
+     if (failed) goto flush_unlocked;
+     if (m->stats_interval) {
+@@ -191,7 +223,15 @@ static HvBlock *lookup(HvCpu *cpu, uint64_t va, uint64_t pa, uint32_t flags, con
+         sample->emit_place_ticks += mach_absolute_time() - measuring;
+         sample->timed++;
+     }
+-    if (sample) sample->literal_bytes += hv_literal_bytes_saved();
++    if (sample) {
++        sample->literal_bytes += hv_literal_bytes_saved();
++        sample->placed_words += hv_placed_words27();
++        if (limit<avail && nb.ninsns==limit) sample->suffix++;
++        if (start_cpu) {
++            uint64_t end=b27_thread_clock(cpu);
++            if (end>=start_cpu) { sample->compile_ns+=end-start_cpu; sample->compile_n++; }
++        }
++    }
+     block_dump(&nb, code);
+     /* ...then take the lock only to publish it. */
+     if (pthread_mutex_trylock(&m->tr_mu) != 0) {
+@@ -206,7 +246,7 @@ static HvBlock *lookup(HvCpu *cpu, uint64_t va, uint64_t pa, uint32_t flags, con
+     if (b) {
+         if (sample) sample->duplicates++;
+         pthread_mutex_unlock(&m->tr_mu);
+-        jc[j].va = va, jc[j].b = b;
++        b27_install(cpu->pc_state,j,b,m->efficiency27);
+         return b;
+     }
+     if ((uint32_t)m->nblocks >= m->max_blocks || m->flush_pending) {
+@@ -231,7 +271,7 @@ static HvBlock *lookup(HvCpu *cpu, uint64_t va, uint64_t pa, uint32_t flags, con
+     __atomic_store_n(&m->hash[h], b, __ATOMIC_RELEASE);
+     /* Populate the owning CPU's front cache on publication. Same physical
+        address, flags and page generation checks apply on every reuse. */
+-    if (m->compact25) { jc[j].va=va; jc[j].b=b; }
++    if (m->compact25 || m->efficiency27) b27_install(cpu->pc_state,j,b,m->efficiency27);
+     pthread_mutex_unlock(&m->tr_mu);
+     return b;
+ flush_unlocked:
+@@ -488,7 +528,7 @@ void hv_debug_el0_in_kernel(HvCpu *cpu, const char *what) {
+                             "miss site %llx\n  recent:", b ? (unsigned long long)b->va : 0ull, b ? b->flags : 0, lo, m->nblocks,
+                     (unsigned long long)m->stats.block_flushes, (unsigned long long)cpu->last_stub,
+                     (unsigned long long)cpu->miss_site);
+-            for (int k = 15; k >= 0; k--) fprintf(stderr, " %llx", (unsigned long long)m->stats.recent[(m->stats.nrecent - 1 - k) & 15]);
++            for (int k = 15; k >= 0; k--) fprintf(stderr, " %llx", (unsigned long long)(m->efficiency27 && !m->stats_interval ? cpu->pc_state->local_recent[(__atomic_load_n(&cpu->pc_state->local_blocks,__ATOMIC_RELAXED)-1-k)&15] : m->stats.recent[(m->stats.nrecent - 1 - k) & 15]));
+             fprintf(stderr, "\n  (%s) el changes, oldest first:\n", what);
+             for (int k = 15; k >= 0; k--) {
+                 uint32_t i = (m->stats.nelchg - 1 - k) & 15;
+@@ -602,7 +642,8 @@ static int wait_for_interrupt(HvCpu *cpu) {
+     uint64_t elapsed = mach_absolute_time() - t0;
+     m->stats.wfi_ticks += elapsed;
+     if (sample) { sample->idle++; sample->elapsed += elapsed; }
+-    m->tick(m, cpu);
++    uint64_t wake_due=m->tick(m, cpu);
++    if (m->efficiency27) __atomic_store_n(&cpu->timer_due,wake_due,__ATOMIC_SEQ_CST);
+     return 0;
+ }
+ 
+@@ -1055,6 +1096,8 @@ static void report_sustained(HvCpu *cpu, uint64_t now) {
+             cpu->index, now, now - p->start, hv_heat_level(), thread - p->thread_ns, p->remote,
+             p->posted, p->fallback, p->syncs, p->sync_ticks, p->parks, p->idle, p->polls,
+             p->sleeps, p->expired, p->elapsed);
++        fprintf(stderr,"B27 work cpu=%u endTicks=%llu victimHits=%llu tailMatches=%llu placedWords=%llu timerOnly=%llu boardPolls=%llu compileSamples=%llu compileCpuNs=%llu\n",
++                cpu->index,now,p->victim_hits,p->suffix,p->placed_words,p->timer_only,p->device_ticks,p->compile_n,p->compile_ns);
+         fprintf(stderr,"B25 dispatch cpu=%u hits=%llu misses=%llu literalBytesSaved=%llu\n",
+                 cpu->index,p->front_hits,p->front_misses,p->literal_bytes);
+         fprintf(stderr, "Sustained Work %u endTicks=%llu attempts=%llu timed=%llu emitPlaceTicks=%llu duplicates=%llu wfe=%llu monitored=%llu wfeTicks=%llu flushes=%llu rendezvousTicks=%llu clearTicks=%llu\n",
+@@ -1117,7 +1160,10 @@ static int run_loop(HvCpu *cpu, int one) {
+             continue;
+         }
+         /* Someone asked the CPU to leave (the 1 ms kicker, a device, an invalidation): service devices now. */
+-        int kicked = __atomic_exchange_n(&cpu->exit_req, 0, __ATOMIC_RELAXED) != 0;
++        /* Keep the atomic take when a request exists. A concurrent new
++           request after the load stays pending for the next checked exit. */
++        int kicked = (!m->efficiency27 || __atomic_load_n(&cpu->exit_req,__ATOMIC_RELAXED)) &&
++                     __atomic_exchange_n(&cpu->exit_req, 0, __ATOMIC_RELAXED) != 0;
+         if ((kicked || initial) && (m->heat_trace || m->browse25 || m->quiet_mode || (m->adaptive_heat && m->boost_requested))) {
+             int want = hv_reduce_boost(m->boost_requested, m->adaptive_heat, hv_heat_level());
+             uint64_t stamp = (m->heat_trace || m->balance_boost || m->quiet_mode || m->browse25) ? mach_absolute_time() : 0;
+@@ -1149,7 +1195,11 @@ static int run_loop(HvCpu *cpu, int one) {
+                             int pct[HV_MAX_CPUS];
+                             for (int k=0;k<m->ncpus;k++)
+                                 pct[k]=b25_pct(__atomic_load_n(&m->worker_load[k],__ATOMIC_ACQUIRE),stamp);
+-                            count=b26_competition(pct,m->ncpus,cpu->index);
++                            if (m->efficiency27) {
++                                uint64_t input=__atomic_load_n(&m->last_input,__ATOMIC_ACQUIRE);
++                                count=b27_pressure(pct,m->ncpus,cpu->index,stamp<input || stamp-input<24000000);
++                                if (!count) balance.streak=balance.reduced=0;
++                            } else count=b26_competition(pct,m->ncpus,cpu->index);
+                         }
+                         hv_balance_vote(&balance,count);
+                     }
+@@ -1192,7 +1242,9 @@ static int run_loop(HvCpu *cpu, int one) {
+         /* Ticks take the device lock, so not every few blocks: on a kick (the 1 ms
+            kicker, a device with work for CPU 0, an interrupt raised for this
+            CPU) or once this CPU's own timer is due. */
+-        if (m->tick && (kicked || (++since_tick >= 64 && (since_tick = 0, next_due && mach_absolute_time() >= next_due)))) {
++        if (m->tick && (kicked || (++since_tick >= 64 && (since_tick = 0,
++            m->efficiency27 ? (next_due=__atomic_load_n(&cpu->timer_due,__ATOMIC_RELAXED)) : next_due)
++            && mach_absolute_time() >= next_due))) {
+             since_tick = 0;
+             next_due = m->tick(m, cpu);
+             __atomic_store_n(&cpu->timer_due, next_due, __ATOMIC_RELAXED);
+@@ -1231,7 +1283,7 @@ static int run_loop(HvCpu *cpu, int one) {
+                         last_reason, why, (unsigned long long)cpu->miss_site, (unsigned long long)cpu->elr_el1,
+                         (unsigned long long)cpu->spsr_el1, (unsigned long long)cpu->x[30], (unsigned long long)m->stats.fast_resumes);
+                 for (int k = 0; k < 16; k++)
+-                    fprintf(stderr, " %llx", (unsigned long long)m->stats.recent[(m->stats.nrecent + k) & 15]);
++                    fprintf(stderr, " %llx", (unsigned long long)(m->efficiency27 && !m->stats_interval ? cpu->pc_state->local_recent[(__atomic_load_n(&cpu->pc_state->local_blocks,__ATOMIC_RELAXED)+k)&15] : m->stats.recent[(m->stats.nrecent + k) & 15]));
+                 fprintf(stderr, "\n");
+             }
+         }
+@@ -1334,7 +1386,8 @@ static int run_loop(HvCpu *cpu, int one) {
+         prev_pc = cpu->pc;
+         prev_b = b;
+         if (m->stats_interval) m->stats.why[why]++;
+-        m->stats.recent[m->stats.nrecent++ & 15] = cpu->pc | cpu->el;
++        if (!m->efficiency27 || m->stats_interval)
++            m->stats.recent[m->stats.nrecent++ & 15] = cpu->pc | cpu->el;
+         if (why == 5 && m->stats_interval) {
+             int kind = 6;
+             /* A plain walk: fetching could raise an abort in the guest. */
+@@ -1356,11 +1409,18 @@ static int run_loop(HvCpu *cpu, int one) {
+         cpu->exit_reason = HV_EXIT_BRANCH;
+         cpu->last_stub = 0;
+         cpu->icount++;
+-        m->stats.blocks++;
++        if (m->efficiency27 && !m->stats_interval) {
++            HvPerCpu *p=cpu->pc_state;
++            uint64_t n=__atomic_load_n(&p->local_blocks,__ATOMIC_RELAXED);
++            p->local_recent[n&15]=cpu->pc | cpu->el;
++            __atomic_store_n(&p->local_blocks,n+1,__ATOMIC_RELAXED);
++        } else m->stats.blocks++;
+         if (m->stats_interval && cpu->index == 0 && (m->stats.blocks & 0xffff) == 0) print_stats(cpu, 0);
+         if (m->gen_checks && ((uint64_t)(b->code - m->jit.base) >= m->jit.used || b->jit_gen != __atomic_load_n(&m->jit_gen, __ATOMIC_SEQ_CST)))
+             fprintf(stderr, "hengevm: cpu %u entering %p (rx+%llx, used %llx) for va %llx: block gen %u, now %u, maker %u\n", cpu->index, (void *)b->code, (unsigned long long)(b->code - m->jit.base) * 4, (unsigned long long)m->jit.used * 4, (unsigned long long)b->va, b->jit_gen, m->jit_gen, b->maker);
++        if (m->heat_trace) __atomic_store_n(&cpu->pc_state->in_guest,1,__ATOMIC_RELAXED);
+         hv_enter(cpu, b->code);
++        if (m->heat_trace) __atomic_store_n(&cpu->pc_state->in_guest,0,__ATOMIC_RELAXED);
+ 
+         if (cpu->exit_reason == HV_EXIT_BRANCH && cpu->last_stub && m->chain) {
+             pending_chain = (uint64_t *)cpu->last_stub;
+diff --git a/core/efficiency27.h b/core/efficiency27.h
+new file mode 100644
+index 0000000..c6b171e
+--- /dev/null
++++ b/core/efficiency27.h
+@@ -0,0 +1,31 @@
++#ifndef HENGE_EFFICIENCY27_H
++#define HENGE_EFFICIENCY27_H
++#include <stdint.h>
++
++/* Source is the existing half-second CPU runtime sample. Only charge
++   fresh workers. A full foreground reclaim is immediate on the next
++   review, while lowering QoS requires several consecutive votes. */
++static inline unsigned b27_pressure(const int *p, unsigned n, unsigned self, int interactive) {
++    unsigned total=0, leader=0, busy=0;
++    for (unsigned i=0; i<n; ++i) {
++        if (p[i]<0 || p[i]>100) continue;
++        total+=(unsigned)p[i];
++        if (p[i]>=50) ++busy;
++        if (i && (!leader || p[i]>p[leader])) leader=i;
++    }
++    if (!self || self>=n || self==leader || p[self]<50 || busy<3) return 0;
++    return total >= (interactive ? 350u : 265u) ? busy : 0;
++}
++
++/* Keep the one millisecond cadence while presenting motion or interacting.
++   Absolute deadlines are in the same 24 MHz timebase as timer_due. */
++static inline uint64_t b27_deadline(uint64_t now, uint64_t due, uint64_t sweep,
++                                    uint64_t input, int active, int motion) {
++    uint64_t cap=(!input || input>now || now-input<48000000 || motion) ?
++                 24000 : (active ? 48000 : 96000);
++    uint64_t bound=now>UINT64_MAX-cap ? UINT64_MAX : now+cap;
++    if (sweep<bound) bound=sweep;
++    if (due && due<bound) bound=due;
++    return bound;
++}
++#endif
+diff --git a/core/machine.c b/core/machine.c
+index f49055e..632c924 100644
+--- a/core/machine.c
++++ b/core/machine.c
+@@ -84,6 +84,9 @@ static int init_rest(HvMachine *m) {
+     m->browse25 = m->adaptive_heat && browse && !strcmp(browse,"1");
+     const char *compact25 = getenv("HV_COMPACT25");
+     m->compact25 = compact25 && !strcmp(compact25,"1");
++    const char *efficiency = getenv("HV_EFFICIENCY27");
++    m->efficiency27 = efficiency && !strcmp(efficiency,"1");
++    if (efficiency) fprintf(stderr,"iDream 27: efficiency=%d\n",m->efficiency27);
+     if (browse || compact25) fprintf(stderr,"iDream 26: browsing=%d compact=%d\n",m->browse25,m->compact25);
+     const char *backoff = getenv("HV_EVENT_BACKOFF");
+     m->event_backoff = m->adaptive_heat && backoff && !strcmp(backoff,"1") && !getenv("HV_WFE_SPIN");
+@@ -695,6 +698,7 @@ void hv_cpu_reset_index(HvCpu *cpu, HvMachine *m, uint32_t index) {
+     memset(p->ijc_pages, 0, sizeof p->ijc_pages);
+     memset(p->ijc_hint, 0, sizeof p->ijc_hint);
+     memset(p->jc, 0, sizeof p->jc);
++    memset(p->victim, 0, sizeof p->victim);
+     cpu->ijc = (uint64_t)(uintptr_t)p->ijc;
+     cpu->lines_ptr = (uint64_t)(uintptr_t)&p->irq_line;
+     for (int t = 0; t < HV_IJC_TABLES; t++) cpu->ijc_tab[t] = (uint64_t)(uintptr_t)(p->ijc + (size_t)t * (HV_IJC_TABLE_BYTES / 8));
+diff --git a/core/machine.h b/core/machine.h
+index 84ea44c..22a1d03 100644
+--- a/core/machine.h
++++ b/core/machine.h
+@@ -2,6 +2,7 @@
+ #define HENGEVM_MACHINE_H
+ #include "sustained.h"
+ #include "browse25.h"
++#include "efficiency27.h"
+ 
+ #include <errno.h>
+ #include <pthread.h>
+@@ -175,6 +176,7 @@ typedef struct HvSustainedSample {
+     uint64_t wfi_issued, wfi_pending, wfi_masked;
+     uint64_t backoffs, backoff_ticks, paced, paced_ticks, sample_after;
+     uint64_t front_hits, front_misses, literal_bytes;
++    uint64_t suffix, victim_hits, timer_only, device_ticks, compile_ns, compile_n, placed_words;
+ } HvSustainedSample;
+ 
+ typedef struct HvPerCpu {
+@@ -239,6 +241,11 @@ typedef struct HvPerCpu {
+     HvSustainedSample sustained;
+     HvWaitSite event_site;
+     int event_rest;
++    /* Cold conflict entries. Never used without checking VA, PA, flags and generation. */
++    HvBlock *victim[4096];
++    uint64_t local_blocks;
++    uint8_t in_guest, in_device;
++    uint64_t local_recent[16];
+ } HvPerCpu;
+ 
+ enum { HV_PHASE_RUN, HV_PHASE_TRANSLATE, HV_PHASE_HELPER, HV_PHASE_SYNC, HV_PHASE_FLUSH };
+@@ -250,7 +257,9 @@ typedef struct HvMachine {
+     int adaptive_heat, heat_trace, boost_requested;
+     int direct_enabled, direct_stats, direct_late;
+     int balance_boost, quiet_mode, event_backoff;
+-    int browse25, compact25;
++    int browse25, compact25, efficiency27;
++    uint64_t (*timer_only)(struct HvMachine *, HvCpu *);
++    void (*earlier_timer)(uint64_t);
+     unsigned browse_mask;
+     uint64_t worker_load[HV_MAX_CPUS];
+     uint64_t quiet_uptime; /* owned by the kicker across in-memory resumes */
+@@ -393,6 +402,29 @@ static inline int hv_jit_metadata_set(const HvMachine *m, HvJitMetadata *table,
+     return 0;
+ }
+ 
++static inline uint32_t b27_front(uint64_t va, uint32_t flags) {
++    return (uint32_t)((va >> 2) ^ (va >> 18) ^ ((uint64_t)flags << 13)) & ((1u << HV_JC_BITS) - 1);
++}
++static inline unsigned b27_victim_index(uint64_t va,uint64_t pa,uint32_t flags) {
++    return (unsigned)((pa>>2) ^ (pa>>16) ^ (va>>23) ^ flags) & 4095;
++}
++static inline void b27_install(HvPerCpu *p, unsigned j, HvBlock *b, int enabled) {
++    HvBlock *old=p->jc[j].b;
++    if (enabled && old && old!=b) p->victim[b27_victim_index(old->va,old->pa,old->flags)]=old;
++    p->jc[j].va=b->va;
++    p->jc[j].b=b;
++}
++static inline HvBlock *b27_lookup(HvPerCpu *p,uint64_t va,uint64_t pa,uint32_t flags,uint32_t gen) {
++    HvBlock *b=p->victim[b27_victim_index(va,pa,flags)];
++    return b && b->va==va && b->pa==pa && b->flags==flags && b->gen==gen ? b : NULL;
++}
++static inline uint64_t b27_blocks(HvMachine *m) {
++    if (!m->efficiency27 || m->stats_interval) return m->stats.blocks;
++    uint64_t count=0;
++    for (int i=0;i<HV_MAX_CPUS;i++) count+=__atomic_load_n(&m->percpu[i].local_blocks,__ATOMIC_RELAXED);
++    return count;
++}
++
+ static inline uint32_t hv_block_hash(uint64_t va, uint64_t pa, uint32_t flags) {
+     uint64_t h = (va >> 2) ^ (pa >> 2) * 0x9e3779b97f4a7c15ull ^ flags;
+     return (uint32_t)(h ^ (h >> 29)) & (HV_BLOCK_HASH - 1);
+diff --git a/core/mmu.c b/core/mmu.c
+index cc7be1e..0c64644 100644
+--- a/core/mmu.c
++++ b/core/mmu.c
+@@ -1064,13 +1064,15 @@ static void *ijc_resolve(HvCpu *cpu, uint64_t va, uint32_t flags) {
+     uint64_t pa = ram->pa + (uint64_t)(host - ram->host);
+     uint32_t gen = __atomic_load_n(&ram->page_gen[(pa - ram->pa) >> HV_TLB_PAGE_BITS], __ATOMIC_ACQUIRE);
+     /* This CPU's small cache in front of the block hash first (as the dispatcher's lookup). */
+-    uint32_t j = (uint32_t)((va >> 2) ^ (va >> 18) ^ ((uint64_t)flags << 13)) & ((1u << HV_JC_BITS) - 1);
++    uint32_t j = b27_front(va,flags);
+     HvBlock *b = pcs->jc[j].va == va ? pcs->jc[j].b : NULL;
+     if (!(b && b->pa == pa && b->flags == flags && b->gen == gen)) {
+-        b = hv_block_find(m, hv_block_hash(va, pa, flags), va, pa, flags, gen);
++        b=m->efficiency27 ? b27_lookup(pcs,va,pa,flags,gen) : NULL;
++        if (b && m->heat_trace) pcs->sustained.victim_hits++;
++        if (!b) b = hv_block_find(m, hv_block_hash(va, pa, flags), va, pa, flags, gen);
+         if (!b) FAIL(3);
+ #undef FAIL
+-        pcs->jc[j].va = va, pcs->jc[j].b = b;
++        b27_install(pcs,j,b,m->efficiency27);
+     }
+     if (m->stats_interval) { /* what the fill replaces, as the dispatcher counts it */
+         uint64_t *t = pcs->ijc + (size_t)(b->flags & (HV_IJC_TABLES - 1)) * (HV_IJC_TABLE_BYTES / 8);
+diff --git a/core/sysreg.c b/core/sysreg.c
+index e345cf8..9bfab56 100644
+--- a/core/sysreg.c
++++ b/core/sysreg.c
+@@ -254,7 +254,11 @@ static int write_reg(HvCpu *cpu, uint32_t reg, uint64_t v) {
+     }
+     /* Timer outputs follow their registers at once, as in hardware: a masked
+        timer must drop its line before the handler's EOI. */
+-    if (m->tick) __atomic_store_n(&cpu->timer_due, m->tick(m, cpu), __ATOMIC_RELAXED);
++    if (m->tick) {
++        uint64_t due=m->timer_only ? m->timer_only(m,cpu) : m->tick(m,cpu);
++        __atomic_store_n(&cpu->timer_due,due,__ATOMIC_SEQ_CST);
++        if (due && m->earlier_timer) m->earlier_timer(due);
++    }
+     return 0;
+ other:
+     /* PAuth key registers (CRn 2, CRm 1..3): kept, never used, since signing is a no-op. */
+diff --git a/core/translate.c b/core/translate.c
+index c5d715a..6c3d5d9 100644
+--- a/core/translate.c
++++ b/core/translate.c
+@@ -2152,6 +2152,7 @@ static int translate_emit(HvMachine *m, HvBlock *b, const uint32_t *code, uint32
+     return 0;
+ }
+ 
++uint32_t hv_placed_words27(void) { return E.nhot + E.ncold; }
+ uint32_t hv_literal_bytes_saved(void) { return E.literal_saved; }
+ uint32_t hv_translate_last_words(void) { return E.flat ? E.pool_at : E.nhot; } /* hot words (no pool) of this thread's last block */
+ 
+diff --git a/core/translate.h b/core/translate.h
+index eb08253..81183d3 100644
+--- a/core/translate.h
++++ b/core/translate.h
+@@ -40,6 +40,7 @@ int hv_translate_block(HvMachine *m, HvBlock *b, const uint32_t *code, uint32_t
+ int hv_translate_emit(HvMachine *m, HvBlock *b, const uint32_t *code, uint32_t avail);
+ int hv_translate_place(HvMachine *m, HvBlock *b);
+ uint32_t hv_translate_last_words(void);
++uint32_t hv_placed_words27(void);
+ uint32_t hv_literal_bytes_saved(void);
+ 
+ int hv_branch_retarget(uint32_t *w, int64_t off);
+diff --git a/devices/vmapple.c b/devices/vmapple.c
+index 82cec1f..5963e29 100644
+--- a/devices/vmapple.c
++++ b/devices/vmapple.c
+@@ -244,6 +244,14 @@ static void *prefault_thread(void *arg) {
+     return NULL;
+ }
+ 
++/* Timer register writes must drive the interrupt line immediately.
++   A register write has no device queue to service. CPU 0 continues
++   polling all devices on kicks, actual deadlines and before WFI. */
++static uint64_t timer_only27(HvMachine *m,HvCpu *cpu) {
++    if (m->heat_trace) cpu->pc_state->sustained.timer_only++;
++    return hv_timer_update(((HvVmapple *)m->tick_opaque)->gic,cpu);
++}
++
+ static uint64_t tick_locked(HvMachine *m, HvCpu *cpu) {
+     HvVmapple *b = m->tick_opaque;
+     uint64_t deadline = hv_timer_update(b->gic, cpu);
+@@ -267,7 +275,12 @@ static uint64_t tick_locked(HvMachine *m, HvCpu *cpu) {
+ static uint64_t tick(HvMachine *m, HvCpu *cpu) {
+     if (cpu->index != 0) return hv_timer_update(((HvVmapple *)m->tick_opaque)->gic, cpu); /* its own timer: the GIC's lock only */
+     hv_dev_lock(m);
++    if (m->heat_trace) {
++        cpu->pc_state->sustained.device_ticks++;
++        __atomic_store_n(&cpu->pc_state->in_device,1,__ATOMIC_RELAXED);
++    }
+     uint64_t deadline = tick_locked(m, cpu);
++    if (m->heat_trace) __atomic_store_n(&cpu->pc_state->in_device,0,__ATOMIC_RELAXED);
+     hv_dev_unlock(m);
+     return deadline;
+ }
+@@ -367,6 +380,7 @@ int hv_vmapple_create(HvVmapple *b, HvMachine *m, HvCpu *cpu, uint64_t ram_size,
+     }
+ 
+     m->tick = tick;
++    if (m->efficiency27) m->timer_only=timer_only27;
+     m->tick_opaque = b;
+     cpu->m = m;
+     return 0;
+diff --git a/host/vm.c b/host/vm.c
+index cb8060a..0e4dab3 100644
+--- a/host/vm.c
++++ b/host/vm.c
+@@ -56,6 +56,47 @@ static _Atomic int kicker_stopped;
+ static pthread_mutex_t b25_mu=PTHREAD_MUTEX_INITIALIZER;
+ static pthread_cond_t b25_cv=PTHREAD_COND_INITIALIZER;
+ static _Atomic int b25_waiting;
++static _Atomic uint64_t b27_armed;
++
++static void b27_earlier_timer(uint64_t due) {
++    if (due>=atomic_load(&b27_armed)) return;
++    pthread_mutex_lock(&b25_mu);
++    if (due<atomic_load(&b27_armed)) pthread_cond_signal(&b25_cv);
++    pthread_mutex_unlock(&b25_mu);
++}
++
++/* The timer writer publishes timer_due before checking b27_armed. The
++   sleeper arms before re-reading timer_due. Sequential consistency and
++   the condition mutex close both races. A signal just rechecks work. */
++static void b27_tick_wait(uint64_t sweep,unsigned *long_waits,int motion) {
++    uint64_t now=mach_absolute_time(), input=__atomic_load_n(&m.last_input,__ATOMIC_SEQ_CST);
++    if (!input || input>now || now-input<48000000 || motion) { usleep(1000); return; }
++    pthread_mutex_lock(&b25_mu);
++    atomic_store(&b25_waiting,1);
++    atomic_store(&b27_armed,UINT64_MAX);
++    uint64_t due=0;
++    int active=0;
++    for (int i=0;i<m.ncpus;++i) {
++        if (!m.cpus[i] || !__atomic_load_n(&m.percpu[i].active,__ATOMIC_SEQ_CST)) continue;
++        active=1;
++        uint64_t t=__atomic_load_n(&m.cpus[i]->timer_due,__ATOMIC_SEQ_CST);
++        /* An overdue timer was just kicked. Give it time to service the
++           interrupt even if the worker is descheduled, never busy spin. */
++        if (t && t<=now) t=now+24000;
++        if (t && (!due || t<due)) due=t;
++    }
++    uint64_t end=b27_deadline(now,due,sweep,input,active,motion);
++    atomic_store(&b27_armed,end);
++    uint64_t left=hv_remaining(end,mach_absolute_time());
++    if (left && input==__atomic_load_n(&m.last_input,__ATOMIC_SEQ_CST) && !atomic_load(&kicker_stopped)) {
++        struct timespec ts={0,(long)(left*1000/24)};
++        if (left>24000) ++*long_waits;
++        pthread_cond_timedwait_relative_np(&b25_cv,&b25_mu,&ts);
++    }
++    atomic_store(&b27_armed,0);
++    atomic_store(&b25_waiting,0);
++    pthread_mutex_unlock(&b25_mu);
++}
+ 
+ /* A new input cancels an extended idle wait. Recheck the input timestamp
+    after arming under the mutex to close the signal-before-wait race. */
+@@ -378,6 +419,7 @@ int hv_vm_create(const HvVmConfig *c, char *err, size_t errlen) {
+     if (hv_vmapple_create(&board, &m, cpus, (c->ram_mb ? c->ram_mb : 2048) << 20, &disk, &aux, &cfg, mac) != 0)
+         return fail(err, errlen, "Cannot build the machine (not enough memory for the guest's RAM?).");
+     if (hv_vmapple_load_rom(&board, c->rom) != 0) return fail(err, errlen, "Cannot read the ROM (AVPBooter.vmapple2.bin).");
++    if (m.efficiency27 && m.browse25) m.earlier_timer=b27_earlier_timer;
+     hv_vmapple_reset_cpu(&board);
+     hv_legacy_vmm_configure(&m);
+     int island = board.pvg && hv_pvg_lite_native_island(board.pvg,
+@@ -453,6 +495,9 @@ static void *kicker_thread(void *unused) {
+     uint64_t start = hv_quiet_origin(policy.last, m.quiet_uptime);
+     int pacing = 0;
+     unsigned streak=0, long_waits=0, ticks=0;
++    unsigned phases[8]={0};
++    uint64_t frames_at=policy.last, frame_count=0;
++    int motion=1;
+     uint64_t sweep=policy.last+384000, report_at=policy.last;
+     for (int i=0;i<m.ncpus;i++) {
+         __atomic_store_n(&m.worker_load[i],0,__ATOMIC_RELEASE);
+@@ -461,12 +506,34 @@ static void *kicker_thread(void *unused) {
+     __atomic_store_n(&m.browse_mask,0,__ATOMIC_RELEASE);
+     __atomic_store_n(&m.quiet_until, 0, __ATOMIC_RELEASE);
+     while (!atomic_load(&kicker_stopped)) {
+-        if (m.browse25 && !m.big_lock_on) b25_tick_wait(sweep,&long_waits);
++        if (m.efficiency27 && m.browse25 && !m.big_lock_on) {
++            uint64_t t=mach_absolute_time();
++            if (t-frames_at>=6000000) {
++                uint64_t frames=hv_vm_gpu_frames();
++                motion=frames!=frame_count;
++                frames_at=t;
++                frame_count=frames;
++            }
++            b27_tick_wait(sweep,&long_waits,motion);
++        } else if (m.browse25 && !m.big_lock_on) b25_tick_wait(sweep,&long_waits);
+         else usleep(1000);
+         ++ticks;
+         if (m.heat_trace) {
+             uint64_t stamp=mach_absolute_time();
++            /* Opportunistic wall samples, including off-core time.
++               No timer or sampling thread is created for attribution. */
++            for (int i=0;i<m.ncpus;i++) {
++                HvPerCpu *worker=&m.percpu[i];
++                unsigned phase=__atomic_load_n(&worker->phase,__ATOMIC_RELAXED);
++                if (!__atomic_load_n(&worker->active,__ATOMIC_RELAXED)) phase=5;
++                else if (__atomic_load_n(&worker->in_device,__ATOMIC_RELAXED)) phase=6;
++                else if (!phase && !__atomic_load_n(&worker->in_guest,__ATOMIC_RELAXED)) phase=7;
++                if (phase<8) phases[phase]++;
++            }
+             if (stamp-report_at>=240000000) {
++                fprintf(stderr,"B27 samples endTicks=%llu translated=%u emitting=%u helper=%u sync=%u flush=%u parked=%u devices=%u dispatch=%u\n",
++                        stamp,phases[0],phases[1],phases[2],phases[3],phases[4],phases[5],phases[6],phases[7]);
++                memset(phases,0,sizeof phases);
+                 fprintf(stderr,"B25 tick count=%u extended=%u spanTicks=%llu\n",ticks,long_waits,stamp-report_at);
+                 ticks=long_waits=0;
+                 report_at=stamp;
+diff --git a/ios/Henge/EngineTuning.swift b/ios/Henge/EngineTuning.swift
+index edf0993..a509bd1 100644
+--- a/ios/Henge/EngineTuning.swift
++++ b/ios/Henge/EngineTuning.swift
+@@ -42,6 +42,7 @@ enum EngineTuning {
+     static let defaults: [String: String] = [
+         // Conservative fallback until the panel and the saved mode are known.
+         "HV_HZ": "60",         // the refresh rate macOS is told its display has
++        "HV_EFFICIENCY27": "1",
+         "HV_WFI_SPIN": "0",    // microseconds an idle CPU watches for work before sleeping
+         "HV_SYNC_WAIT": "2",   // park long inter-CPU waits at Fair with adaptation, otherwise Serious
+         "HV_FLUSH": "2",       // disk flush: F_BARRIERFSYNC, ordered but without a full fsync
+diff --git a/ios/Henge/Native/henge-vm.c b/ios/Henge/Native/henge-vm.c
+index cd6854c..4b978af 100644
+--- a/ios/Henge/Native/henge-vm.c
++++ b/ios/Henge/Native/henge-vm.c
+@@ -104,7 +104,7 @@ static void on_exit(int reason, int sync_failed) {
+     case HV_HALT_PANIC: exit_outcome = HENGE_VM_OUTCOME_PANIC; break;
+     }
+     if (sync_failed) exit_outcome = HENGE_VM_OUTCOME_STORAGE_ERROR;
+-    stopped_blocks = hv_vm_machine()->stats.blocks;
++    stopped_blocks = b27_blocks(hv_vm_machine());
+     stopped_tx = hv_net_tx_frames;
+     stopped_rx = hv_net_rx_frames;
+     /* The restore stack owns separate USB workers for the installer session.
+@@ -421,7 +421,7 @@ int henge_vm_knob(const char *name, int value) {
+ }
+ uint64_t henge_vm_blocks(void) {
+     pthread_rwlock_rdlock(&api_lock);
+-    uint64_t result = state == 1 ? hv_vm_machine()->stats.blocks : stopped_blocks;
++    uint64_t result = state == 1 ? b27_blocks(hv_vm_machine()) : stopped_blocks;
+     pthread_rwlock_unlock(&api_lock);
+     return result;
+ }
+diff --git a/tests/test_efficiency27.c b/tests/test_efficiency27.c
+new file mode 100644
+index 0000000..0caa2c5
+--- /dev/null
++++ b/tests/test_efficiency27.c
+@@ -0,0 +1,34 @@
++#include "machine.h"
++#include <assert.h>
++#include <stdio.h>
++#include <stdlib.h>
++int main(void) {
++    int p[]={90,90,0,0,0,-1};
++    assert(!b27_pressure(p,6,1,0));
++    p[2]=87;
++    assert(b27_pressure(p,6,2,0)==3 && !b27_pressure(p,6,2,1));
++    p[3]=96;
++    assert(b27_pressure(p,6,2,1)==4);
++    assert(!b27_pressure(p,6,3,0) && !b27_pressure(p,6,0,0));
++    assert(!b27_pressure(p,6,5,0));
++    uint64_t t=80000000;
++    assert(b27_deadline(t,0,t+999999,1,0,0)==t+96000);
++    assert(b27_deadline(t,0,t+999999,1,1,0)==t+48000);
++    assert(b27_deadline(t,0,t+999999,1,1,1)==t+24000);
++    assert(b27_deadline(t,0,t+999999,t-1,1,0)==t+24000);
++    assert(b27_deadline(t,0,t+100,1,1,0)==t+100);
++    for(unsigned i=1;i<200000;i++)
++        assert(b27_deadline(t,t+i,t+200000,1,i%2,i%3==0)<=t+i);
++    HvPerCpu *worker=calloc(1,sizeof *worker);
++    HvBlock a={.va=0x123400,.pa=0x234500,.gen=2,.flags=1}, b={.va=0x123400,.pa=0x244500,.gen=3,.flags=1};
++    unsigned j=b27_front(a.va,a.flags);
++    b27_install(worker,j,&a,1);
++    b27_install(worker,j,&b,1);
++    assert(b27_lookup(worker,a.va,a.pa,1,2)==&a);
++    assert(!b27_lookup(worker,a.va,a.pa,1,3));
++    assert(!b27_lookup(worker,a.va,b.pa,1,2));
++    assert(!b27_lookup(worker,a.va,a.pa,2,2));
++    assert(!b27_lookup(worker,b.va+4,a.pa,1,2));
++    free(worker);
++    puts("Build 27 verified aggregate pressure, deadlines and cache identity");
++}
+diff --git a/tests/test_engine_tuning.swift b/tests/test_engine_tuning.swift
+index ff914af..3c4f0d7 100644
+--- a/tests/test_engine_tuning.swift
++++ b/tests/test_engine_tuning.swift
+@@ -48,6 +48,7 @@ struct EngineTuningTests {
+         expect(environment("HV_HZ")=="120" && environment("HV_MOTION26")=="0", "Keep fixed 120")
+         preferences.removeObject(forKey: EngineTuning.refreshKey)
+         Device.maxDisplayRefreshHz=60
++        expect(environment("HV_EFFICIENCY27") == "1", "Efficiency enabled")
+         expect(environment("HV_COMPACT25") == "1", "Compact code default")
+         EngineTuning.apply(defaults: preferences, documents: documents, eligible: true)
+         expect(environment("HV_BROWSE25") == "1", "Eligible tablet")

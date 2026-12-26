@@ -1,7 +1,7 @@
-name: iDream Build 26 · Motion and video efficiency from Build 25
+name: iDream Build 27 · CPU efficiency from Build 26
 on:
   push:
-    branches: [codex/idream-motion26]
+    branches: [codex/idream-efficiency27]
   workflow_dispatch:
     inputs:
       runner:
@@ -16,7 +16,7 @@ permissions:
   contents: read
 jobs:
   arm64:
-    if: github.ref == 'refs/heads/codex/idream-motion26'
+    if: github.ref == 'refs/heads/codex/idream-efficiency27'
     runs-on: ${{ inputs.runner || 'xcode-27' }}
     env:
       HOMEBREW_NO_AUTO_UPDATE: '1'
@@ -155,6 +155,14 @@ jobs:
           git apply --whitespace=error ../overlay/oled24.patch
           git apply --whitespace=error ../overlay/performance25.patch
           git apply --whitespace=error ../overlay/motion26.patch
+          if [[ "$(uname -s)" == Darwin ]]; then
+            make clean
+            make -j3 -f Makefile -f ../overlay/compare27.mk build/compare27
+            cp build/compare27 "$RUNNER_TEMP/b26"
+          fi
+          git apply --whitespace=error ../overlay/efficiency27.patch
+          cc -std=gnu11 -Wall -Wextra -Werror -Icore -Ihost tests/test_efficiency27.c -o "$RUNNER_TEMP/test27"
+          "$RUNNER_TEMP/test27"
           cc -std=c11 -Wall -Wextra -Werror -Idevices tests/test_frame26.c -o "$RUNNER_TEMP/frame26"
           "$RUNNER_TEMP/frame26"
           packlibs=()
@@ -173,8 +181,8 @@ jobs:
               data=p.read_bytes()
               assert plistlib.loads(data)['CFBundleVersion']=='20'
               assert data.count(b'<string>20</string>')==1
-              data=data.replace(b'<string>20</string>',b'<string>26</string>')
-              assert plistlib.loads(data)['CFBundleVersion']=='26'
+              data=data.replace(b'<string>20</string>',b'<string>27</string>')
+              assert plistlib.loads(data)['CFBundleVersion']=='27'
               p.write_bytes(data)
           PYVER
           swiftc -swift-version 5 -parse-as-library ios/Henge/PowerReadings.swift tests/test_power_readings.swift -o "$RUNNER_TEMP/power-math"
@@ -261,7 +269,7 @@ jobs:
             done
           done
           for t in test_mem test_jit test_exc test_mmu; do
-            HV_COMPACT25=1 HV_BROWSE25=1 HV_EVENT_BACKOFF=1 HV_QUIET_CPU=2 HV_ADAPTIVE_HEAT=1 HV_SHARE_PROBES=1 HV_DIRECT_POLICY=hybrid HV_DIRECT_ORDER=tlb HV_DIRECT_STATS=0 HV_TLBT=1 HV_GROUPS=0 build/$t
+            HV_EFFICIENCY27=1 HV_COMPACT25=1 HV_BROWSE25=1 HV_EVENT_BACKOFF=1 HV_QUIET_CPU=2 HV_ADAPTIVE_HEAT=1 HV_SHARE_PROBES=1 HV_DIRECT_POLICY=hybrid HV_DIRECT_ORDER=tlb HV_DIRECT_STATS=0 HV_TLBT=1 HV_GROUPS=0 build/$t
           done
           for policy in alias offset; do
             HV_DIRECT_POLICY=$policy build/test_mem
@@ -284,7 +292,7 @@ jobs:
           mkdir -p ../output
           make -j3 build/test_sustained build/bench_sync_pressure
           for policy in hybrid offset; do
-            HV_COMPACT25=1 HV_BROWSE25=1 HV_ADAPTIVE_HEAT=1 HV_HEAT_TRACE=1 HV_DIRECT_POLICY=$policy HV_DIRECT_MB=512 build/test_sustained
+            HV_EFFICIENCY27=1 HV_COMPACT25=1 HV_BROWSE25=1 HV_ADAPTIVE_HEAT=1 HV_HEAT_TRACE=1 HV_DIRECT_POLICY=$policy HV_DIRECT_MB=512 build/test_sustained
           done
           build/bench_sync_pressure | tee ../output/sync.txt
           python3 - <<'PYTEST'
@@ -349,6 +357,13 @@ jobs:
           set -euo pipefail
           ulimit -s 65520
           make -j3 build/bench_direct
+          make -j3 -f Makefile -f ../overlay/compare27.mk build/compare27
+          echo build,workers,workload,sample,guest_adds,wall_ns,worker_cpu_ns > ../output/pairs27.csv
+          for v in 26 27 27 26 27 26 26 27; do
+            exe=build/compare27
+            if [[ $v == 26 ]]; then exe="$RUNNER_TEMP/b26"; fi
+            HV_SUPERBLOCKS=1 HV_COMPACT25=1 HV_EFFICIENCY27=1 "$exe" "$v" >> ../output/pairs27.csv
+          done
           export HV_GROUPS=0
           mkdir -p ../output
           csv=../output/benchmarks.csv
@@ -400,7 +415,7 @@ jobs:
           export HUSK="$GITHUB_WORKSPACE/build-${{ github.run_id }}-${{ github.run_attempt }}/Husk"
           export IOS_DEPS="$HUSK/build/ios-arm64/sysroot"
           export HENGE_RELEASE_ROOT="$GITHUB_WORKSPACE/build-${{ github.run_id }}-${{ github.run_attempt }}/output"
-          export HENGE_IPA_OUT="$HENGE_RELEASE_ROOT/iDream-B26-Motion.ipa"
+          export HENGE_IPA_OUT="$HENGE_RELEASE_ROOT/iDream-B27-Efficiency.ipa"
           mkdir -p "$HENGE_RELEASE_ROOT"
           find . -name '*.sh' -exec chmod +x {} +
           zsh ios/scripts/fetch_deps.sh
@@ -412,8 +427,8 @@ jobs:
         run: |
           set -euo pipefail
           cd "$GITHUB_WORKSPACE/build-${{ github.run_id }}-${{ github.run_attempt }}/output"
-          unzip -tq iDream-B26-Motion.ipa
-          unzip -q iDream-B26-Motion.ipa -d "$RUNNER_TEMP/verify"
+          unzip -tq iDream-B27-Efficiency.ipa
+          unzip -q iDream-B27-Efficiency.ipa -d "$RUNNER_TEMP/verify"
           app="$RUNNER_TEMP/verify/Payload/Henge.app"
           exe=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")
           mkdir "$RUNNER_TEMP/keyboard"
@@ -450,6 +465,8 @@ jobs:
           grep -F 'Sustained JIT' "$RUNNER_TEMP/strings"
           grep -F 'Sustained Load' "$RUNNER_TEMP/strings"
           grep -F 'HV_MOTION26' "$RUNNER_TEMP/strings"
+          grep -F 'B27 work' "$RUNNER_TEMP/strings"
+          grep -F 'HV_EFFICIENCY27' "$RUNNER_TEMP/strings"
           grep -F 'B26 motion' "$RUNNER_TEMP/strings"
           grep -F 'HV_QUIET_CPU' "$RUNNER_TEMP/strings"
           grep -F 'HV_GUEST_CPU' "$RUNNER_TEMP/strings"
@@ -460,7 +477,7 @@ jobs:
           grep -F 'Reconnect touch helper' "$RUNNER_TEMP/strings"
           grep -F 'nativeTouchEnhancedV2' "$RUNNER_TEMP/strings"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Info.plist")" = 0.0.2
-          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Info.plist")" = 26
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Info.plist")" = 27
           grep -F 'retaining verified USB' "$RUNNER_TEMP/strings"
           grep -F 'reader verified' "$RUNNER_TEMP/strings"
           grep -F 'idle reader stopped' "$RUNNER_TEMP/strings"
@@ -478,12 +495,12 @@ jobs:
           grep -F 'HV_RX_BATCH' "$RUNNER_TEMP/strings"
           printf 'overlay=%s\nengine=%s\nrun=%s/%s/actions/runs/%s\n' "$GITHUB_SHA" "$(git -C ../engine rev-parse HEAD)" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" > build.txt
           xcodebuild -version >> build.txt
-          shasum -a 256 build.txt iDream-B26-Motion.ipa baseline.txt efficiency.txt compact.txt workers.csv benchmarks.csv switches.csv remap.csv stress.txt sync.txt | tee SHA256SUMS
+          shasum -a 256 build.txt iDream-B27-Efficiency.ipa baseline.txt efficiency.txt compact.txt pairs27.csv workers.csv benchmarks.csv switches.csv remap.csv stress.txt sync.txt | tee SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
-          name: iDream-B26-Motion-${{ inputs.runner || 'xcode-27' }}
+          name: iDream-B27-Efficiency-${{ inputs.runner || 'xcode-27' }}
           path: |
-            build-${{ github.run_id }}-${{ github.run_attempt }}/output/iDream-B26-Motion.ipa
+            build-${{ github.run_id }}-${{ github.run_attempt }}/output/iDream-B27-Efficiency.ipa
             build-${{ github.run_id }}-${{ github.run_attempt }}/output/SHA256SUMS
             build-${{ github.run_id }}-${{ github.run_attempt }}/output/build.txt
             build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/stamp_build.py
@@ -532,6 +549,8 @@ jobs:
             build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/oled24.patch
             build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/performance25.patch
             build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/motion26.patch
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/efficiency27.patch
+            build-${{ github.run_id }}-${{ github.run_attempt }}/output/pairs27.csv
             build-${{ github.run_id }}-${{ github.run_attempt }}/output/oled-metal.txt
             build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/cpu-policy.c
             build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/sdk26.patch
@@ -584,6 +603,14 @@ jobs:
           git apply --whitespace=error ../overlay/oled24.patch
           git apply --whitespace=error ../overlay/performance25.patch
           git apply --whitespace=error ../overlay/motion26.patch
+          if [[ "$(uname -s)" == Darwin ]]; then
+            make clean
+            make -j3 -f Makefile -f ../overlay/compare27.mk build/compare27
+            cp build/compare27 "$RUNNER_TEMP/b26"
+          fi
+          git apply --whitespace=error ../overlay/efficiency27.patch
+          cc -std=gnu11 -Wall -Wextra -Werror -Icore -Ihost tests/test_efficiency27.c -o "$RUNNER_TEMP/test27"
+          "$RUNNER_TEMP/test27"
           cc -std=c11 -Wall -Wextra -Werror -Idevices tests/test_frame26.c -o "$RUNNER_TEMP/frame26"
           "$RUNNER_TEMP/frame26"
           packlibs=()
@@ -602,8 +629,8 @@ jobs:
               data=p.read_bytes()
               assert plistlib.loads(data)['CFBundleVersion']=='20'
               assert data.count(b'<string>20</string>')==1
-              data=data.replace(b'<string>20</string>',b'<string>26</string>')
-              assert plistlib.loads(data)['CFBundleVersion']=='26'
+              data=data.replace(b'<string>20</string>',b'<string>27</string>')
+              assert plistlib.loads(data)['CFBundleVersion']=='27'
               p.write_bytes(data)
           PYVER
           swiftc -swift-version 5 -parse-as-library ios/Henge/PowerReadings.swift tests/test_power_readings.swift -o "$RUNNER_TEMP/power-math"
