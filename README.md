@@ -1,3 +1,13 @@
+# Build 19 · Keyboard focus and key previews
+
+iDream is the default automatic keyboard for this build. To use the system keyboard instead, select iOS in Session Details → On-screen keyboard. The same section lets you switch off enlarged key previews. Previews show the pressed character even in password fields. The focus helper receives no keystrokes.
+
+For a clean helper upgrade, turn off automatic keyboard opening before fully shutting down and backing up the VM. Install Build 19. In macOS open Terminal and use Session Details → Clipboard & Folder Sharing → Type Setup or Repair in Terminal. Review the command and press Return. If the previous keyboard app was already running, restart the guest after setup. Enable automatic opening and confirm that iDream Keyboard is allowed in macOS Accessibility. If necessary re-add the updated copy from ~/Applications.
+
+The helper rechecks missing accessibility elements before reporting blur. The host briefly protects the keyboard while typing. A new touch on the Mac or trackpad clears that protection. Fallback sampling runs every 125 ms with host checks every 25 ms. Actual response time depends on guest load. Manual presentation, toolbar independence and physical keyboard suppression remain.
+
+Test the first letter in a fresh Safari field, type quickly, switch fields and tap a non-editable control. Verify uppercase and shifted previews and hide the toolbar with the manual keyboard open.
+
 # Build 18 · iDream Keyboard.app
 
 The keyboard helper now has its own macOS application identity. Only iDream Keyboard needs Accessibility. The clipboard and touch helpers work separately.

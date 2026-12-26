@@ -1,0 +1,412 @@
+diff --git a/ios/Henge/Info.plist b/ios/Henge/Info.plist
+index c276d58..6d475b9 100644
+--- a/ios/Henge/Info.plist
++++ b/ios/Henge/Info.plist
+@@ -41,7 +41,7 @@
+ 		</dict>
+ 	</array>
+ 	<key>CFBundleVersion</key>
+-	<string>18</string>
++	<string>19</string>
+ 	<key>GCSupportsGameMode</key>
+ 	<true/>
+ 	<key>LSApplicationCategoryType</key>
+diff --git a/ios/Henge/Input.swift b/ios/Henge/Input.swift
+index ebedcd0..8969dab 100644
+--- a/ios/Henge/Input.swift
++++ b/ios/Henge/Input.swift
+@@ -119,6 +119,7 @@ struct KeyboardCatcher: UIViewRepresentable {
+         var smartDashesType: UITextSmartDashesType = .no
+ 
+         func insertText(_ text: String) {
++            TypingGrace.key()
+             guard !HardwareKeys.keyJustPressed else { return }
+             if text.allSatisfy({ Keys.canTypeDirectly($0) }) {
+                 for c in text { Keys.type(c) }
+@@ -129,6 +130,7 @@ struct KeyboardCatcher: UIViewRepresentable {
+         }
+ 
+         func deleteBackward() {
++            TypingGrace.key()
+             guard !HardwareKeys.keyJustPressed else { return }
+             Keys.press(Keys.backspace)
+             StickyKeys.shared.releaseAll()
+diff --git a/ios/Henge/NativeTouchSurface.swift b/ios/Henge/NativeTouchSurface.swift
+index 8ce0954..4063954 100644
+--- a/ios/Henge/NativeTouchSurface.swift
++++ b/ios/Henge/NativeTouchSurface.swift
+@@ -168,6 +168,7 @@ struct NativeTouchSurface: UIViewRepresentable {
+         override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+             let direct = touches.filter { $0.type == .direct || $0.type == .pencil }
+             guard !direct.isEmpty else { return }
++            TypingGrace.guestTouch()
+             // A cancelled view transition can swallow the last end event.
+             // Reconcile only against a complete new direct-touch event.
+             if let all = event?.allTouches, direct.allSatisfy({ all.contains($0) }) {
+diff --git a/ios/Henge/SessionHUDPolicy.swift b/ios/Henge/SessionHUDPolicy.swift
+index af4ee16..bbb7f18 100644
+--- a/ios/Henge/SessionHUDPolicy.swift
++++ b/ios/Henge/SessionHUDPolicy.swift
+@@ -21,6 +21,13 @@ enum SessionHUDPolicy {
+     }
+ }
+ 
++// This VM has one local keyboard. Keep only the expiry, never key values.
++@MainActor enum TypingGrace {
++    private(set) static var until: TimeInterval = 0
++    static func key() { until = ProcessInfo.processInfo.systemUptime + 0.85 }
++    static func guestTouch() { until = 0 }
++}
++
+ /// Manual keyboards survive focus changes. A dismissed automatic keyboard
+ /// cannot be raised by a heartbeat for the same field.
+ struct GuestKeyboardPolicy: Equatable {
+@@ -32,7 +39,7 @@ struct GuestKeyboardPolicy: Equatable {
+     mutating func manual() { automatic = false }
+ 
+     mutating func update(_ sample: UInt64, at now: TimeInterval, hardware: Bool,
+-                         current: Mode, preferred: Mode) -> Mode {
++                         current: Mode, preferred: Mode, typingUntil: TimeInterval = 0) -> Mode {
+         let next = UInt32(truncatingIfNeeded: sample)
+         if current == .none { automatic = false }
+         if sample >> 32 == 3 && next != 0 {
+@@ -47,7 +54,11 @@ struct GuestKeyboardPolicy: Equatable {
+             if current == .none { automatic = true; return preferred }
+         } else {
+             if blur == nil { blur = now }
+-            if now - (blur ?? now) >= 0.32 {
++            // A guest editor can replace its accessibility element on the
++            // first key. Only protect transient blur while actively typing.
++            let delay: TimeInterval = sample >> 32 == 2 ? 0.105 : 0.32
++            if automatic && now < typingUntil && !hardware { return current }
++            if now - (blur ?? now) >= delay {
+                 field = 0
+                 if automatic { automatic = false; return .none }
+             }
+diff --git a/ios/Henge/SessionView.swift b/ios/Henge/SessionView.swift
+index b8f6265..34c2d24 100644
+--- a/ios/Henge/SessionView.swift
++++ b/ios/Henge/SessionView.swift
+@@ -113,7 +113,8 @@ struct SessionView: View {
+     }
+ 
+     @AppStorage("idream.keyboard.autoFocus") private var automaticKeyboard = false
+-    @AppStorage("idream.keyboard.useSystem") private var preferSystem = true
++    @AppStorage("idream.keyboard.systemOverride19") private var preferSystem = false
++    @AppStorage("idream.keyboard.previews") private var keyPreviews = true
+     @State private var focusPolicy = GuestKeyboardPolicy()
+     @State private var focusStatus = 0
+     @State private var deckRect = CGRect.zero
+@@ -131,6 +132,7 @@ struct SessionView: View {
+ 
+     @MainActor private func watchFocus(enabled: Bool) async {
+         guard !Task.isCancelled else { return }
++        TypingGrace.guestTouch()
+         henge_focus_enable(enabled ? 1 : 0)
+         focusStatus = 0
+         if focusPolicy.automatic { dismissKeyboard() }
+@@ -147,24 +149,25 @@ struct SessionView: View {
+                 var policy = focusPolicy
+                 let mode = policy.update(sample, at: ProcessInfo.processInfo.systemUptime,
+                     hardware: GCKeyboard.coalesced != nil, current: keyboard,
+-                    preferred: preferSystem ? .systemIME : .sill)
++                    preferred: preferSystem ? .systemIME : .sill, typingUntil: TypingGrace.until)
+                 if policy != focusPolicy { focusPolicy = policy }
+                 if mode != keyboard {
+                     if keyboard == .sill { sillKeyboard.releaseAll() }
+                     keyboard = mode
+                 }
+             }
+-            try? await Task.sleep(for: .milliseconds(100))
++            try? await Task.sleep(for: .milliseconds(25))
+         }
+     }
+ 
+     @ViewBuilder private var keyboardSettings: some View {
+         Section("On-screen keyboard") {
+             Toggle("Open automatically in text fields", isOn: $automaticKeyboard)
++            Toggle("Show enlarged key previews", isOn: $keyPreviews)
+             if automaticKeyboard {
+                 Picker("Keyboard", selection: $preferSystem) {
+-                    Text("System").tag(true)
+-                    Text("Sill").tag(false)
++                    Text("iDream").tag(false)
++                    Text("iOS").tag(true)
+                 }.pickerStyle(.segmented)
+                 Text(focusStatus == 0 ? "Waiting for iDream Keyboard. Update the helpers in Terminal and allow local network access if asked." :
+                      focusStatus == 1 ? "In macOS Privacy & Security → Accessibility, click + and select iDream Keyboard.app in your home Applications folder." :
+@@ -278,6 +281,7 @@ struct SessionView: View {
+                     if keyboard == .sill {
+                         SillVirtualKeyboardView(
+                             controller: sillKeyboard,
++                            keyPreviews: keyPreviews,
+                             onSwitchToIME: {
+                                 sillKeyboard.releaseAll()
+                                 keyboard = .systemIME
+diff --git a/ios/Henge/SillKeyboardModel.swift b/ios/Henge/SillKeyboardModel.swift
+index 82a13bb..3db1427 100644
+--- a/ios/Henge/SillKeyboardModel.swift
++++ b/ios/Henge/SillKeyboardModel.swift
+@@ -89,6 +89,12 @@ struct SillKeySpec: Identifiable, Equatable {
+     let weight: Double
+     let kind: SillKeyKind
+ 
++    func preview(shift: Bool, uppercase: Bool) -> String? {
++        guard kind == .standard, label.count == 1 else { return nil }
++        if isLetter { return uppercase ? label.uppercased() : label.lowercased() }
++        return shift ? (shiftedLabel ?? label) : label
++    }
++
+     var isLetter: Bool {
+         label.count == 1 && label.unicodeScalars.first.map { CharacterSet.letters.contains($0) } == true
+     }
+diff --git a/ios/Henge/SillVirtualKeyboardView.swift b/ios/Henge/SillVirtualKeyboardView.swift
+index 9f5f5a3..9c6a427 100644
+--- a/ios/Henge/SillVirtualKeyboardView.swift
++++ b/ios/Henge/SillVirtualKeyboardView.swift
+@@ -55,6 +55,7 @@ final class SillKeyboardController: ObservableObject {
+ /// Apple iPadOS Floating Keyboard + Magic Keyboard (English + inline iPadOS IME compose).
+ struct SillVirtualKeyboardView: View {
+     @ObservedObject var controller: SillKeyboardController
++    let keyPreviews: Bool
+     let onSwitchToIME: () -> Void
+     let onDismiss: () -> Void
+     let onDeckFrame: (CGRect) -> Void
+@@ -130,6 +131,7 @@ struct SillVirtualKeyboardView: View {
+                             keyRadius: keyRadius,
+                             uiScale: s
+                         )
++                        .zIndex(Double(rowIndex + 1))
+                     }
+                     bottomRow(
+                         SillKeyboardLayout.rows[4],
+@@ -485,6 +487,7 @@ struct SillVirtualKeyboardView: View {
+     ) -> some View {
+         AppleFloatingKeycap(
+             spec: spec,
++            keyPreviews: keyPreviews,
+             controller: controller,
+             width: width,
+             height: height,
+@@ -559,6 +562,7 @@ private struct FloatingShortcutPill: View {
+ 
+ private struct AppleFloatingKeycap: View {
+     let spec: SillKeySpec
++    let keyPreviews: Bool
+     @ObservedObject var controller: SillKeyboardController
+     let width: CGFloat
+     let height: CGFloat
+@@ -568,6 +572,29 @@ private struct AppleFloatingKeycap: View {
+     let reduceMotion: Bool
+ 
+     @State private var isTouchDown = false
++    @State private var glyph: String?
++    @State private var pulse = 0
++    @State private var lit = false
++
++    @ViewBuilder private var previewBubble: some View {
++        if keyPreviews, let glyph {
++            let size = min(max(height * 1.52, 42), 74)
++            VStack(spacing: -3) {
++                Text(verbatim: glyph)
++                    .font(.system(size: size * 0.62, weight: .medium, design: .rounded))
++                    .foregroundStyle(Color.black)
++                    .frame(width: max(size * 0.9, width + 9), height: size)
++                    .background(Color.white, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
++                RoundedRectangle(cornerRadius: 3)
++                    .fill(Color.white).frame(width: min(width * 0.74, 24), height: 9)
++            }
++            .fixedSize()
++            .shadow(color: .black.opacity(0.48), radius: 5, y: 2)
++            .offset(y: -height + 2)
++            .allowsHitTesting(false)
++            .accessibilityHidden(true)
++        }
++    }
+ 
+     private var isActiveModifier: Bool {
+         controller.activeModifiers.contains(spec.code)
+@@ -616,13 +643,28 @@ private struct AppleFloatingKeycap: View {
+         .shadow(color: Color.black.opacity(isPressed ? 0.10 : 0.30), radius: 0, x: 0, y: 1)
+         .scaleEffect(isPressed && !reduceMotion ? 0.96 : 1.0)
+         .animation(reduceMotion ? nil : .spring(response: 0.14, dampingFraction: 0.9), value: isPressed)
++        .overlay {
++            if lit {
++                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
++                    .fill(Color.cyan.opacity(0.30))
++                    .overlay(RoundedRectangle(cornerRadius: cornerRadius).stroke(Color.white.opacity(0.92), lineWidth: 1.4))
++                    .allowsHitTesting(false)
++            }
++        }
++        .overlay(alignment: .bottom) { previewBubble }
++        .zIndex(lit ? 2 : 0)
+         .contentShape(Rectangle())
+         .gesture(
+             DragGesture(minimumDistance: 0)
+                 .onChanged { _ in
+                     guard !isTouchDown else { return }
+                     isTouchDown = true
+-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
++                    TypingGrace.key()
++                    pulse &+= 1
++                    lit = true
++                    glyph = keyPreviews ? spec.preview(shift: controller.isShifted,
++                        uppercase: controller.displaysUppercaseLetters) : nil
++                    UIImpactFeedbackGenerator(style: .rigid).impactOccurred(intensity: 0.8)
+                     switch spec.kind {
+                     case .capsLock:
+                         controller.tapCapsLock()
+@@ -634,6 +676,12 @@ private struct AppleFloatingKeycap: View {
+                 }
+                 .onEnded { _ in
+                     isTouchDown = false
++                    let token = pulse
++                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.095) {
++                        guard token == pulse && !isTouchDown else { return }
++                        glyph = nil
++                        lit = false
++                    }
+                     switch spec.kind {
+                     case .standard, .function, .accent:
+                         controller.releaseKey(spec.code)
+diff --git a/ios/Henge/Trackpad.swift b/ios/Henge/Trackpad.swift
+index 4b61969..3d4636e 100644
+--- a/ios/Henge/Trackpad.swift
++++ b/ios/Henge/Trackpad.swift
+@@ -105,6 +105,7 @@ struct Trackpad: UIViewRepresentable {
+         override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+             let samples = makeSamples(touches)
+             guard !samples.isEmpty else { return }
++            TypingGrace.guestTouch()
+             flushPendingClickRelease()
+             henge_vm_touch_cursor(engine.mode == .directPointer ? 1 : 0)
+             if engine.activeFingerCount == 0 {
+diff --git a/ios/HengeJITHelper/Info.plist b/ios/HengeJITHelper/Info.plist
+index a0659b6..098069c 100644
+--- a/ios/HengeJITHelper/Info.plist
++++ b/ios/HengeJITHelper/Info.plist
+@@ -23,7 +23,7 @@
+ 	<key>CFBundleShortVersionString</key>
+ 	<string>0.0.2</string>
+ 	<key>CFBundleVersion</key>
+-	<string>18</string>
++	<string>19</string>
+ 	<key>NSBonjourServices</key>
+ 	<array>
+ 		<string>_remotepairing._tcp</string>
+diff --git a/tests/test_sill_controls.swift b/tests/test_sill_controls.swift
+index df51fa1..640c26c 100644
+--- a/tests/test_sill_controls.swift
++++ b/tests/test_sill_controls.swift
+@@ -430,6 +430,31 @@ struct SillControlsTests {
+         kb = .sill
+         kb = step(first, 12, true)
+         expect(kb == .sill, "Physical keyboard preserves explicit manual presentation")
++        var editing = GuestKeyboardPolicy()
++        let away = UInt64(2) << 32
++        func updateEditor(_ signal: UInt64, _ now: Double, _ until: Double = 0) -> SessionHUDPolicy.KeyboardPresentation {
++            editing.update(signal, at: now, hardware: false, current: kb, preferred: .sill, typingUntil: until)
++        }
++        kb = .none
++        kb = updateEditor(first, 20)
++        kb = updateEditor(away, 20.10, 20.9)
++        kb = updateEditor(away, 20.55, 20.9)
++        expect(kb == .sill, "First key survives a transient editor replacement")
++        kb = updateEditor(first+1, 20.60, 20.9)
++        expect(kb == .sill && editing.automatic, "Replacement keeps the same presentation")
++        kb = updateEditor(away, 20.65)
++        kb = updateEditor(away, 20.78)
++        expect(kb == .none, "Guest tap cancels typing grace and releases quickly")
++        kb = updateEditor(first, 21)
++        kb = updateEditor(away, 21.1, 21.9)
++        kb = updateEditor(away, 21.95, 21.9)
++        expect(kb == .none, "Grace expires on sustained blur")
++        let caps = SillKeySpec("a", code: 30)
++        let digit = SillKeySpec("1", shifted: "!", code: 2)
++        expect(caps.preview(shift: false, uppercase: true) == "A", "Caps preview")
++        expect(caps.preview(shift: true, uppercase: false) == "a", "Shift plus caps preview")
++        expect(digit.preview(shift: true, uppercase: false) == "!", "Shifted number preview")
++        expect(SillKeySpec("⌫", code: 14, kind: .function).preview(shift: false, uppercase: false) == nil, "Special keys flash only")
+         print("Sill controls: \(checks) checks passed")
+     }
+ }
+diff --git a/tools/keyboard.m b/tools/keyboard.m
+index 5313a12..a00d906 100644
+--- a/tools/keyboard.m
++++ b/tools/keyboard.m
+@@ -28,9 +28,9 @@ static id focusAttribute(AXUIElementRef element, CFStringRef attribute) {
+     return CFBridgingRelease(value);
+ }
+ 
+-static BOOL editableFocus(AXUIElementRef e) {
++static int editableFocus(AXUIElementRef e) {
+     NSString *role = focusAttribute(e, kAXRoleAttribute);
+-    if (![role isKindOfClass:NSString.class]) return NO;
++    if (![role isKindOfClass:NSString.class]) return -1;
+     NSNumber *enabled = focusAttribute(e, kAXEnabledAttribute);
+     if ([enabled isKindOfClass:NSNumber.class] && !enabled.boolValue) return NO;
+     NSNumber *editable = focusAttribute(e, CFSTR("AXEditable"));
+@@ -57,7 +57,7 @@ static void followTextFocus(void) {
+     int sent = -1;
+     BOOL prompted = NO;
+     id previous = nil;
+-    NSTimeInterval heartbeat = 0;
++    NSTimeInterval heartbeat = 0, uncertainSince = 0;
+     AXObserverRef observer = NULL;
+     pid_t observed = 0;
+     unsigned lastSerial = 0;
+@@ -70,7 +70,7 @@ static void followTextFocus(void) {
+                 CFRunLoopRemoveSource(CFRunLoopGetCurrent(), AXObserverGetRunLoopSource(observer), kCFRunLoopDefaultMode);
+                 CFRelease(observer); observer = NULL;
+             }
+-            observed = 0; previous = nil; sent = -1;
++            observed = 0; previous = nil; sent = -1; uncertainSince = 0;
+             NSData *data = request(@"GET", path, nil, &code, NULL);
+             if (code == 200 && data.length == 8) {
+                 char hex[9] = {0}; memcpy(hex, data.bytes, 8);
+@@ -97,7 +97,20 @@ static void followTextFocus(void) {
+                     CFRunLoopAddSource(CFRunLoopGetCurrent(), AXObserverGetRunLoopSource(observer), kCFRunLoopDefaultMode);
+                 }
+             }
+-            state = pid > 0 && editableFocus(current) ? 3 : 2;
++            int editable = pid > 0 ? editableFocus(current) : -1;
++            // AX may briefly return no element while the editor rebuilds.
++            // Confirm uncertain results before sending a focus loss.
++            if (editable < 0 && sent == 3) {
++                NSTimeInterval t = NSProcessInfo.processInfo.systemUptime;
++                if (!uncertainSince) uncertainSince = t;
++                if (t - uncertainSince < 0.18) {
++                    usleep(30000);
++                    continue;
++                }
++            } else {
++                uncertainSince = 0;
++            }
++            state = editable > 0 ? 3 : 2;
+             if (state == 3) {
+                 if (!previous || !CFEqual((__bridge CFTypeRef)previous, current)) {
+                     if (!++serial) ++serial;
+@@ -117,8 +130,8 @@ static void followTextFocus(void) {
+         }
+         // AX notifications wake the worker immediately. Also sample applications
+         // without notification support and discover frontmost process changes.
+-        if (observer) CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.45, true);
+-        else usleep(400000);
++        if (observer) CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.125, true);
++        else usleep(state == 1 ? 400000 : 125000);
+     }}
+ }
+ 
+diff --git a/tools/package_keyboard.py b/tools/package_keyboard.py
+index af5fa79..7fe4f49 100644
+--- a/tools/package_keyboard.py
++++ b/tools/package_keyboard.py
+@@ -14,7 +14,7 @@ def package(binary, output):
+         (contents / 'Info.plist').write_bytes(plistlib.dumps(dict(
+             CFBundleName='iDream Keyboard', CFBundleDisplayName='iDream Keyboard',
+             CFBundleIdentifier='dev.idream.keyboard', CFBundleExecutable=exe.name,
+-            CFBundlePackageType='APPL', CFBundleVersion='18', CFBundleShortVersionString='1.0',
++            CFBundlePackageType='APPL', CFBundleVersion='19', CFBundleShortVersionString='1.1',
+             LSUIElement=True, LSMinimumSystemVersion='12.0',
+             NSAccessibilityUsageDescription='Detect when a text field gains focus so iDream can show the keyboard. Field contents are never requested.',
+             NSLocalNetworkUsageDescription='Send focus status to iDream on the host device.')))
