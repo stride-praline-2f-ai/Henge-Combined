@@ -6,6 +6,10 @@
 int main(void) {
     unsigned streak=0;
     int p[]={80,76,82,75,79,78,75,74};
+    assert(!b26_competition(p,8,0) && !b26_competition(p,8,2));
+    assert(b26_competition(p,8,1)==8);
+    int quiet26[]={-1,90,10,20,-1,-1,3,1};
+    assert(b26_competition(quiet26,8,3)==1);
     assert(b25_pct(b25_sample(S,S/2,375000000),S)==75);
     assert(b25_pct(b25_sample(S,S/2,375000000),2*S)==-1);
     assert(!b25_sample(S,1,10));

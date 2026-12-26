@@ -1,0 +1,582 @@
+diff --git a/core/browse25.h b/core/browse25.h
+index 9013093..dbbc5cf 100644
+--- a/core/browse25.h
++++ b/core/browse25.h
+@@ -13,6 +13,17 @@ static inline int b25_pct(uint64_t sample, uint64_t now) {
+     uint64_t stamp = sample >> 8, ms = now / 24000;
+     return !sample || stamp > ms || ms - stamp > 900 ? -1 : (int)(sample & 255);
+ }
++/* One vote per worker at the existing review interval. Keep the service
++   worker and one busy compute thread eligible for interactive QoS at nominal. */
++static inline unsigned b26_competition(const int *load,unsigned count,unsigned index) {
++    unsigned busy=0,leader=0;
++    for (unsigned i=0;i<count;++i) {
++        if (load[i]<60) continue;
++        ++busy;
++        if (i && (!leader || load[i]>load[leader])) leader=i;
++    }
++    return !index || index==leader ? 0 : busy;
++}
+ /* Leave CPU 0 (device service) and the busiest secondary unrestricted.
+    Never delay workers based on an isolated hot thread or a stale interval. */
+ static inline unsigned b25_pace(unsigned *streak, const int *pct, unsigned count,
+diff --git a/core/dispatch.c b/core/dispatch.c
+index 4d27373..292c4c8 100644
+--- a/core/dispatch.c
++++ b/core/dispatch.c
+@@ -1144,7 +1144,15 @@ static int run_loop(HvCpu *cpu, int one) {
+                     unsigned count = 0;
+                     for (int k = 0; k < m->ncpus; k++)
+                         count += hv_balance_recent(stamp, __atomic_load_n(&m->busy_at[k], __ATOMIC_RELAXED));
+-                    if (m->balance_boost) hv_balance_vote(&balance, count);
++                    if (m->balance_boost) {
++                        if (m->browse25) {
++                            int pct[HV_MAX_CPUS];
++                            for (int k=0;k<m->ncpus;k++)
++                                pct[k]=b25_pct(__atomic_load_n(&m->worker_load[k],__ATOMIC_ACQUIRE),stamp);
++                            count=b26_competition(pct,m->ncpus,cpu->index);
++                        }
++                        hv_balance_vote(&balance,count);
++                    }
+                     next_balance = stamp + HV_BALANCE_STEP;
+                 }
+                 want = want || balance.reduced;
+diff --git a/core/machine.c b/core/machine.c
+index 4a1e856..f49055e 100644
+--- a/core/machine.c
++++ b/core/machine.c
+@@ -84,7 +84,7 @@ static int init_rest(HvMachine *m) {
+     m->browse25 = m->adaptive_heat && browse && !strcmp(browse,"1");
+     const char *compact25 = getenv("HV_COMPACT25");
+     m->compact25 = compact25 && !strcmp(compact25,"1");
+-    if (browse || compact25) fprintf(stderr,"iDream 25: browsing=%d compact=%d\n",m->browse25,m->compact25);
++    if (browse || compact25) fprintf(stderr,"iDream 26: browsing=%d compact=%d\n",m->browse25,m->compact25);
+     const char *backoff = getenv("HV_EVENT_BACKOFF");
+     m->event_backoff = m->adaptive_heat && backoff && !strcmp(backoff,"1") && !getenv("HV_WFE_SPIN");
+     if (quiet || backoff)
+diff --git a/devices/frame26.h b/devices/frame26.h
+new file mode 100644
+index 0000000..528218e
+--- /dev/null
++++ b/devices/frame26.h
+@@ -0,0 +1,44 @@
++#ifndef IDREAM_FRAME26_H
++#define IDREAM_FRAME26_H
++#include <stdint.h>
++#include <stddef.h>
++#include <string.h>
++
++/* The decoder uses exactly one segment. Snapshot its prefix once, including
++   the optional protection record. Keep the same truncation rule as before. */
++static inline size_t b26_command_size(const uint8_t prefix[24], size_t available) {
++    uint32_t n,info;
++    if (available<24) return available;
++    memcpy(&info,prefix+4,sizeof info);
++    size_t header=(info&255)==5 ? 24 : 8;
++    memcpy(&n,prefix+header-8,sizeof n);
++    return n>available-header ? available : header+n;
++}
++
++/* The guest and IOSurface can use different row strides. Only flatten a
++   plane when both descriptions agree. Preserve the other plane's padding. */
++static inline void b26_copy_rows(uint8_t *dst, size_t stride, const uint8_t *src,
++                                 size_t pitch, size_t rows) {
++    size_t width=stride<pitch?stride:pitch;
++    if (!width || !rows || rows>SIZE_MAX/stride || rows>SIZE_MAX/pitch) return;
++    if (stride==pitch) memcpy(dst,src,rows*stride);
++    else for (size_t y=0;y<rows;++y) memcpy(dst+y*stride,src+y*pitch,width);
++}
++
++typedef struct {
++    double previous, elapsed;
++    unsigned pairs, over25, over50;
++} B26Motion;
++static inline void b26_motion(B26Motion *m, double t, int active) {
++    if (!active || t<=0) { m->previous=0; return; }
++    if (m->previous && t<=m->previous) return;
++    if (m->previous) {
++        double gap=t-m->previous;
++        m->elapsed+=gap;
++        m->pairs++;
++        m->over25+=gap>0.025;
++        m->over50+=gap>0.050;
++    }
++    m->previous=t;
++}
++#endif
+diff --git a/devices/pvg_metal.m b/devices/pvg_metal.m
+index d7bfd31..b70ce51 100644
+--- a/devices/pvg_metal.m
++++ b/devices/pvg_metal.m
+@@ -7,6 +7,8 @@
+ 
+ #import <Metal/Metal.h>
+ #include "../core/sustained.h"
++#include "frame26.h"
++#include <mach/mach_time.h>
+ #import <QuartzCore/QuartzCore.h>
+ #include <stdatomic.h>
+ #include <os/lock.h>
+@@ -249,6 +251,12 @@ enum { OBJ_BUFFER = 1, OBJ_TEXTURE = 2, OBJ_FUNCTION = 6, OBJ_SERIALIZED = 7, OB
+     int cursor_hot_x, cursor_hot_y;
+     BOOL cursor_shown;
+     BOOL heat_trace, adaptive_present;
++    B26Motion motion;
++    uint64_t commandBytes, paddingSkipped, planeChecksSaved;
++    uint64_t lastInputStamp;
++    double lastActiveTime;
++    unsigned drawableCount;
++    double drawableTime;
+     _Atomic unsigned hidden_motion;
+     os_unfair_lock timing_lock;
+     uint64_t timing_generation;
+@@ -959,9 +967,7 @@ static void readback_iosurface(HvObject *s, uint64_t gen) {
+             size_t rows = MIN((size_t)s->plane_h[i], IOSurfaceGetHeightOfPlane(s->iosurface, i));
+             uint64_t dst_row = s->plane_row[i], dst_off = s->plane_from[i];
+             if (!src || !dst_row || dst_off > s->alloc || rows > (s->alloc - dst_off) / dst_row) continue;
+-            size_t bytes = MIN((size_t)dst_row, src_row);
+-            for (size_t y = 0; y < rows; y++)
+-                memcpy(to + dst_off + y * dst_row, src + y * src_row, bytes);
++            b26_copy_rows(to+dst_off,dst_row,src,src_row,rows);
+             have[i] = hash_bytes(to + dst_off, plane_bytes(s, i));
+         }
+     } else {
+@@ -1040,9 +1046,7 @@ static void sync_iosurface(HvObject *s) {
+             size_t rows = MIN((size_t)s->plane_h[i], IOSurfaceGetHeightOfPlane(s->iosurface, i));
+             uint64_t src_row = s->plane_row[i], src_off = s->plane_from[i];
+             if (!dst || !src_row || src_off > s->alloc || rows > (s->alloc - src_off) / src_row) continue;
+-            size_t bytes = MIN((size_t)src_row, dst_row);
+-            for (size_t y = 0; y < rows; y++)
+-                memcpy(dst + y * dst_row, from + src_off + y * src_row, bytes);
++            b26_copy_rows(dst,dst_row,from+src_off,src_row,rows);
+         }
+     } else {
+         uint8_t *base = IOSurfaceGetBaseAddress(s->iosurface);
+@@ -2328,12 +2332,20 @@ typedef struct {
+     static int tally = -1;
+     if (tally < 0) tally = getenv("HV_PVG_TALLY") != NULL;
+     HvObject *res_objs[128] = {nil};
++    /* Two texture views of one video surface often appear in the same
++       resource list. Recheck every new exec and every different object. */
++    HvObject *lastPlane=nil;
+     for (uint32_t i = 0; i < nres; i++) {
+         HvObject *o = [self object:res[i * 2] task:task];
+         if (i < 128) res_objs[i] = o;
+         if (!o) continue;
+         if (o->mapped) refresh_pages(self, task, o);
+-        if (o->surface) sync_iosurface(o->surface);
++        if (o->surface && o->surface->iosurface) {
++            if (o->surface!=lastPlane) {
++                sync_iosurface(o->surface);
++                lastPlane=o->surface;
++            } else if (heat_trace) planeChecksSaved++;
++        }
+         if (tally && (o->entry[0] & 0xff) == OBJ_MAPPED_TEXTURE) {
+             static uint32_t seen[256];
+             uint32_t f = res[i * 2 + 1] & 0xff, key = res[i * 2] & 0xff;
+@@ -2374,21 +2386,36 @@ typedef struct {
+         memcpy(&off, bufs + b * 16, 8);
+         memcpy(&blen, bufs + b * 16 + 8, 8);
+         if (blen > (64u << 20) || blen < 8) continue;
++        uint8_t prefix[24];
++        size_t have=0;
++        if (off>UINT64_MAX-blen) { [self complain:@"command range overflow"]; continue; }
++        if (blen>=4096) {
++            if (hv_pvg_lite_task_read(lite,task,off,prefix,sizeof prefix)) { [self complain:@"command header unreadable"]; continue; }
++            size_t used=b26_command_size(prefix,blen);
++            have=MIN(used,sizeof prefix);
++            if (heat_trace) paddingSkipped+=blen-used;
++            blen=used;
++        }
++        if (heat_trace) commandBytes+=blen;
+         __attribute__((objc_precise_lifetime)) NSMutableData *copy = hv_pvg_command_storage(&command_cache, (NSUInteger)blen);
+         if (!copy) { [self complain:@"command buffer storage unavailable"]; continue; }
+-        if (hv_pvg_lite_task_read(lite, task, off, copy.mutableBytes, (uint32_t)blen)) { [self complain:@"command buffer unreadable"]; continue; }
++        uint8_t *snapshot=copy.mutableBytes;
++        if (have) memcpy(snapshot,prefix,have);
++        if (blen>have && hv_pvg_lite_task_read(lite,task,off+have,snapshot+have,(uint32_t)(blen-have))) {
++            [self complain:@"command buffer unreadable"]; continue;
++        }
+         const uint8_t *p = copy.bytes, *end = p + blen;
+         uint32_t seglen, info;
+         memcpy(&seglen, p, 4), memcpy(&info, p + 4, 4);
+         p += 8;
+         if ((info & 0xff) == 5) { /* protection options, then the real header */
++            if (end-p < 16) continue;
+             p += 8;
+-            if (p + 8 > end) continue;
+             memcpy(&seglen, p, 4), memcpy(&info, p + 4, 4);
+             p += 8;
+         }
+         uint32_t type = info & 0xff, cont = (info >> 8) & 0xff, more = (info >> 16) & 0xff;
+-        if (p + seglen < end) end = p + seglen;
++        if (seglen < (size_t)(end-p)) end = p + seglen;
+         if (!cont && e) { [e endEncoding]; e = nil; }
+         if (type > 2) {
+             const uint8_t *q = p;
+@@ -2463,6 +2490,10 @@ typedef struct {
+         static double t0;
+         if (!t0) t0 = now_seconds();
+         fprintf(stderr, "hengevm: pvg-metal: %llu execs, %llu draws, %llu failed, %llu synced, %llu remaps, %.0f s; encoding %.2f s, waiting for the GPU %.2f s\n", (unsigned long long)execs, (unsigned long long)draws, (unsigned long long)failed, (unsigned long long)synced, (unsigned long long)remaps, now_seconds() - t0, encode_time, gpu_wait_time);
++        if (heat_trace) {
++            fprintf(stderr,"B26 replay copied=%llu paddingSkipped=%llu duplicateSurfaceChecksSaved=%llu\n",commandBytes,paddingSkipped,planeChecksSaved);
++            commandBytes=paddingSkipped=planeChecksSaved=0;
++        }
+         encode_time = gpu_wait_time = 0;
+     }
+     return YES;
+@@ -2744,15 +2775,30 @@ static NSString *const screen_shaders = @"#include <metal_stdlib>\n"
+ 
+ /* Diagnostics only. Presentation callbacks can race across queues and layers.
+    Include long idle gaps and count invalid timestamps separately. */
+-- (void)recordPresentation:(double)t generation:(uint64_t)gen {
++- (void)recordPresentation:(double)t generation:(uint64_t)gen input:(uint64_t)stamp wait:(double)wait {
+     os_unfair_lock_lock(&timing_lock);
+     if (gen < timing_generation) { os_unfair_lock_unlock(&timing_lock); return; }
+     if (gen != timing_generation) {
+         timing_generation = gen;
++        motion=(B26Motion){0};
++        lastInputStamp=0;
++        lastActiveTime=drawableCount=drawableTime=0;
+         trace_start = previous_present = 0;
+         present_count = no_present = reordered = 0;
+         memset(gap_ms, 0, sizeof gap_ms);
+     }
++    ++drawableCount;
++    drawableTime+=wait;
++    if (t>0 && t>previous_present) {
++        /* Include the first half second of momentum. A fresh gesture after
++           inactivity starts a separate run so idle gaps cannot count. */
++        if (stamp && stamp>lastInputStamp) {
++            if (!lastInputStamp || stamp-lastInputStamp>12000000) motion.previous=0;
++            lastInputStamp=stamp;
++            lastActiveTime=t;
++        }
++        b26_motion(&motion,t,lastActiveTime>0 && t-lastActiveTime<=0.5);
++    }
+     if (t <= 0) no_present++;
+     else if (t <= previous_present) reordered++;
+     else {
+@@ -2774,6 +2820,11 @@ static NSString *const screen_shaders = @"#include <metal_stdlib>\n"
+         }
+         fprintf(stderr, "Sustained Metal end=%.6f span=%.3f presented=%u noTime=%u reordered=%u gaps=%u p95ms=%u p99ms=%u over100ms=%u hiddenMotion=%u\n",
+             t, t - trace_start, present_count, no_present, reordered, n, p95, p99, gap_ms[101], atomic_exchange(&hidden_motion, 0));
++        fprintf(stderr,"B26 motion pairs=%u seconds=%.4f fps=%.2f over25ms=%u over50ms=%u meanDrawableWaitMs=%.3f\n",
++                motion.pairs,motion.elapsed,motion.elapsed>0 ? motion.pairs/motion.elapsed : 0.,
++                motion.over25,motion.over50,1000.*drawableTime/drawableCount);
++        motion=(B26Motion){.previous=motion.previous};
++        drawableCount=0; drawableTime=0;
+         trace_start = t;
+         present_count = no_present = reordered = 0;
+         memset(gap_ms, 0, sizeof gap_ms);
+@@ -2813,7 +2864,9 @@ static NSString *const screen_shaders = @"#include <metal_stdlib>\n"
+             target.drawableSize = want;
+             [CATransaction commit];
+         }
+-        id<CAMetalDrawable> drawable = [target nextDrawable]; /* the wait is here */
++        double startWait=heat_trace?now_seconds():0;
++        id<CAMetalDrawable> drawable = [target nextDrawable];
++        double wait=heat_trace?now_seconds()-startWait:0;
+         if (!drawable) {
+             os_unfair_lock_lock(&screen_lock);
+             screen_dirty = YES;
+@@ -2933,8 +2986,15 @@ static NSString *const screen_shaders = @"#include <metal_stdlib>\n"
+         if (layer_generation == generation && layer == target) {
+             if (heat_trace) {
+                 __weak HvReplay *owner = self;
++                uint64_t stamp=0;
++#if TARGET_OS_IOS
++                extern uint64_t hv_vm_input_stamp(void);
++                stamp=hv_vm_input_stamp();
++                uint64_t check=mach_absolute_time();
++                if (check<stamp || check-stamp>12000000) stamp=0;
++#endif
+                 [drawable addPresentedHandler:^(id<MTLDrawable> item) {
+-                    [owner recordPresentation:item.presentedTime generation:generation];
++                    [owner recordPresentation:item.presentedTime generation:generation input:stamp wait:wait];
+                 }];
+             }
+ #if TARGET_OS_IOS
+@@ -3064,7 +3124,8 @@ HvPvgMetal *hv_pvg_metal_create(HvPvgLite *lite) {
+         r->lite = lite;
+         r->adaptive_present = getenv("HV_HZ") && !strcmp(getenv("HV_HZ"),"120") &&
+             getenv("HV_ADAPTIVE_HEAT") && !strcmp(getenv("HV_ADAPTIVE_HEAT"),"1") &&
+-            getenv("HV_BROWSE25") && !strcmp(getenv("HV_BROWSE25"),"1");
++            getenv("HV_BROWSE25") && !strcmp(getenv("HV_BROWSE25"),"1") &&
++            getenv("HV_MOTION26") && !strcmp(getenv("HV_MOTION26"),"1");
+         r->heat_trace = getenv("HV_HEAT_TRACE") && !strcmp(getenv("HV_HEAT_TRACE"), "1");
+         r->timing_lock = OS_UNFAIR_LOCK_INIT;
+         r->completions = dispatch_group_create();
+diff --git a/host/share.c b/host/share.c
+index f85196c..47d4ab9 100644
+--- a/host/share.c
++++ b/host/share.c
+@@ -790,6 +790,29 @@ static const char install_script[] =
+    (launchctl disable of gui/ agents did not survive a log out on the Mac bench, 2026-11-08), so it doesn't try.
+    Reduce Motion and Reduce Transparency need System Settings (a script can't write com.apple.universalaccess).
+    Nothing reads the script's own stdin (sh is reading the script from it). */
++static const char still_script[] =
++    "#!/bin/sh\n"
++    "set -eu\n"
++    "W=\"/System/Library/Desktop Pictures/Solid Colors/Black.png\"\n"
++    "if [ ! -f \"$W\" ]; then\n"
++    "    for image in \"/System/Library/Desktop Pictures/Solid Colors/\"*.png; do\n"
++    "        if [ -f \"$image\" ]; then W=$image; break; fi\n"
++    "    done\n"
++    "fi\n"
++    "if [ ! -f \"$W\" ]; then\n"
++    "    echo \"Choose a still colour in System Settings > Wallpaper. Nothing was changed.\" >&2\n"
++    "    exit 1\n"
++    "fi\n"
++    "/usr/bin/osascript -l JavaScript - \"$W\" <<'JS'\n"
++    "ObjC.import(\"AppKit\");\n"
++    "function run(argv) {\n"
++    "    var url = $.NSURL.fileURLWithPath(argv[0]), screen = $.NSScreen.mainScreen;\n"
++    "    if (!$.NSWorkspace.sharedWorkspace.setDesktopImageURLForScreenOptionsError(url, screen, $({}), null))\n"
++    "        throw Error(\"Could not change the wallpaper. Choose a still colour in System Settings.\");\n"
++    "    return \"Still wallpaper requested for the main screen. Use System Settings > Wallpaper to restore your previous choice.\";\n"
++    "}\n"
++    "JS\n";
++
+ static const char lighten_script[] =
+     "#!/bin/sh\n"
+     "echo 'Making macOS lighter for iDream...'\n"
+@@ -1037,6 +1060,10 @@ static int serve_henge(Conn *c, Request *r, size_t prefix_len) {
+         if (body_discard(c, r) != 0) return -1;
+         return respond(c, r, 200, "OK", "Content-Type: text/plain\r\n", install_script, sizeof install_script - 1);
+     }
++    if (!strcmp(what,"still") && !strcmp(r->method,"GET")) {
++        if (body_discard(c,r)!=0) return -1;
++        return respond(c,r,200,"OK","Content-Type: text/plain\r\n",still_script,sizeof still_script-1);
++    }
+     if ((!strcmp(what, "lighten") || !strcmp(what, "unlighten")) && !strcmp(r->method, "GET")) {
+         if (body_discard(c, r) != 0) return -1;
+         const char *s = what[0] == 'l' ? lighten_script : unlighten_script;
+diff --git a/host/vm.c b/host/vm.c
+index d0e7adf..cb8060a 100644
+--- a/host/vm.c
++++ b/host/vm.c
+@@ -165,6 +165,9 @@ const char *hv_vm_reason_name(int r) {
+ }
+ 
+ /* Host-side device work on CPU 0's thread each tick. */
++uint64_t hv_vm_input_stamp(void) {
++    return __atomic_load_n(&m.last_input,__ATOMIC_ACQUIRE);
++}
+ int hv_vm_lightwork_rate(void) {
+     uint64_t last=__atomic_load_n(&m.last_input,__ATOMIC_ACQUIRE);
+     uint64_t now=mach_absolute_time();
+@@ -172,7 +175,7 @@ int hv_vm_lightwork_rate(void) {
+ }
+ 
+ static void note_input(void) {
+-    if (!m.quiet_mode && !m.browse25) return;
++    if (!m.quiet_mode && !m.browse25 && !m.heat_trace) return;
+     __atomic_store_n(&m.last_input, mach_absolute_time(), __ATOMIC_SEQ_CST);
+     if (atomic_load(&b25_waiting)) {
+         pthread_mutex_lock(&b25_mu);
+diff --git a/ios/Henge/EngineTuning.swift b/ios/Henge/EngineTuning.swift
+index c5c76f7..edf0993 100644
+--- a/ios/Henge/EngineTuning.swift
++++ b/ios/Henge/EngineTuning.swift
+@@ -27,6 +27,11 @@ enum EngineTuning {
+     static let balancedBoostKey = "idream.perf.balancedBoost"
+     static let quietCPUKey = "idream.perf.quietCPU"
+     static let guestCPUKey = "idream.perf.guestCPU"
++    // -1 chooses interactive presentation. A saved fixed mode always wins.
++    static func initialRefresh(eligible: Bool, maxHz: Int) -> Int {
++        eligible && maxHz >= 120 ? -1 : 60
++    }
++    static var initialHz: Int { initialRefresh(eligible: m4Eligible, maxHz: Device.maxDisplayRefreshHz) }
+     static let refreshKey = "henge.perf.hz"
+     static let superblocksKey = "henge.perf.superblocks"
+     static let wfiSpinKey = "henge.perf.wfiSpin"
+@@ -35,8 +40,7 @@ enum EngineTuning {
+     static let compactJitMetadataKey = "henge.perf.compactJitMetadata"
+ 
+     static let defaults: [String: String] = [
+-        // 60, not 120: every frame macOS draws is emulated and replayed, so 120 Hz
+-        // halves the CPU left for apps for animation few will notice.
++        // Conservative fallback until the panel and the saved mode are known.
+         "HV_HZ": "60",         // the refresh rate macOS is told its display has
+         "HV_WFI_SPIN": "0",    // microseconds an idle CPU watches for work before sleeping
+         "HV_SYNC_WAIT": "2",   // park long inter-CPU waits at Fair with adaptation, otherwise Serious
+@@ -92,15 +96,19 @@ enum EngineTuning {
+ #else
+         env["HV_COMPACT_JIT_METADATA"] = d.bool(forKey: compactJitMetadataKey) ? "1" : "0"
+ #endif
+-        if d.integer(forKey: refreshKey) == 120 {
+-            let requestedHz = d.integer(forKey: refreshKey)
+-            if requestedHz == 120 && Device.maxDisplayRefreshHz < 120 {
+-                env["HV_HZ"] = "60"
+-                HengeLog.log("tuning", "HV_HZ capped to 60 for this \(Device.maxDisplayRefreshHz) Hz display")
+-            } else {
+-                env["HV_HZ"] = String(requestedHz)
+-            }
++        let hz = (d.object(forKey: refreshKey) as? Int)
++            ?? initialRefresh(eligible: eligible, maxHz: Device.maxDisplayRefreshHz)
++        let interactive = hz == -1 && adaptive && lightWork
++        var canRaise = Device.maxDisplayRefreshHz >= 120
++#if os(iOS)
++        if interactive {
++            let power = ProcessInfo.processInfo
++            canRaise = canRaise && !power.isLowPowerModeEnabled
++                && power.thermalState != .serious && power.thermalState != .critical
+         }
++#endif
++        env["HV_HZ"] = canRaise && (hz == 120 || interactive) ? "120" : "60"
++        env["HV_MOTION26"] = interactive ? "1" : "0"
+         if (d.object(forKey: superblocksKey) as? Bool) ?? true { env["HV_SUPERBLOCKS"] = "1" } else { unsetenv("HV_SUPERBLOCKS") }
+ #if os(iOS)
+         if d.bool(forKey: wfiSpinKey) {
+diff --git a/ios/Henge/SessionView.swift b/ios/Henge/SessionView.swift
+index 9da0798..8adbf0d 100644
+--- a/ios/Henge/SessionView.swift
++++ b/ios/Henge/SessionView.swift
+@@ -1330,6 +1330,11 @@ struct SessionView: View {
+                         .font(.footnote).foregroundStyle(.secondary)
+                 }
+                 Section(L10n.text("Lightweight macOS")) {
++                    Button("Type Still Wallpaper Command") {
++                        typeHelperCommand(Sharing.stillCommand)
++                    }
++                    Text("Open Terminal in the Mac, tap the button and press Return. Only the desktop picture changes. Pick your previous wallpaper in System Settings to undo. For a separate browsing test, choose Safari › Settings › Websites › Auto-Play › Never Auto-Play.")
++                        .font(.footnote).foregroundStyle(.secondary)
+                     Button(L10n.text("Type Optimization Command")) {
+                         showDetails = false
+                         Task {
+diff --git a/ios/Henge/SettingsView.swift b/ios/Henge/SettingsView.swift
+index 337a7cf..ec249ce 100644
+--- a/ios/Henge/SettingsView.swift
++++ b/ios/Henge/SettingsView.swift
+@@ -23,7 +23,7 @@ struct SettingsView: View {
+     @AppStorage(TrackpadTouchMode.storageKey) private var sillTouchMode = TrackpadTouchMode.directPointer.rawValue
+     @AppStorage(EngineTuning.adaptiveKey) private var adaptiveHeat = true
+     @AppStorage(EngineTuning.heatTraceKey) private var heatTrace = false
+-    @AppStorage(EngineTuning.refreshKey) private var refreshRate = 60
++    @AppStorage(EngineTuning.refreshKey) private var refreshRate = EngineTuning.initialHz
+     @AppStorage(EngineTuning.fastFlushKey) private var fastFlush = true
+     @AppStorage(EngineTuning.pCoreQosKey) private var pCoreQos = false
+     @AppStorage(EngineTuning.wfiSpinKey) private var wfiSpin = false
+@@ -152,8 +152,9 @@ struct SettingsView: View {
+                 PhysicalKeyboardSettings()
+                 Section(L10n.text("Performance & Engine Tuning")) {
+                     Picker(L10n.text("Display Refresh Rate"), selection: Binding(
+-                        get: { refreshRate == 120 && Device.maxDisplayRefreshHz >= 120 ? 120 : 60 },
++                        get: { Device.maxDisplayRefreshHz >= 120 && [-1,120].contains(refreshRate) ? refreshRate : 60 },
+                         set: { refreshRate = $0 })) {
++                        if Device.maxDisplayRefreshHz >= 120 { Text("Adaptive").tag(-1) }
+                         Text("60 Hz").tag(60)
+                         if Device.maxDisplayRefreshHz >= 120 { Text("120 Hz").tag(120) }
+                     }
+@@ -187,7 +188,7 @@ struct SettingsView: View {
+                     }
+                     .help(L10n.text("Preserves code cache capacity and active blocks; applies on next Mac boot."))
+                     .accessibilityIdentifier("jit-compact-metadata-toggle")
+-                    Text(L10n.text("60 Hz reduces graphics work. Choose 120 Hz for smoother motion on supported displays. Changes apply on next Mac boot."))
++                    Text(L10n.text("Adaptive needs light workload and thermal scheduling. It starts the guest at up to 120 Hz and targets 60 presentations per second after two seconds without input or under serious heat. Low Power Mode or serious heat at startup selects 60 Hz. Fixed 120 Hz can increase heat. Restart the Mac to apply."))
+                         .font(.footnote).foregroundStyle(.secondary)
+                 }
+                 .listRowBackground(Desk.card)
+@@ -338,7 +339,7 @@ private struct LightWorkSettings: View {
+     @AppStorage(EngineTuning.compact25Key) private var compact = true
+     var body: some View {
+         Toggle("Light workload scheduling", isOn: $lightWork)
+-        Text("With adaptive scheduling, reduce idle polling and use the quiet CPU setting sooner during low motion. At 120 Hz, space presentations to 60 Hz after two seconds without input or under serious heat. Background tasks can take longer.").font(.caption)
++        Text("Reduce polling when all workers sleep. Apply sustained CPU pacing sooner during low motion. Background tasks can take longer.").font(.caption)
+         Toggle("Compact translated code", isOn: $compact)
+         Text("Reuse constants and newly translated blocks. Shut down and start the Mac to apply these settings.").font(.caption)
+     }
+diff --git a/ios/Henge/Sharing.swift b/ios/Henge/Sharing.swift
+index fbe3e47..a6ed559 100644
+--- a/ios/Henge/Sharing.swift
++++ b/ios/Henge/Sharing.swift
+@@ -19,6 +19,7 @@ enum Sharing {
+     // Reuse the signed pair already installed for this guest user.
+     static let restartCommand = #"g=gui/$(id -u); s=$g/com.henge.agent; (launchctl print "$s" >/dev/null 2>&1 || launchctl bootstrap "$g" "$HOME/Library/LaunchAgents/com.henge.agent.plist") && launchctl kickstart -k "$s""#
+     /// Less background work and drawing in macOS (host/share.c, lighten_script), and back.
++    static let stillCommand = "/usr/bin/curl -q -fsS http://10.0.2.4/.idream/still | /bin/sh"
+     static let lightenCommand = "curl -s http://10.0.2.4/.idream/lighten | sh"
+     static let unlightenCommand = "curl -s http://10.0.2.4/.idream/unlighten | sh"
+ 
+diff --git a/tests/test_engine_tuning.swift b/tests/test_engine_tuning.swift
+index 557b233..ff914af 100644
+--- a/tests/test_engine_tuning.swift
++++ b/tests/test_engine_tuning.swift
+@@ -2,7 +2,7 @@ import Foundation
+ 
+ enum Device {
+     static let modelIdentifier = "test"
+-    static let maxDisplayRefreshHz = 60
++    static var maxDisplayRefreshHz = 60
+ }
+ 
+ enum HengeLog {
+@@ -37,6 +37,17 @@ struct EngineTuningTests {
+         }
+         setenv("HV_RAM_TEST_SENTINEL", "over-physical-memory", 1)
+         EngineTuning.apply(defaults: preferences, documents: documents)
++        Device.maxDisplayRefreshHz=120
++        EngineTuning.apply(defaults: preferences, documents: documents, eligible: true)
++        expect(environment("HV_HZ")=="120" && environment("HV_MOTION26")=="1", "Adaptive M4 presentation")
++        preferences.set(60, forKey: EngineTuning.refreshKey)
++        EngineTuning.apply(defaults: preferences, documents: documents, eligible: true)
++        expect(environment("HV_HZ")=="60" && environment("HV_MOTION26")=="0", "Keep explicit 60")
++        preferences.set(120, forKey: EngineTuning.refreshKey)
++        EngineTuning.apply(defaults: preferences, documents: documents, eligible: true)
++        expect(environment("HV_HZ")=="120" && environment("HV_MOTION26")=="0", "Keep fixed 120")
++        preferences.removeObject(forKey: EngineTuning.refreshKey)
++        Device.maxDisplayRefreshHz=60
+         expect(environment("HV_COMPACT25") == "1", "Compact code default")
+         EngineTuning.apply(defaults: preferences, documents: documents, eligible: true)
+         expect(environment("HV_BROWSE25") == "1", "Eligible tablet")
+diff --git a/tests/test_frame26.c b/tests/test_frame26.c
+new file mode 100644
+index 0000000..e940974
+--- /dev/null
++++ b/tests/test_frame26.c
+@@ -0,0 +1,30 @@
++#include "frame26.h"
++#include <assert.h>
++#include <stdio.h>
++
++int main(void) {
++    uint8_t src[4096], a[4096], b[4096];
++    for (size_t i=0;i<sizeof src;i++) src[i]=(uint8_t)(i*17);
++    for (unsigned from=3;from<=64;from++) for (unsigned to=3;to<=64;to++) {
++        memset(a,0xcc,sizeof a); memset(b,0xcc,sizeof b);
++        b26_copy_rows(a,to,src,from,64);
++        for (unsigned y=0;y<64;y++) memcpy(b+to*y,src+from*y,from<to?from:to);
++        assert(!memcmp(a,b,sizeof a));
++    }
++    for (uint32_t protect=0;protect<=1;protect++) {
++        uint32_t header=protect?24:8;
++        memset(src,0,sizeof src); src[4]=protect?5:1;
++        for (uint32_t n=0;n<=5000;n++) {
++            memcpy(src+header-8,&n,4);
++            assert(b26_command_size(src,sizeof src)==(n+header>4096?4096:n+header));
++        }
++        memset(src+header-8,255,4);
++        assert(b26_command_size(src,sizeof src)==4096);
++    }
++    B26Motion m={0};
++    for (unsigned i=0;i<=120;i++) b26_motion(&m,1+i/120.,1);
++    assert(m.pairs==120 && m.elapsed>0.999 && m.elapsed<1.001 && !m.over25);
++    b26_motion(&m,3,0); b26_motion(&m,100,1); b26_motion(&m,100.06,1);
++    assert(m.pairs==121 && m.over25==1 && m.over50==1 && m.elapsed<1.061);
++    puts("Frame transfer passed 3844 layouts, plain/protected command lengths and motion gaps");
++}
+diff --git a/tests/test_touch_resume_http.c b/tests/test_touch_resume_http.c
+index 510812c..2f46967 100644
+--- a/tests/test_touch_resume_http.c
++++ b/tests/test_touch_resume_http.c
+@@ -78,6 +78,9 @@ int main(void) {
+     char probe[128]; snprintf(probe,sizeof probe,"%s/probe",dir);
+     assert(!unlink(probe));
+     extern int henge_display_profile(void);
++    path="/.idream/still";
++    const char *still=exchange(NULL,200);
++    assert(strstr(still,"setDesktopImageURL") && !strstr(still,"defaults write") && !strstr(still,"killall"));
+     path="/.idream/display-color";
+     assert(henge_display_profile()==0);
+     exchange("131",204); assert(henge_display_profile()==11);
