@@ -125,6 +125,21 @@ int main(void) {
     }
     assert(!pthread_join(producer,NULL));
     assert(dev.rx_frames==20000 && !dev.rx_dropped && to_guest.head==to_guest.tail);
+#ifdef INLINE_FRAME
+    setup();
+    assert(!to_guest.allocated);
+    uint8_t large[1900];
+    memset(large,42,sizeof large);
+    uint64_t wakes=to_guest.notifications;
+    for (int k=0;k<32;k++) {
+        assert(push_notify(&to_guest,large,k==17?1900:1500)==(k==0));
+        post(k,2048);
+    }
+    poll_rx(32);
+    assert(to_guest.allocated==1 && to_guest.notifications==wakes+1 && dev.rx_frames==32);
+    assert(!memcmp(ram+16384+2048*17+12,large,sizeof large));
+    puts("B25 mixed MTU burst and single wake OK");
+#endif
     pthread_mutex_destroy(&to_guest.mu);
     puts("RX concurrent FIFO 20000 OK");
 }

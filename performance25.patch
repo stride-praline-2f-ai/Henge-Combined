@@ -1,0 +1,1017 @@
+diff --git a/core/browse25.h b/core/browse25.h
+new file mode 100644
+index 0000000..9013093
+--- /dev/null
++++ b/core/browse25.h
+@@ -0,0 +1,53 @@
++#ifndef HENGE_BROWSE25_H
++#define HENGE_BROWSE25_H
++#include <stdint.h>
++
++/* Half-second worker samples. Pack observation time (ms) and duty in one
++   publication so the policy cannot combine an old worker with fresh load. */
++static inline uint64_t b25_sample(uint64_t now, uint64_t span, uint64_t ns) {
++    if (span < 12000000 || span > 36000000 || ns > 2000000000ull) return 0;
++    unsigned pct = (unsigned)(ns * 24 / (span * 10));
++    return (now/24000 << 8) | (pct > 100 ? 100 : pct);
++}
++static inline int b25_pct(uint64_t sample, uint64_t now) {
++    uint64_t stamp = sample >> 8, ms = now / 24000;
++    return !sample || stamp > ms || ms - stamp > 900 ? -1 : (int)(sample & 255);
++}
++/* Leave CPU 0 (device service) and the busiest secondary unrestricted.
++   Never delay workers based on an isolated hot thread or a stale interval. */
++static inline unsigned b25_pace(unsigned *streak, const int *pct, unsigned count,
++                                uint64_t uptime, uint64_t since_input, uint64_t span,
++                                uint64_t frames, int heat) {
++    if (count < 4 || count > 8 || uptime < 60ull*24000000 ||
++        since_input < (heat >= 2 ? 12000000ull : 36000000ull) ||
++        span < 12000000 || span > 24000000 ||
++        frames > span * (heat >= 2 ? 24u : heat ? 12u : 4u)/24000000) {
++        *streak = 0;
++        return 0;
++    }
++    unsigned busy=0, first=1, mask=0;
++    for (unsigned i=0; i<count; ++i) {
++        if (pct[i] >= (heat ? 50 : 65)) {
++            ++busy;
++            if (i) mask |= 1u << i;
++        }
++        if (i && pct[i] > pct[first]) first=i;
++    }
++    if (busy < (count+1)/2 || busy < 3) { *streak=0; return 0; }
++    if (*streak<6) ++*streak;
++    return *streak >= (heat >= 2 ? 2u : heat ? 4u : 6u) ? mask & ~(1u << first) : 0;
++}
++/* The fast tick stays unchanged while any CPU is running. Timer waits
++   inside a parked worker are independent of this maintenance thread. */
++static inline unsigned b25_sleep_us(uint64_t now, uint64_t due, uint64_t sweep,
++                                    uint64_t input, int active) {
++    if (active || now < input || now-input < 12000000) return 1000;
++    uint64_t limit = due && due<sweep ? due : sweep;
++    if (limit<=now || limit-now<24000) return 1000;
++    uint64_t us=(limit-now)/24;
++    return us>4000 ? 4000 : (unsigned)us;
++}
++static inline int b25_fps(int maxhz, int heat, int recent) {
++    return maxhz==120 && heat<2 && recent ? 120 : 60;
++}
++#endif
+diff --git a/core/dispatch.c b/core/dispatch.c
+index 1f47dee..4d27373 100644
+--- a/core/dispatch.c
++++ b/core/dispatch.c
+@@ -137,7 +137,11 @@ static HvBlock *lookup(HvCpu *cpu, uint64_t va, uint64_t pa, uint32_t flags, con
+     uint32_t j = (uint32_t)((va >> 2) ^ (va >> 18) ^ ((uint64_t)flags << 13)) & ((1u << HV_JC_BITS) - 1);
+     __typeof__(cpu->pc_state->jc[0]) *jc = cpu->pc_state->jc;
+     HvBlock *c = jc[j].va == va ? jc[j].b : NULL;
+-    if (c && c->pa == pa && c->flags == flags && c->ram->page_gen[c->pg] == c->gen) return c;
++    if (c && c->pa == pa && c->flags == flags && __atomic_load_n(&c->ram->page_gen[c->pg],__ATOMIC_ACQUIRE)==c->gen) {
++        if (m->heat_trace) cpu->pc_state->sustained.front_hits++;
++        return c;
++    }
++    if (m->heat_trace) cpu->pc_state->sustained.front_misses++;
+     uint32_t h = hash_of(va, pa, flags);
+     HvRam *ram = hv_ram_lookup(m, pa);
+     uint64_t pg = (pa - ram->pa) >> HV_TLB_PAGE_BITS;
+@@ -187,6 +191,7 @@ static HvBlock *lookup(HvCpu *cpu, uint64_t va, uint64_t pa, uint32_t flags, con
+         sample->emit_place_ticks += mach_absolute_time() - measuring;
+         sample->timed++;
+     }
++    if (sample) sample->literal_bytes += hv_literal_bytes_saved();
+     block_dump(&nb, code);
+     /* ...then take the lock only to publish it. */
+     if (pthread_mutex_trylock(&m->tr_mu) != 0) {
+@@ -224,6 +229,9 @@ static HvBlock *lookup(HvCpu *cpu, uint64_t va, uint64_t pa, uint32_t flags, con
+     m->nblocks++;
+     b->next = m->hash[h];
+     __atomic_store_n(&m->hash[h], b, __ATOMIC_RELEASE);
++    /* Populate the owning CPU's front cache on publication. Same physical
++       address, flags and page generation checks apply on every reuse. */
++    if (m->compact25) { jc[j].va=va; jc[j].b=b; }
+     pthread_mutex_unlock(&m->tr_mu);
+     return b;
+ flush_unlocked:
+@@ -1047,6 +1055,8 @@ static void report_sustained(HvCpu *cpu, uint64_t now) {
+             cpu->index, now, now - p->start, hv_heat_level(), thread - p->thread_ns, p->remote,
+             p->posted, p->fallback, p->syncs, p->sync_ticks, p->parks, p->idle, p->polls,
+             p->sleeps, p->expired, p->elapsed);
++        fprintf(stderr,"B25 dispatch cpu=%u hits=%llu misses=%llu literalBytesSaved=%llu\n",
++                cpu->index,p->front_hits,p->front_misses,p->literal_bytes);
+         fprintf(stderr, "Sustained Work %u endTicks=%llu attempts=%llu timed=%llu emitPlaceTicks=%llu duplicates=%llu wfe=%llu monitored=%llu wfeTicks=%llu flushes=%llu rendezvousTicks=%llu clearTicks=%llu\n",
+                 cpu->index, now, p->attempts, p->timed, p->emit_place_ticks, p->duplicates,
+                 p->wfe_calls, p->wfe_slow, p->wfe_ticks, p->flush_count, p->flush_wait, p->flush_clear);
+@@ -1108,9 +1118,9 @@ static int run_loop(HvCpu *cpu, int one) {
+         }
+         /* Someone asked the CPU to leave (the 1 ms kicker, a device, an invalidation): service devices now. */
+         int kicked = __atomic_exchange_n(&cpu->exit_req, 0, __ATOMIC_RELAXED) != 0;
+-        if ((kicked || initial) && (m->heat_trace || m->quiet_mode || (m->adaptive_heat && m->boost_requested))) {
++        if ((kicked || initial) && (m->heat_trace || m->browse25 || m->quiet_mode || (m->adaptive_heat && m->boost_requested))) {
+             int want = hv_reduce_boost(m->boost_requested, m->adaptive_heat, hv_heat_level());
+-            uint64_t stamp = (m->heat_trace || m->balance_boost || m->quiet_mode) ? mach_absolute_time() : 0;
++            uint64_t stamp = (m->heat_trace || m->balance_boost || m->quiet_mode || m->browse25) ? mach_absolute_time() : 0;
+             if (m->heat_trace && !initial) {
+                 HvSustainedSample *s = &cpu->pc_state->sustained;
+                 /* Dispatcher samples, not elapsed time or retired instructions. */
+@@ -1120,13 +1130,16 @@ static int run_loop(HvCpu *cpu, int one) {
+                 }
+             }
+             int report = m->heat_trace && stamp >= next_report;
+-            int review = (m->balance_boost || m->quiet_mode) && stamp >= next_balance;
++            int review = (m->balance_boost || m->quiet_mode || m->browse25 || m->heat_trace) && stamp >= next_balance;
+             if (review || report || reduced != (want || balance.reduced)) {
+                 hv_fp_leave(cpu);
+                 __asm__ volatile("msr fpcr, xzr");
+                 if (review) {
+                     int paced = m->quiet_mode && __atomic_load_n(&m->quiet_until, __ATOMIC_ACQUIRE) > stamp;
+-                    int busy = hv_load_sample(&balance, stamp, clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID), paced);
++                    uint64_t elapsedCPU=clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID);
++                    uint64_t load=balance.at ? b25_sample(stamp,stamp-balance.at,elapsedCPU-balance.thread) : 0;
++                    __atomic_store_n(&m->worker_load[cpu->index],load,__ATOMIC_RELEASE);
++                    int busy = hv_load_sample(&balance, stamp, elapsedCPU, paced);
+                     __atomic_store_n(&m->busy_at[cpu->index], busy ? stamp : 0, __ATOMIC_RELAXED);
+                     unsigned count = 0;
+                     for (int k = 0; k < m->ncpus; k++)
+@@ -1185,11 +1198,12 @@ static int run_loop(HvCpu *cpu, int one) {
+         if (kicked && m->quiet_mode && !one && !cpu->el && cpu->index && !m->big_lock_on && m->tick &&
+             __atomic_load_n(&m->quiet_until, __ATOMIC_ACQUIRE)) {
+             uint64_t now = mach_absolute_time();
+-            if (now >= next_rest && now < __atomic_load_n(&m->quiet_until, __ATOMIC_ACQUIRE)) {
++            if (now >= next_rest && now < __atomic_load_n(&m->quiet_until, __ATOMIC_ACQUIRE) &&
++                (!m->browse25 || (__atomic_load_n(&m->browse_mask,__ATOMIC_ACQUIRE) & (1u<<cpu->index)))) {
+                 pending_chain = NULL;
+                 prev_b = NULL;
+                 worker_rest(cpu, now, next_due, 0);
+-                next_rest = mach_absolute_time() + 24000 * 3;
++                next_rest = mach_absolute_time() + 24000 * (m->browse25 && hv_heat_level()>=2 ? 2 : 3);
+                 __atomic_store_n(&cpu->exit_req, 1, __ATOMIC_RELAXED);
+                 continue; /* recheck interrupts, pending work and translations */
+             }
+diff --git a/core/machine.c b/core/machine.c
+index 8f8fa00..4a1e856 100644
+--- a/core/machine.c
++++ b/core/machine.c
+@@ -80,6 +80,11 @@ static int init_rest(HvMachine *m) {
+     if (m->direct_enabled) hv_direct_configure(m);
+     const char *quiet = getenv("HV_QUIET_CPU");
+     m->quiet_mode = !m->adaptive_heat || !quiet ? 0 : !strcmp(quiet,"2") ? 2 : !strcmp(quiet,"1");
++    const char *browse = getenv("HV_BROWSE25");
++    m->browse25 = m->adaptive_heat && browse && !strcmp(browse,"1");
++    const char *compact25 = getenv("HV_COMPACT25");
++    m->compact25 = compact25 && !strcmp(compact25,"1");
++    if (browse || compact25) fprintf(stderr,"iDream 25: browsing=%d compact=%d\n",m->browse25,m->compact25);
+     const char *backoff = getenv("HV_EVENT_BACKOFF");
+     m->event_backoff = m->adaptive_heat && backoff && !strcmp(backoff,"1") && !getenv("HV_WFE_SPIN");
+     if (quiet || backoff)
+diff --git a/core/machine.h b/core/machine.h
+index 33ffb64..84ea44c 100644
+--- a/core/machine.h
++++ b/core/machine.h
+@@ -1,6 +1,7 @@
+ #ifndef HENGEVM_MACHINE_H
+ #define HENGEVM_MACHINE_H
+ #include "sustained.h"
++#include "browse25.h"
+ 
+ #include <errno.h>
+ #include <pthread.h>
+@@ -173,6 +174,7 @@ typedef struct HvSustainedSample {
+     uint64_t user_samples, kernel_samples, irq_exits, wfe_no_monitor, wfe_timeout;
+     uint64_t wfi_issued, wfi_pending, wfi_masked;
+     uint64_t backoffs, backoff_ticks, paced, paced_ticks, sample_after;
++    uint64_t front_hits, front_misses, literal_bytes;
+ } HvSustainedSample;
+ 
+ typedef struct HvPerCpu {
+@@ -248,6 +250,9 @@ typedef struct HvMachine {
+     int adaptive_heat, heat_trace, boost_requested;
+     int direct_enabled, direct_stats, direct_late;
+     int balance_boost, quiet_mode, event_backoff;
++    int browse25, compact25;
++    unsigned browse_mask;
++    uint64_t worker_load[HV_MAX_CPUS];
+     uint64_t quiet_uptime; /* owned by the kicker across in-memory resumes */
+     uint64_t quiet_until, last_input; /* monotonic, read/written atomically */
+     uint64_t busy_at[HV_MAX_CPUS]; /* per-worker timestamps, atomic access */
+diff --git a/core/translate.c b/core/translate.c
+index fdef02f..c5d715a 100644
+--- a/core/translate.c
++++ b/core/translate.c
+@@ -90,7 +90,7 @@ typedef struct {
+     uint32_t nprobes;
+     uint32_t nhot, ncold; /* the finished block's parts in words, ncold with the pool */
+     uint64_t pool[MAX_LITS];
+-    uint32_t npool;
++    uint32_t npool, literal_saved;
+     LitFix fix[MAX_LITS];
+     uint32_t nfix;
+     Ool ool[MAX_OOL];
+@@ -232,6 +232,24 @@ static int put_mov_imm(Emit *e, int reg, uint64_t value, int max) {
+    (off: no measured gain on the Mac mix, 2026-11-08). */
+ static void put_lit(Emit *e, int reg, uint64_t value) {
+     if (hv_knob[HV_K_MOVIMM] && put_mov_imm(e, reg, value, 3)) return;
++    /* Folding one-word constants leaves every branch site at the same
++       instruction offset. Only immutable LDR entries may be shared. */
++    if (e->m->compact25 && put_mov_imm(e, reg, value, 1)) {
++        e->literal_saved += 8;
++        return;
++    }
++    if (e->nfix >= MAX_LITS || e->npool >= MAX_LITS) { e->overflow=1; return; }
++    if (e->m->compact25) {
++        for (uint32_t j=0; j<4 && j<e->nfix; ++j) {
++            const LitFix *f=&e->fix[e->nfix-1-j];
++            if (f->kind==FIX_LDR && e->pool[f->idx]==value) {
++                e->fix[e->nfix++] = (LitFix){e->n,FIX_LDR,f->idx,(uint8_t)(e->in_cold && !e->flat)};
++                e->literal_saved += 8;
++                put(e,0x58000000u | reg);
++                return;
++            }
++        }
++    }
+     e->pool[e->npool] = value;
+     e->fix[e->nfix++] = (LitFix){e->n, FIX_LDR, e->npool++, (uint8_t)(e->in_cold && !e->flat)};
+     put(e, 0x58000000u | reg);
+@@ -494,6 +512,7 @@ static void put_helper(Emit *e, uint64_t pc, uint32_t insn, uint32_t op);
+    from where the helper would resume (bits 31..19, in words). */
+ static void put_helper_refill(Emit *e, uint64_t pc, uint32_t insn, uint32_t rflags, uint32_t retry) {
+     put_helper(e, pc, insn, HV_OP_MEM);
++    if (e->overflow) return;
+     uint32_t resume = e->n - 1; /* the ldr x0, [x28] the helper comes back to */
+     uint32_t back = resume - retry;
+     if (back < (1u << 13) && rflags < (1u << 11)) e->pool[e->npool - 1] = (uint64_t)insn | (uint64_t)(HV_OP_MEM | rflags << 8 | back << 19) << 32;
+@@ -502,6 +521,7 @@ static void put_helper_refill(Emit *e, uint64_t pc, uint32_t insn, uint32_t rfla
+ /* The return address is where it goes back to, so the thunk's RET goes where the CPU expects
+    and leaves its stack of return addresses as it was. The HvHelperInfo is in the pool. */
+ static void put_helper(Emit *e, uint64_t pc, uint32_t insn, uint32_t op) {
++    if (e->nfix >= MAX_LITS || e->npool+2 > MAX_LITS) { e->overflow=1; return; }
+     uint32_t info = e->npool;
+     e->pool[info] = pc;
+     e->pool[info + 1] = (uint64_t)insn | (uint64_t)op << 32;
+@@ -1939,8 +1959,9 @@ static int group_op(const HvMemOp *op) {
+ 
+ static void plan_groups(Emit *e, const uint32_t *code, uint32_t max, uint64_t va) {
+     e->ngrp = 0;
++    if (e->nogroup) return;
+     memset(e->gid, -1, sizeof e->gid);
+-    if (e->nogroup || e->slow_mem) return;
++    if (e->slow_mem) return;
+     int cur[32];
+     int64_t delta[32];
+     for (int r = 0; r < 32; r++) cur[r] = -1, delta[r] = 0;
+@@ -2067,6 +2088,7 @@ static int translate_emit(HvMachine *m, HvBlock *b, const uint32_t *code, uint32
+     e->in_cold = 0;
+     e->flat = hv_knob[HV_K_TEST2];
+     e->nprobes = 0;
++    e->literal_saved = 0;
+     e->overflow = 0;
+     e->flags = b->flags;
+     e->slow_mem = m->slow_mem || hv_knob[HV_K_PREDSTAT]; /* HV_PREDSTAT (measuring): every access through hv_mem_emulate */
+@@ -2130,6 +2152,7 @@ static int translate_emit(HvMachine *m, HvBlock *b, const uint32_t *code, uint32
+     return 0;
+ }
+ 
++uint32_t hv_literal_bytes_saved(void) { return E.literal_saved; }
+ uint32_t hv_translate_last_words(void) { return E.flat ? E.pool_at : E.nhot; } /* hot words (no pool) of this thread's last block */
+ 
+ /* A B, B.cond, CBZ or CBNZ now going off words away, if it reaches. 1 if it does. */
+diff --git a/core/translate.h b/core/translate.h
+index f93f29d..eb08253 100644
+--- a/core/translate.h
++++ b/core/translate.h
+@@ -40,6 +40,7 @@ int hv_translate_block(HvMachine *m, HvBlock *b, const uint32_t *code, uint32_t
+ int hv_translate_emit(HvMachine *m, HvBlock *b, const uint32_t *code, uint32_t avail);
+ int hv_translate_place(HvMachine *m, HvBlock *b);
+ uint32_t hv_translate_last_words(void);
++uint32_t hv_literal_bytes_saved(void);
+ 
+ int hv_branch_retarget(uint32_t *w, int64_t off);
+ 
+diff --git a/devices/pvg_metal.m b/devices/pvg_metal.m
+index cf86c3c..d7bfd31 100644
+--- a/devices/pvg_metal.m
++++ b/devices/pvg_metal.m
+@@ -248,7 +248,7 @@ enum { OBJ_BUFFER = 1, OBJ_TEXTURE = 2, OBJ_FUNCTION = 6, OBJ_SERIALIZED = 7, OB
+     uint32_t cursor_w, cursor_h, cursor_stride;
+     int cursor_hot_x, cursor_hot_y;
+     BOOL cursor_shown;
+-    BOOL heat_trace;
++    BOOL heat_trace, adaptive_present;
+     _Atomic unsigned hidden_motion;
+     os_unfair_lock timing_lock;
+     uint64_t timing_generation;
+@@ -2951,7 +2951,13 @@ static NSString *const screen_shaders = @"#include <metal_stdlib>\n"
+                 atomic_fetch_add(&meterBytes,(uint64_t)W*H*(wide && !compact ? 8 : 4));
+             }
+             atomic_store(&oledOutput, compact ? 4 : wide ? (room > 1 ? 3 : 2) : 1);
+-            [cb presentDrawable:drawable];
++#if TARGET_OS_IOS
++            extern int hv_vm_lightwork_rate(void);
++            if (adaptive_present && hv_vm_lightwork_rate()==60)
++                [cb presentDrawable:drawable afterMinimumDuration:1.0/60.0];
++            else
++#endif
++                [cb presentDrawable:drawable];
+             [cb commit];
+             gpu_frames++;
+         } else {
+@@ -3056,6 +3062,9 @@ HvPvgMetal *hv_pvg_metal_create(HvPvgLite *lite) {
+         if (proto) class_addProtocol([HvContext class], proto);
+         HvReplay *r = [HvReplay new];
+         r->lite = lite;
++        r->adaptive_present = getenv("HV_HZ") && !strcmp(getenv("HV_HZ"),"120") &&
++            getenv("HV_ADAPTIVE_HEAT") && !strcmp(getenv("HV_ADAPTIVE_HEAT"),"1") &&
++            getenv("HV_BROWSE25") && !strcmp(getenv("HV_BROWSE25"),"1");
+         r->heat_trace = getenv("HV_HEAT_TRACE") && !strcmp(getenv("HV_HEAT_TRACE"), "1");
+         r->timing_lock = OS_UNFAIR_LOCK_INIT;
+         r->completions = dispatch_group_create();
+diff --git a/devices/virtio_blk.c b/devices/virtio_blk.c
+index 3344cd5..3fe3c84 100644
+--- a/devices/virtio_blk.c
++++ b/devices/virtio_blk.c
+@@ -33,7 +33,9 @@ static int seg_read(HvVirtioBlk *b, const HvVirtqElem *e, uint64_t disk_off, uin
+         uint32_t n = g->len < left ? g->len : left;
+         void *p = hv_phys_ptr(b->vio.m, g->addr, n);
+         if (!p) return -1;
+-        vec[count++] = (struct iovec){p, n};
++        if (count && (uintptr_t)vec[count-1].iov_base+vec[count-1].iov_len==(uintptr_t)p)
++            vec[count-1].iov_len+=n;
++        else vec[count++] = (struct iovec){p, n};
+         left -= n;
+     }
+     if (left) return -1;
+@@ -66,7 +68,9 @@ static int seg_write(HvVirtioBlk *b, const HvVirtqElem *e, uint32_t off, uint64_
+         if (g->addr > UINT64_MAX - off) return -1;
+         void *p = hv_phys_ptr(b->vio.m, g->addr + off, n);
+         if (!p) return -1;
+-        vec[count++] = (struct iovec){p, n};
++        if (count && (uintptr_t)vec[count-1].iov_base+vec[count-1].iov_len==(uintptr_t)p)
++            vec[count-1].iov_len+=n;
++        else vec[count++] = (struct iovec){p, n};
+         left -= n;
+         off = 0;
+     }
+@@ -144,9 +148,10 @@ static void *worker(void *opaque) {
+     HvVirtioBlk *b = opaque;
+     pthread_set_qos_class_self_np(QOS_CLASS_USER_INITIATED, 0);
+     /* HV_BLK_STATS: requests, bytes, flushes and how busy this worker was, every 10 s. */
+-    int stats = getenv("HV_BLK_STATS") != NULL;
+-    uint64_t every = stats && atoi(getenv("HV_BLK_STATS")) > 0 ? (uint64_t)atoi(getenv("HV_BLK_STATS")) * 1000000 : 10000000;
+-    uint64_t t_last = now_us(), busy = 0, reqs = 0, bytes = 0, flushes = 0, flush_us = 0;
++    const char *interval=getenv("HV_BLK_STATS"), *trace=getenv("HV_HEAT_TRACE");
++    int stats = interval || (trace && !strcmp(trace,"1"));
++    uint64_t every = interval && atoi(interval) > 0 ? (uint64_t)atoi(interval) * 1000000 : 10000000;
++    uint64_t t_last = now_us(), busy = 0, reqs = 0, reads = 0, writes = 0, flushes = 0, flush_us = 0;
+     for (;;) {
+         pthread_mutex_lock(&b->mu);
+         while (b->fence || b->claimed == __atomic_load_n(&b->submitted, __ATOMIC_ACQUIRE)) {
+@@ -172,13 +177,19 @@ static void *worker(void *opaque) {
+         if (handle(b, &r->e, &r->written) != 0) r->written = 0;
+         if (stats) {
+             uint64_t t1 = now_us();
+-            busy += t1 - t0, reqs++, bytes += r->written > 1 ? r->written : readable(&r->e);
++            busy += t1 - t0, reqs++;
++            if (type==T_IN && r->written>1) reads+=r->written-1;
++            if (type==T_OUT) {
++                uint64_t n=readable(&r->e);
++                if (n>16) writes+=n-16; /* requested bytes */
++            }
+             if (type == T_FLUSH) flushes++, flush_us += t1 - t0;
+             if (t1 - t_last > every) {
+-                fprintf(stderr, "virtio-blk %s worker: %.0f req/s %.1f MB/s, %.0f flushes/s (%.1f ms each), busy %.0f%%\n",
+-                        b->disk->offset ? "aux" : "root", reqs * 1e6 / every, bytes * 1e6 / every / (1 << 20), flushes * 1e6 / every,
+-                        flushes ? flush_us / 1000.0 / flushes : 0.0, busy * 100.0 / every);
+-                t_last = t1, busy = reqs = bytes = flushes = flush_us = 0;
++                double span=(t1-t_last)/1e6;
++                fprintf(stderr, "virtio-blk %s worker: %.0f req/s read %.1f MiB/s write requested %.1f MiB/s, %.0f flushes/s (%.1f ms each), busy %.0f%%\n",
++                        b->disk->offset ? "aux" : "root", reqs/span, reads/span/(1<<20), writes/span/(1<<20), flushes/span,
++                        flushes ? flush_us / 1000.0 / flushes : 0.0, busy / (10000.0*span));
++                t_last = t1, busy = reqs = reads = writes = flushes = flush_us = 0;
+             }
+         }
+ 
+diff --git a/host/net_rx.h b/host/net_rx.h
+index 7e45545..67a3580 100644
+--- a/host/net_rx.h
++++ b/host/net_rx.h
+@@ -6,6 +6,7 @@
+ #include <string.h>
+ 
+ #define QUEUE 512
++#define INLINE_FRAME 1536u
+ #define RX_BATCH_MAX 32u
+ typedef struct Frame {
+     uint32_t len;
+@@ -14,23 +15,35 @@ typedef struct Frame {
+ 
+ typedef struct Queue {
+     Frame f[QUEUE];
++    uint8_t storage[QUEUE][INLINE_FRAME];
++    uint64_t bytes, overflow, allocated, notifications;
+     uint32_t head, tail;
+     pthread_mutex_t mu;
+ } Queue;
+ 
+-static int push(Queue *q, const uint8_t *data, uint32_t len) {
++static inline int enqueue(Queue *q, const uint8_t *data, uint32_t len, int wake_only) {
+     pthread_mutex_lock(&q->mu);
+     int ok = q->tail - q->head < QUEUE;
++    int empty=q->head==q->tail;
+     if (ok) {
+         Frame *f = &q->f[q->tail % QUEUE];
+-        f->data = malloc(len);
+-        if (!f->data) { pthread_mutex_unlock(&q->mu); return 0; }
++        f->data = len<=INLINE_FRAME ? q->storage[q->tail % QUEUE] : malloc(len);
++        if (!f->data) { ++q->overflow; pthread_mutex_unlock(&q->mu); return 0; }
++        q->bytes+=len;
++        q->allocated+=len>INLINE_FRAME;
++        q->notifications+=empty;
+         memcpy(f->data, data, len);
+         f->len = len;
+         __atomic_store_n(&q->tail, q->tail + 1, __ATOMIC_RELEASE);
+-    }
++    } else ++q->overflow;
+     pthread_mutex_unlock(&q->mu);
+-    return ok;
++    return ok && (!wake_only || empty);
++}
++static inline int push(Queue *q, const uint8_t *data, uint32_t len) {
++    return enqueue(q,data,len,0);
++}
++static inline int push_notify(Queue *q, const uint8_t *data, uint32_t len) {
++    return enqueue(q,data,len,1);
+ }
+ 
+ /* CPU 0 is the only consumer. Producers cannot recycle a slot until
+@@ -61,7 +74,7 @@ static inline void drain_rx(Queue *q, HvVirtioNet *dev, uint64_t *total, unsigne
+         pthread_mutex_lock(&q->mu);
+         __atomic_store_n(&q->head, q->head + sent, __ATOMIC_RELEASE);
+         pthread_mutex_unlock(&q->mu);
+-        for (unsigned i = 0; i < sent; i++) free((void *)frames[i]);
++        for (unsigned i = 0; i < sent; i++) if (lens[i]>INLINE_FRAME) free((void *)frames[i]);
+         if (sent < count) return;
+     }
+ }
+diff --git a/host/net_slirp.c b/host/net_slirp.c
+index fc2690a..9e9c239 100644
+--- a/host/net_slirp.c
++++ b/host/net_slirp.c
+@@ -87,7 +87,7 @@ static slirp_ssize_t send_packet(const void *buf, size_t len, void *opaque) {
+     (void)opaque;
+     if (len > MAX_FRAME) return (slirp_ssize_t)len;
+     log_frame("rx", buf, (uint32_t)len);
+-    if (push(&to_guest, buf, (uint32_t)len)) hv_machine_wake(machine);
++    if (push_notify(&to_guest, buf, (uint32_t)len)) hv_machine_wake(machine);
+     return (slirp_ssize_t)len;
+ }
+ 
+@@ -204,11 +204,15 @@ static void *net_thread(void *unused) {
+         for (;;) {
+             pthread_mutex_lock(&to_host.mu);
+             Frame f = {0, NULL};
+-            if (to_host.head != to_host.tail) f = to_host.f[to_host.head++ % QUEUE];
++            if (to_host.head != to_host.tail) f = to_host.f[to_host.head % QUEUE];
+             pthread_mutex_unlock(&to_host.mu);
+             if (!f.data) break;
+             slirp_input(slirp, f.data, (int)f.len);
+-            free(f.data);
++            /* Hold ownership until slirp_input has finished with inline data. */
++            if (f.len>INLINE_FRAME) free(f.data);
++            pthread_mutex_lock(&to_host.mu);
++            ++to_host.head;
++            pthread_mutex_unlock(&to_host.mu);
+         }
+     }
+     return NULL;
+@@ -218,8 +222,8 @@ static void *net_thread(void *unused) {
+ static void dns_send(const uint8_t *frame, uint32_t len, int guest) {
+     if (guest) {
+         log_frame("rx dns", frame, len);
+-        if (push(&to_guest, frame, len)) hv_machine_wake(machine);
+-    } else if (push(&to_host, frame, len)) {
++        if (push_notify(&to_guest, frame, len)) hv_machine_wake(machine);
++    } else if (push_notify(&to_host, frame, len)) {
+         char c = 0;
+         (void)!write(wake_pipe[1], &c, 1);
+     }
+@@ -319,7 +323,7 @@ void hv_net_inject_mdns_ipv4(const uint8_t *payload, uint32_t len, uint32_t src_
+     if (ucsum == 0) ucsum = 0xFFFF;
+     udp[6] = (uint8_t)(ucsum >> 8);
+     udp[7] = (uint8_t)(ucsum & 0xFF);
+-    if (push(&to_guest, frame, frame_len)) hv_machine_wake(machine);
++    if (push_notify(&to_guest, frame, frame_len)) hv_machine_wake(machine);
+ }
+ 
+ /* CPU thread: the guest sent a frame. */
+@@ -329,7 +333,7 @@ static void transmit(void *opaque, const uint8_t *frame, uint32_t len) {
+     log_frame("tx", frame, len);
+     if (mdns_intercept_tx(frame, len)) return;
+     if (hv_dns_proxy_take(frame, len, dns_send)) return;
+-    if (push(&to_host, frame, len)) {
++    if (push_notify(&to_host, frame, len)) {
+         char c = 0;
+         (void)!write(wake_pipe[1], &c, 1);
+     }
+@@ -406,7 +410,13 @@ void hv_net_detach(void) {
+         Queue *queues[] = {&to_guest, &to_host};
+         for (int i = 0; i < 2; i++) {
+             Queue *q = queues[i];
+-            while (q->head != q->tail) free(q->f[q->head++ % QUEUE].data);
++            if (getenv("HV_HEAT_TRACE") && !strcmp(getenv("HV_HEAT_TRACE"),"1"))
++                fprintf(stderr,"B25 net %s bytes=%llu drops=%llu allocations=%llu notifications=%llu\n",
++                        i?"tx":"rx",q->bytes,q->overflow,q->allocated,q->notifications);
++            while (q->head != q->tail) {
++                Frame f=q->f[q->head++ % QUEUE];
++                if (f.len>INLINE_FRAME) free(f.data);
++            }
+             pthread_mutex_destroy(&q->mu);
+             memset(q, 0, sizeof *q);
+         }
+diff --git a/host/share.c b/host/share.c
+index 5ce8221..f85196c 100644
+--- a/host/share.c
++++ b/host/share.c
+@@ -223,6 +223,15 @@ static int send_all(int fd, const void *p, size_t n) {
+ }
+ 
+ static ssize_t conn_read(Conn *c, void *out, size_t n) {
++    /* Consume buffered bytes first, including a body's prefix or the next
++       pipelined request. Large direct body reads stay zero-copy here. */
++    if (n==1 && c->at==c->have) {
++        ssize_t r;
++        do { r=recv(c->fd,c->buf,sizeof c->buf,0); } while (r<0 && errno==EINTR);
++        if (r<=0) return r;
++        c->at=0;
++        c->have=(size_t)r;
++    }
+     if (c->at < c->have) {
+         size_t take = c->have - c->at < n ? c->have - c->at : n;
+         memcpy(out, c->buf + c->at, take);
+@@ -263,7 +272,7 @@ static ssize_t body_read(Conn *c, Request *r, void *out, size_t n) {
+             r->chunk_left = strtol(line, NULL, 16);
+             if (r->chunk_left < 0) return -1;
+             if (r->chunk_left == 0) {
+-                while (conn_line(c, line, sizeof line) == 0 && line[0]) {} /* trailers */
++                do { if (conn_line(c,line,sizeof line)!=0) return -1; } while (line[0]); /* trailers */
+                 r->body_done = 1;
+                 return 0;
+             }
+@@ -510,9 +519,11 @@ static int do_get(Conn *c, Request *r) {
+     if (rc == 0 && strcmp(r->method, "HEAD") != 0) {
+         static const size_t piece = 256 * 1024;
+         char *buf = malloc(piece);
++        if (!buf) rc=-1;
+         long long at = from, left = len;
+         while (rc == 0 && left > 0) {
+             ssize_t got = pread(fd, buf, (size_t)left < piece ? (size_t)left : piece, at);
++            if (got<0 && errno==EINTR) continue;
+             if (got <= 0) rc = -1;
+             else {
+                 rc = send_all(c->fd, buf, (size_t)got);
+@@ -554,19 +565,22 @@ static int do_put(Conn *c, Request *r) {
+     body_ready(c, r);
+     static const size_t piece = 256 * 1024;
+     char *buf = malloc(piece);
++    if (!buf) { close(fd); unlink(temp); return -1; }
+     int full = 0;
++    ssize_t used=0;
+     for (;;) {
+-        ssize_t got = body_read(c, r, buf, piece);
++        ssize_t got = body_read(c, r, buf+used, piece-(size_t)used);
+         if (got < 0) { /* the client went away: no response to give */
+             close(fd);
+             unlink(temp);
+             free(buf);
+             return -1;
+         }
+-        if (got == 0) break;
++        used+=got;
++        if (got && used<64*1024) continue;
+         if (!full) {
+-            for (ssize_t done = 0; done < got;) {
+-                ssize_t w = write(fd, buf + done, (size_t)(got - done));
++            for (ssize_t done = 0; done < used;) {
++                ssize_t w = write(fd, buf + done, (size_t)(used - done));
+                 if (w < 0 && errno == EINTR) continue;
+                 if (w <= 0) {
+                     full = 1;
+@@ -575,9 +589,11 @@ static int do_put(Conn *c, Request *r) {
+                 done += w;
+             }
+         }
++        used=0;
++        if (!got) break;
+     }
+     free(buf);
+-    close(fd);
++    if (close(fd)!=0) full=1;
+     if (full || rename(temp, local) != 0) {
+         unlink(temp);
+         return respond_empty(c, r, 507, "Insufficient Storage");
+@@ -618,10 +634,18 @@ static int do_move_copy(Conn *c, Request *r, int move) {
+         local_path(r->destination, to, sizeof to) != 0)
+         return respond_empty(c, r, 400, "Bad Request");
+     if (stat(from, &st) != 0) return respond_empty(c, r, 404, "Not Found");
++    int regular=S_ISREG(st.st_mode);
+     int existed = stat(to, &st) == 0;
++    int replace_file=regular && existed && S_ISREG(st.st_mode);
+     if (existed && !r->overwrite) return respond_empty(c, r, 412, "Precondition Failed");
+-    if (existed && strcmp(from, to) != 0 && remove_path(to) != 0) return respond_empty(c, r, 403, "Forbidden");
+-    int rc = move ? rename(from, to) : copyfile(from, to, NULL, COPYFILE_ALL | COPYFILE_RECURSIVE);
++    if (!strcmp(from,to)) return respond_empty(c,r,403,"Forbidden");
++    if (existed && !(move && replace_file) && remove_path(to) != 0) return respond_empty(c, r, 403, "Forbidden");
++    copyfile_flags_t flags=COPYFILE_ALL | COPYFILE_RECURSIVE;
++#ifdef COPYFILE_CLONE
++    /* clone where available, with copyfile's normal fallback */
++    if (regular) flags=COPYFILE_ALL | COPYFILE_CLONE;
++#endif
++    int rc = move ? rename(from, to) : copyfile(from, to, NULL, flags);
+     if (rc != 0) return errno == ENOENT ? respond_empty(c, r, 409, "Conflict") : respond_empty(c, r, 403, "Forbidden");
+     return existed ? respond_empty(c, r, 204, "No Content") : respond_empty(c, r, 201, "Created");
+ }
+@@ -913,6 +937,17 @@ static int guest_cpu_valid(const char *b, size_t size, unsigned *ms, unsigned *m
+            bp[0] >= bp[1] && bp[1] >= bp[2] && bp[0] + bp[1] + bp[2] <= 10000;
+ }
+ 
++static pthread_mutex_t decoder_mu=PTHREAD_MUTEX_INITIALIZER;
++static double decoder_at;
++static int decoder_share;
++int henge_decoder_share(void) {
++    pthread_mutex_lock(&decoder_mu);
++    double age=focus_now()-decoder_at;
++    int result=decoder_at && age>=0 && age<20 && guest_cpu_enabled() ? decoder_share : -1;
++    pthread_mutex_unlock(&decoder_mu);
++    return result;
++}
++
+ static int guest_cpu_put(Conn *c, Request *r) {
+     if (strcmp(r->method, "PUT") || r->chunked || r->length < 1 || r->length >= 128) {
+         r->close = 1;
+@@ -937,10 +972,18 @@ static int guest_cpu_put(Conn *c, Request *r) {
+     int due = !last || now - last >= 7;
+     if (due) last = now;
+     pthread_mutex_unlock(&lock);
+-    if (due && guest_cpu_enabled())
++    if (due && guest_cpu_enabled()) {
++        int share=-1;
++        for (int i=0;i<3;i++)
++            if (!strcmp(names[i],"VTDecoderXPCService")) { share=(int)bp[i]; break; }
++        pthread_mutex_lock(&decoder_mu);
++        decoder_at=now;
++        decoder_share=share;
++        pthread_mutex_unlock(&decoder_mu);
+         fprintf(stderr, "Guest CPU hostMono=%.3f spanMs=%u matched=%u observedShares=%s:%u.%02u%%,%s:%u.%02u%%,%s:%u.%02u%%\n",
+                 now, ms, matched, names[0], bp[0]/100, bp[0]%100, names[1], bp[1]/100, bp[1]%100,
+                 names[2], bp[2]/100, bp[2]%100);
++    }
+     return respond_empty(c, r, 204, "No Content");
+ }
+ 
+@@ -1199,6 +1242,9 @@ int hv_share_start(const char *folder, const char *socket_path, const char *agen
+     static int started;
+     pthread_mutex_lock(&color_mu);
+     color_code = 0; color_seen = 0;
++    pthread_mutex_lock(&decoder_mu);
++    decoder_at=0;
++    pthread_mutex_unlock(&decoder_mu);
+     pthread_mutex_unlock(&color_mu);
+     if (started) {
+         // The listener lives across VM boots. A previous user's heartbeat
+diff --git a/host/vm.c b/host/vm.c
+index 1e9e59f..d0e7adf 100644
+--- a/host/vm.c
++++ b/host/vm.c
+@@ -53,6 +53,37 @@ static void (*exit_cb)(int, int);
+ static pthread_t secondary_threads[HV_MAX_CPUS], kicker;
+ static int secondary_started[HV_MAX_CPUS], kicker_started;
+ static _Atomic int kicker_stopped;
++static pthread_mutex_t b25_mu=PTHREAD_MUTEX_INITIALIZER;
++static pthread_cond_t b25_cv=PTHREAD_COND_INITIALIZER;
++static _Atomic int b25_waiting;
++
++/* A new input cancels an extended idle wait. Recheck the input timestamp
++   after arming under the mutex to close the signal-before-wait race. */
++static void b25_tick_wait(uint64_t sweep, unsigned *long_waits) {
++    uint64_t input=__atomic_load_n(&m.last_input,__ATOMIC_ACQUIRE);
++    uint64_t now=mach_absolute_time(), due=0;
++    if (now<input || now-input<12000000) { usleep(1000); return; }
++    for (int i=0;i<m.ncpus;i++) {
++        if (!m.cpus[i]) continue;
++        if (__atomic_load_n(&m.percpu[i].active,__ATOMIC_ACQUIRE)) { usleep(1000); return; }
++        uint64_t next=__atomic_load_n(&m.cpus[i]->timer_due,__ATOMIC_RELAXED);
++        if (next && (!due || next<due)) due=next;
++    }
++    unsigned us=b25_sleep_us(now,due,sweep,input,0);
++    if (us<=1000) { usleep(us); return; }
++    pthread_mutex_lock(&b25_mu);
++    atomic_store(&b25_waiting,1);
++    if (input==__atomic_load_n(&m.last_input,__ATOMIC_SEQ_CST) && !atomic_load(&kicker_stopped)) {
++        uint64_t left=hv_remaining(now+us*24ull,mach_absolute_time());
++        if (left) {
++            struct timespec ts={0,(long)(left*1000/24)};
++            ++*long_waits;
++            pthread_cond_timedwait_relative_np(&b25_cv,&b25_mu,&ts);
++        }
++    }
++    atomic_store(&b25_waiting,0);
++    pthread_mutex_unlock(&b25_mu);
++}
+ static pthread_t primary_thread;
+ static int primary_started, cpu0_ours, sound_on;
+ /* Instant resume: a pause stops the CPUs and quiets the devices without taking the machine apart. */
+@@ -134,9 +165,20 @@ const char *hv_vm_reason_name(int r) {
+ }
+ 
+ /* Host-side device work on CPU 0's thread each tick. */
++int hv_vm_lightwork_rate(void) {
++    uint64_t last=__atomic_load_n(&m.last_input,__ATOMIC_ACQUIRE);
++    uint64_t now=mach_absolute_time();
++    return b25_fps(120,hv_heat_level(),last && now>=last && now-last<48000000);
++}
++
+ static void note_input(void) {
+-    if (!m.quiet_mode) return;
+-    __atomic_store_n(&m.last_input, mach_absolute_time(), __ATOMIC_RELEASE);
++    if (!m.quiet_mode && !m.browse25) return;
++    __atomic_store_n(&m.last_input, mach_absolute_time(), __ATOMIC_SEQ_CST);
++    if (atomic_load(&b25_waiting)) {
++        pthread_mutex_lock(&b25_mu);
++        pthread_cond_signal(&b25_cv);
++        pthread_mutex_unlock(&b25_mu);
++    }
+     __atomic_store_n(&m.quiet_until, 0, __ATOMIC_RELEASE);
+ }
+ static int tu_c(void *c,int v){return hv_xhci_touchscreen_connect(c,v);}
+@@ -407,9 +449,26 @@ static void *kicker_thread(void *unused) {
+     policy.last = mach_absolute_time();
+     uint64_t start = hv_quiet_origin(policy.last, m.quiet_uptime);
+     int pacing = 0;
++    unsigned streak=0, long_waits=0, ticks=0;
++    uint64_t sweep=policy.last+384000, report_at=policy.last;
++    for (int i=0;i<m.ncpus;i++) {
++        __atomic_store_n(&m.worker_load[i],0,__ATOMIC_RELEASE);
++        __atomic_store_n(&m.busy_at[i],0,__ATOMIC_RELEASE);
++    }
++    __atomic_store_n(&m.browse_mask,0,__ATOMIC_RELEASE);
+     __atomic_store_n(&m.quiet_until, 0, __ATOMIC_RELEASE);
+     while (!atomic_load(&kicker_stopped)) {
+-        usleep(1000);
++        if (m.browse25 && !m.big_lock_on) b25_tick_wait(sweep,&long_waits);
++        else usleep(1000);
++        ++ticks;
++        if (m.heat_trace) {
++            uint64_t stamp=mach_absolute_time();
++            if (stamp-report_at>=240000000) {
++                fprintf(stderr,"B25 tick count=%u extended=%u spanTicks=%llu\n",ticks,long_waits,stamp-report_at);
++                ticks=long_waits=0;
++                report_at=stamp;
++            }
++        }
+         if (m.quiet_mode && !m.big_lock_on && m.ncpus >= 4) {
+             uint64_t clock = mach_absolute_time();
+             if (clock - policy.last >= HV_BALANCE_STEP) {
+@@ -418,12 +477,25 @@ static void *kicker_thread(void *unused) {
+                     busy += hv_balance_recent(clock, __atomic_load_n(&m.busy_at[i], __ATOMIC_RELAXED));
+                 uint64_t input = __atomic_load_n(&m.last_input, __ATOMIC_ACQUIRE);
+                 uint64_t frames = hv_vm_gpu_frames(), changes = frames - policy.frames;
++                uint64_t span=clock-policy.last;
+                 int next = hv_quiet_update(&policy, clock, start, input, frames, busy, m.ncpus,
+                                            m.quiet_mode, hv_heat_level(), pacing);
++                if (m.browse25) {
++                    int pct[HV_MAX_CPUS];
++                    for (int i=0;i<m.ncpus;i++)
++                        pct[i]=b25_pct(__atomic_load_n(&m.worker_load[i],__ATOMIC_ACQUIRE),clock);
++                    int heat=hv_heat_level();
++                    unsigned mask=0;
++                    if (frames >= 30 && input<=clock && (m.quiet_mode==2 || heat>=1))
++                        mask=b25_pace(&streak,pct,m.ncpus,clock-start,clock-input,span,changes,heat);
++                    else streak=0;
++                    __atomic_store_n(&m.browse_mask,mask,__ATOMIC_RELEASE);
++                    next=mask!=0;
++                }
+                 __atomic_store_n(&m.quiet_until, next ? clock + 18000000 : 0, __ATOMIC_RELEASE);
+                 if (__atomic_load_n(&m.last_input, __ATOMIC_ACQUIRE) != input) {
+                     __atomic_store_n(&m.quiet_until, 0, __ATOMIC_RELEASE);
+-                    policy.streak = 0;
++                    streak = policy.streak = 0;
+                     next = 0;
+                 }
+                 if (next != pacing)
+@@ -435,11 +507,14 @@ static void *kicker_thread(void *unused) {
+                sleeping guest CPU merely to apply a duty budget. */
+             if (pacing && (tick & 3) == 0 && __atomic_load_n(&m.quiet_until, __ATOMIC_ACQUIRE) > clock) {
+                 for (int i = 1; i < m.ncpus; i++)
+-                    if (m.cpus[i] && __atomic_load_n(&m.percpu[i].active, __ATOMIC_RELAXED))
++                    if ((!m.browse25 || (__atomic_load_n(&m.browse_mask,__ATOMIC_ACQUIRE) & (1u<<i))) &&
++                        m.cpus[i] && __atomic_load_n(&m.percpu[i].active, __ATOMIC_RELAXED))
+                         __atomic_store_n(&m.cpus[i]->exit_req, 1, __ATOMIC_SEQ_CST);
+             }
+         }
+-        if (m.big_lock_on || (++tick & 15) == 0) {
++        ++tick;
++        if (m.big_lock_on || (m.browse25 ? mach_absolute_time()>=sweep : (tick & 15)==0)) {
++            if (m.browse25) sweep=mach_absolute_time()+384000;
+             hv_machine_kick_all(&m);
+             continue;
+         }
+diff --git a/ios/Henge/EngineTuning.swift b/ios/Henge/EngineTuning.swift
+index 894c7c1..c5c76f7 100644
+--- a/ios/Henge/EngineTuning.swift
++++ b/ios/Henge/EngineTuning.swift
+@@ -19,6 +19,8 @@ enum EngineTuning {
+     static let policyKey = "idream.perf.directPolicy"
+     static let batchKey = "idream.perf.directBatch"
+     static let countersKey = "idream.perf.directStats"
++    static let browseKey = "idream.perf.lightWork"
++    static let compact25Key = "idream.perf.literalFolding"
+     static let adaptiveKey = "idream.perf.adaptiveHeat"
+     static let heatTraceKey = "idream.perf.heatTrace"
+     static let shareProbesKey = "idream.perf.shareProbes"
+@@ -52,6 +54,10 @@ enum EngineTuning {
+     static func apply(defaults d: UserDefaults = .standard, documents: URL? = nil, eligible: Bool = m4Eligible) {
+         var env = defaults
+         let adaptive = (d.object(forKey: adaptiveKey) as? Bool) ?? true
++        let lightWork = (d.object(forKey: browseKey) as? Bool) ?? eligible
++        let compact = (d.object(forKey: compact25Key) as? Bool) ?? true
++        env["HV_BROWSE25"] = adaptive && lightWork ? "1" : "0"
++        env["HV_COMPACT25"] = compact ? "1" : "0"
+         env["HV_ADAPTIVE_HEAT"] = adaptive ? "1" : "0"
+         env["HV_HEAT_TRACE"] = d.bool(forKey: heatTraceKey) ? "1" : "0"
+         env["HV_GUEST_CPU"] = d.bool(forKey: guestCPUKey) && d.bool(forKey: heatTraceKey) ? "1" : "0"
+diff --git a/ios/Henge/Native/henge-vm.c b/ios/Henge/Native/henge-vm.c
+index b74de15..cd6854c 100644
+--- a/ios/Henge/Native/henge-vm.c
++++ b/ios/Henge/Native/henge-vm.c
+@@ -1,4 +1,5 @@
+ #include "pvg_lite.h"
++#include <mach/mach_time.h>
+ #include "dt_fixup.h"
+ #include "share.h"
+ #include "net_slirp.h"
+@@ -430,6 +431,17 @@ uint64_t henge_vm_net_frames(int sent) {
+     pthread_rwlock_unlock(&api_lock);
+     return result;
+ }
++int henge_worker_load(int *pct,int capacity) {
++    if (!pct || capacity<1 || !lock_running()) return 0;
++    HvMachine *vm=hv_vm_machine();
++    int n=vm->browse25 || vm->heat_trace ? hv_vm_ncpus() : 0;
++    if (n>capacity) n=capacity;
++    uint64_t stamp=mach_absolute_time();
++    for (int i=0;i<n;i++)
++        pct[i]=b25_pct(__atomic_load_n(&vm->worker_load[i],__ATOMIC_ACQUIRE),stamp);
++    pthread_rwlock_unlock(&api_lock);
++    return n;
++}
+ int henge_vm_cpus_on(void) {
+     if (!lock_running()) return 0;
+     int n = 0;
+diff --git a/ios/Henge/Native/henge-vm.h b/ios/Henge/Native/henge-vm.h
+index 19acb87..1f62cad 100644
+--- a/ios/Henge/Native/henge-vm.h
++++ b/ios/Henge/Native/henge-vm.h
+@@ -70,6 +70,8 @@ long henge_vm_balloon(long target_mb);
+ uint64_t henge_vm_blocks(void);            /* blocks the CPUs entered */
+ uint64_t henge_vm_net_frames(int sent);    /* Ethernet frames out (sent = 1) and in */
+ uint64_t henge_vm_dns(int which);          /* guest DNS queries answered through iOS's resolver (0), handed to libslirp (1), unanswered in time (2) */
++int henge_decoder_share(void);
++int henge_worker_load(int *pct, int capacity);
+ int henge_vm_cpus_on(void);                /* CPUs the guest has started */
+ int henge_vm_guest_el0(void);              /* any CPU running user code right now */
+ 
+diff --git a/ios/Henge/SessionView.swift b/ios/Henge/SessionView.swift
+index fcfca68..9da0798 100644
+--- a/ios/Henge/SessionView.swift
++++ b/ios/Henge/SessionView.swift
+@@ -1127,6 +1127,7 @@ struct SessionView: View {
+                     }
+                 }
+                 PowerDetails(monitor: powerMonitor, thermal: Self.thermalLabel(thermalState))
++                Worker25Details()
+                 if activityEnabled && !processSample.isEmpty {
+                     Section("Process activity · last interval") { Text(processSample).font(.footnote) }
+                 }
+@@ -1896,3 +1897,34 @@ private struct TouchTimingView: View {
+         }
+     }
+ }
++
++private struct Worker25Details: View {
++    @State private var loads: [Int32] = []
++    @State private var decoder: Int32 = -1
++
++    var body: some View {
++        Section("Virtual CPU activity") {
++            Text(loads.isEmpty ? "Enable light workload scheduling or heat tracing for worker samples." :
++                loads.enumerated().map { i, p in "v\(i) " + (p < 0 ? "–" : "\(p)%") }.joined(separator: "   "))
++                .font(.footnote.monospacedDigit())
++                .task {
++                    while !Task.isCancelled {
++                        var sample = [Int32](repeating: -1, count: 8)
++                        let n = Int(henge_worker_load(&sample, 8))
++                        loads = Array(sample.prefix(n))
++                        decoder = henge_decoder_share()
++                        try? await Task.sleep(nanoseconds: 1_000_000_000)
++                    }
++                }
++            if !loads.isEmpty {
++                Text("Each percentage is one VM thread’s CPU time over its last interval. A dash means no recent sample. iPadOS assigns physical cores.").font(.caption)
++            }
++            if decoder >= 0 {
++                Text("Video decoder · \(Double(decoder) / 100, specifier: "%.1f")% of sampled guest process CPU")
++                if decoder >= 2500 {
++                    Text("Try a still wallpaper and turn off website autoplay, then check again.").font(.caption)
++                }
++            }
++        }
++    }
++}
+diff --git a/ios/Henge/SettingsView.swift b/ios/Henge/SettingsView.swift
+index 3f12a5e..337a7cf 100644
+--- a/ios/Henge/SettingsView.swift
++++ b/ios/Henge/SettingsView.swift
+@@ -169,6 +169,7 @@ struct SettingsView: View {
+                     Toggle(L10n.text("Superblocks Translation Optimization (Experimental)"), isOn: $superblocks)
+                     FastMemSettings()
+                     QuietCPUSettings()
++                    LightWorkSettings()
+                     EfficiencyExperiments()
+                     Picker(L10n.text("JIT Code Cache Size"), selection: $codeCacheMB) {
+                         Text("512 MB").tag(512)
+@@ -332,6 +333,17 @@ struct SettingsView: View {
+     }
+ }
+ 
++private struct LightWorkSettings: View {
++    @AppStorage(EngineTuning.browseKey) private var lightWork = EngineTuning.m4Eligible
++    @AppStorage(EngineTuning.compact25Key) private var compact = true
++    var body: some View {
++        Toggle("Light workload scheduling", isOn: $lightWork)
++        Text("With adaptive scheduling, reduce idle polling and use the quiet CPU setting sooner during low motion. At 120 Hz, space presentations to 60 Hz after two seconds without input or under serious heat. Background tasks can take longer.").font(.caption)
++        Toggle("Compact translated code", isOn: $compact)
++        Text("Reuse constants and newly translated blocks. Shut down and start the Mac to apply these settings.").font(.caption)
++    }
++}
++
+ private struct QuietCPUSettings: View {
+     @AppStorage(EngineTuning.quietCPUKey) private var quiet = 2
+     @AppStorage(EngineTuning.guestCPUKey) private var guest = false
+diff --git a/tests/test_engine_tuning.swift b/tests/test_engine_tuning.swift
+index 8609235..557b233 100644
+--- a/tests/test_engine_tuning.swift
++++ b/tests/test_engine_tuning.swift
+@@ -37,6 +37,11 @@ struct EngineTuningTests {
+         }
+         setenv("HV_RAM_TEST_SENTINEL", "over-physical-memory", 1)
+         EngineTuning.apply(defaults: preferences, documents: documents)
++        expect(environment("HV_COMPACT25") == "1", "Compact code default")
++        EngineTuning.apply(defaults: preferences, documents: documents, eligible: true)
++        expect(environment("HV_BROWSE25") == "1", "Eligible tablet")
++        preferences.set(false, forKey: EngineTuning.compact25Key)
++        preferences.set(true, forKey: EngineTuning.browseKey)
+         expect(environment("HV_ADAPTIVE_HEAT") == "1", "Adaptive scheduling default")
+         expect(environment("HV_HEAT_TRACE") == "0", "No instrumentation by default")
+         expect(environment("HV_WFI_SPIN") == "0", "No polling by default")
+@@ -44,6 +49,7 @@ struct EngineTuningTests {
+         preferences.set(false, forKey: EngineTuning.adaptiveKey)
+         preferences.set(true, forKey: EngineTuning.heatTraceKey)
+         EngineTuning.apply(defaults: preferences, documents: documents)
++        expect(environment("HV_BROWSE25") == "0" && environment("HV_COMPACT25") == "0", "Independent off switches")
+         expect(environment("HV_HZ") == "60", "Retire saved 30 Hz")
+         expect(environment("HV_ADAPTIVE_HEAT") == "0" && environment("HV_HEAT_TRACE") == "1", "Independent controls")
+         for rate in ["0", "30", "120", "bogus"] {
+diff --git a/tests/test_touch_resume_http.c b/tests/test_touch_resume_http.c
+index 350bd85..510812c 100644
+--- a/tests/test_touch_resume_http.c
++++ b/tests/test_touch_resume_http.c
+@@ -52,6 +52,31 @@ int main(void) {
+     assert(mkdtemp(dir));
+     snprintf(addr.sun_path,sizeof addr.sun_path,"%s/s",dir);
+     assert(!hv_share_start(dir,addr.sun_path,NULL));
++    const char *multiple="PUT /probe HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n\r\n"
++        "3\r\nabc\r\n4\r\nDEFG\r\n0\r\n\r\nGET /probe HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
++    int sock=socket(AF_UNIX,SOCK_STREAM,0);
++    assert(sock>=0 && !connect(sock,(struct sockaddr *)&addr,sizeof addr));
++    assert(write(sock,multiple,strlen(multiple))==(ssize_t)strlen(multiple));
++    size_t nr=0;
++    for (;;) {
++        ssize_t got=read(sock,response+nr,sizeof response-1-nr);
++        assert(got>=0);
++        if (!got) break;
++        nr+=got;
++    }
++    close(sock); response[nr]=0;
++    assert(strstr(response,"201 Created") && strstr(response,"200 OK") && strstr(response,"\r\n\r\nabcDEFG"));
++    const char *cut="PUT /probe HTTP/1.1\r\nHost: localhost\r\nContent-Length: 100\r\n\r\nshort";
++    sock=socket(AF_UNIX,SOCK_STREAM,0);
++    assert(sock>=0 && !connect(sock,(struct sockaddr *)&addr,sizeof addr));
++    assert(write(sock,cut,strlen(cut))==(ssize_t)strlen(cut));
++    shutdown(sock,SHUT_WR);
++    assert(read(sock,response,sizeof response)==0);
++    close(sock);
++    path="/probe";
++    assert(!strcmp(exchange(NULL,200),"abcDEFG"));
++    char probe[128]; snprintf(probe,sizeof probe,"%s/probe",dir);
++    assert(!unlink(probe));
+     extern int henge_display_profile(void);
+     path="/.idream/display-color";
+     assert(henge_display_profile()==0);

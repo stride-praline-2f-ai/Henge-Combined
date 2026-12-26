@@ -1,8 +1,29 @@
 #include <assert.h>
 #include <stdio.h>
 #include "sustained.h"
+#include "browse25.h"
 #define S (24000000ull)
 int main(void) {
+    unsigned streak=0;
+    int p[]={80,76,82,75,79,78,75,74};
+    assert(b25_pct(b25_sample(S,S/2,375000000),S)==75);
+    assert(b25_pct(b25_sample(S,S/2,375000000),2*S)==-1);
+    assert(!b25_sample(S,1,10));
+    assert(!b25_pace(&streak,p,8,15*S,S,S/2,1,2));
+    assert(!b25_pace(&streak,p,8,70*S,S,S/2,10,2));
+    assert(b25_pace(&streak,p,8,70*S,S,S/2,10,2)==0xfa);
+    assert(!b25_pace(&streak,p,8,70*S,1,S/2,0,2) && !streak);
+    assert(!b25_pace(&streak,p,8,70*S,S,S/2,13,2));
+    for (int i=0;i<6;i++)
+        assert(b25_pace(&streak,p,8,70*S,2*S,S/2,1,0)==(i==5?0xfa:0));
+    for (int i=0;i<8;i++) p[i]=i==1 ? 100 : -1;
+    assert(!b25_pace(&streak,p,8,70*S,2*S,S/2,0,2));
+    assert(b25_sleep_us(S,0,2*S,0,0)==4000);
+    assert(b25_sleep_us(S,S+36000,2*S,0,0)==1500);
+    assert(b25_sleep_us(S,0,2*S,S-3,0)==1000);
+    assert(b25_sleep_us(S,0,2*S,0,1)==1000);
+    assert(b25_fps(120,1,1)==120 && b25_fps(120,2,1)==60 && b25_fps(60,0,1)==60 && b25_fps(120,0,0)==60);
+    puts("B25 duty, input, timer, heat and presentation tests passed");
     HvQuiet q={0};
     uint64_t t=200*S, v=900;
     for(unsigned k=0;k<24;k++) {
