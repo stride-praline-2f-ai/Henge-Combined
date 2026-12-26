@@ -1,3 +1,13 @@
+# Build 20 · Scrolling, touch recovery and iDream keyboard
+
+Includes the Build 19 keyboard changes below. Turn off automatic keyboard opening, shut down and back up the VM. Install Build 20 with the usual signing and JIT setup. In macOS open Terminal, choose Session Details → Clipboard & Folder Sharing → Type Setup or Repair in Terminal, review the command and press Return. Restart the guest and turn automatic opening back on. Check Accessibility for iDream Keyboard if prompted.
+
+Start with Scroll Speed at 0.30. The minimum sends one tenth of the old minimum synthetic movement. Two-finger trackpad scrolling now scales both contacts together. Native touchscreen and physical mouse speeds are unchanged. Cursor taps and mouse buttons are silent. Guest apps can still play their own sounds.
+
+The companion keeps its direct device through control response errors, checks the display association every two seconds and retries sooner after transient failures while connected. On an idle verified V2 reader, Test direct touch in macOS now checks the existing USB connection. Tap the test window within 30 seconds. If no window appears, update the guest helper. An unconfirmed test switches to pointer input until reconnect or retest. A successful test confirms that window only.
+
+Test a long Safari page with native touch disabled at 0.10 and 0.30, then enable native touch and check the first tap after sleep, changing app and changing display size. Compare real scroll distances on each device. Host tests measure input events and cannot predict the browser's acceleration.
+
 # Build 19 · Keyboard focus and key previews
 
 iDream is the default automatic keyboard for this build. To use the system keyboard instead, select iOS in Session Details → On-screen keyboard. The same section lets you switch off enlarged key previews. Previews show the pressed character even in password fields. The focus helper receives no keystrokes.
