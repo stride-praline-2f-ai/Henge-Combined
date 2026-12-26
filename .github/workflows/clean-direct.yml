@@ -157,6 +157,10 @@ jobs:
           git apply --whitespace=error ../overlay/motion26.patch
           cc -std=c11 -Wall -Wextra -Werror -Idevices tests/test_frame26.c -o "$RUNNER_TEMP/frame26"
           "$RUNNER_TEMP/frame26"
+          packlibs=()
+          if [[ "$(uname -s)" == Darwin ]]; then packlibs+=(-lcompression); fi
+          cc -std=c11 -Wall -Wextra -Werror -Ihost tests/test_pack26.c "${packlibs[@]}" -o "$RUNNER_TEMP/pack26"
+          "$RUNNER_TEMP/pack26"
           cc -std=c11 -Wall -Wextra -Werror -Idevices tests/test_oled.c -lm -o "$RUNNER_TEMP/oled-test"
           "$RUNNER_TEMP/oled-test"
           cc -std=c11 -Wall -Wextra -Werror -Icore ../overlay/cpu-policy.c -o "$RUNNER_TEMP/cpu-policy"
@@ -582,6 +586,10 @@ jobs:
           git apply --whitespace=error ../overlay/motion26.patch
           cc -std=c11 -Wall -Wextra -Werror -Idevices tests/test_frame26.c -o "$RUNNER_TEMP/frame26"
           "$RUNNER_TEMP/frame26"
+          packlibs=()
+          if [[ "$(uname -s)" == Darwin ]]; then packlibs+=(-lcompression); fi
+          cc -std=c11 -Wall -Wextra -Werror -Ihost tests/test_pack26.c "${packlibs[@]}" -o "$RUNNER_TEMP/pack26"
+          "$RUNNER_TEMP/pack26"
           cc -std=c11 -Wall -Wextra -Werror -Idevices tests/test_oled.c -lm -o "$RUNNER_TEMP/oled-test"
           "$RUNNER_TEMP/oled-test"
           cc -std=c11 -Wall -Wextra -Werror -Icore ../overlay/cpu-policy.c -o "$RUNNER_TEMP/cpu-policy"

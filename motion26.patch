@@ -307,6 +307,38 @@ index d7bfd31..b70ce51 100644
          r->heat_trace = getenv("HV_HEAT_TRACE") && !strcmp(getenv("HV_HEAT_TRACE"), "1");
          r->timing_lock = OS_UNFAIR_LOCK_INIT;
          r->completions = dispatch_group_create();
+diff --git a/host/pack26.h b/host/pack26.h
+new file mode 100644
+index 0000000..7d03717
+--- /dev/null
++++ b/host/pack26.h
+@@ -0,0 +1,26 @@
++#ifndef IDREAM_PACK26_H
++#define IDREAM_PACK26_H
++#include <stdint.h>
++#include <string.h>
++/* The machine is quiescent through the whole save. A contiguous run
++   already has the layout that the compressor needs. Only gather scattered
++   pages into scratch. Preserve original bitmap order and raw fallback. */
++static inline const uint8_t *b26_gather(const uint8_t *base, uint8_t *stage,
++                                         const uint8_t *bitmap, unsigned pages,
++                                         size_t page, unsigned stored) {
++    if (!stored) return stage;
++    if (stored==pages) return base;
++    size_t used=0;
++    unsigned i=0;
++    while (i<pages) {
++        if (!(bitmap[i/8] & (1u<<(i%8)))) { ++i; continue; }
++        unsigned start=i++;
++        while (i<pages && (bitmap[i/8] & (1u<<(i%8)))) ++i;
++        size_t n=i-start;
++        if (n==stored) return base+start*page;
++        memcpy(stage+used*page,base+start*page,n*page);
++        used+=n;
++    }
++    return stage;
++}
++#endif
 diff --git a/host/share.c b/host/share.c
 index f85196c..47d4ab9 100644
 --- a/host/share.c
@@ -352,6 +384,41 @@ index f85196c..47d4ab9 100644
      if ((!strcmp(what, "lighten") || !strcmp(what, "unlighten")) && !strcmp(r->method, "GET")) {
          if (body_discard(c, r) != 0) return -1;
          const char *s = what[0] == 'l' ? lighten_script : unlighten_script;
+diff --git a/host/snapshot.c b/host/snapshot.c
+index fc98923..feaae32 100644
+--- a/host/snapshot.c
++++ b/host/snapshot.c
+@@ -12,6 +12,7 @@
+ #include "snapshot.h"
+ 
+ #include <compression.h>
++#include "pack26.h"
+ #include <dispatch/dispatch.h>
+ #include <errno.h>
+ #include <fcntl.h>
+@@ -293,15 +294,19 @@ static void chunk_pack(Slot *s, const uint8_t *base, uint64_t size, uint32_t ind
+             if (!touched) continue;
+         }
+         if (page_zero(pg)) continue;
+-        memcpy(s->stage + (uint64_t)s->h.stored * PAGE, pg, PAGE);
+         s->h.bitmap[i / 8] |= (uint8_t)(1u << (i % 8));
+         s->h.stored++;
+     }
+     size_t raw = (size_t)s->h.stored * PAGE;
+     if (!raw) return;
+-    size_t got = compression_encode_buffer(s->out, CHUNK_BYTES, s->stage, raw, s->scratch, COMPRESSION_LZ4);
++    const uint8_t *source=b26_gather(base+from,s->stage,s->h.bitmap,pages,PAGE,s->h.stored);
++    size_t got = compression_encode_buffer(s->out, CHUNK_BYTES, source, raw, s->scratch, COMPRESSION_LZ4);
+     if (got && got < raw) s->h.bytes = (uint32_t)got;
+-    else s->h.raw = 1, s->h.bytes = (uint32_t)raw;
++    else {
++        if (source!=s->stage) memcpy(s->stage,source,raw);
++        s->h.raw = 1;
++        s->h.bytes = (uint32_t)raw;
++    }
+ }
+ 
+ static double pack_secs, write_secs, wait_secs; /* for the log: compressing, writing, and waiting for a batch to be compressed */
 diff --git a/host/vm.c b/host/vm.c
 index d0e7adf..cb8060a 100644
 --- a/host/vm.c
@@ -429,6 +496,47 @@ index c5c76f7..edf0993 100644
          if (d.object(forKey: superblocksKey) as? Bool) ?? true { env["HV_SUPERBLOCKS"] = "1" } else { unsetenv("HV_SUPERBLOCKS") }
  #if os(iOS)
          if d.bool(forKey: wfiSpinKey) {
+diff --git a/ios/Henge/MacSettingsView.swift b/ios/Henge/MacSettingsView.swift
+index 7570c22..3bfd3d7 100644
+--- a/ios/Henge/MacSettingsView.swift
++++ b/ios/Henge/MacSettingsView.swift
+@@ -133,6 +133,9 @@ struct MacSettingsView: View {
+                     .deskCard()
+                 }
+ 
++                if EngineTuning.m4Eligible && !mac.adaptsToHost && Device.maxCPUCount >= 6 {
++                    lightProfile
++                }
+                 DeskHeading(L10n.text("Memory"))
+                 VStack(alignment: .leading, spacing: 12) {
+                     let currentRAMMB = min(
+@@ -837,6 +840,26 @@ struct MacSettingsView: View {
+         }
+     }
+ 
++    private var lightProfile: some View {
++        VStack(alignment: .leading, spacing: 9) {
++            Button("Use 8 GB RAM and 6 virtual CPUs") {
++                guard !hardwareLocked, !removed, mac.isAvailable,
++                      (try? InstantResume.snapshotExists(for: mac)) == false else {
++                    machines.lastError = "Resume and shut down this Mac before changing its memory or processor count. Check storage access if no session is saved."
++                    return
++                }
++                mac.overrideRAMMB(8192)
++                mac.overrideCPUCount(6)
++                save()
++            }
++            .disabled(hardwareLocked || InstantResume.hasSave(for: mac) || !mac.isAvailable)
++            Text("Optional browsing profile for the M4 iPad. Leaves room for iPadOS and limits the size of memory saves. Large workloads may use more guest swap. Use the controls below to restore your own values after shutdown.")
++                .font(.footnote).foregroundStyle(Desk.dim)
++        }
++        .padding(17)
++        .deskCard()
++    }
++
+     private func save() {
+         guard !removed, machines.deleting == nil, machines.moving == nil, machines.resizing == nil else { return }
+         if mac.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { mac.name = "Mac" }
 diff --git a/ios/Henge/SessionView.swift b/ios/Henge/SessionView.swift
 index 9da0798..8adbf0d 100644
 --- a/ios/Henge/SessionView.swift
@@ -565,6 +673,70 @@ index 0000000..e940974
 +    b26_motion(&m,3,0); b26_motion(&m,100,1); b26_motion(&m,100.06,1);
 +    assert(m.pairs==121 && m.over25==1 && m.over50==1 && m.elapsed<1.061);
 +    puts("Frame transfer passed 3844 layouts, plain/protected command lengths and motion gaps");
++}
+diff --git a/tests/test_pack26.c b/tests/test_pack26.c
+new file mode 100644
+index 0000000..d204912
+--- /dev/null
++++ b/tests/test_pack26.c
+@@ -0,0 +1,58 @@
++#include "pack26.h"
++#include <assert.h>
++#include <stdio.h>
++#include <stdlib.h>
++#ifdef __APPLE__
++#include <compression.h>
++#endif
++static uint8_t src[256*16384],stage[sizeof src],expected[sizeof src];
++#ifdef __APPLE__
++static uint8_t encoded[sizeof src],decoded[sizeof src];
++#endif
++static void check(unsigned pages,size_t page,const uint8_t *mask) {
++    unsigned n=0,runs=0,prev=0;
++    for(unsigned i=0;i<pages;i++){
++        unsigned bit=(mask[i/8]>>(i%8))&1;
++        if(bit){
++            memcpy(expected+n*page,src+i*page,page);
++            n++;
++            if(!prev) runs++;
++        }
++        prev=bit;
++    }
++    const uint8_t *p=b26_gather(src,stage,mask,pages,page,n);
++    assert(!memcmp(expected,p,n*page));
++    assert((p!=stage)==(runs==1));
++#ifdef __APPLE__
++    if (page==16384 && n) {
++        size_t len=n*page;
++        size_t got=compression_encode_buffer(encoded,sizeof encoded,p,len,NULL,COMPRESSION_LZ4);
++        if (got && got<len) {
++            assert(compression_decode_buffer(decoded,len,encoded,got,NULL,COMPRESSION_LZ4)==len);
++            assert(!memcmp(decoded,expected,len));
++        } else {
++            if (p!=stage) memcpy(stage,p,len);
++            assert(!memcmp(stage,expected,len));
++        }
++    }
++#endif
++}
++int main(void){
++    unsigned seed=32847;
++    uint8_t mask[32]={0};
++    for(size_t i=0;i<sizeof src;i++) src[i]=(uint8_t)((seed=seed*1664525+1013904223)>>24);
++    for(unsigned i=0;i<65536;i++){
++        mask[0]=(uint8_t)i; mask[1]=(uint8_t)(i>>8);
++        check(16,37,mask);
++    }
++    for(unsigned k=0;k<2;k++){
++        memset(mask,255,sizeof mask);
++        check(256,16384,mask);check(157,16384,mask);
++        mask[0]=0;mask[31]=0;
++        check(256,16384,mask);
++        mask[4]=137;mask[18]=42;
++        check(256,16384,mask);
++        memset(src,1,sizeof src);
++    }
++    puts("Snapshot byte order and scratch selection passed 65536 masks and dense, partial and scattered chunks");
 +}
 diff --git a/tests/test_touch_resume_http.c b/tests/test_touch_resume_http.c
 index 510812c..2f46967 100644
