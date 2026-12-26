@@ -33,5 +33,15 @@ int main(void) {
     assert(!hv_repeated_wait(&s,++t,64,10,3,0)&&s.streak==1);
     assert(!hv_repeated_wait(&s,++t,65,10,3,0)&&s.streak==1);
     t+=6001; assert(!hv_repeated_wait(&s,t,65,10,3,0)&&s.streak==1);
+    HvQuiet resumed = {0};
+    uint64_t resume=700*S;
+    uint64_t origin=hv_quiet_origin(resume, 490*S);
+    assert(resume-origin==490*S && hv_quiet_origin(resume,0)==resume);
+    resumed.last=resume; resumed.frames=700;
+    for (unsigned i=1;i<=17;++i) {
+        int pace=hv_quiet_update(&resumed,resume+i*S/2,origin,resume,700+i/2,6,6,2,0,0);
+        assert(pace==(i==17));
+    }
+    puts("PASS warm resume, fresh load and input grace");
     puts("PASS wait-site expiry, changed locks, quiet load, input, motion, boot, CPU, stale, thermal and opt-out gates");
 }
