@@ -1,10 +1,21 @@
+# Build 18 · iDream Keyboard.app
+
+The keyboard helper now has its own macOS application identity. Only iDream Keyboard needs Accessibility. The clipboard and touch helpers work separately.
+
+1. Back up the VM, fully shut down macOS and install Build 18 with the same signing and JIT setup.
+2. Open Terminal in the guest. In Session Details → On-screen keyboard enable automatic opening, select Type Setup or Repair in Terminal, review the command and press Return. Wait for Finder to reveal iDream Keyboard.app.
+3. Allow local network access if asked. In macOS System Settings → Privacy & Security → Accessibility enable iDream Keyboard. If missing, choose + and press Shift-Command-G to enter ~/Applications/ then select iDream Keyboard.app. Its keyboard menu bar icon also opens Accessibility settings or locates the app in Finder.
+4. Confirm Session Details shows Focus helper connected. Test two Safari fields and manual dismissal with the physical keyboard disconnected. Then connect a keyboard and check that automatic opening stops.
+
+The app is ad-hoc signed for this guest. After replacing an earlier copy macOS may require you to remove its old Accessibility entry and add the current copy. The status icon indicates permission. Session Details separately confirms the connection. Disabling automatic opening stops focus monitoring after the next exchange.
+
 # Build 17 · Automatic keyboard
 
 Based on Build 16, commit 1755fd9. Shut down the guest and back up the VM before upgrading. Use the existing signing and JIT process.
 
 1. Open Terminal inside macOS. In Session Details → Clipboard & Folder Sharing, choose Type Setup or Repair in Terminal. Review and run the command to install the paired helpers.
 2. In Session Details → On-screen keyboard enable Open automatically in text fields. Choose System or Sill.
-3. On the virtual Mac allow henge-agent in System Settings → Privacy & Security → Accessibility. If necessary use Restart Installed Helper in Terminal under Offline recovery. The agent is in ~/Library/Application Support/Henge/henge-agent (check the installed path if your setup differs).
+3. On the virtual Mac allow iDream Keyboard in System Settings → Privacy & Security → Accessibility. If necessary use Restart Installed Helper in Terminal under Offline recovery. The keyboard helper in Build 18 is ~/Applications/iDream Keyboard.app.
 
 The macOS login helper uses Interactive scheduling because its input requests arrive over pipes and local HTTP. KeepAlive restarts the job after exit. The touch companion requests user-initiated activity while input is enabled, releasing it on disable, exit or prolonged host silence. Idle system sleep remains available. The installer updates the job for the current guest user only.
 

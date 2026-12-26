@@ -1,0 +1,798 @@
+diff --git a/Makefile b/Makefile
+index b63be74..a88c4ff 100644
+--- a/Makefile
++++ b/Makefile
+@@ -48,15 +48,20 @@ IDR_SRC = $(wildcard third_party/idevicerestore/src/*.c)
+ RESTORE_OBJ = $(patsubst third_party/%.c,$(RB)/%.o,$(IRECV_SRC) $(MUXD_SRC) $(IDR_SRC))
+ 
+ # The helper that runs inside macOS on a virtual Mac (share.c serves it to the guest).
+-$(B)/henge-agent: tools/henge-agent.m tools/henge-agent.entitlements
++$(B)/henge-agent: tools/henge-agent.m tools/henge-agent.entitlements tools/guest_http.h
+ 	@mkdir -p $(B)
+-	env -u SDKROOT -u IPHONEOS_DEPLOYMENT_TARGET xcrun --sdk macosx clang -arch arm64 -mmacosx-version-min=12.0 -fobjc-arc -Wall -Wextra -O2 -framework AppKit -framework ApplicationServices -framework CoreLocation $< -o $@
++	env -u SDKROOT -u IPHONEOS_DEPLOYMENT_TARGET xcrun --sdk macosx clang -arch arm64 -mmacosx-version-min=12.0 -fobjc-arc -Wall -Wextra -O2 -framework AppKit -framework CoreLocation $< -o $@
+ 	codesign -f -s - $@
+ 
+ # Compressed in the app: tools that sign an IPA would try to sign a bare Mach-O too.
+ $(B)/henge-agent.gz: $(B)/henge-agent
+ 	gzip -9 -n -c $< > $@
+ 
++$(B)/idream-keyboard.tar.gz: tools/keyboard.m tools/guest_http.h tools/package_keyboard.py tools/package_native_touch.py
++	@mkdir -p $(B)
++	env -u SDKROOT -u IPHONEOS_DEPLOYMENT_TARGET xcrun --sdk macosx clang -arch arm64 -mmacosx-version-min=12.0 -fobjc-arc -Wall -Wextra -O2 -framework AppKit -framework ApplicationServices $< -o $(B)/idream-keyboard
++	python3 -B tools/package_keyboard.py $(B)/idream-keyboard $@
++
+ $(B)/henge-touch-agent: tools/henge-touch-agent.swift tools/native-touch/*.swift
+ 	@mkdir -p $(B)
+ 	env -u SDKROOT -u IPHONEOS_DEPLOYMENT_TARGET xcrun --sdk macosx swiftc -parse-as-library -target arm64-apple-macos15.0 -O tools/henge-touch-agent.swift tools/native-touch/*.swift -o $@
+diff --git a/host/share.c b/host/share.c
+index 3cd0a89..260866c 100644
+--- a/host/share.c
++++ b/host/share.c
+@@ -37,7 +37,7 @@
+ #define TEMP_PREFIX ".henge-put-"
+ 
+ static char root[PATH_MAX];
+-static char agent_path[PATH_MAX], touch_agent_path[PATH_MAX];
++static char agent_path[PATH_MAX], touch_agent_path[PATH_MAX], keyboard_path[PATH_MAX];
+ 
+ /* A fresh lease per visible VM. No text, window names or field contents. */
+ static pthread_mutex_t focus_mu = PTHREAD_MUTEX_INITIALIZER;
+@@ -655,6 +655,20 @@ static const char install_script[] =
+     "D=\"$HOME/Library/Application Support/Henge\"\n"
+     "P=\"$HOME/Library/LaunchAgents/com.henge.agent.plist\"\n"
+     "A=\"Henge Touch Agent.app\"\n"
++    "K=\"iDream Keyboard.app\"\n"
++    "F=\"$HOME/Applications/$K\"\n"
++    "mkdir -p \"$HOME/Applications\"\n"
++    "if [ -e \"$F\" ] || [ -L \"$F\" ]; then\n"
++    "    if [ -L \"$F\" ] || [ \"$(plutil -extract CFBundleIdentifier raw \"$F/Contents/Info.plist\" 2>/dev/null || true)\" != dev.idream.keyboard ]; then\n"
++    "        echo \"A different app already uses $F. Files unchanged.\" >&2\n"
++    "        exit 1\n"
++    "    fi\n"
++    "fi\n"
++    "show_keyboard() {\n"
++    "    echo \"Keyboard app: $F\"\n"
++    "    echo \"Enable automatic keyboard in Session Details. Allow iDream Keyboard in Privacy & Security > Accessibility.\"\n"
++    "    open -R \"$F\" || echo \"Open your Applications folder in Finder to locate iDream Keyboard.\"\n"
++    "}\n"
+     "G=\"gui/$(id -u)\"\n"
+     "S=\"$G/com.henge.agent\"\n"
+     "mkdir -p \"$D\" \"$HOME/Library/LaunchAgents\" \"$HOME/iDream\"\n"
+@@ -669,6 +683,11 @@ static const char install_script[] =
+     "tar -xzf \"$T/touch.tgz\" -C \"$T\"\n"
+     "test -x \"$T/$A/Contents/MacOS/henge-touch-agent\"\n"
+     "codesign --verify --strict \"$T/$A\"\n"
++    "curl -fsS http://" HV_SHARE_ADDR "/.idream/keyboard-agent -o \"$T/keyboard.tgz\"\n"
++    "tar -xzf \"$T/keyboard.tgz\" -C \"$T\"\n"
++    "test -x \"$T/$K/Contents/MacOS/iDreamKeyboard\"\n"
++    "test \"$(plutil -extract CFBundleIdentifier raw \"$T/$K/Contents/Info.plist\")\" = dev.idream.keyboard\n"
++    "codesign --verify --strict \"$T/$K\"\n"
+     "cat >\"$T/new.plist\" <<'PLIST'\n"
+     "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+     "<plist version=\"1.0\"><dict>\n"
+@@ -684,10 +703,11 @@ static const char install_script[] =
+     "plutil -lint \"$T/new.plist\"\n"
+     "if [ -x \"$D/henge-agent\" ] && [ -x \"$D/$A/Contents/MacOS/henge-touch-agent\" ] &&\n"
+     "   cmp -s \"$P\" \"$T/new.plist\" && cmp -s \"$D/henge-agent\" \"$T/henge-agent\" &&\n"
+-    "   diff -qr \"$D/$A\" \"$T/$A\" >/dev/null; then\n"
++    "   diff -qr \"$D/$A\" \"$T/$A\" >/dev/null && [ -d \"$F\" ] && diff -qr \"$F\" \"$T/$K\" >/dev/null; then\n"
+     "    launchctl print \"$S\" >/dev/null 2>&1 || launchctl bootstrap \"$G\" \"$P\"\n"
+     "    launchctl kickstart -k \"$S\"\n"
+     "    echo \"Current helper already installed. Check Session Details for the live connection.\"\n"
++    "    show_keyboard\n"
+     "    exit 0\n"
+     "fi\n"
+     "if launchctl print \"$S\" >/dev/null 2>&1; then\n"
+@@ -702,6 +722,8 @@ static const char install_script[] =
+     "restore() {\n"
+     "    trap - EXIT\n"
+     "    echo \"Setup failed. Restoring the previous helper.\" >&2\n"
++    "    if [ ! -e \"$T/$K\" ] && [ -d \"$F\" ]; then mv \"$F\" \"$T/$K\"; fi\n"
++    "    if [ -e \"$T/old.keyboard\" ]; then mv \"$T/old.keyboard\" \"$F\"; fi\n"
+     "    if [ -e \"$T/old.plist\" ]; then mv -f \"$T/old.plist\" \"$P\"; elif [ ! -e \"$T/new.plist\" ]; then rm -f \"$P\"; fi\n"
+     "    if [ ! -e \"$T/$A\" ] && [ -d \"$D/$A\" ]; then mv \"$D/$A\" \"$T/$A\"; fi\n"
+     "    if [ -e \"$T/old.app\" ]; then mv \"$T/old.app\" \"$D/$A\"; fi\n"
+@@ -711,6 +733,8 @@ static const char install_script[] =
+     "    exit 1\n"
+     "}\n"
+     "trap restore EXIT\n"
++    "if [ -e \"$F\" ]; then mv \"$F\" \"$T/old.keyboard\"; fi\n"
++    "mv \"$T/$K\" \"$F\"\n"
+     "if [ -e \"$P\" ]; then mv \"$P\" \"$T/old.plist\"; fi\n"
+     "if [ -e \"$D/henge-agent\" ]; then mv \"$D/henge-agent\" \"$T/old.agent\"; fi\n"
+     "if [ -e \"$D/$A\" ]; then mv \"$D/$A\" \"$T/old.app\"; fi\n"
+@@ -721,7 +745,8 @@ static const char install_script[] =
+     "launchctl print \"$S\" >/dev/null || { launchctl bootout \"$S\" || true; exit 1; }\n"
+     "trap - EXIT\n"
+     "rm -rf \"$T\"\n"
+-    "echo \"iDream helper registered for this user at login. Check Session Details for the live connection.\"\n";
++    "echo \"iDream helper registered for this user at login. Check Session Details for the live connection.\"\n"
++    "show_keyboard\n";
+ 
+ /* What "curl -s http://10.0.2.4/.henge/lighten | sh" runs in macOS: less background work and drawing, for a Mac
+    whose CPUs are emulated: less animation and drawing, and the system part (update checks, Time Machine) with the
+@@ -897,6 +922,7 @@ static int serve_henge(Conn *c, Request *r, size_t prefix_len) {
+         return respond(c, r, 200, "OK", "Content-Type: text/plain\r\n", s, strlen(s));
+     }
+     if (!strcmp(what, "agent") && !strcmp(r->method, "GET")) return serve_file(c, r, agent_path);
++    if (!strcmp(what, "keyboard-agent") && !strcmp(r->method, "GET")) return serve_file(c, r, keyboard_path);
+     if (!strcmp(what, "touch-agent") && !strcmp(r->method, "GET")) return serve_file(c, r, touch_agent_path);
+     if (!strcmp(what, "native-touch-usb") && !strcmp(r->method, "GET")) { if (body_discard(c, r)) return -1; char j[160]; size_t n = hv_native_touch_usb_state(j, sizeof j); return respond(c, r, 200, "OK", "Content-Type: application/json\r\n", j, n); }
+     if (!strcmp(what, "native-touch-usb") && !strcmp(r->method, "PUT")) { size_t l; char *b = body_small(c, r, &l); unsigned g; int a; if (!b) return -1; int ok = sscanf(b, "%u %d", &g, &a) == 2 && a >= 0 && a <= 2; free(b); if (!ok) return respond_empty(c, r, 400, "Bad Request"); int acc = a == 2 ? hv_native_touch_usb_mapped(g) : hv_native_touch_usb_connect(g, a); if (!acc && !a && g != hv_native_touch_epoch()) acc = 1; return acc ? respond_empty(c, r, 204, "No Content") : respond_empty(c, r, 409, "Conflict"); }
+@@ -1104,6 +1130,8 @@ int hv_share_start(const char *folder, const char *socket_path, const char *agen
+     if (!realpath(folder, root)) return -1;
+     if (agent) snprintf(agent_path, sizeof agent_path, "%s", agent);
+     const char *leaf = agent ? strrchr(agent, '/') : NULL;
++    if (leaf && (size_t)(leaf - agent) + sizeof "/idream-keyboard.tar.gz" <= sizeof keyboard_path)
++        snprintf(keyboard_path, sizeof keyboard_path, "%.*s/idream-keyboard.tar.gz", (int)(leaf-agent), agent);
+     if (leaf && (size_t)(leaf - agent) + sizeof "/henge-touch-agent.tar.gz" <= sizeof touch_agent_path)
+         snprintf(touch_agent_path, sizeof touch_agent_path, "%.*s/henge-touch-agent.tar.gz", (int)(leaf-agent), agent);
+     struct sockaddr_un addr = {.sun_family = AF_UNIX};
+diff --git a/ios/Henge/Info.plist b/ios/Henge/Info.plist
+index ea1346a..c276d58 100644
+--- a/ios/Henge/Info.plist
++++ b/ios/Henge/Info.plist
+@@ -41,7 +41,7 @@
+ 		</dict>
+ 	</array>
+ 	<key>CFBundleVersion</key>
+-	<string>17</string>
++	<string>18</string>
+ 	<key>GCSupportsGameMode</key>
+ 	<true/>
+ 	<key>LSApplicationCategoryType</key>
+diff --git a/ios/Henge/SessionView.swift b/ios/Henge/SessionView.swift
+index 1eb32f6..b8f6265 100644
+--- a/ios/Henge/SessionView.swift
++++ b/ios/Henge/SessionView.swift
+@@ -139,7 +139,10 @@ struct SessionView: View {
+         while !Task.isCancelled {
+             let sample = henge_focus_read()
+             let status = Int(sample >> 32)
+-            if focusStatus != status { focusStatus = status }
++            if focusStatus != min(status, 2) {
++                focusStatus = min(status, 2)
++                HengeLog.log("keyboard", "Helper state: " + (status == 0 ? "waiting" : status == 1 ? "permission needed" : "connected"))
++            }
+             if !pointerNeeded {
+                 var policy = focusPolicy
+                 let mode = policy.update(sample, at: ProcessInfo.processInfo.systemUptime,
+@@ -163,9 +166,15 @@ struct SessionView: View {
+                     Text("System").tag(true)
+                     Text("Sill").tag(false)
+                 }.pickerStyle(.segmented)
+-                Text(focusStatus == 0 ? "Waiting for the Build 17 helper. Use Type Setup or Repair in Terminal below." :
+-                     focusStatus == 1 ? "Allow henge-agent in macOS System Settings → Privacy & Security → Accessibility." :
++                Text(focusStatus == 0 ? "Waiting for iDream Keyboard. Update the helpers in Terminal and allow local network access if asked." :
++                     focusStatus == 1 ? "In macOS Privacy & Security → Accessibility, click + and select iDream Keyboard.app in your home Applications folder." :
+                      "Focus helper connected. Automatic opening pauses with a hardware keyboard.")
++                Button("Type Setup or Repair in Terminal") { typeHelperCommand(Sharing.setUpCommand) }
++                Button("Type Reveal Keyboard App in Terminal") {
++                    typeHelperCommand(#"open -R "$HOME/Applications/iDream Keyboard.app""#)
++                }
++                Text("Open Terminal inside your Mac first. Review the typed command and press Return. Setup reveals the app in Finder. The keyboard menu bar icon opens Accessibility settings.")
++                    .font(.footnote).foregroundStyle(.secondary)
+                 Text("The helper checks focus in macOS. It sends a field number and focus state, without field contents. Some apps do not expose editable fields.")
+                     .font(.footnote).foregroundStyle(.secondary)
+             }
+diff --git a/ios/HengeJITHelper/Info.plist b/ios/HengeJITHelper/Info.plist
+index 7727f73..a0659b6 100644
+--- a/ios/HengeJITHelper/Info.plist
++++ b/ios/HengeJITHelper/Info.plist
+@@ -23,7 +23,7 @@
+ 	<key>CFBundleShortVersionString</key>
+ 	<string>0.0.2</string>
+ 	<key>CFBundleVersion</key>
+-	<string>17</string>
++	<string>18</string>
+ 	<key>NSBonjourServices</key>
+ 	<array>
+ 		<string>_remotepairing._tcp</string>
+diff --git a/ios/project.yml b/ios/project.yml
+index 994cbdc..2be0285 100644
+--- a/ios/project.yml
++++ b/ios/project.yml
+@@ -131,7 +131,7 @@ targets:
+         script: |
+           set -e
+           cd "$SRCROOT/.."
+-          make ios-lib build/henge-agent.gz build/henge-touch-agent.tar.gz build/tl-samples.dmg
++          make ios-lib build/henge-agent.gz build/henge-touch-agent.tar.gz build/idream-keyboard.tar.gz build/tl-samples.dmg
+           ./tools/build_ios_restore.sh
+         basedOnDependencyAnalysis: false
+     postBuildScripts:
+@@ -141,6 +141,7 @@ targets:
+           set -e
+           cp "$SRCROOT/../build/henge-agent.gz" "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/henge-agent.gz"
+           cp "$SRCROOT/../build/henge-touch-agent.tar.gz" "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/henge-touch-agent.tar.gz"
++          cp "$SRCROOT/../build/idream-keyboard.tar.gz" "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/idream-keyboard.tar.gz"
+           rm -f "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/tl-samples.dmg"
+           cp -X "$SRCROOT/../build/tl-samples.dmg" "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/tl-samples.dmg"
+         basedOnDependencyAnalysis: false
+diff --git a/tests/test_helper_install.py b/tests/test_helper_install.py
+index 4b00134..f6d964b 100644
+--- a/tests/test_helper_install.py
++++ b/tests/test_helper_install.py
+@@ -25,13 +25,21 @@ with tempfile.TemporaryDirectory() as td:
+         exe.chmod(0o755)
+     mock("curl", """
+ case "$2" in
++    */keyboard-agent) test "$FAIL" != keyboard && cp keyboard.tgz "$4" ;;
+     */agent) cp agent.gz "$4" ;;
+     */touch-agent) test "$FAIL" != download && cp pair.tgz "$4" ;;
+     *) exit 1 ;;
+ esac
+ """)
+     mock("codesign", 'test "$FAIL" != verify || test -f "$3"\n')
++    mock("open", 'test "$1" = -R && test -d "$2" || exit 1; echo "$2" >revealed')
+     mock("plutil", """
++if [ "$1" = -extract ]; then
++    python3 - "$4" <<'READ'
++import plistlib,sys
++print(plistlib.load(open(sys.argv[1],"rb"))["CFBundleIdentifier"])
++READ
++fi
+ if [ "$1" = -replace ]; then
+     python3 - "$4" "$5" <<'PLIST'
+ import sys, plistlib
+@@ -65,7 +73,15 @@ esac
+     agent = folder / "henge-agent"
+     child = Path("Henge Touch Agent.app/Contents/MacOS/henge-touch-agent")
+     (tmp / child).parent.mkdir(parents=True)
++    key = Path("iDream Keyboard.app/Contents/MacOS/iDreamKeyboard")
++    installed = home / "Applications" / key
++    (tmp / key).parent.mkdir(parents=True)
++    (tmp / key).parents[1].joinpath("Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier":"dev.idream.keyboard"}))
+     def package(version):
++        (tmp / key).write_bytes(version)
++        (tmp / key).chmod(0o755)
++        with tarfile.open(tmp / "keyboard.tgz", "w:gz") as archive:
++            archive.add(tmp / key.parts[0], arcname=key.parts[0])
+         (tmp / "agent.gz").write_bytes(gzip.compress(version))
+         (tmp / child).write_bytes(version)
+         (tmp / child).chmod(0o755)
+@@ -73,6 +89,8 @@ esac
+             archive.add(tmp / child, arcname=str(child))
+     package(b"old")
+     run(script)
++    assert installed.read_bytes() == b"old"
++    assert (tmp / "revealed").read_text().strip() == str(home / "Applications" / key.parts[0])
+     prev = plist.read_bytes()
+     job = plistlib.loads(prev)
+     assert job["ProcessType"] == "Interactive" and job["LimitLoadToSessionType"] == "Aqua"
+@@ -84,14 +102,20 @@ esac
+     run(script)
+     assert (tmp / "calls").read_text().endswith("bootstrap\nkickstart\n")
+     package(b"new")
+-    for error in ("download", "verify", "bootstrap"):
++    for error in ("download", "verify", "keyboard", "bootstrap"):
+         run(script, error)
+-        assert agent.read_bytes() == (folder / child).read_bytes() == b"old"
++        assert installed.read_bytes() == agent.read_bytes() == (folder / child).read_bytes() == b"old"
+         assert plist.read_bytes() == prev and (tmp / "live").exists()
+         if error != "bootstrap":
+             assert "bootout" not in (tmp / "calls").read_text()
+     run(script)
+-    assert agent.read_bytes() == (folder / child).read_bytes() == b"new"
++    assert installed.read_bytes() == agent.read_bytes() == (folder / child).read_bytes() == b"new"
++    (tmp / "live").unlink()
++    installed.unlink()
++    import shutil
++    shutil.rmtree(home / "Applications" / key.parts[0])
++    run(script)
++    assert installed.read_bytes() == b"new"
+     (tmp / "live").unlink()
+     (tmp / "agent.gz").unlink()
+     run(restart)
+diff --git a/tools/guest_http.h b/tools/guest_http.h
+new file mode 100644
+index 0000000..a85f64e
+--- /dev/null
++++ b/tools/guest_http.h
+@@ -0,0 +1,64 @@
++static int send_all(int fd, const void *p, size_t n) {
++    const char *c = p;
++    while (n) {
++        ssize_t w = send(fd, c, n, 0);
++        if (w < 0 && errno == EINTR) continue;
++        if (w <= 0) return -1;
++        c += w, n -= (size_t)w;
++    }
++    return 0;
++}
++
++static NSData *request(NSString *method, NSString *path, NSData *body, int *status, unsigned long *seq) {
++    int fd = socket(AF_INET, SOCK_STREAM, 0);
++    if (fd < 0) return nil;
++    BOOL touch = [path hasPrefix:@"/.henge/native-touch"] || [path isEqual:@"/.idream/text-focus"];
++    struct timeval timeout = {.tv_sec = touch ? 2 : 35};
++    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof timeout);
++    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout);
++    int on = 1;
++    setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on);
++    struct sockaddr_in addr = {.sin_family = AF_INET, .sin_port = htons(80)};
++    inet_pton(AF_INET, HOST, &addr.sin_addr);
++    // A suspended TCP connection must not monopolize the clipboard loop
++    // or leave a backlog of stale touch requests after a resume.
++    int flags = fcntl(fd, F_GETFL, 0);
++    if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) != 0) { close(fd); return nil; }
++    int result = connect(fd, (struct sockaddr *)&addr, sizeof addr);
++    if (result != 0 && errno == EINPROGRESS) {
++        struct pollfd waiting = {.fd = fd, .events = POLLOUT};
++        int error = 0;
++        socklen_t size = sizeof error;
++        if (poll(&waiting, 1, touch ? 1200 : 3000) > 0 &&
++            getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &size) == 0 && !error) result = 0;
++    }
++    if (result != 0 || fcntl(fd, F_SETFL, flags) != 0) {
++        close(fd);
++        return nil;
++    }
++    NSString *head = [NSString stringWithFormat:@"%@ %@ HTTP/1.1\r\nHost: " HOST "\r\nContent-Length: %lu\r\nConnection: close\r\n\r\n", method, path,
++                                                (unsigned long)body.length];
++    const char *text = head.UTF8String;
++    if (send_all(fd, text, strlen(text)) != 0 || (body.length && send_all(fd, body.bytes, body.length) != 0)) {
++        close(fd);
++        return nil;
++    }
++    NSMutableData *all = [NSMutableData data];
++    char piece[16384];
++    for (;;) {
++        ssize_t got = recv(fd, piece, sizeof piece, 0);
++        if (got < 0 && errno == EINTR) continue;
++        if (got < 0) { close(fd); return nil; }
++        if (!got) break;
++        [all appendBytes:piece length:(NSUInteger)got];
++    }
++    close(fd);
++    NSRange end = [all rangeOfData:[NSData dataWithBytes:"\r\n\r\n" length:4] options:0 range:NSMakeRange(0, all.length)];
++    if (end.location == NSNotFound) return nil;
++    NSString *headers = [[NSString alloc] initWithData:[all subdataWithRange:NSMakeRange(0, end.location)] encoding:NSUTF8StringEncoding];
++    if (sscanf(headers.UTF8String, "HTTP/1.1 %d", status) != 1) return nil;
++    NSRange found = [headers rangeOfString:@"X-Henge-Seq: "];
++    if (found.location != NSNotFound && seq) *seq = strtoul(headers.UTF8String + NSMaxRange(found), NULL, 10);
++    NSUInteger start = NSMaxRange(end);
++    return [all subdataWithRange:NSMakeRange(start, all.length - start)];
++}
+diff --git a/tools/henge-agent.m b/tools/henge-agent.m
+index 75e0c57..90cdfa2 100644
+--- a/tools/henge-agent.m
++++ b/tools/henge-agent.m
+@@ -1,7 +1,6 @@
+ // Runs inside macOS on a Henge/iDream virtual Mac, as a LaunchAgent. It keeps the clipboard and GPS location
+ // in step with the device, and keeps the shared folder mounted.
+ #import <AppKit/AppKit.h>
+-#import <ApplicationServices/ApplicationServices.h>
+ #import <CoreLocation/CoreLocation.h>
+ #include <arpa/inet.h>
+ #include <dlfcn.h>
+@@ -43,171 +42,35 @@ static void agentLog(NSString *msg) {
+     }
+ }
+ 
+-static int send_all(int fd, const void *p, size_t n) {
+-    const char *c = p;
+-    while (n) {
+-        ssize_t w = send(fd, c, n, 0);
+-        if (w < 0 && errno == EINTR) continue;
+-        if (w <= 0) return -1;
+-        c += w, n -= (size_t)w;
+-    }
+-    return 0;
+-}
+-
+-static NSData *request(NSString *method, NSString *path, NSData *body, int *status, unsigned long *seq) {
+-    int fd = socket(AF_INET, SOCK_STREAM, 0);
+-    if (fd < 0) return nil;
+-    BOOL touch = [path hasPrefix:@"/.henge/native-touch"] || [path isEqual:@"/.idream/text-focus"];
+-    struct timeval timeout = {.tv_sec = touch ? 2 : 35};
+-    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof timeout);
+-    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout);
+-    int on = 1;
+-    setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on);
+-    struct sockaddr_in addr = {.sin_family = AF_INET, .sin_port = htons(80)};
+-    inet_pton(AF_INET, HOST, &addr.sin_addr);
+-    // A suspended TCP connection must not monopolize the clipboard loop
+-    // or leave a backlog of stale touch requests after a resume.
+-    int flags = fcntl(fd, F_GETFL, 0);
+-    if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) != 0) { close(fd); return nil; }
+-    int result = connect(fd, (struct sockaddr *)&addr, sizeof addr);
+-    if (result != 0 && errno == EINPROGRESS) {
+-        struct pollfd waiting = {.fd = fd, .events = POLLOUT};
+-        int error = 0;
+-        socklen_t size = sizeof error;
+-        if (poll(&waiting, 1, touch ? 1200 : 3000) > 0 &&
+-            getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &size) == 0 && !error) result = 0;
+-    }
+-    if (result != 0 || fcntl(fd, F_SETFL, flags) != 0) {
+-        close(fd);
+-        return nil;
+-    }
+-    NSString *head = [NSString stringWithFormat:@"%@ %@ HTTP/1.1\r\nHost: " HOST "\r\nContent-Length: %lu\r\nConnection: close\r\n\r\n", method, path,
+-                                                (unsigned long)body.length];
+-    const char *text = head.UTF8String;
+-    if (send_all(fd, text, strlen(text)) != 0 || (body.length && send_all(fd, body.bytes, body.length) != 0)) {
+-        close(fd);
+-        return nil;
+-    }
+-    NSMutableData *all = [NSMutableData data];
+-    char piece[16384];
+-    for (;;) {
+-        ssize_t got = recv(fd, piece, sizeof piece, 0);
+-        if (got < 0 && errno == EINTR) continue;
+-        if (got < 0) { close(fd); return nil; }
+-        if (!got) break;
+-        [all appendBytes:piece length:(NSUInteger)got];
+-    }
+-    close(fd);
+-    NSRange end = [all rangeOfData:[NSData dataWithBytes:"\r\n\r\n" length:4] options:0 range:NSMakeRange(0, all.length)];
+-    if (end.location == NSNotFound) return nil;
+-    NSString *headers = [[NSString alloc] initWithData:[all subdataWithRange:NSMakeRange(0, end.location)] encoding:NSUTF8StringEncoding];
+-    if (sscanf(headers.UTF8String, "HTTP/1.1 %d", status) != 1) return nil;
+-    NSRange found = [headers rangeOfString:@"X-Henge-Seq: "];
+-    if (found.location != NSNotFound && seq) *seq = strtoul(headers.UTF8String + NSMaxRange(found), NULL, 10);
+-    NSUInteger start = NSMaxRange(end);
+-    return [all subdataWithRange:NSMakeRange(start, all.length - start)];
+-}
+-
+-// Runs on its own thread so slow accessibility clients never stall touch or clipboard.
+-// Only a session number, a focus state and an opaque field counter cross the VM.
+-static id focusAttribute(AXUIElementRef element, CFStringRef attribute) {
+-    CFTypeRef value = NULL;
+-    if (AXUIElementCopyAttributeValue(element, attribute, &value) != kAXErrorSuccess) return nil;
+-    return CFBridgingRelease(value);
+-}
+-
+-static BOOL editableFocus(AXUIElementRef e) {
+-    NSString *role = focusAttribute(e, kAXRoleAttribute);
+-    if (![role isKindOfClass:NSString.class]) return NO;
+-    NSNumber *enabled = focusAttribute(e, kAXEnabledAttribute);
+-    if ([enabled isKindOfClass:NSNumber.class] && !enabled.boolValue) return NO;
+-    NSNumber *editable = focusAttribute(e, CFSTR("AXEditable"));
+-    if ([editable isKindOfClass:NSNumber.class]) return editable.boolValue;
+-    if ([role isEqual:@"AXTextField"] || [role isEqual:@"AXTextArea"] ||
+-        [role isEqual:@"AXComboBox"] || [role isEqual:@"AXSearchField"]) {
+-        Boolean writable = false;
+-        AXError result = AXUIElementIsAttributeSettable(e, kAXValueAttribute, &writable);
+-        // Secure fields and some web editors do not expose a writable value.
+-        return result != kAXErrorSuccess || writable || [role isEqual:@"AXTextField"] ||
+-               [role isEqual:@"AXTextArea"] || [role isEqual:@"AXSearchField"];
+-    }
+-    return NO;
+-}
+-
+-static void focusChanged(AXObserverRef o, AXUIElementRef e, CFStringRef n, void *ctx) {
+-    (void)o; (void)e; (void)n; (void)ctx;
+-    CFRunLoopStop(CFRunLoopGetCurrent());
+-}
++#include "guest_http.h"
+ 
+-static void followTextFocus(void) {
+-    NSString *path = @"/.idream/text-focus";
+-    unsigned session = 0, serial = 0;
+-    int sent = -1;
+-    BOOL prompted = NO;
+-    id previous = nil;
+-    NSTimeInterval heartbeat = 0;
+-    AXObserverRef observer = NULL;
+-    pid_t observed = 0;
+-    unsigned lastSerial = 0;
+-    AXUIElementRef system = AXUIElementCreateSystemWide();
+-    AXUIElementSetMessagingTimeout(system, 0.18);
++// Launch via Launch Services so the keyboard has its own Accessibility identity.
++// Keep this off the touch and clipboard threads. No focus calls in the login item.
++static void superviseKeyboard(void) {
++    NSString *path = [NSHomeDirectory() stringByAppendingPathComponent:@"Applications/iDream Keyboard.app"];
++    NSURL *url = [NSURL fileURLWithPath:path isDirectory:YES];
+     for (;;) { @autoreleasepool {
+         int code = 0;
+-        if (!session) {
+-            if (observer) {
+-                CFRunLoopRemoveSource(CFRunLoopGetCurrent(), AXObserverGetRunLoopSource(observer), kCFRunLoopDefaultMode);
+-                CFRelease(observer); observer = NULL;
++        NSData *data = request(@"GET", @"/.idream/text-focus", nil, &code, NULL);
++        BOOL wanted = code == 200 && data.length == 8 && memcmp(data.bytes, "00000000", 8);
++        if (wanted) {
++            BOOL live = NO;
++            for (NSRunningApplication *app in [NSRunningApplication runningApplicationsWithBundleIdentifier:@"dev.idream.keyboard"]) {
++                if ([app.bundleURL.path isEqual:path] && !app.terminated) { live = YES; break; }
+             }
+-            observed = 0; previous = nil; sent = -1;
+-            NSData *data = request(@"GET", path, nil, &code, NULL);
+-            if (code == 200 && data.length == 8) {
+-                char hex[9] = {0}; memcpy(hex, data.bytes, 8);
+-                session = (unsigned)strtoul(hex, NULL, 16);
+-            }
+-            if (!session) { sleep(3); continue; }
+-        }
+-        int state = 1; // permission required
+-        if (AXIsProcessTrusted()) {
+-            id field = focusAttribute(system, kAXFocusedUIElementAttribute);
+-            AXUIElementRef current = (__bridge AXUIElementRef)field;
+-            pid_t pid = 0;
+-            if (current && CFGetTypeID(current) == AXUIElementGetTypeID()) AXUIElementGetPid(current, &pid);
+-            if (pid > 0 && pid != observed) {
+-                if (observer) {
+-                    CFRunLoopRemoveSource(CFRunLoopGetCurrent(), AXObserverGetRunLoopSource(observer), kCFRunLoopDefaultMode);
+-                    CFRelease(observer); observer = NULL;
+-                }
+-                observed = pid;
+-                if (AXObserverCreate(pid, focusChanged, &observer) == kAXErrorSuccess) {
+-                    AXUIElementRef app = AXUIElementCreateApplication(pid);
+-                    AXObserverAddNotification(observer, app, kAXFocusedUIElementChangedNotification, NULL);
+-                    CFRelease(app);
+-                    CFRunLoopAddSource(CFRunLoopGetCurrent(), AXObserverGetRunLoopSource(observer), kCFRunLoopDefaultMode);
+-                }
++            if (!live && [NSFileManager.defaultManager fileExistsAtPath:path]) {
++                dispatch_async(dispatch_get_main_queue(), ^{
++                    NSWorkspaceOpenConfiguration *config = NSWorkspaceOpenConfiguration.configuration;
++                    config.activates = NO;
++                    [NSWorkspace.sharedWorkspace openApplicationAtURL:url configuration:config
++                        completionHandler:^(NSRunningApplication *app, NSError *error) {
++                            (void)app;
++                            if (error) agentLog([@"Keyboard launch: " stringByAppendingString:error.localizedDescription]);
++                        }];
++                });
+             }
+-            state = pid > 0 && editableFocus(current) ? 3 : 2;
+-            if (state == 3) {
+-                if (!previous || !CFEqual((__bridge CFTypeRef)previous, current)) {
+-                    if (!++serial) ++serial;
+-                    previous = field;
+-                }
+-            } else if (pid > 0) previous = nil;
+-        } else if (!prompted) {
+-            prompted = YES;
+-            NSDictionary *options = @{(__bridge NSString *)kAXTrustedCheckOptionPrompt: @YES};
+-            AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)options);
+-        }
+-        NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
+-        if (state != sent || lastSerial != serial || now >= heartbeat) {
+-            NSString *message = [NSString stringWithFormat:@"%08x%d%08x", session, state, state == 3 ? serial : 0u];
+-            request(@"PUT", path, [message dataUsingEncoding:NSASCIIStringEncoding], &code, NULL);
+-            if (code != 204) { session = 0; usleep(300000); continue; }
+-            sent = state; lastSerial = serial; heartbeat = now + 1.25;
+         }
+-        // AX notifications wake the worker immediately. Also sample applications
+-        // without notification support and discover frontmost process changes.
+-        if (observer) CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.45, true);
+-        else usleep(400000);
++        sleep(wanted ? 8 : 3);
+     }}
+ }
+ 
+@@ -558,7 +421,7 @@ int main(void) {
+         NSString *cmp = [dir stringByAppendingPathComponent:@"Henge Touch Agent.app/Contents/MacOS/henge-touch-agent"];
+         if (@available(macOS 15.0, *)) { [NSThread detachNewThreadWithBlock:^{ superviseTouch(cmp); }]; }
+         agentLog(@"agent started (iDream Touch V2 resume supervision)");
+-        [NSThread detachNewThreadWithBlock:^{ followTextFocus(); }];
++        [NSThread detachNewThreadWithBlock:^{ superviseKeyboard(); }];
+         lastChange = NSPasteboard.generalPasteboard.changeCount;
+         dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ followDevice(); });
+         dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ followLocation(); });
+diff --git a/tools/keyboard.m b/tools/keyboard.m
+new file mode 100644
+index 0000000..5313a12
+--- /dev/null
++++ b/tools/keyboard.m
+@@ -0,0 +1,187 @@
++#import <AppKit/AppKit.h>
++#import <ApplicationServices/ApplicationServices.h>
++#include <arpa/inet.h>
++#include <dlfcn.h>
++#include <errno.h>
++#include <fcntl.h>
++#include <netinet/in.h>
++#include <objc/message.h>
++#include <poll.h>
++#include <signal.h>
++#include <stdatomic.h>
++#include <sys/socket.h>
++#include <sys/stat.h>
++#include <sys/time.h>
++#include <string.h>
++#include <time.h>
++#include <unistd.h>
++
++#define HOST "10.0.2.4"
++
++#include "guest_http.h"
++static void requestFocusPermission(void);
++// Runs on its own thread so slow accessibility clients never stall touch or clipboard.
++// Only a session number, a focus state and an opaque field counter cross the VM.
++static id focusAttribute(AXUIElementRef element, CFStringRef attribute) {
++    CFTypeRef value = NULL;
++    if (AXUIElementCopyAttributeValue(element, attribute, &value) != kAXErrorSuccess) return nil;
++    return CFBridgingRelease(value);
++}
++
++static BOOL editableFocus(AXUIElementRef e) {
++    NSString *role = focusAttribute(e, kAXRoleAttribute);
++    if (![role isKindOfClass:NSString.class]) return NO;
++    NSNumber *enabled = focusAttribute(e, kAXEnabledAttribute);
++    if ([enabled isKindOfClass:NSNumber.class] && !enabled.boolValue) return NO;
++    NSNumber *editable = focusAttribute(e, CFSTR("AXEditable"));
++    if ([editable isKindOfClass:NSNumber.class]) return editable.boolValue;
++    if ([role isEqual:@"AXTextField"] || [role isEqual:@"AXTextArea"] ||
++        [role isEqual:@"AXComboBox"] || [role isEqual:@"AXSearchField"]) {
++        Boolean writable = false;
++        AXError result = AXUIElementIsAttributeSettable(e, kAXValueAttribute, &writable);
++        // Secure fields and some web editors do not expose a writable value.
++        return result != kAXErrorSuccess || writable || [role isEqual:@"AXTextField"] ||
++               [role isEqual:@"AXTextArea"] || [role isEqual:@"AXSearchField"];
++    }
++    return NO;
++}
++
++static void focusChanged(AXObserverRef o, AXUIElementRef e, CFStringRef n, void *ctx) {
++    (void)o; (void)e; (void)n; (void)ctx;
++    CFRunLoopStop(CFRunLoopGetCurrent());
++}
++
++static void followTextFocus(void) {
++    NSString *path = @"/.idream/text-focus";
++    unsigned session = 0, serial = 0;
++    int sent = -1;
++    BOOL prompted = NO;
++    id previous = nil;
++    NSTimeInterval heartbeat = 0;
++    AXObserverRef observer = NULL;
++    pid_t observed = 0;
++    unsigned lastSerial = 0;
++    AXUIElementRef system = AXUIElementCreateSystemWide();
++    AXUIElementSetMessagingTimeout(system, 0.18);
++    for (;;) { @autoreleasepool {
++        int code = 0;
++        if (!session) {
++            if (observer) {
++                CFRunLoopRemoveSource(CFRunLoopGetCurrent(), AXObserverGetRunLoopSource(observer), kCFRunLoopDefaultMode);
++                CFRelease(observer); observer = NULL;
++            }
++            observed = 0; previous = nil; sent = -1;
++            NSData *data = request(@"GET", path, nil, &code, NULL);
++            if (code == 200 && data.length == 8) {
++                char hex[9] = {0}; memcpy(hex, data.bytes, 8);
++                session = (unsigned)strtoul(hex, NULL, 16);
++            }
++            if (!session) { prompted = NO; sleep(3); continue; }
++        }
++        int state = 1; // permission required
++        if (AXIsProcessTrusted()) {
++            id field = focusAttribute(system, kAXFocusedUIElementAttribute);
++            AXUIElementRef current = (__bridge AXUIElementRef)field;
++            pid_t pid = 0;
++            if (current && CFGetTypeID(current) == AXUIElementGetTypeID()) AXUIElementGetPid(current, &pid);
++            if (pid > 0 && pid != observed) {
++                if (observer) {
++                    CFRunLoopRemoveSource(CFRunLoopGetCurrent(), AXObserverGetRunLoopSource(observer), kCFRunLoopDefaultMode);
++                    CFRelease(observer); observer = NULL;
++                }
++                observed = pid;
++                if (AXObserverCreate(pid, focusChanged, &observer) == kAXErrorSuccess) {
++                    AXUIElementRef app = AXUIElementCreateApplication(pid);
++                    AXObserverAddNotification(observer, app, kAXFocusedUIElementChangedNotification, NULL);
++                    CFRelease(app);
++                    CFRunLoopAddSource(CFRunLoopGetCurrent(), AXObserverGetRunLoopSource(observer), kCFRunLoopDefaultMode);
++                }
++            }
++            state = pid > 0 && editableFocus(current) ? 3 : 2;
++            if (state == 3) {
++                if (!previous || !CFEqual((__bridge CFTypeRef)previous, current)) {
++                    if (!++serial) ++serial;
++                    previous = field;
++                }
++            } else if (pid > 0) previous = nil;
++        } else if (!prompted) {
++            prompted = YES;
++            dispatch_async(dispatch_get_main_queue(), ^{ requestFocusPermission(); });
++        }
++        NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
++        if (state != sent || lastSerial != serial || now >= heartbeat) {
++            NSString *message = [NSString stringWithFormat:@"%08x%d%08x", session, state, state == 3 ? serial : 0u];
++            request(@"PUT", path, [message dataUsingEncoding:NSASCIIStringEncoding], &code, NULL);
++            if (code != 204) { session = 0; usleep(300000); continue; }
++            sent = state; lastSerial = serial; heartbeat = now + 1.25;
++        }
++        // AX notifications wake the worker immediately. Also sample applications
++        // without notification support and discover frontmost process changes.
++        if (observer) CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.45, true);
++        else usleep(400000);
++    }}
++}
++
++static void requestFocusPermission(void) {
++    if (!AXIsProcessTrusted()) {
++        NSDictionary *options = @{(__bridge NSString *)kAXTrustedCheckOptionPrompt: @YES};
++        AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)options);
++    }
++}
++
++@interface KeyboardMenu : NSObject <NSApplicationDelegate>
++@property (strong) NSStatusItem *item;
++@property (strong) NSMenuItem *status;
++@end
++@implementation KeyboardMenu
++- (void)showApp:(id)sender {
++    (void)sender;
++    [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[NSBundle.mainBundle.bundleURL]];
++}
++- (void)settings:(id)sender {
++    requestFocusPermission();
++    [self showApp:sender];
++    [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"]];
++}
++- (void)refresh {
++    BOOL trusted = AXIsProcessTrusted();
++    self.status.title = trusted ? @"Accessibility allowed" : @"Accessibility required";
++    self.item.button.title = trusted ? @"⌨" : @"⌨!";
++    self.item.button.toolTip = [@"iDream Keyboard • " stringByAppendingString:self.status.title];
++}
++- (void)applicationDidFinishLaunching:(NSNotification *)note {
++    (void)note;
++    self.item = [NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
++    NSMenu *menu = [[NSMenu alloc] initWithTitle:@"iDream Keyboard"];
++    [menu addItemWithTitle:@"iDream Keyboard" action:NULL keyEquivalent:@""];
++    self.status = [menu addItemWithTitle:@"Checking permission" action:NULL keyEquivalent:@""];
++    [menu addItem:NSMenuItem.separatorItem];
++    [menu addItemWithTitle:@"Open Accessibility Settings" action:@selector(settings:) keyEquivalent:@""].target = self;
++    [menu addItemWithTitle:@"Show iDream Keyboard in Finder" action:@selector(showApp:) keyEquivalent:@""].target = self;
++    self.item.menu = menu;
++    [self refresh];
++    [NSTimer scheduledTimerWithTimeInterval:3 repeats:YES block:^(NSTimer *timer) {
++        (void)timer; [self refresh];
++    }];
++    [NSThread detachNewThreadWithBlock:^{ followTextFocus(); }];
++}
++- (BOOL)applicationShouldHandleReopen:(NSApplication *)app hasVisibleWindows:(BOOL)flag {
++    (void)app; (void)flag;
++    if (!AXIsProcessTrusted()) [self settings:nil];
++    else [self refresh];
++    return NO;
++}
++@end
++
++int main(void) {
++    @autoreleasepool {
++        signal(SIGPIPE, SIG_IGN);
++        NSApplication *app = NSApplication.sharedApplication;
++        [app setActivationPolicy:NSApplicationActivationPolicyAccessory];
++        static KeyboardMenu *menu;
++        menu = [KeyboardMenu new];
++        app.delegate = menu;
++        [app run];
++    }
++    return 0;
++}
+diff --git a/tools/package_keyboard.py b/tools/package_keyboard.py
+new file mode 100644
+index 0000000..af5fa79
+--- /dev/null
++++ b/tools/package_keyboard.py
+@@ -0,0 +1,26 @@
++"""Build the standalone macOS focus helper with an independent bundle identity."""
++from pathlib import Path
++from package_native_touch import sign
++import plistlib, shutil, sys, tarfile, tempfile
++
++def package(binary, output):
++    with tempfile.TemporaryDirectory(dir=output.parent) as root:
++        app = Path(root) / 'iDream Keyboard.app'
++        contents = app / 'Contents'
++        exe = contents / 'MacOS' / 'iDreamKeyboard'
++        exe.parent.mkdir(parents=True)
++        shutil.copy2(binary, exe)
++        exe.chmod(0o755)
++        (contents / 'Info.plist').write_bytes(plistlib.dumps(dict(
++            CFBundleName='iDream Keyboard', CFBundleDisplayName='iDream Keyboard',
++            CFBundleIdentifier='dev.idream.keyboard', CFBundleExecutable=exe.name,
++            CFBundlePackageType='APPL', CFBundleVersion='18', CFBundleShortVersionString='1.0',
++            LSUIElement=True, LSMinimumSystemVersion='12.0',
++            NSAccessibilityUsageDescription='Detect when a text field gains focus so iDream can show the keyboard. Field contents are never requested.',
++            NSLocalNetworkUsageDescription='Send focus status to iDream on the host device.')))
++        sign(app)
++        with tarfile.open(output, 'w:gz') as tar:
++            tar.add(app, arcname=app.name)
++
++if __name__ == '__main__':
++    package(Path(sys.argv[1]), Path(sys.argv[2]))
