@@ -1,0 +1,1418 @@
+diff --git a/core/dispatch.c b/core/dispatch.c
+index 8af0912..1f47dee 100644
+--- a/core/dispatch.c
++++ b/core/dispatch.c
+@@ -165,6 +165,8 @@ static HvBlock *lookup(HvCpu *cpu, uint64_t va, uint64_t pa, uint32_t flags, con
+     uint64_t t0 = m->stats_interval ? mach_absolute_time() : 0;
+     uint8_t phase0 = cpu->pc_state ? cpu->pc_state->phase : 0;
+     if (cpu->pc_state) __atomic_store_n(&cpu->pc_state->phase, HV_PHASE_TRANSLATE, __ATOMIC_RELAXED);
++    HvSustainedSample *sample = m->heat_trace && cpu->pc_state ? &cpu->pc_state->sustained : NULL;
++    uint64_t measuring = sample && (++sample->attempts & 63) == 0 ? mach_absolute_time() : 0;
+     int failed = hv_translate_emit(m, &nb, code, avail) != 0;
+     if (cpu->pc_state) __atomic_store_n(&cpu->pc_state->phase, phase0, __ATOMIC_RELAXED);
+     if (failed) goto flush_unlocked;
+@@ -181,6 +183,10 @@ static HvBlock *lookup(HvCpu *cpu, uint64_t va, uint64_t pa, uint32_t flags, con
+     }
+     if (m->gen_checks && nb.jit_gen != __atomic_load_n(&m->jit_gen, __ATOMIC_SEQ_CST))
+         fprintf(stderr, "hengevm: cpu %u translated across a flush: gen %u to %u, placed at rx+%llx, used %llx, active %d\n", cpu->index, nb.jit_gen, m->jit_gen, (unsigned long long)(nb.code - m->jit.base) * 4, (unsigned long long)m->jit.used * 4, cpu->pc_state->active);
++    if (measuring) {
++        sample->emit_place_ticks += mach_absolute_time() - measuring;
++        sample->timed++;
++    }
+     block_dump(&nb, code);
+     /* ...then take the lock only to publish it. */
+     if (pthread_mutex_trylock(&m->tr_mu) != 0) {
+@@ -193,6 +199,7 @@ static HvBlock *lookup(HvCpu *cpu, uint64_t va, uint64_t pa, uint32_t flags, con
+     }
+     b = find(m, h, va, pa, flags, gen); /* another CPU may have just made it: ours is dropped (its space stays used until a flush) */
+     if (b) {
++        if (sample) sample->duplicates++;
+         pthread_mutex_unlock(&m->tr_mu);
+         jc[j].va = va, jc[j].b = b;
+         return b;
+@@ -236,15 +243,34 @@ flush:
+    microsecond). A request for this CPU (an interrupt, a TLBI) ends the wait, and
+    so does a short timeout, so its timer and devices are seen to. Without a
+    monitor to watch it leaves at once, as before. HV_WFE_SPIN: always that. */
+-static uint32_t wfe(HvCpu *cpu) {
+-    static int spin = -1;
++/* Leave translated code before parking. A helper return address or a
++   pointer into a TLB must never survive a park and possible cache reset. */
++static uint32_t rest_after_event(HvCpu *cpu, uint64_t pc) {
++    cpu->pc = pc + 4;
++    cpu->pc_state->event_rest = 1;
++    cpu->exit_reason = HV_EXIT_WFI;
++    return 1;
++}
++
++static uint32_t wfe(HvCpu *cpu, uint64_t pc) {
++    static _Thread_local int spin = -1;
+     if (spin < 0) spin = getenv("HV_WFE_SPIN") != NULL;
++    HvSustainedSample *sample = cpu->m->heat_trace && cpu->pc_state ? &cpu->pc_state->sustained : NULL;
++    if (sample) sample->wfe_calls++;
++    HvPerCpu *state = cpu->pc_state;
++    int adapt = cpu->m->event_backoff && state && cpu->index && !cpu->m->big_lock_on &&
++                cpu->m->tick && !state->irq_line && !state->fiq_line;
+     uint64_t va = cpu->excl_addr;
+     uint32_t size = cpu->excl_size;
+     const HvTlbEntry *e = hv_tlb_ent(cpu, (va >> HV_TLB_PAGE_BITS) & (HV_TLB_SIZE - 1), hv_tlb_table(cpu, cpu->el));
+     uint64_t page = va & ~((1ull << HV_TLB_PAGE_BITS) - 1);
+     if (spin || va == ~0ull || (size != 1 && size != 2 && size != 4 && size != 8) || (va & (size - 1)) ||
+         e->read_tag == HV_TLB_INVALID || e->read_tag + HV_TLB_ADJ != page) {
++        if (sample) sample->wfe_no_monitor++;
++        if (adapt && !spin && va == ~0ull &&
++            hv_repeated_wait(&state->event_site, mach_absolute_time(), pc, cpu->ttbr0_el1, va, 0) &&
++            !__atomic_load_n(&cpu->exit_req, __ATOMIC_RELAXED))
++            return rest_after_event(cpu, pc);
+         __atomic_store_n(&cpu->exit_req, 1, __ATOMIC_RELAXED); /* let another CPU run: the dispatcher's way */
+         return 0;
+     }
+@@ -252,14 +278,17 @@ static uint32_t wfe(HvCpu *cpu) {
+     uint64_t want = cpu->excl_val[0] & (size == 8 ? ~0ull : (1ull << (8 * size)) - 1);
+     /* The host's WFE wakes at its event stream (about every microsecond on the
+        Mac); if it does not come back that soon (no event stream), spin instead. */
+-    static int sleep_ok = -1;
++    static _Thread_local int sleep_ok = -1;
+     if (sleep_ok < 0) {
+         __asm__ volatile("sevl; wfe" ::: "memory"); /* clear the event register */
+         uint64_t t0 = mach_absolute_time();
+         __asm__ volatile("wfe" ::: "memory");
+         sleep_ok = mach_absolute_time() - t0 < 24 * 20;
+     }
+-    uint64_t deadline = mach_absolute_time() + 24 * 50; /* 50 us at 24 MHz */
++    uint64_t entered = mach_absolute_time();
++    int repeated = adapt && hv_repeated_wait(&state->event_site, entered, pc, cpu->ttbr0_el1, va, want);
++    uint64_t deadline = entered + 24 * (repeated ? 8 : 50);
++    int rest = 0;
+     if (cpu->m->stats_interval) cpu->m->stats.wfe_waits++;
+     for (;;) {
+         uint64_t v;
+@@ -269,8 +298,14 @@ static uint32_t wfe(HvCpu *cpu) {
+         case 4: { uint32_t w; __asm__ volatile("ldaxr %w0, [%1]" : "=r"(w) : "r"(host) : "memory"); v = w; break; }
+         default: __asm__ volatile("ldaxr %0, [%1]" : "=r"(v) : "r"(host) : "memory"); break;
+         }
+-        if (v != want || __atomic_load_n(&cpu->exit_req, __ATOMIC_RELAXED)) break;
++        if (v != want) {
++            if (adapt) state->event_site.streak = 0;
++            break;
++        }
++        if (__atomic_load_n(&cpu->exit_req, __ATOMIC_RELAXED)) break;
+         if (mach_absolute_time() >= deadline) {
++            if (sample) sample->wfe_timeout++;
++            if (repeated) { rest = 1; break; }
+             __atomic_store_n(&cpu->exit_req, 1, __ATOMIC_RELAXED);
+             break;
+         }
+@@ -278,7 +313,11 @@ static uint32_t wfe(HvCpu *cpu) {
+         else __asm__ volatile("yield" ::: "memory");
+     }
+     __asm__ volatile("clrex" ::: "memory");
+-    return 0;
++    if (sample) {
++        sample->wfe_slow++;
++        sample->wfe_ticks += mach_absolute_time() - entered;
++    }
++    return rest ? rest_after_event(cpu, pc) : 0;
+ }
+ 
+ /* After an SVC or ERET, the block the CPU goes to next, if the dispatcher has
+@@ -416,7 +455,7 @@ static uint32_t helper(HvCpu *cpu, const HvHelperInfo *info_in) {
+         cpu->exit_reason = HV_EXIT_WFI;
+         return 1;
+     case HV_OP_WFE:
+-        return wfe(cpu);
++        return wfe(cpu, info->pc);
+     case HV_OP_UNDEF:
+     default:
+         hv_raise_undef(cpu, info->pc);
+@@ -457,6 +496,39 @@ void hv_debug_el0_in_kernel(HvCpu *cpu, const char *what) {
+     }
+ }
+ 
++/* Existing wake mutex and CV close the signal-before-wait race. Do not
++   consume a WFI notification, extend the guest timer, or park inside hv_enter.
++   With the big lock, the normal handoff remains responsible for fairness. */
++static void worker_rest(HvCpu *cpu, uint64_t now, uint64_t due, int event) {
++    HvMachine *m = cpu->m;
++    HvPerCpu *p = cpu->pc_state;
++    if (!cpu->index || m->big_lock_on || cpu->halted || p->irq_line || p->fiq_line ||
++        __atomic_load_n(&cpu->exit_req, __ATOMIC_RELAXED)) return;
++    uint64_t limit = now + (event ? 24 * 64 : 24 * 1000);
++    if (due && due < limit) limit = due;
++    if (limit <= now + 24 * 8) return;
++    park(cpu);
++    pthread_mutex_lock(&p->wake_mu);
++    uint64_t left = hv_remaining(limit, mach_absolute_time());
++    int slept = 0;
++    if (left && !cpu->halted && !p->irq_line && !p->fiq_line &&
++        !__atomic_load_n(&cpu->exit_req, __ATOMIC_RELAXED) &&
++        !__atomic_load_n(&m->flush_pending, __ATOMIC_SEQ_CST) &&
++        !__atomic_load_n(&m->stw_active, __ATOMIC_SEQ_CST) &&
++        (event || __atomic_load_n(&m->quiet_until, __ATOMIC_ACQUIRE) > now)) {
++        struct timespec ts = {0, (long)((left * 1000 + 23) / 24)};
++        pthread_cond_timedwait_relative_np(&p->wake_cv, &p->wake_mu, &ts);
++        slept = 1;
++    }
++    pthread_mutex_unlock(&p->wake_mu);
++    unpark(cpu);
++    if (slept && m->heat_trace) {
++        uint64_t dt = mach_absolute_time() - now;
++        if (event) { p->sustained.backoffs++; p->sustained.backoff_ticks += dt; }
++        else { p->sustained.paced++; p->sustained.paced_ticks += dt; }
++    }
++}
++
+ /* WFI: sleep until an interrupt is pending (masked or not) or the next timer
+    event, at most 10 ms. WFI may complete early, so the guest just runs again
+    if nothing happened. */
+@@ -464,7 +536,15 @@ static int wait_for_interrupt(HvCpu *cpu) {
+     HvMachine *m = cpu->m;
+     uint64_t deadline = m->tick ? m->tick(m, cpu) : 0;
+     HvPerCpu *p = cpu->pc_state;
+-    if (p->irq_line || p->fiq_line) return 0;
++    if (m->heat_trace) p->sustained.wfi_issued++;
++    if (p->irq_line || p->fiq_line) {
++        if (m->heat_trace) {
++            p->sustained.wfi_pending++;
++            if ((!p->irq_line || (cpu->daif & HV_PSTATE_I)) && (!p->fiq_line || (cpu->daif & HV_PSTATE_F)))
++                p->sustained.wfi_masked++;
++        }
++        return 0;
++    }
+     if (!m->tick) return -1; /* nothing could ever wake us */
+     uint64_t now = mach_absolute_time();
+     uint64_t bound = hv_idle_bound(now, deadline);
+@@ -877,6 +957,8 @@ static void stop_the_world(HvCpu *cpu) {
+     HvMachine *m = cpu->m;
+     pthread_mutex_lock(&m->stw_mu);
+     if (__atomic_load_n(&m->flush_pending, __ATOMIC_SEQ_CST) && !m->stw_active) {
++        HvSustainedSample *sample = m->heat_trace && cpu->pc_state ? &cpu->pc_state->sustained : NULL;
++        uint64_t start = sample ? mach_absolute_time() : 0;
+         __atomic_store_n(&m->stw_active, 1, __ATOMIC_SEQ_CST);
+         __atomic_store_n(&m->flush_pending, 0, __ATOMIC_SEQ_CST);
+         pthread_mutex_unlock(&m->stw_mu);
+@@ -892,7 +974,13 @@ static void stop_the_world(HvCpu *cpu) {
+         }
+         if (m->gen_checks) for (int i = 0; i < m->ncpus; i++) if (m->cpus[i] && m->cpus[i] != cpu && m->cpus[i]->pc_state->active) fprintf(stderr, "hengevm: flush while cpu %d is active\n", i);
+         pthread_mutex_lock(&m->tr_mu);
++        uint64_t parked_at = sample ? mach_absolute_time() : 0;
+         hv_flush_blocks(m);
++        if (sample) {
++            sample->flush_count++;
++            sample->flush_wait += parked_at - start;
++            sample->flush_clear += mach_absolute_time() - parked_at;
++        }
+         pthread_mutex_unlock(&m->tr_mu);
+         if (cpu->pc_state) __atomic_store_n(&cpu->pc_state->phase, HV_PHASE_RUN, __ATOMIC_RELAXED);
+         pthread_mutex_lock(&m->stw_mu);
+@@ -959,6 +1047,13 @@ static void report_sustained(HvCpu *cpu, uint64_t now) {
+             cpu->index, now, now - p->start, hv_heat_level(), thread - p->thread_ns, p->remote,
+             p->posted, p->fallback, p->syncs, p->sync_ticks, p->parks, p->idle, p->polls,
+             p->sleeps, p->expired, p->elapsed);
++        fprintf(stderr, "Sustained Work %u endTicks=%llu attempts=%llu timed=%llu emitPlaceTicks=%llu duplicates=%llu wfe=%llu monitored=%llu wfeTicks=%llu flushes=%llu rendezvousTicks=%llu clearTicks=%llu\n",
++                cpu->index, now, p->attempts, p->timed, p->emit_place_ticks, p->duplicates,
++                p->wfe_calls, p->wfe_slow, p->wfe_ticks, p->flush_count, p->flush_wait, p->flush_clear);
++        fprintf(stderr, "Sustained Load %u endTicks=%llu user=%llu kernel=%llu irq=%llu wfiIssued=%llu wfiPending=%llu wfiMasked=%llu noMonitor=%llu timeouts=%llu backoffs=%llu backoffTicks=%llu paced=%llu pacedTicks=%llu\n",
++                cpu->index, now, p->user_samples, p->kernel_samples, p->irq_exits,
++                p->wfi_issued, p->wfi_pending, p->wfi_masked, p->wfe_no_monitor,
++                p->wfe_timeout, p->backoffs, p->backoff_ticks, p->paced, p->paced_ticks);
+     }
+     /* CPU 0 only, with tracing enabled. Skip a busy sample. Reservations
+        are concurrent, and include padding and unused space in 1 MiB chunks. */
+@@ -989,7 +1084,12 @@ static int run_loop(HvCpu *cpu, int one) {
+     uint32_t last_reason = HV_EXIT_BRANCH;
+     hv_self = cpu;
+     int reduced = 0, initial = 1;
+-    uint64_t next_report = 0;
++    uint64_t next_report = 0, next_balance = 0, next_rest = 0;
++    if (cpu->pc_state) {
++        cpu->pc_state->event_rest = 0;
++        cpu->pc_state->event_site = (HvWaitSite){0};
++    }
++    HvBalance balance = {0};
+     unpark(cpu);
+     for (;;) {
+         if (__atomic_load_n(&m->flush_pending, __ATOMIC_SEQ_CST) || __atomic_load_n(&m->stw_active, __ATOMIC_SEQ_CST)) {
+@@ -1008,16 +1108,39 @@ static int run_loop(HvCpu *cpu, int one) {
+         }
+         /* Someone asked the CPU to leave (the 1 ms kicker, a device, an invalidation): service devices now. */
+         int kicked = __atomic_exchange_n(&cpu->exit_req, 0, __ATOMIC_RELAXED) != 0;
+-        if ((kicked || initial) && (m->heat_trace || (m->adaptive_heat && m->boost_requested))) {
++        if ((kicked || initial) && (m->heat_trace || m->quiet_mode || (m->adaptive_heat && m->boost_requested))) {
+             int want = hv_reduce_boost(m->boost_requested, m->adaptive_heat, hv_heat_level());
+-            uint64_t stamp = m->heat_trace ? mach_absolute_time() : 0;
++            uint64_t stamp = (m->heat_trace || m->balance_boost || m->quiet_mode) ? mach_absolute_time() : 0;
++            if (m->heat_trace && !initial) {
++                HvSustainedSample *s = &cpu->pc_state->sustained;
++                /* Dispatcher samples, not elapsed time or retired instructions. */
++                if (stamp >= s->sample_after) {
++                    if (cpu->el) s->kernel_samples++; else s->user_samples++;
++                    s->sample_after = stamp + 240000;
++                }
++            }
+             int report = m->heat_trace && stamp >= next_report;
+-            if (report || reduced != want) {
++            int review = (m->balance_boost || m->quiet_mode) && stamp >= next_balance;
++            if (review || report || reduced != (want || balance.reduced)) {
+                 hv_fp_leave(cpu);
+                 __asm__ volatile("msr fpcr, xzr");
++                if (review) {
++                    int paced = m->quiet_mode && __atomic_load_n(&m->quiet_until, __ATOMIC_ACQUIRE) > stamp;
++                    int busy = hv_load_sample(&balance, stamp, clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID), paced);
++                    __atomic_store_n(&m->busy_at[cpu->index], busy ? stamp : 0, __ATOMIC_RELAXED);
++                    unsigned count = 0;
++                    for (int k = 0; k < m->ncpus; k++)
++                        count += hv_balance_recent(stamp, __atomic_load_n(&m->busy_at[k], __ATOMIC_RELAXED));
++                    if (m->balance_boost) hv_balance_vote(&balance, count);
++                    next_balance = stamp + HV_BALANCE_STEP;
++                }
++                want = want || balance.reduced;
+                 if (reduced != want) {
+                     int rc = pthread_set_qos_class_self_np(want ? QOS_CLASS_USER_INITIATED : QOS_CLASS_USER_INTERACTIVE, 0);
+                     if (rc || m->heat_trace) fprintf(stderr, "Sustained QoS CPU %u reduce=%d result=%d\n", cpu->index, want, rc);
++                    if (m->heat_trace && m->balance_boost)
++                        fprintf(stderr, "Balance CPU %u endTicks=%llu sustained=%u heat=%d result=%d\n",
++                                cpu->index, stamp, balance.reduced, hv_heat_level(), rc);
+                     reduced = want; /* one attempt per transition, including unsupported thread classes */
+                 }
+                 if (report) {
+@@ -1055,9 +1178,22 @@ static int run_loop(HvCpu *cpu, int one) {
+         }
+         int why = pending_chain ? 0 : kicked ? 1 : last_reason != HV_EXIT_BRANCH ? 2 : 5;
+         if (hv_check_interrupts(cpu)) {
++            if (m->heat_trace) cpu->pc_state->sustained.irq_exits++;
+             pending_chain = NULL;
+             why = 3;
+         }
++        if (kicked && m->quiet_mode && !one && !cpu->el && cpu->index && !m->big_lock_on && m->tick &&
++            __atomic_load_n(&m->quiet_until, __ATOMIC_ACQUIRE)) {
++            uint64_t now = mach_absolute_time();
++            if (now >= next_rest && now < __atomic_load_n(&m->quiet_until, __ATOMIC_ACQUIRE)) {
++                pending_chain = NULL;
++                prev_b = NULL;
++                worker_rest(cpu, now, next_due, 0);
++                next_rest = mach_absolute_time() + 24000 * 3;
++                __atomic_store_n(&cpu->exit_req, 1, __ATOMIC_RELAXED);
++                continue; /* recheck interrupts, pending work and translations */
++            }
++        }
+         if (cpu->pc == m->stop_pc || cpu->pc == m->stop_pc2) {
+             if (!m->stop_hook) return HV_EXIT_HALT;
+             m->stop_hook(cpu);
+@@ -1217,6 +1353,15 @@ static int run_loop(HvCpu *cpu, int one) {
+         case HV_EXIT_FLUSH:
+             break;
+         case HV_EXIT_WFI:
++            if (cpu->pc_state->event_rest) {
++                cpu->pc_state->event_rest = 0;
++                pending_chain = NULL;
++                prev_b = NULL;
++                uint64_t due = m->tick(m, cpu);
++                worker_rest(cpu, mach_absolute_time(), due, 1);
++                __atomic_store_n(&cpu->exit_req, 1, __ATOMIC_RELAXED);
++                break;
++            }
+             if (wait_for_interrupt(cpu) != 0) return HV_EXIT_WFI;
+             break;
+         default:
+diff --git a/core/machine.c b/core/machine.c
+index fc79344..8f8fa00 100644
+--- a/core/machine.c
++++ b/core/machine.c
+@@ -78,6 +78,15 @@ static int init_rest(HvMachine *m) {
+     m->direct_enabled = getenv("HV_DIRECT") && !strcmp(getenv("HV_DIRECT"), "1");
+     m->direct_stats = getenv("HV_DIRECT_STATS") && !strcmp(getenv("HV_DIRECT_STATS"), "1");
+     if (m->direct_enabled) hv_direct_configure(m);
++    const char *quiet = getenv("HV_QUIET_CPU");
++    m->quiet_mode = !m->adaptive_heat || !quiet ? 0 : !strcmp(quiet,"2") ? 2 : !strcmp(quiet,"1");
++    const char *backoff = getenv("HV_EVENT_BACKOFF");
++    m->event_backoff = m->adaptive_heat && backoff && !strcmp(backoff,"1") && !getenv("HV_WFE_SPIN");
++    if (quiet || backoff)
++        fprintf(stderr, "iDream wait control backoff=%d quietMode=%d\n", m->event_backoff, m->quiet_mode);
++    const char *balance = getenv("HV_BALANCED_BOOST");
++    m->balance_boost = balance && !strcmp(balance, "1") && m->boost_requested && m->adaptive_heat;
++    if (balance) fprintf(stderr, "iDream balanced boost enabled=%d\n", m->balance_boost);
+     m->instance_id = __atomic_add_fetch(&next_instance_id, 1, __ATOMIC_RELAXED);
+     pthread_mutex_init(&m->big_mu, NULL);
+     pthread_cond_init(&m->big_cv, NULL);
+@@ -128,6 +137,13 @@ static int init_rest(HvMachine *m) {
+         errno = EOVERFLOW;
+         return -1;
+     }
++    const char *share = getenv("HV_SHARE_PROBES");
++    m->share_probes = share && !strcmp(share, "1") && m->direct_enabled && m->direct_late &&
++                      hv_tlb_tmajor && !hv_knob[HV_K_TEST2] &&
++                      !m->direct_stats && m->direct_policy == DM_HYBRID &&
++                      m->jit.capacity >= 256u * 1024;
++    if (share) fprintf(stderr, "iDream shared Hybrid probes requested=%d enabled=%d\n",
++                       !strcmp(share, "1"), m->share_probes);
+     size_t bytes = m->jit.capacity * sizeof(uint32_t);
+     m->max_blocks = (uint32_t)(bytes / 160 < 4096 ? 4096 : bytes / 160);
+     m->max_slots = m->max_blocks * 2;
+diff --git a/core/machine.h b/core/machine.h
+index e89139a..b22aaa2 100644
+--- a/core/machine.h
++++ b/core/machine.h
+@@ -1,5 +1,6 @@
+ #ifndef HENGEVM_MACHINE_H
+ #define HENGEVM_MACHINE_H
++#include "sustained.h"
+ 
+ #include <errno.h>
+ #include <pthread.h>
+@@ -167,6 +168,11 @@ typedef struct HvTlbStash {
+ typedef struct HvSustainedSample {
+     uint64_t start, thread_ns, remote, posted, fallback, syncs, sync_ticks, parks;
+     uint64_t idle, polls, sleeps, elapsed, expired;
++    uint64_t attempts, timed, emit_place_ticks, duplicates, wfe_calls, wfe_slow, wfe_ticks;
++    uint64_t flush_count, flush_wait, flush_clear;
++    uint64_t user_samples, kernel_samples, irq_exits, wfe_no_monitor, wfe_timeout;
++    uint64_t wfi_issued, wfi_pending, wfi_masked;
++    uint64_t backoffs, backoff_ticks, paced, paced_ticks, sample_after;
+ } HvSustainedSample;
+ 
+ typedef struct HvPerCpu {
+@@ -229,6 +235,8 @@ typedef struct HvPerCpu {
+     HvTlbStash stash[HV_STASHES];
+     uint64_t stash_clock;
+     HvSustainedSample sustained;
++    HvWaitSite event_site;
++    int event_rest;
+ } HvPerCpu;
+ 
+ enum { HV_PHASE_RUN, HV_PHASE_TRANSLATE, HV_PHASE_HELPER, HV_PHASE_SYNC, HV_PHASE_FLUSH };
+@@ -239,6 +247,10 @@ typedef struct HvMachine {
+     int locks_initialized;
+     int adaptive_heat, heat_trace, boost_requested;
+     int direct_enabled, direct_stats, direct_late;
++    int balance_boost, quiet_mode, event_backoff;
++    uint64_t quiet_until, last_input; /* monotonic, read/written atomically */
++    uint64_t busy_at[HV_MAX_CPUS]; /* per-worker timestamps, atomic access */
++    int share_probes; /* opt-in, fixed for this VM */
+     unsigned direct_policy, direct_batch; /* immutable for the lifetime of translated code */
+     unsigned direct_mb, direct_start;
+     HvRam ram[HV_MAX_RAM];
+diff --git a/core/sustained.h b/core/sustained.h
+index ba373e3..532e3b2 100644
+--- a/core/sustained.h
++++ b/core/sustained.h
+@@ -23,6 +23,84 @@ static inline int hv_idle_poll(int requested, int adaptive, int heat) {
+ static inline int hv_reduce_boost(int boosted, int adaptive, int heat) {
+     return boosted && adaptive && heat >= 1;
+ }
++/* Sample on existing kicks. Do not add a timer, cap a single busy worker,
++   pin cores, or relax the thermal override. Timestamps are in 24 MHz ticks. */
++#define HV_BALANCE_STEP 12000000ull
++typedef struct HvBalance {
++    uint64_t at, thread;
++    unsigned streak, reduced;
++} HvBalance;
++
++static inline int hv_load_sample(HvBalance *b, uint64_t now, uint64_t ns, int paced) {
++    uint64_t span = now - b->at, cpu = ns - b->thread;
++    int valid = b->at && ns >= b->thread && span >= HV_BALANCE_STEP &&
++                span <= 3 * HV_BALANCE_STEP && cpu <= 2000000000ull;
++    b->at = now;
++    b->thread = ns;
++    if (!valid) b->streak = b->reduced = 0;
++    /* thread ns >= 80% of elapsed ticks converted to ns */
++    return valid && cpu * 3 >= span * (paced ? 75u : 100u);
++}
++static inline int hv_balance_busy(HvBalance *b, uint64_t now, uint64_t ns) {
++    return hv_load_sample(b, now, ns, 0);
++}
++static inline int hv_balance_recent(uint64_t now, uint64_t last) {
++    return last && now >= last && now - last <= HV_BALANCE_STEP * 3 / 2;
++}
++static inline void hv_balance_vote(HvBalance *b, unsigned busy) {
++    if (!b->reduced) {
++        b->streak = busy >= 3 ? b->streak + 1 : 0;
++        if (b->streak >= 4) { b->reduced = 1; b->streak = 0; }
++    } else {
++        b->streak = busy < 3 ? b->streak + 1 : 0;
++        if (b->streak >= 2) { b->reduced = 0; b->streak = 0; }
++    }
++}
++
++/* Low screen activity alone never identifies idle guest work. Require
++   continuing multi-worker demand and a separate opt-in for nominal heat. */
++typedef struct HvQuiet {
++    uint64_t last, frames;
++    unsigned streak;
++} HvQuiet;
++
++static inline int hv_quiet_update(HvQuiet *q, uint64_t now, uint64_t start,
++                                  uint64_t input, uint64_t frames, unsigned busy,
++                                  unsigned cpus, int mode, int heat, int active) {
++    uint64_t span = now - q->last, delta = frames - q->frames;
++    q->last = now;
++    q->frames = frames;
++    int eligible = mode && (mode == 2 || heat >= 1) && cpus >= 4 &&
++        busy >= (active ? cpus - 2 : cpus - 1) && busy >= 3 &&
++        now >= start && now - start >= 180ull * 24000000 &&
++        now >= input && now - input >= 5ull * 24000000 &&
++        frames >= 30 && span >= HV_BALANCE_STEP && span <= HV_BALANCE_STEP * 2 &&
++        delta <= 2;
++    if (!eligible) q->streak = 0;
++    else if (q->streak < 8) ++q->streak;
++    return q->streak >= 8;
++}
++
++typedef struct HvWaitSite {
++    uint64_t pc, context, at, address, value;
++    unsigned streak;
++} HvWaitSite;
++
++/* Ignore isolated WFE and locks which are actually changing. Expire the
++   sequence after 250 us without the same wait. Never infer spin from PC alone. */
++static inline int hv_repeated_wait(HvWaitSite *s, uint64_t now, uint64_t pc,
++                                   uint64_t context, uint64_t address, uint64_t value) {
++    if (!s->at || now - s->at > 6000 || s->pc != pc || s->context != context ||
++        s->address != address || s->value != value) s->streak = 0;
++    s->at = now;
++    s->pc = pc;
++    s->context = context;
++    s->address = address;
++    s->value = value;
++    if (s->streak < 8) ++s->streak;
++    return s->streak >= 8;
++}
++
+ static inline uint64_t hv_next_vblank(uint64_t now, uint64_t due, uint64_t period) {
+     return !due ? now + period : now + period - (now - due) % period;
+ }
+diff --git a/core/translate.c b/core/translate.c
+index 4e4dbbc..fdef02f 100644
+--- a/core/translate.c
++++ b/core/translate.c
+@@ -86,6 +86,8 @@ typedef struct {
+     int flat;           /* HV_K2: all in one, in the order written */
+     struct { uint32_t at, target; uint8_t from_cold; } rel[MAX_RELS]; /* a branch in one part to a word in the other */
+     uint32_t nrel;
++    struct { uint32_t at, key; } probes[MAX_OOL];
++    uint32_t nprobes;
+     uint32_t nhot, ncold; /* the finished block's parts in words, ncold with the pool */
+     uint64_t pool[MAX_LITS];
+     uint32_t npool;
+@@ -1834,6 +1836,35 @@ static uint32_t link_site(Emit *e, uint32_t at) {
+     return at;
+ }
+ 
++/* Share only the cold fallback for the ordinary table-major Hybrid layout.
++   x6 = VA, x7 = TLB row on entry / hit flag on return, x15 = addend.
++   The three registers are free scratch. Preserve guest LR even when it is
++   itself the address. Never change NZCV, SP or a guest register on return.
++   Keep the original inline path for all other configurations. */
++enum { PROBE_WORDS = 32, PROBE_COUNT = 3 * 2 * 5, PROBE_BANK = PROBE_COUNT * PROBE_WORDS };
++_Static_assert(2 * MAX_WORDS + PROBE_BANK <= JIT_CHUNK_WORDS, "shared probe bank fits");
++
++static int shared_probe_call(Emit *e, const Ool *o) {
++    if (!e->m->share_probes || !o->dm_late || e->flat || !hv_tlb_tmajor ||
++        o->kind != OOL_SLOW || o->dm_table >= 3 || o->dm_store > 1 ||
++        o->nrestore != 3 || o->restore[0] != 6 || o->t != 7 || o->u != 15 ||
++        o->addr == 7 || o->addr == 15 || o->addr >= 31 ||
++        o->tag_off != HV_CPU_TLB + 8u * o->dm_store || e->nprobes >= MAX_OOL)
++        return 0;
++    unsigned width = o->recheck ? o->bytes : 16;
++    if (!width || width > 16 || (width & (width - 1))) return 0;
++    unsigned key = (2u * o->dm_table + o->dm_store) * 5 + __builtin_ctz(width);
++    if (o->addr != 6) put(e, MOV_X(6, o->addr));
++    put(e, STR_X(30, 28, HV_CPU_X(30)));
++    e->probes[e->nprobes].at = e->n;
++    e->probes[e->nprobes++].key = key;
++    put(e, 0x94000000u); /* BL, resolved in place before publication */
++    put(e, LDR_X(30, 28, HV_CPU_X(30)));
++    put(e, CBNZ_X(7));
++    plink(e, e->n - 1, 1, o->at + 2, 0);
++    return 1;
++}
++
+ /* Written in the cold part; everything it branches back to is in the hot one. */
+ static void emit_ool(Emit *e) {
+     for (uint32_t i = 0; i < e->nool; i++) {
+@@ -1846,7 +1877,8 @@ static void emit_ool(Emit *e) {
+             plink(e, retry, 1, o->retry, 0);
+         }
+         uint32_t site_at = link_site(e, o->at);
+-        if (o->recheck) { /* the fast check refuses a page's last 15 bytes: check exactly, and go back if it fits */
++        int shared = shared_probe_call(e, o);
++        if (!shared && o->recheck) { /* the fast check refuses a page's last 15 bytes: check exactly, and go back if it fits */
+             put(e, LDR_X(o->u, o->t, o->tag_off));
+             put(e, SUB_X(o->u, o->addr, o->u));
+             put_add_imm(e, o->u, o->u, (int64_t)o->bytes - 1 - HV_TLB_ADJ);
+@@ -1854,7 +1886,7 @@ static void emit_ool(Emit *e) {
+             put(e, CBZ_X(o->u));
+             plink(e, e->n - 1, 1, o->at + 1, 0);
+         }
+-        if (o->dm_late) {
++        if (!shared && o->dm_late) {
+             if (e->n + WORDS_PER_INSN_MAX >= MAX_WORDS) { e->overflow = 1; return; }
+             uint32_t hit = direct_probe(e, o->addr, o->t, o->u, o->dm_table, o->dm_store);
+             /* The addend is ready. Skip the hot TLB addend load. */
+@@ -2034,6 +2066,7 @@ static int translate_emit(HvMachine *m, HvBlock *b, const uint32_t *code, uint32
+     e->w = e->hot;
+     e->in_cold = 0;
+     e->flat = hv_knob[HV_K_TEST2];
++    e->nprobes = 0;
+     e->overflow = 0;
+     e->flags = b->flags;
+     e->slow_mem = m->slow_mem || hv_knob[HV_K_PREDSTAT]; /* HV_PREDSTAT (measuring): every access through hv_mem_emulate */
+@@ -2117,8 +2150,49 @@ static __thread struct {
+     HvMachine *m;
+     uint64_t instance_id, gen;
+     uint32_t *hot, *cold;
++    uint32_t *bank;
++    uint32_t ready;
+ } chunk;
+ 
++/* Each worker owns its chunk exclusively. Fill each leaf once, before
++   publishing any caller. A new generation, VM or chunk forgets all leaves.
++   Reuse the ordinary probe emitter so permission, invalidation and store
++   checks stay identical. The buffer is separate from the current block. */
++static int prepare_probe(Emit *e, uint32_t key) {
++    if (key >= PROBE_COUNT || !chunk.bank) return -1;
++    if (chunk.ready & (1u << key)) return 0;
++    static __thread uint32_t buf[MAX_WORDS];
++    uint32_t *saved = e->w, n = e->n;
++    unsigned table = key / 10, store = (key / 5) & 1, width = 1u << (key % 5);
++    e->w = buf;
++    e->n = 0;
++    if (width < 16) {
++        put(e, LDR_X(15, 7, HV_CPU_TLB + 8 * store));
++        put(e, SUB_X(15, 6, 15));
++        put_add_imm(e, 15, 15, (int64_t)width - 1 - HV_TLB_ADJ);
++        put(e, UBFM_X(15, 15, HV_TLB_PAGE_BITS, 63));
++        put(e, CBNZ_X(15) | (4u << 5)); /* exact miss -> direct probe */
++        put(e, LDR_X(15, 7, HV_CPU_TLB + 24));
++        put(e, 0xd2800027u); /* mov x7, #1 */
++        put(e, 0xd65f03c0u); /* ret */
++    }
++    uint32_t hit = direct_probe(e, 6, 7, 15, table, store);
++    put(e, 0xd2800007u); /* mov x7, #0: original refill/helper path */
++    put(e, 0xd65f03c0u);
++    patch_branch(buf + hit, (int64_t)e->n - hit);
++    put(e, 0xd2800027u);
++    put(e, 0xd65f03c0u);
++    uint32_t count = e->n;
++    e->w = saved;
++    e->n = n;
++    if (count > PROBE_WORDS) return -1;
++    uint32_t *target = chunk.bank + PROBE_WORDS * key;
++    hv_jit_write(&e->m->jit, target, buf, count * 4);
++    hv_jit_finish(&e->m->jit, target, count);
++    chunk.ready |= 1u << key;
++    return 0;
++}
++
+ static int chunk_take(HvMachine *m, uint32_t hot, uint32_t cold, uint32_t **hot_at, uint32_t **cold_at) {
+     uint64_t gen = __atomic_load_n(&m->jit_gen, __ATOMIC_SEQ_CST);
+     if (chunk.m != m || chunk.instance_id != m->instance_id || chunk.gen != gen || !chunk.hot ||
+@@ -2133,6 +2207,13 @@ static int chunk_take(HvMachine *m, uint32_t hot, uint32_t cold, uint32_t **hot_
+         }
+         chunk.m = m, chunk.instance_id = m->instance_id, chunk.gen = gen;
+         chunk.hot = p, chunk.cold = p + ((want + 1) & ~(size_t)1);
++        chunk.bank = NULL;
++        chunk.ready = 0;
++        if (m->share_probes) {
++            if (want < (size_t)hot + cold + PROBE_BANK) { chunk.hot = NULL; return -1; }
++            chunk.bank = p;
++            chunk.hot += PROBE_BANK;
++        }
+     }
+     *hot_at = chunk.hot;
+     chunk.hot += hot;
+@@ -2145,9 +2226,15 @@ int hv_translate_place(HvMachine *m, HvBlock *b) {
+     Emit *e = &E;
+     uint32_t pad = hv_knob[HV_K_TEST1] & ~1u; /* HV_K1: words of nothing after each block's hot part, to see what density is worth */
+     /* A very large HV_K1 could otherwise force an oversize chunk and wrap imm19. */
+-    if (pad > JIT_CHUNK_WORDS - e->nhot - e->ncold) pad = 0;
++    if (pad > JIT_CHUNK_WORDS - e->nhot - e->ncold - (m->share_probes ? PROBE_BANK : 0)) pad = 0;
+     uint32_t *dst, *cold;
+     if (chunk_take(m, e->nhot + pad, e->ncold, &dst, &cold) != 0) return -1;
++    for (uint32_t k = 0; k < e->nprobes; ++k) {
++        uint32_t at = e->probes[k].at, key = e->probes[k].key;
++        if (at >= e->ncold || key >= PROBE_COUNT ||
++            (!(chunk.ready & (1u << key)) && prepare_probe(e, key))) return -1;
++        patch_branch(e->cold + at, (chunk.bank + PROBE_WORDS * key) - (cold + at));
++    }
+     for (uint32_t k = 0; k < e->nrel; k++) {
+         uint32_t at = e->rel[k].at, target = e->rel[k].target;
+         if (e->rel[k].from_cold) patch_branch(&e->cold[at], (dst + target) - (cold + at));
+diff --git a/host/share.c b/host/share.c
+index 260866c..f38eaec 100644
+--- a/host/share.c
++++ b/host/share.c
+@@ -884,8 +884,57 @@ static int location_get(Conn *c, Request *r) {
+     return respond(c, r, 204, "No Content", headers, NULL, 0);
+ }
+ 
++static int guest_cpu_enabled(void) {
++    const char *v = getenv("HV_GUEST_CPU");
++    return v && !strcmp(v, "1");
++}
++
++static int guest_cpu_valid(const char *b, size_t size, unsigned *ms, unsigned *matched,
++                           char names[3][25], unsigned bp[3]) {
++    int used = 0;
++    if (!b || !size || size >= 128 || strlen(b) != size ||
++        strspn(b, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._- ") != size) return 0;
++    int n = sscanf(b, "%5u %4u %24[A-Za-z0-9._-] %5u %24[A-Za-z0-9._-] %5u %24[A-Za-z0-9._-] %5u%n",
++                   ms, matched, names[0], bp, names[1], bp+1, names[2], bp+2, &used);
++    return n == 8 && used == (int)size && *ms >= 8000 && *ms <= 25000 &&
++           *matched >= 1 && *matched <= 2048 && bp[0] <= 10000 &&
++           bp[0] >= bp[1] && bp[1] >= bp[2] && bp[0] + bp[1] + bp[2] <= 10000;
++}
++
++static int guest_cpu_put(Conn *c, Request *r) {
++    if (strcmp(r->method, "PUT") || r->chunked || r->length < 1 || r->length >= 128) {
++        r->close = 1;
++        return respond_empty(c, r, 400, "Bad Request");
++    }
++    if (!guest_cpu_enabled()) {
++        r->close = 1;
++        return respond_empty(c, r, 404, "Not Found");
++    }
++    size_t size = 0;
++    char *b = body_small(c, r, &size);
++    if (!b) return -1;
++    unsigned ms = 0, matched = 0, bp[3];
++    char names[3][25];
++    int valid = guest_cpu_valid(b, size, &ms, &matched, names, bp);
++    free(b);
++    if (!valid) return respond_empty(c, r, 400, "Bad Request");
++    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
++    static double last;
++    pthread_mutex_lock(&lock);
++    double now = focus_now();
++    int due = !last || now - last >= 7;
++    if (due) last = now;
++    pthread_mutex_unlock(&lock);
++    if (due && guest_cpu_enabled())
++        fprintf(stderr, "Guest CPU hostMono=%.3f spanMs=%u matched=%u observedShares=%s:%u.%02u%%,%s:%u.%02u%%,%s:%u.%02u%%\n",
++                now, ms, matched, names[0], bp[0]/100, bp[0]%100, names[1], bp[1]/100, bp[1]%100,
++                names[2], bp[2]/100, bp[2]%100);
++    return respond_empty(c, r, 204, "No Content");
++}
++
+ static int serve_henge(Conn *c, Request *r, size_t prefix_len) {
+     const char *what = r->path + prefix_len;
++    if (prefix_len == 9 && !strcmp(what, "guest-cpu")) return guest_cpu_put(c, r);
+     if (!strcmp(what, "text-focus")) {
+         if (!strcmp(r->method, "GET")) {
+             if (body_discard(c, r)) return -1;
+@@ -893,7 +942,9 @@ static int serve_henge(Conn *c, Request *r, size_t prefix_len) {
+             pthread_mutex_lock(&focus_mu);
+             snprintf(token, sizeof token, "%08x", focus_enabled ? focus_session : 0);
+             pthread_mutex_unlock(&focus_mu);
+-            return respond(c, r, 200, "OK", "Cache-Control: no-store\r\n", token, 8);
++            const char *headers = prefix_len == 9 && guest_cpu_enabled() ?
++                "Cache-Control: no-store\r\nX-Henge-Seq: 1\r\n" : "Cache-Control: no-store\r\n";
++            return respond(c, r, 200, "OK", headers, token, 8);
+         }
+         if (strcmp(r->method, "PUT") || r->chunked || r->length != 17)
+             return respond_empty(c, r, 400, "Bad Request");
+diff --git a/host/vm.c b/host/vm.c
+index 9559a20..7c141d0 100644
+--- a/host/vm.c
++++ b/host/vm.c
+@@ -134,13 +134,18 @@ const char *hv_vm_reason_name(int r) {
+ }
+ 
+ /* Host-side device work on CPU 0's thread each tick. */
++static void note_input(void) {
++    if (!m.quiet_mode) return;
++    __atomic_store_n(&m.last_input, mach_absolute_time(), __ATOMIC_RELEASE);
++    __atomic_store_n(&m.quiet_until, 0, __ATOMIC_RELEASE);
++}
+ static int tu_c(void *c,int v){return hv_xhci_touchscreen_connect(c,v);}
+ static int tu_q(void *c){return hv_xhci_touchscreen_connected(c);}
+-static int tu_r(void *c,const uint8_t r[32]){return hv_xhci_touchscreen_report(c,r);}
++static int tu_r(void *c,const uint8_t r[32]){if(r[31]) note_input(); return hv_xhci_touchscreen_report(c,r);}
+ static void tu_k(void *c){hv_xhci_touchscreen_keepalive(c);}
+ static int tu_m(void *c){return hv_xhci_touchscreen_mapped(c);}
+ static int tu_profile(void *c, unsigned hz){return hv_xhci_touchscreen_profile(c,hz);}
+-static int tu_v2(void *c,const uint8_t r[HV_V2_BYTES]){return hv_xhci_touchscreen_v2(c,r);}
++static int tu_v2(void *c,const uint8_t r[HV_V2_BYTES]){if(r[HV_V2_COUNT]) note_input(); return hv_xhci_touchscreen_v2(c,r);}
+ static int tu_quiesce(void *c){return hv_xhci_touchscreen_quiesce(c);}
+ static int tu_d(void *c){return hv_xhci_touchscreen_drained(c);}
+ static void board_poll(void) {
+@@ -398,8 +403,42 @@ void hv_vm_destroy(void) {
+ static void *kicker_thread(void *unused) {
+     (void)unused;
+     uint32_t tick = 0;
++    HvQuiet policy = {0};
++    uint64_t start = mach_absolute_time();
++    policy.last = start;
++    int pacing = 0;
++    __atomic_store_n(&m.quiet_until, 0, __ATOMIC_RELEASE);
+     while (!atomic_load(&kicker_stopped)) {
+         usleep(1000);
++        if (m.quiet_mode && !m.big_lock_on && m.ncpus >= 4) {
++            uint64_t clock = mach_absolute_time();
++            if (clock - policy.last >= HV_BALANCE_STEP) {
++                unsigned busy = 0;
++                for (int i = 0; i < m.ncpus; i++)
++                    busy += hv_balance_recent(clock, __atomic_load_n(&m.busy_at[i], __ATOMIC_RELAXED));
++                uint64_t input = __atomic_load_n(&m.last_input, __ATOMIC_ACQUIRE);
++                uint64_t frames = hv_vm_gpu_frames(), changes = frames - policy.frames;
++                int next = hv_quiet_update(&policy, clock, start, input, frames, busy, m.ncpus,
++                                           m.quiet_mode, hv_heat_level(), pacing);
++                __atomic_store_n(&m.quiet_until, next ? clock + 18000000 : 0, __ATOMIC_RELEASE);
++                if (__atomic_load_n(&m.last_input, __ATOMIC_ACQUIRE) != input) {
++                    __atomic_store_n(&m.quiet_until, 0, __ATOMIC_RELEASE);
++                    policy.streak = 0;
++                    next = 0;
++                }
++                if (next != pacing)
++                    fprintf(stderr, "iDream quiet CPU active=%d busy=%u updates=%llu heat=%d endTicks=%llu\n",
++                            next, busy, (unsigned long long)changes, hv_heat_level(), (unsigned long long)clock);
++                pacing = next;
++            }
++            /* Check already-running secondary workers only. Never wake a
++               sleeping guest CPU merely to apply a duty budget. */
++            if (pacing && (tick & 3) == 0 && __atomic_load_n(&m.quiet_until, __ATOMIC_ACQUIRE) > clock) {
++                for (int i = 1; i < m.ncpus; i++)
++                    if (m.cpus[i] && __atomic_load_n(&m.percpu[i].active, __ATOMIC_RELAXED))
++                        __atomic_store_n(&m.cpus[i]->exit_req, 1, __ATOMIC_SEQ_CST);
++            }
++        }
+         if (m.big_lock_on || (++tick & 15) == 0) {
+             hv_machine_kick_all(&m);
+             continue;
+@@ -756,11 +795,13 @@ static void rctrl_hold(int *owner, int down) {
+ }
+ 
+ void hv_vm_key(uint16_t code, int down) {
++    note_input();
+     if (code == LINUX_KEY_RIGHTCTRL) rctrl_hold(&rctrl_user, down);
+     else hv_xhci_key_linux(board.usb, code, down);
+ }
+ 
+ void hv_vm_key_hid(uint8_t usage, int down) {
++    note_input();
+     if (usage == HID_RIGHT_CONTROL) rctrl_hold(&rctrl_user, down);
+     else hv_xhci_key(board.usb, usage, down);
+ }
+@@ -785,6 +826,7 @@ static void move_now(void *ctx) {
+ }
+ 
+ void hv_vm_mouse_move(int dx, int dy) {
++    note_input();
+     if (!dx && !dy) return;
+     atomic_fetch_add(&pending_move_dx, dx);
+     atomic_fetch_add(&pending_move_dy, dy);
+@@ -835,6 +877,7 @@ static void button_now(void *ctx) {
+ }
+ 
+ void hv_vm_mouse_button(int button, int down) {
++    note_input();
+     if (button < 0 || button > 2) return;
+     dispatch_async_f(pointer_queue(), (void *)(intptr_t)(button << 1 | !!down), button_now);
+ }
+@@ -845,6 +888,7 @@ void hv_vm_mouse_wheel(int dy) { hv_vm_mouse_scroll(0, dy); }
+ void hv_vm_mouse_hwheel(int dx) { hv_vm_mouse_scroll(dx, 0); }
+ 
+ void hv_vm_mouse_scroll(int dx, int dy) {
++    note_input();
+     if (atomic_load(&input_stopping) || (!dx && !dy)) return;
+     hv_xhci_scroll(board.usb, dx, dy);
+ }
+@@ -858,6 +902,7 @@ void hv_vm_set_cursor_style(int scale, int sharp) {
+ }
+ 
+ void hv_vm_touch(int id, int phase, int x, int y, uint32_t ts_ms) {
++    note_input();
+     if (x < 0) x = 0;
+     if (x > HV_TP_SENSOR_X) x = HV_TP_SENSOR_X;
+     if (y < 0) y = 0;
+@@ -867,9 +912,10 @@ void hv_vm_touch(int id, int phase, int x, int y, uint32_t ts_ms) {
+ 
+ void hv_vm_touch_frame(uint32_t ts_ms) { hv_xhci_touch_frame(board.usb, ts_ms); }
+ 
+-void hv_vm_touch_button(int down) { hv_xhci_touch_button(board.usb, down); }
++void hv_vm_touch_button(int down) { note_input(); hv_xhci_touch_button(board.usb, down); }
+ 
+ void hv_vm_absolute_pointer(int px, int py, int buttons) {
++    note_input();
+     hv_xhci_absolute(board.usb, px, py, (unsigned)buttons);
+ }
+ 
+diff --git a/ios/Henge/EngineTuning.swift b/ios/Henge/EngineTuning.swift
+index 1b43f23..894c7c1 100644
+--- a/ios/Henge/EngineTuning.swift
++++ b/ios/Henge/EngineTuning.swift
+@@ -21,6 +21,10 @@ enum EngineTuning {
+     static let countersKey = "idream.perf.directStats"
+     static let adaptiveKey = "idream.perf.adaptiveHeat"
+     static let heatTraceKey = "idream.perf.heatTrace"
++    static let shareProbesKey = "idream.perf.shareProbes"
++    static let balancedBoostKey = "idream.perf.balancedBoost"
++    static let quietCPUKey = "idream.perf.quietCPU"
++    static let guestCPUKey = "idream.perf.guestCPU"
+     static let refreshKey = "henge.perf.hz"
+     static let superblocksKey = "henge.perf.superblocks"
+     static let wfiSpinKey = "henge.perf.wfiSpin"
+@@ -50,6 +54,12 @@ enum EngineTuning {
+         let adaptive = (d.object(forKey: adaptiveKey) as? Bool) ?? true
+         env["HV_ADAPTIVE_HEAT"] = adaptive ? "1" : "0"
+         env["HV_HEAT_TRACE"] = d.bool(forKey: heatTraceKey) ? "1" : "0"
++        env["HV_GUEST_CPU"] = d.bool(forKey: guestCPUKey) && d.bool(forKey: heatTraceKey) ? "1" : "0"
++        let quiet = (d.object(forKey: quietCPUKey) as? Int) ?? 2
++        env["HV_QUIET_CPU"] = adaptive && (1...2).contains(quiet) ? String(quiet) : "0"
++        env["HV_EVENT_BACKOFF"] = adaptive ? "1" : "0"
++        env["HV_SHARE_PROBES"] = d.bool(forKey: shareProbesKey) ? "1" : "0"
++        env["HV_BALANCED_BOOST"] = d.bool(forKey: balancedBoostKey) ? "1" : "0"
+         env["HV_DIRECT"] = d.bool(forKey: directKey) ? "1" : "0"
+         let window = d.integer(forKey: windowKey)
+         env["HV_DIRECT_MB"] = [64, 256, 512, 1024].contains(window) ? String(window) : "0"
+diff --git a/ios/Henge/InstantResume.swift b/ios/Henge/InstantResume.swift
+index 8987b8b..aa181a3 100644
+--- a/ios/Henge/InstantResume.swift
++++ b/ios/Henge/InstantResume.swift
+@@ -31,9 +31,13 @@ enum InstantResume {
+ 
+     /// A whole saved Mac for these settings, and when it was saved.
+     static func saved(for mac: VirtualMac, ramMB: UInt64, cpus: Int) -> Date? {
++        checkedSave(for: mac, ramMB: ramMB, cpus: cpus).date
++    }
++
++    static func checkedSave(for mac: VirtualMac, ramMB: UInt64, cpus: Int) -> (date: Date?, status: Int32) {
+         var at: Int64 = 0
+-        guard henge_vm_saved_ok(file(for: mac).path, ident(for: mac, ramMB: ramMB, cpus: cpus), nil, &at) == 0 else { return nil }
+-        return Date(timeIntervalSince1970: TimeInterval(at))
++        let result = henge_vm_saved_ok(file(for: mac).path, ident(for: mac, ramMB: ramMB, cpus: cpus), nil, &at)
++        return (result == 0 ? Date(timeIntervalSince1970: TimeInterval(at)) : nil, result)
+     }
+ 
+     /// Whether a file is there at all (the Home screen's hint; the start checks it properly).
+diff --git a/ios/Henge/SessionView.swift b/ios/Henge/SessionView.swift
+index 45f75f8..aec6d55 100644
+--- a/ios/Henge/SessionView.swift
++++ b/ios/Henge/SessionView.swift
+@@ -13,8 +13,12 @@ struct SessionView: View {
+     @State private var error: String?
+     @State private var state: Int32 = 0
+     @State private var bootAttempt = 0
++    @State private var launchStatus: String? = "Preparing Mac…"
+     @State private var recoveryBootHops = 0
+     @State private var retainedSnapshot = false
++    @State private var saveUnavailable = false
++    @State private var offeredSave: Date?
++    @State private var acceptedSave: Date?
+     @State private var confirmDiscard = false
+     @State private var cpusOn: Int32 = 0
+     @State private var userCode = false
+@@ -251,7 +255,7 @@ struct SessionView: View {
+                         }
+                     }
+                     .position(x: layout.screen.midX, y: layout.screen.midY)
+-                if state != 2 {
++                if state != 2 && error == nil {
+                     if pointerNeeded || inputSuspended || scenePhase != .active {
+                         Color.clear.allowsHitTesting(false)
+                     } else if nativeTouch.ready && !display.isExternal && !fallbackFour {
+@@ -343,7 +347,6 @@ struct SessionView: View {
+                         .frame(width: min(layout.touch.width - 32, 360))
+                         .position(x: layout.touch.midX, y: layout.fillsPhone ? layout.touch.midY : layout.pad.midY)
+                 }
+-                if let error { errorCard(error, layout) }
+                 KeyboardCatcher(
+                     active: systemIMEBinding,
+                     switchToSill: {
+@@ -395,6 +398,7 @@ struct SessionView: View {
+         }
+         .onChange(of: measuringPower, initial: true) { _, enabled in powerMonitor.setActive(enabled) }
+         .overlay { if manualPaused || manualBusy != nil { manualControls } }
++        .overlay { launchOverlay }
+         .alert("Mac session", isPresented: Binding(get: { manualError != nil }, set: { if !$0 { manualError = nil } })) {
+             Button("OK") { manualError = nil }
+         } message: { Text(manualError ?? "") }
+@@ -930,16 +934,52 @@ struct SessionView: View {
+ 
+     // MARK: Status
+ 
+-    private func errorCard(_ text: String, _ layout: Layout) -> some View {
++    // Above the opaque portrait trackpad and keyboard in every orientation.
++    @ViewBuilder private var launchOverlay: some View {
++        if let error {
++            ZStack {
++                Color.black.ignoresSafeArea()
++                ScrollView {
++                    errorCard(error).frame(maxWidth: .infinity).padding(24)
++                }
++            }
++        } else if let launchStatus, state != 2, !manualPaused, manualBusy == nil {
++            VStack {
++                Spacer()
++                Text(launchStatus).font(.footnote.monospacedDigit())
++                    .multilineTextAlignment(.center).foregroundStyle(.white)
++                    .padding(12).background(.black.opacity(0.88), in: RoundedRectangle(cornerRadius: 14))
++                    .padding()
++            }.allowsHitTesting(false)
++        }
++    }
++
++    private func errorCard(_ text: String) -> some View {
+         VStack(alignment: .leading, spacing: 10) {
+             Text(L10n.text("This Mac Could Not Start")).font(.system(size: 17, weight: .semibold))
+             Text(L10n.text(text)).font(.system(size: 14)).foregroundStyle(Desk.dim)
+-            if retainedSnapshot {
++            if let offeredSave {
++                Button("Resume once") {
++                    guard error != nil else { return }
++                    acceptedSave = offeredSave
++                    error = nil
++                    launchStatus = "Rechecking the saved session…"
++                    bootAttempt += 1
++                }.buttonStyle(.borderedProminent)
++            }
++            Button("Check again") {
++                guard error != nil else { return }
++                error = nil
++                launchStatus = "Checking Mac…"
++                bootAttempt += 1
++            }.buttonStyle(.borderedProminent)
++            if retainedSnapshot && !saveUnavailable {
+                 Button(L10n.text("Discard Snapshot & Cold Boot"), role: .destructive) { confirmDiscard = true }
+                     .confirmationDialog(L10n.text("Discard Snapshot & Cold Boot"), isPresented: $confirmDiscard, titleVisibility: .visible) {
+                         Button(L10n.text("Discard Snapshot & Cold Boot"), role: .destructive) {
+                             do {
+                                 try InstantResume.discard(for: runningMac ?? mac)
++                                retainedSnapshot = false
+                                 bootAttempt += 1
+                             } catch {
+                                 self.error = L10n.format("Could not discard snapshot: %@", error.localizedDescription)
+@@ -952,9 +992,8 @@ struct SessionView: View {
+             Button(L10n.text("Close")) { close() }.font(.system(size: 15, weight: .semibold)).foregroundStyle(Desk.accentLight)
+         }
+         .padding(18)
+-        .frame(width: min(layout.touch.width, 390) - 32, alignment: .leading)
++        .frame(maxWidth: 420, alignment: .leading)
+         .background(Desk.raised, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+-        .position(x: (layout.fillsPhone ? layout.touch.midX : layout.pad.midX), y: layout.fillsPhone ? layout.touch.midY : layout.pad.midY)
+     }
+ 
+     private var phase: String {
+@@ -1260,8 +1299,13 @@ struct SessionView: View {
+     }
+ 
+     private func run() async {
++        let resumeOnce = acceptedSave
++        let recheckingSave = retainedSnapshot
++        acceptedSave = nil
++        offeredSave = nil
+         error = nil
+-        retainedSnapshot = false
++        retainedSnapshot = recheckingSave
++        saveUnavailable = recheckingSave
+         confirmDiscard = false
+         state = 0
+         userCode = false
+@@ -1278,10 +1322,33 @@ struct SessionView: View {
+         zoomCentre = CGPoint(x: 0.5, y: 0.5)
+         map = nil
+         showWallpaperTip = false
++        let attempt = bootAttempt
++        let startTime = ProcessInfo.processInfo.systemUptime
++        launchStatus = "Preparing Mac…"
++        HengeLog.log("launch", "attempt=\(attempt) initialState=\(henge_vm_state())")
++        var failurePhase = "previous session"
++        defer {
++            if !Task.isCancelled, attempt == bootAttempt, error != nil {
++                HengeLog.log("launch", "failed phase=\(failurePhase) state=\(henge_vm_state()) retained=\(retainedSnapshot)")
++                UIApplication.shared.isIdleTimerDisabled = false
++            }
++        }
+         while henge_vm_state() == 3 && !Task.isCancelled {
++            let seconds = Int(ProcessInfo.processInfo.systemUptime - startTime)
++            launchStatus = "Waiting for the previous session · \(seconds)s"
++            if seconds >= 15 {
++                error = "The previous Mac is still starting or stopping. Let it finish, then check again."
++                return
++            }
+             try? await Task.sleep(nanoseconds: 100_000_000)
+         }
+-        guard !Task.isCancelled else { return }
++        guard !Task.isCancelled, attempt == bootAttempt else { return }
++        guard henge_vm_can_start() != 0 else {
++            error = "Another session or installer is attached. Close it before starting this Mac."
++            return
++        }
++        failurePhase = "storage"
++        launchStatus = "Checking storage and memory…"
+         nativeTouch.beginBoot()
+         let liveMac = Machines.shared.all.first(where: { $0.id == mac.id }) ?? mac
+         runningMac = liveMac
+@@ -1293,6 +1360,7 @@ struct SessionView: View {
+         UIApplication.shared.isIdleTimerDisabled = true
+         HardwareMouse.shared.start(scrollSpeed: scrollSpeed)
+         InstantResume.clearInterruptedWrite(for: liveMac)
++        failurePhase = "memory"
+         let ram = GuestMemory.prepare(liveMac)
+         HengeLog.log("session", "available memory \(henge_available_memory() >> 20) MB")
+         guard ram >= 1024 else {
+@@ -1301,11 +1369,6 @@ struct SessionView: View {
+         }
+         var buffer = [CChar](repeating: 0, count: 256)
+         JITBootstrap.releaseLingeringDebugger()
+-        Sharing.prepare()
+-        LocationForwarder.shared.start()
+-        MdnsBridge.shared.start()
+-        MicForwarder.shared.register()
+-        CameraForwarder.shared.register()
+         EngineTuning.apply()
+         applyHostHeat(ProcessInfo.processInfo.thermalState)
+         henge_vm_set_display(UInt32(liveMac.screen.width), UInt32(liveMac.screen.height))
+@@ -1342,29 +1405,82 @@ struct SessionView: View {
+         if activeCPUs != configuredMac.configuredCPUs {
+             HengeLog.log("session", "adaptive CPU count: \(activeCPUs) of configured \(configuredMac.configuredCPUs) for host")
+         }
++        failurePhase = "snapshot lookup"
++        launchStatus = "Checking for a saved session…"
++        HengeLog.log("launch", "checking save ramMiB=\(ram) cpus=\(activeCPUs) panel=\(observePanel)")
+         let hasSnapshot: Bool
+         do { hasSnapshot = try InstantResume.snapshotExists(for: configuredMac) }
+         catch {
++            HengeLog.log("launch", "lookup failed domain=\((error as NSError).domain) code=\((error as NSError).code)")
+             self.error = L10n.format("Could not verify snapshot, VM not started: %@", error.localizedDescription)
+             return
+         }
++        if recheckingSave && (!hasSnapshot || recoveryBootHops > 0) {
++            retainedSnapshot = true
++            saveUnavailable = true
++            error = "The saved session is no longer available for this attempt. Close this screen and check the original storage before starting again."
++            return
++        }
++        saveUnavailable = false
+         let wantRecovery = recoveryBootHops > 0
++        HengeLog.log("launch", "snapshot=\(hasSnapshot) recovery=\(wantRecovery)")
+         if recoveryBootHops > 0 {
+             recoveryBootHops -= 1
+         }
+         henge_vm_set_recovery(wantRecovery ? 1 : 0)
+         let rc: Int32
++        var restoredAt: Date? = nil
+         if hasSnapshot && !wantRecovery {
+-            guard InstantResume.canResume(configuredMac, ramMB: ram, cpus: activeCPUs) else {
++            failurePhase = "snapshot identity"
++            let check = InstantResume.checkedSave(for: configuredMac, ramMB: ram, cpus: activeCPUs)
++            guard let at = check.date else {
+                 retainedSnapshot = true
+-                error = L10n.text("\"Auto-Save State on Background\" is disabled. Your snapshot is preserved; re-enable it in Settings to resume.")
++                HengeLog.log("launch", "snapshot rejected status=\(check.status)")
++                error = check.status == -2
++                    ? "Saved session preserved. Use the exact original app build, device, RAM, CPU count and display settings. Resume there and shut down macOS before switching builds."
++                    : "The saved session could not be verified. Check storage access and the original app version. The snapshot is preserved."
+                 return
+             }
+-            guard let at = InstantResume.saved(for: configuredMac, ramMB: ram, cpus: activeCPUs) else {
++            failurePhase = "resume setting"
++            guard InstantResume.canResume(configuredMac, ramMB: ram, cpus: activeCPUs) || resumeOnce == at else {
+                 retainedSnapshot = true
+-                error = L10n.text("Could not load snapshot due to a version or hardware mismatch. Your snapshot is preserved; verify your app version, RAM, and CPU settings.")
++                offeredSave = at
++                error = "Auto-Save State on Background is off. Resume the saved Mac once or close to keep the snapshot. A successful resume consumes the snapshot."
+                 return
+             }
++            restoredAt = at
++        }
++        launchStatus = restoredAt == nil ? "Starting virtual Mac…" : "Restoring saved Mac…"
++        // Let the status overlay update before synchronous native creation.
++        await Task.yield()
++        guard !Task.isCancelled, attempt == bootAttempt else { return }
++        failurePhase = "start gate"
++        guard UIApplication.shared.applicationState == .active else {
++            error = "Bring iDream to the foreground and check again to start the Mac."
++            return
++        }
++        guard henge_vm_state() != 3, henge_vm_can_start() != 0 else {
++            error = "Another session started while checking this Mac. Close it before trying again."
++            return
++        }
++        HengeLog.log("launch", "preparing session services")
++        Sharing.prepare()
++        LocationForwarder.shared.start()
++        MdnsBridge.shared.start()
++        MicForwarder.shared.register()
++        CameraForwarder.shared.register()
++        var rollbackServices = true
++        defer {
++            // A rejected start may be retried without this view disappearing.
++            if rollbackServices && !Task.isCancelled && attempt == bootAttempt {
++                LocationForwarder.shared.stop()
++                MdnsBridge.shared.stop()
++                MicForwarder.shared.unregister()
++                CameraForwarder.shared.unregister()
++            }
++        }
++        if let at = restoredAt {
++            failurePhase = "native resume"
+             HengeLog.log("resume", "picking up the Mac saved \(Int(Date().timeIntervalSince(at))) s ago")
+             let t0 = Date()
+             let restoreHz: UInt32 = v2Requested ? (Device.maxDisplayRefreshHz >= 120 ? 120 : 60) : 0
+@@ -1383,6 +1499,8 @@ struct SessionView: View {
+                 return
+             }
+         } else {
++            failurePhase = "native boot"
++            HengeLog.log("launch", "calling native boot cpus=\(activeCPUs)")
+             let bootCPUCount = activeCPUs
+             rc = henge_vm_boot(configuredMac.rom.path, configuredMac.disk.path, configuredMac.aux.path, configuredMac.ecid, configuredMac.seed, ram, Int32(bootCPUCount), &buffer, buffer.count)
+             if rc == 0 {
+@@ -1390,9 +1508,13 @@ struct SessionView: View {
+             }
+         }
+         if rc != 0 {
+-            error = String(cString: buffer)
++            let reason = String(cString: buffer)
++            HengeLog.log("launch", "native boot failed rc=\(rc) reason=\(reason)")
++            error = reason.isEmpty ? "The virtual Mac could not start (code \(rc))." : reason
+             return
+         }
++        rollbackServices = false
++        retainedSnapshot = false
+         bootRAM = ram
+         if hasSnapshot && !wantRecovery { bootCPUs = activeCPUs }
+         ramMode = henge_vm_ram_mode()
+@@ -1408,6 +1530,7 @@ struct SessionView: View {
+         QuickActions.offerPause(for: configuredMac)
+         var previousActivity: ProcessActivity?
+         var lastGPUFrames = henge_vm_gpu_frames()
++        launchStatus = "Waiting for the first GPU frame · \(Self.thermalLabel(thermalState))"
+         var tick = 0
+         while !Task.isCancelled {
+             if manualBusy != nil {
+@@ -1417,6 +1540,7 @@ struct SessionView: View {
+             }
+             state = henge_vm_state()
+             if state == 3 || state == 4 { /* starting, stopping, or paused while Henge is in the background */
++                previousActivity = nil
+                 try? await Task.sleep(nanoseconds: 100_000_000)
+                 continue
+             }
+@@ -1452,6 +1576,21 @@ struct SessionView: View {
+                     HengeLog.log("display", "Native panel observations 0x" + String(observed, radix: 16))
+                 }
+             }
++            if launchStatus != nil && state == 1 {
++                let now = ProcessInfo.processInfo.systemUptime
++                let gpuFrames = henge_vm_gpu_frames()
++                let seconds = Int(now - startTime)
++                if gpuFrames > 0 {
++                    launchStatus = nil
++                    HengeLog.log("launch", "first GPU update observed after \(seconds)s")
++                } else {
++                    let online = henge_vm_cpus_on(), blocks = henge_vm_blocks()
++                    launchStatus = "Waiting for graphics · \(seconds)s · \(Self.thermalLabel(heat))\n\(online) CPUs online · \(blocks) dispatches"
++                    if tick % 5 == 0 {
++                        HengeLog.log("launch", "no GPU update elapsed=\(seconds)s online=\(online) blocks=\(blocks) thermal=\(Self.thermalLabel(heat))")
++                    }
++                }
++            }
+             let report = tick % 10 == 0
+             if showDetails || report {
+                 let now = ProcessInfo.processInfo.systemUptime, blocks = henge_vm_blocks()
+@@ -1476,6 +1615,16 @@ struct SessionView: View {
+                         let activity = ProcessActivity.capture()
+                         processSample = activity.report(since: now - lastGPUSample <= 15 ? previousActivity : nil)
+                         HengeLog.log("activity", processSample)
++                        if powerMonitor.active {
++                            // Use the existing sampler. No extra timers or monitoring ownership.
++                            let level = UIDevice.current.batteryLevel
++                            let percent = (0...1).contains(level) ? String(format: "%.1f", level * 100) : "unknown"
++                            let energy = activity.energyNJ.map { String($0) } ?? "unknown"
++                            let gpu = hv_power_gpu_ns()
++                            let brightness = Int((UIScreen.main.brightness * 100).rounded())
++                            let low = ProcessInfo.processInfo.isLowPowerModeEnabled ? 1 : 0
++                            HengeLog.log("power", "state=\(powerMonitor.battery) percent=\(percent) brightness=\(brightness) lowPower=\(low) taskEnergyRaw=\(energy) gpuNs=\(gpu) cpuNs=\(activity.cpuNS)")
++                        }
+                         previousActivity = activity
+                     } else { previousActivity = nil; processSample = "" }
+                     HengeLog.log("perf", "blocks/s \(String(format: "%.0f", rate)), GPU frame updates \(gpuFrames &- lastGPUFrames) in \(String(format: "%.2f", now - lastGPUSample))s, "
+diff --git a/ios/Henge/SettingsView.swift b/ios/Henge/SettingsView.swift
+index c132edc..3f12a5e 100644
+--- a/ios/Henge/SettingsView.swift
++++ b/ios/Henge/SettingsView.swift
+@@ -162,12 +162,14 @@ struct SettingsView: View {
+                     Text("At Fair or higher, pause CPU boost and idle polling and park long waits. The display setting stays unchanged. Restart the virtual Mac to apply.").font(.caption)
+                     PowerControls()
+                     Toggle("Thermal and frame diagnostics", isOn: $heatTrace)
+-                    Text("Records CPU waits and Metal presentation gaps. Leave off for scored runs.").font(.caption)
++                    Text("Records VM activity, translation work and Metal gaps. Enable the power monitor too for battery and brightness samples. Leave both off for scored runs.").font(.caption)
+                     Toggle(L10n.text("Boost Virtual CPU Scheduling Priority"), isOn: $pCoreQos)
+                     Toggle(L10n.text("Faster Virtual Disk Writes"), isOn: $fastFlush)
+                     Toggle(L10n.text("Faster Idle Wakeup (Slightly Higher Power Use)"), isOn: $wfiSpin)
+                     Toggle(L10n.text("Superblocks Translation Optimization (Experimental)"), isOn: $superblocks)
+                     FastMemSettings()
++                    QuietCPUSettings()
++                    EfficiencyExperiments()
+                     Picker(L10n.text("JIT Code Cache Size"), selection: $codeCacheMB) {
+                         Text("512 MB").tag(512)
+                         Text("768 MB").tag(768)
+@@ -330,6 +332,39 @@ struct SettingsView: View {
+     }
+ }
+ 
++private struct QuietCPUSettings: View {
++    @AppStorage(EngineTuning.quietCPUKey) private var quiet = 2
++    @AppStorage(EngineTuning.guestCPUKey) private var guest = false
++    @AppStorage(EngineTuning.heatTraceKey) private var trace = false
++
++    var body: some View {
++        Picker("Sustained CPU pacing", selection: $quiet) {
++            Text("Off").tag(0)
++            Text("Fair or hotter").tag(1)
++            Text("Automatic").tag(2)
++        }
++        Text("With adaptive scheduling, pause secondary workers briefly during sustained heavy load with little screen activity and no recent input. This can slow builds and benchmarks. Restart the Mac to apply.").font(.caption)
++        if trace {
++            Toggle("Log busiest Mac processes", isOn: $guest)
++            Text("Requires the updated guest helper. Records up to three process names and their shares of measured user-session CPU time in local logs. Review logs before sharing them.").font(.caption)
++        }
++    }
++}
++
++private struct EfficiencyExperiments: View {
++    @AppStorage(EngineTuning.shareProbesKey) private var share = false
++    @AppStorage(EngineTuning.balancedBoostKey) private var balance = false
++
++    var body: some View {
++        DisclosureGroup("Efficiency experiments") {
++            Toggle("Share FastMem lookup code", isOn: $share)
++            Text("Uses less code for repeated memory operations. Requires Hybrid, TLB first and detailed FastMem counters off. Misses may take longer.").font(.caption)
++            Toggle("Balance CPU boost under load", isOn: $balance)
++            Text("With boost and adaptive scheduling on, relaxes priority during sustained multi-core work. Test one change at a time. Shut down and start the Mac to apply.").font(.caption)
++        }
++    }
++}
++
+ private struct FastMemSettings: View {
+     @AppStorage(EngineTuning.m4PresetKey) private var m4Preset = false
+     @AppStorage(EngineTuning.directKey) private var enabled = false
+diff --git a/tools/henge-agent.m b/tools/henge-agent.m
+index 90cdfa2..9fb85e5 100644
+--- a/tools/henge-agent.m
++++ b/tools/henge-agent.m
+@@ -6,6 +6,8 @@
+ #include <dlfcn.h>
+ #include <errno.h>
+ #include <fcntl.h>
++#include <libproc.h>
++#include <stdlib.h>
+ #include <netinet/in.h>
+ #include <objc/message.h>
+ #include <poll.h>
+@@ -44,6 +46,102 @@ static void agentLog(NSString *msg) {
+ 
+ #include "guest_http.h"
+ 
++// Opt-in sampling for the current login only. Pair PID and start time to avoid
++// attributing old CPU counters to a reused PID. No paths or arguments.
++enum { guestMax = 2048 };
++typedef struct {
++    pid_t pid;
++    uint64_t start, micros, cpu;
++    char name[25];
++} GuestTime;
++
++static int guestOrder(const void *a, const void *b) {
++    pid_t x = ((const GuestTime *)a)->pid, y = ((const GuestTime *)b)->pid;
++    return (x > y) - (x < y);
++}
++
++static unsigned guestSnapshot(GuestTime *out) {
++    pid_t ids[guestMax];
++    int bytes = proc_listpids(PROC_UID_ONLY, getuid(), ids, sizeof ids);
++    if (bytes <= 0 || bytes > (int)sizeof ids) return 0;
++    unsigned n = 0;
++    for (unsigned i = 0; i < (unsigned)bytes / sizeof(pid_t); ++i) {
++        struct proc_taskallinfo p = {0};
++        if (ids[i] <= 0 || proc_pidinfo(ids[i], PROC_PIDTASKALLINFO, 0, &p, sizeof p) != (int)sizeof p ||
++            p.pbsd.pbi_uid != getuid() || p.pbsd.pbi_pid != (unsigned)ids[i]) continue;
++        GuestTime *t = &out[n++];
++        *t = (GuestTime){.pid = ids[i], .start = p.pbsd.pbi_start_tvsec, .micros = p.pbsd.pbi_start_tvusec,
++                         .cpu = p.ptinfo.pti_total_user + p.ptinfo.pti_total_system};
++        const char *name = p.pbsd.pbi_name[0] ? p.pbsd.pbi_name : p.pbsd.pbi_comm;
++        size_t limit = p.pbsd.pbi_name[0] ? sizeof p.pbsd.pbi_name : sizeof p.pbsd.pbi_comm;
++        for (size_t k = 0; k < limit && k < sizeof t->name - 1 && name[k]; ++k) {
++            char c = name[k];
++            if (c == '/' || c == '\\') { strcpy(t->name, "other"); break; }
++            t->name[k] = ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
++                          (c >= '0' && c <= '9') || c == '.' || c == '-') ? c : '_';
++        }
++        if (!t->name[0]) strcpy(t->name, "unknown");
++    }
++    qsort(out, n, sizeof *out, guestOrder);
++    return n;
++}
++
++// Percent shares (in basis points) of matched CPU time only. New, exited
++// and inaccessible processes are absent, as are kernel-only threads.
++static int guestRank(const GuestTime *before, unsigned m, const GuestTime *after, unsigned n,
++                     unsigned ms, char report[128]) {
++    const char *names[3] = {"-", "-", "-"};
++    uint64_t top[3] = {0}, total = 0;
++    unsigned matched = 0;
++    for (unsigned i = 0, j = 0; i < n; ++i) {
++        const GuestTime *a = after + i;
++        while (j < m && before[j].pid < a->pid) ++j;
++        if (j == m) break;
++        const GuestTime *b = before + j;
++        if (b->pid != a->pid || b->start != a->start || b->micros != a->micros ||
++            b->cpu > a->cpu || strcmp(b->name, a->name)) continue;
++        ++matched;
++        uint64_t delta = a->cpu - b->cpu;
++        if (delta > UINT64_MAX - total) return 0;
++        total += delta;
++        for (int k = 0; k < 3; ++k) if (delta > top[k]) {
++            for (int r = 2; r > k; --r) { top[r] = top[r-1]; names[r] = names[r-1]; }
++            top[k] = delta; names[k] = a->name; break;
++        }
++    }
++    if (!matched) return 0;
++    unsigned bp[3] = {0};
++    if (total) for (int k = 0; k < 3; ++k) bp[k] = (unsigned)(10000.0 * top[k] / total);
++    int count = snprintf(report, 128, "%u %u %s %u %s %u %s %u", ms, matched,
++                         names[0], bp[0], names[1], bp[1], names[2], bp[2]);
++    return count > 0 && count < 128 ? count : 0;
++}
++
++static void sampleGuestCPU(BOOL enabled) {
++    static atomic_flag busy = ATOMIC_FLAG_INIT;
++    static double previous;
++    static unsigned count, bank;
++    static GuestTime data[2][guestMax];
++    if (atomic_flag_test_and_set(&busy)) return;
++    double now = NSProcessInfo.processInfo.systemUptime;
++    if (!enabled) { count = 0; previous = 0; }
++    if (!enabled || (previous && now - previous < 8)) { atomic_flag_clear(&busy); return; }
++    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ @autoreleasepool {
++        double end = NSProcessInfo.processInfo.systemUptime;
++        unsigned n = guestSnapshot(data[bank]);
++        char report[128];
++        double span = end - previous;
++        int size = count && n && span >= 8 && span <= 25 ?
++            guestRank(data[bank ^ 1], count, data[bank], n, (unsigned)(span * 1000), report) : 0;
++        previous = end; count = n; bank ^= 1;
++        if (size) {
++            int status = 0;
++            request(@"PUT", @"/.idream/guest-cpu", [NSData dataWithBytes:report length:(NSUInteger)size], &status, NULL);
++        }
++        atomic_flag_clear(&busy);
++    }});
++}
++
+ // Launch via Launch Services so the keyboard has its own Accessibility identity.
+ // Keep this off the touch and clipboard threads. No focus calls in the login item.
+ static void superviseKeyboard(void) {
+@@ -51,7 +149,9 @@ static void superviseKeyboard(void) {
+     NSURL *url = [NSURL fileURLWithPath:path isDirectory:YES];
+     for (;;) { @autoreleasepool {
+         int code = 0;
+-        NSData *data = request(@"GET", @"/.idream/text-focus", nil, &code, NULL);
++        unsigned long diagnostics = 0;
++        NSData *data = request(@"GET", @"/.idream/text-focus", nil, &code, &diagnostics);
++        sampleGuestCPU(code == 200 && data.length == 8 && diagnostics == 1);
+         BOOL wanted = code == 200 && data.length == 8 && memcmp(data.bytes, "00000000", 8);
+         if (wanted) {
+             BOOL live = NO;
