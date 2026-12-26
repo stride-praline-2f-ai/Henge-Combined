@@ -1,7 +1,7 @@
-name: iDream Build 21 · CPU pacing and Duo recovery from Build 20
+name: iDream Build 23 · Native OLED from Build 21
 on:
   push:
-    branches: [codex/idream-b20-cpu21]
+    branches: [codex/idream-oled23]
   workflow_dispatch:
     inputs:
       runner:
@@ -16,7 +16,7 @@ permissions:
   contents: read
 jobs:
   arm64:
-    if: github.ref == 'refs/heads/codex/idream-b20-cpu21'
+    if: github.ref == 'refs/heads/codex/idream-oled23'
     runs-on: ${{ inputs.runner || 'xcode-27' }}
     env:
       HOMEBREW_NO_AUTO_UPDATE: '1'
@@ -151,6 +151,9 @@ jobs:
           git apply --whitespace=error ../overlay/keyboard19.patch
           git apply --whitespace=error ../overlay/scroll20.patch
           git apply --whitespace=error ../overlay/cpu21.patch
+          git apply --whitespace=error ../overlay/oled23.patch
+          cc -std=c11 -Wall -Wextra -Werror -Idevices tests/test_oled.c -lm -o "$RUNNER_TEMP/oled-test"
+          "$RUNNER_TEMP/oled-test"
           cc -std=c11 -Wall -Wextra -Werror -Icore ../overlay/cpu-policy.c -o "$RUNNER_TEMP/cpu-policy"
           "$RUNNER_TEMP/cpu-policy"
           python3 - <<'PYVER'
@@ -161,8 +164,8 @@ jobs:
               data=p.read_bytes()
               assert plistlib.loads(data)['CFBundleVersion']=='20'
               assert data.count(b'<string>20</string>')==1
-              data=data.replace(b'<string>20</string>',b'<string>21</string>')
-              assert plistlib.loads(data)['CFBundleVersion']=='21'
+              data=data.replace(b'<string>20</string>',b'<string>23</string>')
+              assert plistlib.loads(data)['CFBundleVersion']=='23'
               p.write_bytes(data)
           PYVER
           swiftc -swift-version 5 -parse-as-library ios/Henge/PowerReadings.swift tests/test_power_readings.swift -o "$RUNNER_TEMP/power-math"
@@ -213,6 +216,8 @@ jobs:
       - name: Test the mapped digitizer and companion
         run: |
           set -euo pipefail
+          clang -fobjc-arc -Idevices tests/test_oled_metal.m -framework Metal -framework Foundation -o "$RUNNER_TEMP/oled-metal"
+          "$RUNNER_TEMP/oled-metal" | tee ../output/oled-metal.txt
           make -j3 build/test_usb_touchscreen build/henge-touch-agent.tar.gz build/henge-agent.gz build/idream-keyboard.tar.gz
           clang -Ihost -pthread tests/test_touch_resume_http.c host/share.c host/native_touch.c -o build/resume-http
           build/resume-http
@@ -378,7 +383,7 @@ jobs:
           export HUSK="$GITHUB_WORKSPACE/build-${{ github.run_id }}-${{ github.run_attempt }}/Husk"
           export IOS_DEPS="$HUSK/build/ios-arm64/sysroot"
           export HENGE_RELEASE_ROOT="$GITHUB_WORKSPACE/build-${{ github.run_id }}-${{ github.run_attempt }}/output"
-          export HENGE_IPA_OUT="$HENGE_RELEASE_ROOT/iDream-B21-CPU.ipa"
+          export HENGE_IPA_OUT="$HENGE_RELEASE_ROOT/iDream-B23-OLED.ipa"
           mkdir -p "$HENGE_RELEASE_ROOT"
           find . -name '*.sh' -exec chmod +x {} +
           zsh ios/scripts/fetch_deps.sh
@@ -390,8 +395,8 @@ jobs:
         run: |
           set -euo pipefail
           cd "$GITHUB_WORKSPACE/build-${{ github.run_id }}-${{ github.run_attempt }}/output"
-          unzip -tq iDream-B21-CPU.ipa
-          unzip -q iDream-B21-CPU.ipa -d "$RUNNER_TEMP/verify"
+          unzip -tq iDream-B23-OLED.ipa
+          unzip -q iDream-B23-OLED.ipa -d "$RUNNER_TEMP/verify"
           app="$RUNNER_TEMP/verify/Payload/Henge.app"
           exe=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")
           mkdir "$RUNNER_TEMP/keyboard"
@@ -422,6 +427,8 @@ jobs:
           grep -F 'HV_DIRECT_POLICY' "$RUNNER_TEMP/strings"
           grep -F 'FastMem routes CPU' "$RUNNER_TEMP/strings"
           grep -F 'HV_ADAPTIVE_HEAT' "$RUNNER_TEMP/strings"
+          grep -F 'iDream OLED' "$RUNNER_TEMP/strings"
+          grep -F 'display-color' "$RUNNER_TEMP/share-agent-strings"
           grep -F 'Sustained Metal' "$RUNNER_TEMP/strings"
           grep -F 'Sustained JIT' "$RUNNER_TEMP/strings"
           grep -F 'Sustained Load' "$RUNNER_TEMP/strings"
@@ -434,7 +441,7 @@ jobs:
           grep -F 'Reconnect touch helper' "$RUNNER_TEMP/strings"
           grep -F 'nativeTouchEnhancedV2' "$RUNNER_TEMP/strings"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Info.plist")" = 0.0.2
-          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Info.plist")" = 21
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Info.plist")" = 23
           grep -F 'retaining verified USB' "$RUNNER_TEMP/strings"
           grep -F 'reader verified' "$RUNNER_TEMP/strings"
           grep -F 'idle reader stopped' "$RUNNER_TEMP/strings"
@@ -452,12 +459,12 @@ jobs:
           grep -F 'HV_RX_BATCH' "$RUNNER_TEMP/strings"
           printf 'overlay=%s\nengine=%s\nrun=%s/%s/actions/runs/%s\n' "$GITHUB_SHA" "$(git -C ../engine rev-parse HEAD)" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" > build.txt
           xcodebuild -version >> build.txt
-          shasum -a 256 build.txt iDream-B21-CPU.ipa baseline.txt efficiency.txt benchmarks.csv switches.csv remap.csv stress.txt sync.txt | tee SHA256SUMS
+          shasum -a 256 build.txt iDream-B23-OLED.ipa baseline.txt efficiency.txt benchmarks.csv switches.csv remap.csv stress.txt sync.txt | tee SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
-          name: iDream-B21-CPU-${{ inputs.runner || 'xcode-27' }}
+          name: iDream-B23-OLED-${{ inputs.runner || 'xcode-27' }}
           path: |
-            build-${{ github.run_id }}-${{ github.run_attempt }}/output/iDream-B21-CPU.ipa
+            build-${{ github.run_id }}-${{ github.run_attempt }}/output/iDream-B23-OLED.ipa
             build-${{ github.run_id }}-${{ github.run_attempt }}/output/SHA256SUMS
             build-${{ github.run_id }}-${{ github.run_attempt }}/output/build.txt
             build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/stamp_build.py
@@ -500,6 +507,8 @@ jobs:
             build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/keyboard19.patch
             build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/scroll20.patch
             build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/cpu21.patch
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/oled23.patch
+            build-${{ github.run_id }}-${{ github.run_attempt }}/output/oled-metal.txt
             build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/cpu-policy.c
             build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/sdk26.patch
             build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/TOUCH-V2.md
@@ -547,6 +556,9 @@ jobs:
           git apply --whitespace=error ../overlay/keyboard19.patch
           git apply --whitespace=error ../overlay/scroll20.patch
           git apply --whitespace=error ../overlay/cpu21.patch
+          git apply --whitespace=error ../overlay/oled23.patch
+          cc -std=c11 -Wall -Wextra -Werror -Idevices tests/test_oled.c -lm -o "$RUNNER_TEMP/oled-test"
+          "$RUNNER_TEMP/oled-test"
           cc -std=c11 -Wall -Wextra -Werror -Icore ../overlay/cpu-policy.c -o "$RUNNER_TEMP/cpu-policy"
           "$RUNNER_TEMP/cpu-policy"
           python3 - <<'PYVER'
@@ -557,8 +569,8 @@ jobs:
               data=p.read_bytes()
               assert plistlib.loads(data)['CFBundleVersion']=='20'
               assert data.count(b'<string>20</string>')==1
-              data=data.replace(b'<string>20</string>',b'<string>21</string>')
-              assert plistlib.loads(data)['CFBundleVersion']=='21'
+              data=data.replace(b'<string>20</string>',b'<string>23</string>')
+              assert plistlib.loads(data)['CFBundleVersion']=='23'
               p.write_bytes(data)
           PYVER
           swiftc -swift-version 5 -parse-as-library ios/Henge/PowerReadings.swift tests/test_power_readings.swift -o "$RUNNER_TEMP/power-math"

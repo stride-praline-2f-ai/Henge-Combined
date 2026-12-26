@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Henge · Display comparison</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101113;color:#fafafa;font:16px system-ui}
+main{width:min(92%,1120px);margin:auto;padding:4vh 0}header,footer{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+h1{font-weight:570;font-size:clamp(22px,4vw,38px);letter-spacing:-.04em;margin:0}
+small,footer,p{color:#bfc2c9;font-size:clamp(12px,1.6vw,15px);line-height:1.5}
+section{margin:3vh 0}b{font-weight:550} .strip{display:grid;grid-template-columns:repeat(8,1fr);height:clamp(38px,10vh,140px)}
+.labels{display:grid;grid-template-columns:repeat(8,1fr);text-align:center;color:#ccc;font:12px system-ui;margin:6px 0}
+h2{font-size:14px;font-weight:550;margin:8px 0}.ramp{height:5vh;background:linear-gradient(to right,#000,#303030)}
+</style>
+<main>
+<header><h1>Display comparison</h1><small id="status"></small></header>
+<p>Open in Safari on the iPad and inside macOS. Keep the brightness steady. Compare each column vertically, especially orange and green.</p>
+<section><h2>sRGB</h2><div class="strip" id="s"></div>
+<h2>Display P3</h2><div class="strip" id="p"></div>
+<div class="labels"><span>Red</span><span>Green</span><span>Blue</span><span>Orange</span><span>Mint</span><span>Rose</span><span>Gray</span><span>White</span></div></section>
+<section><h2>Neutral steps · sRGB code values</h2>
+<div class="strip" id="g"></div><div class="labels" id="codes"></div>
+<h2>Shadow gradient · 0–48</h2><div class="ramp"></div></section>
+<footer><span>Henge Combined &nbsp; / &nbsp; Build 21 reference</span><span>Wide gamut SDR · no HDR stimulus</span></footer>
+</main>
+<script>
+const rgb=[[255,0,0],[0,255,0],[0,0,255],[255,128,0],[26,217,140],[242,51,115],[128,128,128],[255,255,255]];
+const patch=(id,color)=>{let el=document.createElement('div');el.style.backgroundColor=color;document.getElementById(id).append(el)};
+const css=CSS.supports('color','color(display-p3 1 0 0)');
+for(const c of rgb){patch('s','rgb('+c+')');if(css)patch('p','color(display-p3 '+c.map(v=>v/255).join(' ')+')')}
+for(const n of [0,4,12,32,64,128,192,255]){patch('g','rgb('+[n,n,n]+')');let label=document.createElement('span');label.textContent=n;document.getElementById('codes').append(label)}
+document.getElementById('status').textContent=css?'Browser reports '+(matchMedia('(color-gamut: p3)').matches?'P3 or wider':'less than P3'):'P3 CSS unsupported · do not score';
+</script></html>

@@ -1,3 +1,16 @@
+# Build 23 · Native OLED
+
+Based on the verified Build 21 CPU branch. IO22 is independent. The new display mode is opt-in. Leave Native OLED off to keep the original controls.
+
+1. Back up and shut down the VM completely. Install iDream-B23-OLED.ipa using your normal signing and JIT method. Do not move a suspended VM between versions.
+2. After boot, open Terminal in macOS. Use Session Details → Clipboard & Folder Sharing → Type Setup or Repair in Terminal to update the guest helper. Review the command and press Return. The helper reports a standard color-space code and EDR availability, without screenshots or ICC files.
+3. Open Session Details → Display, enable Native OLED and leave Mac color profile on Automatic. Check Guest report and Metal output. On a P3 screen with a recognized profile the output is Linear P3 · 16F. With an older helper, choose the exact profile shown in macOS Displays manually. Unknown or custom profiles in Automatic use sRGB compatibility. Use 100% virtual brightness for comparison.
+4. If the guest offers Display P3, select it there and confirm the reported profile. Do not force a mismatched profile. Compare research/oled/chart.html in native and guest Safari, including the neutral ramp. If the two strips already match inside the guest surface, the renderer cannot recover missing primaries.
+5. Allow HDR highlights is experimental and off by default. It requires the helper to report active guest EDR with matching primaries, a floating-point surface and host headroom. Ordinary SDR white remains 1.0. No synthetic HDR is added. Disable it if the guest has already tone mapped highlights. External displays use their own gamut and headroom.
+6. Toggle Native OLED off at any time to compare against Build 21. Check cursor edges, a stationary desktop after a profile change, sleep and resume, external display switching, thin text and sustained thermal behavior. The half-float path uses about 65 MiB more for three full-size 2752 × 2064 drawables. Actual bandwidth, color accuracy and sustained brightness need device testing.
+
+The final overlay is oled23.patch, applied after cpu21.patch. The optional developer color probe keeps the v2 SDR preview and writes separate linear P3 half-float raw and JSON files for the float path. Use the linear files and post_check for wide output. The older v2 expected-byte comparison is for compatibility mode only. Captures include desktop pixels and should be kept private. See research/oled for the precursor study and test chart.
+
 # Build 20 · Scrolling, touch recovery and iDream keyboard
 
 Includes the Build 19 keyboard changes below. Turn off automatic keyboard opening, shut down and back up the VM. Install Build 20 with the usual signing and JIT setup. In macOS open Terminal, choose Session Details → Clipboard & Folder Sharing → Type Setup or Repair in Terminal, review the command and press Return. Restart the guest and turn automatic opening back on. Check Accessibility for iDream Keyboard if prompted.
