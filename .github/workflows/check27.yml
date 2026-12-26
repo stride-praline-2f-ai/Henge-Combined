@@ -1,0 +1,64 @@
+name: Verify Build 27 paired long runs
+on:
+  push:
+    branches: [codex/idream-validate27]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: xcode-27
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: overlay
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          repository: JacobSalih/iDream
+          ref: ce54699322b49cb532c6ab3801e3179d02cc35b4
+          path: engine
+          persist-credentials: false
+      - name: Build equal-work fixtures from the two pinned engines
+        working-directory: engine
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          for p in direct selective touch hybrid sustained efficiency touch-display touch-v2 touch-reliability touch-restore touch-priority helper-recovery touch-idle session-start build10 island12 panel13 power14 duo15 touch16 keyboard17 keyboard18 keyboard19 scroll20 cpu21 oled23 oled24 performance25 motion26; do
+            git apply "../overlay/$p.patch"
+          done
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('../overlay/compare27.c')
+          s=p.read_text().replace('1 : 250000;', '1 : 1250000;').replace('50000 : 8;', '100000 : 8;')
+          assert '1250000' in s and '100000 : 8' in s
+          p.write_text(s)
+          PY
+          for v in 26 27; do
+            if [[ $v == 27 ]]; then git apply ../overlay/efficiency27.patch; fi
+            make clean
+            make -j3 -f Makefile -f ../overlay/compare27.mk build/compare27 build/bench_direct
+            cp build/compare27 "../run$v"
+            cp build/bench_direct "../mem$v"
+          done
+      - name: Alternate paired blocks after warm-up
+        run: |
+          set -euo pipefail
+          ulimit -s 65520
+          export HV_SUPERBLOCKS=1 HV_COMPACT25=1 HV_EFFICIENCY27=1
+          for v in 26 27; do "./run$v" "$v" >/dev/null; done
+          echo build,workers,workload,sample,guest_adds,wall_ns,worker_cpu_ns > paired.csv
+          echo build,stride_bytes,sample,iterations,elapsed_ns > memory.csv
+          for v in 26 27 27 26 27 26 26 27 27 26 26 27 26 27 27 26; do
+            "./run$v" "$v" >> paired.csv
+            HV_DIRECT=1 HV_DIRECT_POLICY=hybrid HV_DIRECT_MB=1024 HV_DIRECT_ORDER=tlb HV_SHARE_PROBES=1 "./mem$v" "$v" >> memory.csv
+          done
+          test "$(wc -l < paired.csv)" -eq 321
+          test "$(wc -l < memory.csv)" -eq 241
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Long-run-27
+          path: |
+            paired.csv
+            memory.csv
+          if-no-files-found: error
