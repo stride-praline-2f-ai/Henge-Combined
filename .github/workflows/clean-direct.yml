@@ -163,6 +163,8 @@ jobs:
           git apply --whitespace=error ../overlay/efficiency27.patch
           cc -std=gnu11 -Wall -Wextra -Werror -Icore -Ihost tests/test_efficiency27.c -o "$RUNNER_TEMP/test27"
           "$RUNNER_TEMP/test27"
+          swiftc -swift-version 5 ios/Henge/ProcessActivity.swift tests/test_task_cost27.swift -o "$RUNNER_TEMP/task27"
+          "$RUNNER_TEMP/task27"
           cc -std=c11 -Wall -Wextra -Werror -Idevices tests/test_frame26.c -o "$RUNNER_TEMP/frame26"
           "$RUNNER_TEMP/frame26"
           packlibs=()
@@ -611,6 +613,8 @@ jobs:
           git apply --whitespace=error ../overlay/efficiency27.patch
           cc -std=gnu11 -Wall -Wextra -Werror -Icore -Ihost tests/test_efficiency27.c -o "$RUNNER_TEMP/test27"
           "$RUNNER_TEMP/test27"
+          swiftc -swift-version 5 ios/Henge/ProcessActivity.swift tests/test_task_cost27.swift -o "$RUNNER_TEMP/task27"
+          "$RUNNER_TEMP/task27"
           cc -std=c11 -Wall -Wextra -Werror -Idevices tests/test_frame26.c -o "$RUNNER_TEMP/frame26"
           "$RUNNER_TEMP/frame26"
           packlibs=()

@@ -554,17 +554,25 @@ index cb8060a..0e4dab3 100644
                  ticks=long_waits=0;
                  report_at=stamp;
 diff --git a/ios/Henge/EngineTuning.swift b/ios/Henge/EngineTuning.swift
-index edf0993..a509bd1 100644
+index edf0993..68294ff 100644
 --- a/ios/Henge/EngineTuning.swift
 +++ b/ios/Henge/EngineTuning.swift
-@@ -42,6 +42,7 @@ enum EngineTuning {
-     static let defaults: [String: String] = [
-         // Conservative fallback until the panel and the saved mode are known.
-         "HV_HZ": "60",         // the refresh rate macOS is told its display has
-+        "HV_EFFICIENCY27": "1",
-         "HV_WFI_SPIN": "0",    // microseconds an idle CPU watches for work before sleeping
-         "HV_SYNC_WAIT": "2",   // park long inter-CPU waits at Fair with adaptation, otherwise Serious
-         "HV_FLUSH": "2",       // disk flush: F_BARRIERFSYNC, ordered but without a full fsync
+@@ -19,6 +19,7 @@ enum EngineTuning {
+     static let policyKey = "idream.perf.directPolicy"
+     static let batchKey = "idream.perf.directBatch"
+     static let countersKey = "idream.perf.directStats"
++    static let efficiencyKey = "idream.perf.efficiency27"
+     static let browseKey = "idream.perf.lightWork"
+     static let compact25Key = "idream.perf.literalFolding"
+     static let adaptiveKey = "idream.perf.adaptiveHeat"
+@@ -60,6 +61,7 @@ enum EngineTuning {
+         let adaptive = (d.object(forKey: adaptiveKey) as? Bool) ?? true
+         let lightWork = (d.object(forKey: browseKey) as? Bool) ?? eligible
+         let compact = (d.object(forKey: compact25Key) as? Bool) ?? true
++        env["HV_EFFICIENCY27"] = ((d.object(forKey: efficiencyKey) as? Bool) ?? true) ? "1" : "0"
+         env["HV_BROWSE25"] = adaptive && lightWork ? "1" : "0"
+         env["HV_COMPACT25"] = compact ? "1" : "0"
+         env["HV_ADAPTIVE_HEAT"] = adaptive ? "1" : "0"
 diff --git a/ios/Henge/Native/henge-vm.c b/ios/Henge/Native/henge-vm.c
 index cd6854c..4b978af 100644
 --- a/ios/Henge/Native/henge-vm.c
@@ -587,6 +595,128 @@ index cd6854c..4b978af 100644
      pthread_rwlock_unlock(&api_lock);
      return result;
  }
+diff --git a/ios/Henge/ProcessActivity.swift b/ios/Henge/ProcessActivity.swift
+index 25a38f7..1f5d69c 100644
+--- a/ios/Henge/ProcessActivity.swift
++++ b/ios/Henge/ProcessActivity.swift
+@@ -47,3 +47,22 @@ struct ProcessActivity {
+         return text
+     }
+ }
++
++// Two snapshots only. No sampling thread, network access or persistent history.
++struct TaskCost27 {
++    let time: UInt64
++    let activity: ProcessActivity
++    let updates: UInt64
++    let heat: String
++
++    func result(from start: TaskCost27) -> String? {
++        guard time > start.time, activity.cpuNS >= start.activity.cpuNS, updates >= start.updates else { return nil }
++        let seconds = Double(time - start.time) / 1e9
++        let cpu = Double(activity.cpuNS - start.activity.cpuNS) / 1e9
++        var text = String(format: "%.2f s elapsed · %.2f CPU s · %.0f%% CPU", seconds, cpu, 100 * cpu / seconds)
++        if let end = activity.interrupt, let first = start.activity.interrupt, end >= first {
++            text += " · \(end - first) interrupt wakeups"
++        }
++        return text + " · \(updates - start.updates) guest frame updates · \(start.heat) → \(heat)"
++    }
++}
+diff --git a/ios/Henge/SessionView.swift b/ios/Henge/SessionView.swift
+index 8adbf0d..39ab72b 100644
+--- a/ios/Henge/SessionView.swift
++++ b/ios/Henge/SessionView.swift
+@@ -28,6 +28,8 @@ struct SessionView: View {
+     @State private var log: [String] = []
+     @State private var started = Date()
+     @State private var powerMonitor = SessionPower()
++    @State private var taskStart27: TaskCost27?
++    @State private var taskReport27 = ""
+     @AppStorage(SessionPower.key) private var powerEnabled = false
+     @AppStorage(SessionPower.overlayKey) private var powerOverlay = true
+     @State private var thermalState = ProcessInfo.processInfo.thermalState
+@@ -120,6 +122,40 @@ struct SessionView: View {
+     @Environment(\.scenePhase) private var scenePhase
+ 
+ 
++    private var canMeasure27: Bool {
++        scenePhase == .active && state == 1 && manualBusy == nil && !manualPaused && error == nil
++    }
++
++    private func capture27() -> TaskCost27 {
++        TaskCost27(time: DispatchTime.now().uptimeNanoseconds, activity: ProcessActivity.capture(),
++                   updates: henge_vm_gpu_frames(), heat: Self.thermalLabel(ProcessInfo.processInfo.thermalState))
++    }
++
++    private var taskPanel27: some View {
++        Section("Task cost") {
++            if taskStart27 == nil {
++                Button("Start measuring") {
++                    taskReport27 = ""
++                    taskStart27 = capture27()
++                    showDetails = false
++                }.disabled(!canMeasure27)
++                Text("Complete one task, then return to Details and stop. Includes all iDream activity during the interval.").font(.caption)
++            } else {
++                Button("Stop measuring") {
++                    if let start = taskStart27, canMeasure27, let report = capture27().result(from: start) {
++                        taskReport27 = report
++                        HengeLog.log("task27", report)
++                    } else { taskReport27 = "Measurement interrupted." }
++                    taskStart27 = nil
++                }
++                Button("Cancel measurement", role: .cancel) { taskStart27 = nil }
++            }
++            if !taskReport27.isEmpty {
++                Text(taskReport27).font(.footnote.monospacedDigit()).textSelection(.enabled)
++            }
++        }
++    }
++
+     private var measuringPower: Bool {
+         powerEnabled && scenePhase == .active && state == 1 && manualBusy == nil && !manualPaused && error == nil
+     }
+@@ -482,6 +518,12 @@ struct SessionView: View {
+             }
+         }
+         .onChange(of: oled) { _, enabled in if !enabled { setMeter(false) } }
++        .onChange(of: canMeasure27) { _, active in
++            if !active && taskStart27 != nil {
++                taskStart27 = nil
++                taskReport27 = "Measurement interrupted."
++            }
++        }
+         .onChange(of: measuringPower, initial: true) { _, enabled in powerMonitor.setActive(enabled) }
+         .overlay { if manualPaused || manualBusy != nil { manualControls } }
+         .overlay { launchOverlay }
+@@ -1127,6 +1169,7 @@ struct SessionView: View {
+                     }
+                 }
+                 PowerDetails(monitor: powerMonitor, thermal: Self.thermalLabel(thermalState))
++                taskPanel27
+                 Worker25Details()
+                 if activityEnabled && !processSample.isEmpty {
+                     Section("Process activity · last interval") { Text(processSample).font(.footnote) }
+diff --git a/ios/Henge/SettingsView.swift b/ios/Henge/SettingsView.swift
+index ec249ce..13d243f 100644
+--- a/ios/Henge/SettingsView.swift
++++ b/ios/Henge/SettingsView.swift
+@@ -335,11 +335,14 @@ struct SettingsView: View {
+ }
+ 
+ private struct LightWorkSettings: View {
++    @AppStorage(EngineTuning.efficiencyKey) private var efficiency = true
+     @AppStorage(EngineTuning.browseKey) private var lightWork = EngineTuning.m4Eligible
+     @AppStorage(EngineTuning.compact25Key) private var compact = true
+     var body: some View {
++        Toggle("Build 27 CPU efficiency", isOn: $efficiency)
++        Text("Reuse translated code, reduce shared counter writes and update timers separately from device polls. Turn off for comparison. Shut down and restart the Mac after changing this setting.").font(.caption)
+         Toggle("Light workload scheduling", isOn: $lightWork)
+-        Text("Reduce polling when all workers sleep. Apply sustained CPU pacing sooner during low motion. Background tasks can take longer.").font(.caption)
++        Text("Reduce polling during quiet periods. With adaptive scheduling, use worker demand to balance CPU priority. Sustained CPU pacing can slow background tasks.").font(.caption)
+         Toggle("Compact translated code", isOn: $compact)
+         Text("Reuse constants and newly translated blocks. Shut down and start the Mac to apply these settings.").font(.caption)
+     }
 diff --git a/tests/test_efficiency27.c b/tests/test_efficiency27.c
 new file mode 100644
 index 0000000..0caa2c5
@@ -628,10 +758,10 @@ index 0000000..0caa2c5
 +    puts("Build 27 verified aggregate pressure, deadlines and cache identity");
 +}
 diff --git a/tests/test_engine_tuning.swift b/tests/test_engine_tuning.swift
-index ff914af..3c4f0d7 100644
+index ff914af..0afe062 100644
 --- a/tests/test_engine_tuning.swift
 +++ b/tests/test_engine_tuning.swift
-@@ -48,6 +48,7 @@ struct EngineTuningTests {
+@@ -48,9 +48,14 @@ struct EngineTuningTests {
          expect(environment("HV_HZ")=="120" && environment("HV_MOTION26")=="0", "Keep fixed 120")
          preferences.removeObject(forKey: EngineTuning.refreshKey)
          Device.maxDisplayRefreshHz=60
@@ -639,3 +769,34 @@ index ff914af..3c4f0d7 100644
          expect(environment("HV_COMPACT25") == "1", "Compact code default")
          EngineTuning.apply(defaults: preferences, documents: documents, eligible: true)
          expect(environment("HV_BROWSE25") == "1", "Eligible tablet")
++        preferences.set(false, forKey: EngineTuning.efficiencyKey)
++        EngineTuning.apply(defaults: preferences, documents: documents, eligible: true)
++        expect(environment("HV_EFFICIENCY27") == "0", "Disable for comparison")
++        preferences.removeObject(forKey: EngineTuning.efficiencyKey)
+         preferences.set(false, forKey: EngineTuning.compact25Key)
+         preferences.set(true, forKey: EngineTuning.browseKey)
+         expect(environment("HV_ADAPTIVE_HEAT") == "1", "Adaptive scheduling default")
+diff --git a/tests/test_task_cost27.swift b/tests/test_task_cost27.swift
+new file mode 100644
+index 0000000..144792e
+--- /dev/null
++++ b/tests/test_task_cost27.swift
+@@ -0,0 +1,18 @@
++import Foundation
++
++@main struct CheckTaskCost27 {
++    static func main() {
++        func sample(_ sec: UInt64, _ cpu: UInt64, _ frames: UInt64, _ irq: UInt64?) -> TaskCost27 {
++            TaskCost27(time: sec * 1_000_000_000, activity: ProcessActivity(cpuNS: cpu * 1_000_000_000,
++                interrupt: irq, idle: nil), updates: frames, heat: "Nominal")
++        }
++        let a = sample(10, 55, 12, 125)
++        let result = sample(20, 103, 12, 326).result(from: a)!
++        precondition(result.contains("480% CPU") && result.contains("201 interrupt") && result.contains("0 guest"))
++        precondition(sample(20, 100, 23, nil).result(from: a)?.contains("wakeups") == false)
++        precondition(sample(20, 1, 12, 100).result(from: a) == nil)
++        precondition(sample(20, 100, 1, nil).result(from: a) == nil)
++        precondition(a.result(from: a) == nil)
++        print("Task cost checks passed")
++    }
++}
