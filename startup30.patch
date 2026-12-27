@@ -85,6 +85,19 @@ index 4728726..065f54c 100644
  } HvMachine;
  
  static inline int hv_jit_metadata_compact_supported(const HvJitRegion *jit) {
+diff --git a/core/memop.c b/core/memop.c
+index 01738ec..40f70e0 100644
+--- a/core/memop.c
++++ b/core/memop.c
+@@ -188,7 +188,7 @@ int hv_mem_decode(uint32_t insn, HvMemOp *op) {
+         } else {
+             op->size = opc ? 3 : 2;
+         }
+-        op->imm = sext((insn >> 15) & 0x7f, 7) << op->size;
++        op->imm = sext((insn >> 15) & 0x7f, 7) * (1ll << op->size);
+         op->mode = mode == 1 ? HV_ADDR_POST : mode == 3 ? HV_ADDR_PRE : HV_ADDR_OFFSET;
+         op->bytes = 2u << op->size;
+         return 0;
 diff --git a/core/translate.c b/core/translate.c
 index c6a548f..e1965ab 100644
 --- a/core/translate.c
@@ -375,7 +388,7 @@ index 0000000..4e3bb75
 +}
 +#endif
 diff --git a/host/snapshot.c b/host/snapshot.c
-index feaae32..9eacf4c 100644
+index feaae32..e9ba1b4 100644
 --- a/host/snapshot.c
 +++ b/host/snapshot.c
 @@ -23,6 +23,7 @@
@@ -414,7 +427,31 @@ index feaae32..9eacf4c 100644
      int fd, err;
      uint8_t *buf;
      size_t n, cap;
-@@ -252,6 +273,9 @@ typedef struct Slot {
+@@ -166,6 +187,23 @@ static int r_raw(R *r, void *d, uint64_t len) {
+     while (len) {
+         if (r->pos == r->len) {
+             ssize_t k;
++            /* Fill the requested destination first, then read ahead into
++               scratch. Keep the original syscall byte budget and cursor. */
++            if (len >= (256u << 10) && r->cap >= (256u << 10)) {
++                size_t direct = len < r->cap ? (size_t)len : r->cap;
++                struct iovec parts[2] = {{p, direct}, {r->buf, r->cap - direct}};
++                do k = readv(r->fd, parts, direct == r->cap ? 1 : 2);
++                while (k < 0 && errno == EINTR);
++                if (k > 0) {
++                    size_t got = (size_t)k < direct ? (size_t)k : direct;
++                    r->pos = 0;
++                    r->len = (size_t)k - got;
++                    p += got;
++                    len -= got;
++                    continue;
++                }
++                /* A volume without vector I/O still supports the old path. */
++            }
+             do k = read(r->fd, r->buf, r->cap);
+             while (k < 0 && errno == EINTR);
+             if (k <= 0) return r->err = k < 0 ? errno : EIO, -1;
+@@ -252,6 +290,9 @@ typedef struct Slot {
      ChunkHdr h;
      uint8_t *stage; /* the chunk's stored pages, one after another */
      uint8_t *out;   /* compressed */
@@ -424,7 +461,7 @@ index feaae32..9eacf4c 100644
      void *scratch;
  } Slot;
  
-@@ -273,7 +297,22 @@ static void slots_free(Slot *s, int n) {
+@@ -273,7 +314,22 @@ static void slots_free(Slot *s, int n) {
  }
  
  /* One chunk into a slot: which pages have something, and those pages compressed. */
@@ -448,7 +485,7 @@ index feaae32..9eacf4c 100644
      uint64_t from = (uint64_t)index * CHUNK_BYTES;
      uint32_t pages = (uint32_t)((size - from < CHUNK_BYTES ? size - from : CHUNK_BYTES) / PAGE);
      memset(&s->h, 0, sizeof s->h);
-@@ -300,15 +339,32 @@ static void chunk_pack(Slot *s, const uint8_t *base, uint64_t size, uint32_t ind
+@@ -300,15 +356,32 @@ static void chunk_pack(Slot *s, const uint8_t *base, uint64_t size, uint32_t ind
      size_t raw = (size_t)s->h.stored * PAGE;
      if (!raw) return;
      const uint8_t *source=b26_gather(base+from,s->stage,s->h.bitmap,pages,PAGE,s->h.stored);
@@ -483,7 +520,7 @@ index feaae32..9eacf4c 100644
  static double pack_secs, write_secs, wait_secs; /* for the log: compressing, writing, and waiting for a batch to be compressed */
  
  static double mono(void) {
-@@ -318,7 +374,7 @@ static double mono(void) {
+@@ -318,7 +391,7 @@ static double mono(void) {
  }
  
  /* Chunks are compressed a batch at a time on every core, the next batch while the last one is written. */
@@ -492,7 +529,7 @@ index feaae32..9eacf4c 100644
      uint32_t nchunks = (uint32_t)((ram->size + CHUNK_BYTES - 1) / CHUNK_BYTES);
      RamHdr rh = {ram->pa, ram->size, CHUNK_PAGES, nchunks};
      w_raw(w, &(SecHdr){TAG('R', 'A', 'M', ' '), 0, sizeof rh}, sizeof(SecHdr));
-@@ -337,17 +393,19 @@ static int save_ram(W *w, HvRam *ram, uint64_t *stored_pages, int file_backed) {
+@@ -337,17 +410,19 @@ static int save_ram(W *w, HvRam *ram, uint64_t *stored_pages, int file_backed) {
      void (^pack)(Slot *, uint32_t, uint32_t) = ^(Slot *sl, uint32_t first, uint32_t n) {
          dispatch_group_async(packing, q, ^{
              double t0 = mono();
@@ -514,7 +551,7 @@ index feaae32..9eacf4c 100644
          double t1 = mono();
          uint32_t next = first + BATCH;
          if (next < nchunks) pack(set[cur ^ 1], next, nchunks - next < BATCH ? nchunks - next : BATCH);
-@@ -360,12 +418,18 @@ static int save_ram(W *w, HvRam *ram, uint64_t *stored_pages, int file_backed) {
+@@ -360,12 +435,18 @@ static int save_ram(W *w, HvRam *ram, uint64_t *stored_pages, int file_backed) {
              at[k] = pos;
              pos += sizeof sl[k].h + sl[k].h.bytes;
              *stored_pages += sl[k].h.stored;
@@ -534,7 +571,7 @@ index feaae32..9eacf4c 100644
              size_t want = v[0].iov_len + v[1].iov_len, done = 0;
              while (done < want) {
                  ssize_t got = pwritev(fd, v, v[1].iov_len ? 2 : 1, (off_t)(atp[k] + done));
-@@ -393,26 +457,93 @@ static int save_ram(W *w, HvRam *ram, uint64_t *stored_pages, int file_backed) {
+@@ -393,26 +474,93 @@ static int save_ram(W *w, HvRam *ram, uint64_t *stored_pages, int file_backed) {
      return w->err ? -1 : 0;
  }
  
@@ -641,7 +678,7 @@ index feaae32..9eacf4c 100644
      RamHdr rh;
      if (r_section(r, TAG('R', 'A', 'M', ' '), &rh, sizeof rh)) return -1;
      uint32_t nchunks = (uint32_t)((ram->size + CHUNK_BYTES - 1) / CHUNK_BYTES);
-@@ -435,11 +566,15 @@ static int load_ram(R *r, HvRam *ram) {
+@@ -435,11 +583,15 @@ static int load_ram(R *r, HvRam *ram) {
          Slot *sl = set[cur];
          double t0 = mono();
          for (uint32_t k = 0; k < n; k++) {
@@ -659,7 +696,7 @@ index feaae32..9eacf4c 100644
          }
          read_secs += mono() - t0;
          dispatch_group_wait(unpacking, DISPATCH_TIME_FOREVER); /* the other set is free again */
-@@ -447,7 +582,7 @@ static int load_ram(R *r, HvRam *ram) {
+@@ -447,7 +599,7 @@ static int load_ram(R *r, HvRam *ram) {
          dispatch_group_async(unpacking, q, ^{
              double t1 = mono();
              dispatch_apply(n, q, ^(size_t k) {
@@ -668,7 +705,7 @@ index feaae32..9eacf4c 100644
              });
              unpacked += mono() - t1;
          });
-@@ -650,23 +785,39 @@ int hv_snapshot_save(const char *path, const char *ident, char *err, size_t errl
+@@ -650,23 +802,39 @@ int hv_snapshot_save(const char *path, const char *ident, char *err, size_t errl
          if (s.cntp_ctl & 1) fprintf(stderr, "hengevm: snapshot: cpu %d has its physical timer on (host counter based)\n", i);
      }
      save_devices(&w, b);
@@ -710,7 +747,7 @@ index feaae32..9eacf4c 100644
      fprintf(stderr, "hengevm: snapshot: saved %d CPUs and %llu MB of RAM (%llu pages with data) in %llu MB, %.2f s "
                      "(compressing %.2f s alongside writing %.2f s; %.2f s waiting for compression)\n", ncpus, (unsigned long long)(b->ram_size >> 20),
              (unsigned long long)stored, (unsigned long long)(t.total >> 20), secs, pack_secs, write_secs, wait_secs);
-@@ -744,8 +895,11 @@ int hv_snapshot_restore(const char *path, const char *ident, char *err, size_t e
+@@ -744,8 +912,11 @@ int hv_snapshot_restore(const char *path, const char *ident, char *err, size_t e
      void *display = NULL;
      uint64_t display_len = 0;
      if (!bad) bad = load_devices(&r, b, &display, &display_len);
@@ -723,7 +760,7 @@ index feaae32..9eacf4c 100644
      Trailer t;
      if (!bad) bad = r_raw(&r, &t, sizeof t) || t.tag != TAG('E', 'N', 'D', ' ');
      free(r.buf);
-@@ -763,6 +917,8 @@ int hv_snapshot_restore(const char *path, const char *ident, char *err, size_t e
+@@ -763,6 +934,8 @@ int hv_snapshot_restore(const char *path, const char *ident, char *err, size_t e
      hv_gicv3_update(b->gic);
      if (b->snd) hv_virtio_snd_resume(b->snd);
      clock_gettime(CLOCK_MONOTONIC, &t1);
@@ -1252,15 +1289,19 @@ index 6d3e4b7..31fd931 100644
          Toggle("Shared JIT routines", isOn: $shared28)
 diff --git a/tests/boot30_test.sh b/tests/boot30_test.sh
 new file mode 100644
-index 0000000..b2ac79f
+index 0000000..6fd45d2
 --- /dev/null
 +++ b/tests/boot30_test.sh
-@@ -0,0 +1,6 @@
+@@ -0,0 +1,10 @@
 +set -eu
 +tmp=$(mktemp -d)
 +trap 'rm -rf "$tmp"' EXIT
 +sed '/^#include "exception.h"/d; /^#include "machine.h"/d; /^#include "mmu.h"/d; /C-side access/,$d' core/memop.c > "$tmp/decode.c"
-+cc -O2 -std=gnu11 -pthread -Icore -Ihost tests/test_startup30.c "$tmp/decode.c" core/classify.c core/operands.c -o "$tmp/startup"
++flags=""
++if [ "$(uname -s)" = Linux ]; then
++    flags="-no-pie -fsanitize=address,undefined -fno-sanitize-recover=all"
++fi
++cc $flags -O2 -std=gnu11 -pthread -Icore -Ihost tests/test_startup30.c "$tmp/decode.c" core/classify.c core/operands.c -o "$tmp/startup"
 +"$tmp/startup"
 diff --git a/tests/ram30.inc b/tests/ram30.inc
 new file mode 100644
@@ -1414,6 +1455,28 @@ index 0000000..720794c
 +    exe = folder + '/test'
 +    sp.run(['clang', '-std=gnu11', '-fblocks', '-O2', '-Ihost', *files, '-lcompression', '-o', exe], check=True)
 +    sp.run([exe], cwd=folder, check=True)
+diff --git a/tests/test_engine_tuning.swift b/tests/test_engine_tuning.swift
+index 0e64575..a09ed06 100644
+--- a/tests/test_engine_tuning.swift
++++ b/tests/test_engine_tuning.swift
+@@ -37,6 +37,17 @@ struct EngineTuningTests {
+         }
+         setenv("HV_RAM_TEST_SENTINEL", "over-physical-memory", 1)
+         EngineTuning.apply(defaults: preferences, documents: documents)
++        for key in ["IDREAM_PLANS", "IDREAM_READ_AHEAD", "IDREAM_FAST_SAVE", "HV_PVG_ARCHIVE"] {
++            expect(environment(key) == "0", "Conservative defaults on other hardware")
++        }
++        EngineTuning.apply(defaults: preferences, documents: documents, eligible: true)
++        for key in ["IDREAM_PLANS", "IDREAM_READ_AHEAD", "IDREAM_FAST_SAVE", "HV_PVG_ARCHIVE"] {
++            expect(environment(key) == "1", "M4 startup defaults")
++        }
++        preferences.set(false, forKey: EngineTuning.readAheadKey)
++        EngineTuning.apply(defaults: preferences, documents: documents, eligible: true)
++        expect(environment("IDREAM_READ_AHEAD") == "0", "Respect disabled disk hints")
++        preferences.removeObject(forKey: EngineTuning.readAheadKey)
+         Device.maxDisplayRefreshHz=120
+         EngineTuning.apply(defaults: preferences, documents: documents, eligible: true)
+         expect(environment("HV_HZ")=="120" && environment("HV_MOTION26")=="1", "Adaptive M4 presentation")
 diff --git a/tests/test_startup30.c b/tests/test_startup30.c
 new file mode 100644
 index 0000000..a7540c3
