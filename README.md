@@ -1,3 +1,22 @@
+# Build 36 · Silent background mode
+
+Based on the Build 35 Duo Cool development branch at `4d42f04`. This is a separate build series from the Build 276 release on main. Resume any saved Mac in its original build, shut it down normally and back up the disk and auxiliary storage before changing builds.
+
+Turn on **Keep Mac Running Silently** in **Settings → Background & Instant Resume** or **Session Details → Saved session**. It is off by default. No guest helper update is required.
+
+- On switching apps or locking the screen, iDream tries to play a loop of digital silence. It mutes the Mac, suspends microphone forwarding and releases held input. It leaves system volume alone.
+- The running Mac skips automatic pause and saving for that trip away. If playback cannot start, the existing Auto-Save setting applies. Manual Pause and Save & Close still take priority. Turn the option off to restore normal background behavior.
+- iOS restricts Metal in the background. CPU and network work can continue, but graphics submissions wait for the foreground. A guest task waiting on the GPU may stall. Returning restores audio and refreshes the display.
+- **Save important work first.** Background audio offers no guarantee of continued execution. Calls, audio interruptions, power or memory pressure and system suspension can stop progress or lose unsaved work. Keeping the VM running can increase heat and battery drain. This experimental option is intended for personal device testing. Silent playback solely for background execution may fail App Store review.
+
+## Verify on a device
+
+1. With the option off, check your normal auto-save and resume behavior. Enable the option and start a disposable test in Terminal inside the Mac. Run `for i in {1..180}; do date +%s; sleep 1; done > ~/henge-background-test.txt` in zsh.
+2. Switch apps for a minute, then return. Check for one timestamp per second during the interval. Repeat with the screen locked. In the iDream log, compare the time away with the guest block count and periodic performance samples. A positive total alone cannot prove continuous execution.
+3. Repeat with the Mac playing audio and another app playing music. Check for silence from the Mac, uninterrupted music, no microphone capture and normal sound and display on return. Try a call, a route change and rapid switches. Verify that a manually paused Mac stays paused, Save & Close completes and shutdown ends playback.
+
+The workflow applies `silent36.patch` after `duo35.patch` to pinned iDream `ce54699`. Run `python3 tests/test_silent36.py` in the assembled engine with Swift, Python and a C compiler. The portable tests exercise the playback controller with stand-ins, the generated samples, the real render callback and GPU synchronization. Actual scheduling requires an iOS or iPadOS device.
+
 # Build 23 · Native OLED
 
 Based on the verified Build 21 CPU branch. IO22 is independent. The new display mode is opt-in. Leave Native OLED off to keep the original controls.
