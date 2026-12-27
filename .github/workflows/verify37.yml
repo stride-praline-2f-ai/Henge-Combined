@@ -1,0 +1,69 @@
+name: Verify Build 37 against Build 36 and deliver the IPA
+on:
+  push:
+    branches: [codex/idream-verify37]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Retrieve the two pinned native build archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/18001069439/zip" > b36.zip
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/18005470971/zip" > b37.zip
+          echo "843eabf843588b7619c42a0c1957b1c0a8173419cd0e92154e107f9d489b9a1a  b36.zip" | sha256sum -c -
+          echo "60207ce5a6f6bebb8cf5a9a39218bc844f9cddb55ad91b138d46ca1eddfac66a  b37.zip" | sha256sum -c -
+      - name: Check original overlays, SHA256SUMS, ARM64 binary and both guest helpers
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import hashlib, plistlib, zipfile, tarfile, gzip, io, struct
+          digest=lambda x:hashlib.sha256(x).hexdigest()
+          name="iDream-B37-Performance.ipa"
+          with zipfile.ZipFile("b36.zip") as old, zipfile.ZipFile("b37.zip") as z:
+              assert z.testzip() is None
+              patches=[s for s in old.namelist() if s.endswith(".patch")]
+              assert len(patches)==45
+              for s in patches:
+                  assert z.read(s)==old.read(s),s
+              print("All 45 Build 36 patches preserved byte for byte")
+              assert digest(z.read("overlay/performance37.patch"))=="f590b65e286ed77423f0895e52ac9fcdefe9b9a7645a741d2c6c63bee4c33fef"
+              for row in z.read("output/SHA256SUMS").decode().splitlines():
+                  expected,file=row.split()
+                  assert digest(z.read("output/"+file))==expected
+              data=z.read("output/"+name)
+              assert digest(data)=="807233bc38090f760db4730b26f770292daaab8e8794b6aac7630a73ae52e2e6"
+              rows=[dict(pair.split("=") for pair in row.split()) for row in z.read("output/sync.txt").decode().splitlines() if row.startswith("mode=")]
+              assert len(rows)==11 and all(r["acks"]=="240" for r in rows)
+              print("Delayed-peer test control and candidate:",rows[8:10])
+          with zipfile.ZipFile(io.BytesIO(data)) as app:
+              assert app.testzip() is None
+              root="Payload/Henge.app/"
+              info=plistlib.loads(app.read(root+"Info.plist"))
+              assert info["CFBundleVersion"]=="37" and info["CFBundleIdentifier"]=="com.henge.app"
+              assert "audio" in info["UIBackgroundModes"]
+              binary=app.read(root+info["CFBundleExecutable"])
+              assert struct.unpack_from("<II",binary)==(0xfeedfacf,0x100000c)
+              for marker in [b"9c6aa4e5693bdf242958ea61c00e612360170790",b"HV_PARK37",b"HV_FRAMES37",b"HV_LEARN37",b"HV_FOCUS37",b"HV_POINTER33",b"HV_DUO_COOL",b"HV_EFFICIENCY27",b"batch31",b"IDREAM_SNAPSHOT_BATCH",b"HV_PVG_ARCHIVE",b"Mac HID confirmed a new gesture after recovery."]:
+                  assert marker in binary,marker
+              with tarfile.open(fileobj=io.BytesIO(app.read(root+"henge-touch-agent.tar.gz")),mode="r:gz") as h:
+                  touch=h.extractfile("Henge Touch Agent.app/Contents/MacOS/henge-touch-agent").read()
+                  assert b"batch31" in touch and b"receipt_open" in touch
+              helper=gzip.decompress(app.read(root+"henge-agent.gz"))
+              assert b"/.idream/launch37" in helper and b"iDream Touch V2 resume supervision" in helper
+              assert root+"idream-keyboard.tar.gz" in app.namelist()
+              print("Verified Build 37",len(data),digest(data))
+          Path(name).write_bytes(data)
+          PY
+      - uses: actions/upload-artifact@v7
+        with:
+          path: iDream-B37-Performance.ipa
+          archive: false
+          if-no-files-found: error
+          retention-days: 14
