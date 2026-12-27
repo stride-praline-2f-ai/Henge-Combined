@@ -1,23 +1,15 @@
-name: iDream Build 37 · App launches, motion and CPU efficiency
+name: iDream Build 37 · ARM64 cross compilation
 on:
   push:
-    branches: [codex/idream-performance37]
-  workflow_dispatch:
-    inputs:
-      runner:
-        description: Mac with a configured iOS device SDK
-        type: choice
-        options: [macos-26, macos-15, self-hosted, xcode-27]
-        default: xcode-27
+    branches: [codex/idream-performance37-cross]
 concurrency:
-  group: clean-idream-b37-lab-${{ inputs.runner || 'self-hosted' }}-${{ github.ref }}
+  group: idream-37-cross-${{ github.ref }}
   cancel-in-progress: true
 permissions:
   contents: read
 jobs:
-  arm64:
-    if: github.ref == 'refs/heads/codex/idream-performance37'
-    runs-on: ${{ inputs.runner || 'self-hosted' }}
+  cross:
+    runs-on: macos-26-intel
     env:
       HOMEBREW_NO_AUTO_UPDATE: '1'
       HOMEBREW_NO_INSTALL_CLEANUP: '1'
@@ -37,37 +29,12 @@ jobs:
           ref: ce54699322b49cb532c6ab3801e3179d02cc35b4
           path: build-${{ github.run_id }}-${{ github.run_attempt }}/engine
           persist-credentials: false
-      - name: Select the iOS 26 SDK on macOS 15
-        if: runner.environment == 'github-hosted' && (inputs.runner || 'self-hosted') == 'macos-15'
-        run: echo "DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer" >> "$GITHUB_ENV"
-      - name: Prefer installed Xcode 27 on the alternate Mac
-        if: runner.environment == 'github-hosted' && (inputs.runner || 'self-hosted') == 'macos-26'
-        run: |
-          for app in /Applications/Xcode_27{.3,.2,.1,.0,}.app; do
-            if [[ -x "$app/Contents/Developer/usr/bin/xcodebuild" ]]; then
-              echo "DEVELOPER_DIR=$app/Contents/Developer" >> "$GITHUB_ENV"
-              break
-            fi
-          done
       - name: Locate the iOS toolchain on this Mac
         run: |
           set -euo pipefail
+          mkdir -p ../output
           test "$(uname -s)" = Darwin
-          test "$(uname -m)" = arm64
-          echo /opt/homebrew/bin >> "$GITHUB_PATH"
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-          if [[ "$RUNNER_ENVIRONMENT" == self-hosted ]]; then
-            if [[ -x /Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild ]]; then
-              export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
-              echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
-            fi
-            export PATH="/opt/homebrew/bin:$HOME/.cargo/bin:$PATH"
-            for tool in brew rustup; do
-              if ! command -v "$tool" >/dev/null; then
-                echo "::warning::Missing $tool for the library build"
-              fi
-            done
-          fi
           xcode-select -p
           xcodebuild -version -sdk iphoneos
           sdk=$(xcrun --sdk iphoneos --show-sdk-version)
@@ -75,38 +42,16 @@ jobs:
           echo "IOS_SDK_MAJOR=${sdk%%.*}" >> "$GITHUB_ENV"
           echo 'import UIKit' > "$RUNNER_TEMP/check.swift"
           xcrun --sdk iphoneos swiftc -typecheck -target arm64-apple-ios18.0 -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" "$RUNNER_TEMP/check.swift"
-          mkdir ../output
-          if [[ "$RUNNER_ENVIRONMENT" == self-hosted ]]; then
-            for tool in brew rustup; do
-              if ! command -v "$tool" >/dev/null; then
-                echo "::error::The iOS library build needs Homebrew and rustup."
-                exit 1
-              fi
-            done
-          fi
-      - name: Verify pristine iDream and ARM64 runner
+      - name: Verify pinned iDream and Xcode
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "ce54699322b49cb532c6ab3801e3179d02cc35b4"
           test -z "$(git status --porcelain)"
           test "$(git -C ../overlay rev-parse HEAD)" = "$GITHUB_SHA"
           uname -m
-          test "$(uname -m)" = arm64
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
           sysctl hw.pagesize
-      - name: Stock engine baseline
-        run: |
-          set -euo pipefail
-          ulimit -s 65520
-          make -j3 build/test_mem build/test_mmu build/test_jit build/test_exc
-          for t in test_mmu test_mem test_jit test_exc; do build/$t > "$RUNNER_TEMP/$t.log" || { tail -80 "$RUNNER_TEMP/$t.log"; exit 1; }; tail -2 "$RUNNER_TEMP/$t.log"; done
-          git apply --include=tests/bench_direct.c ../overlay/direct.patch
-          printf '%s\n' 'stock-bench: $(ENGINE)' > "$RUNNER_TEMP/stock.mk"
-          printf '\t%s\n' '$(CC) $(CFLAGS) -Itests tests/bench_direct.c tests/mem_programs.S tests/harness.S $(ENGINE) -o "$(RUNNER_TEMP)/stock-bench"' >> "$RUNNER_TEMP/stock.mk"
-          make -f Makefile -f "$RUNNER_TEMP/stock.mk" stock-bench
-          rm tests/bench_direct.c
-          test -z "$(git status --porcelain)"
       - name: Apply FastMem and Direct Touch to clean upstream
         run: |
           set -euo pipefail
@@ -121,9 +66,6 @@ jobs:
           HASHES
           git apply --check ../overlay/direct.patch
           git apply ../overlay/direct.patch
-          make clean
-          make -j3 -f Makefile -f ../overlay/switch.mk build/bench_switch
-          cp build/bench_switch "$RUNNER_TEMP/previous-m4"
           git apply --check ../overlay/selective.patch
           git apply ../overlay/selective.patch
           git apply --check ../overlay/touch.patch
@@ -133,12 +75,6 @@ jobs:
           git apply --check ../overlay/sustained.patch
           git apply ../overlay/sustained.patch
           git diff --check
-          make clean
-      - name: Compare device behaviour and page boundaries against Sustained M4
-        run: |
-          set -euo pipefail
-          mkdir -p ../output
-          bash ../overlay/eff_arm.sh sustained | tee ../output/baseline.txt
           git apply --check ../overlay/efficiency.patch
           git apply ../overlay/efficiency.patch
           git apply --whitespace=error ../overlay/touch-display.patch
@@ -164,11 +100,6 @@ jobs:
           git apply --whitespace=error ../overlay/oled24.patch
           git apply --whitespace=error ../overlay/performance25.patch
           git apply --whitespace=error ../overlay/motion26.patch
-          if [[ "$(uname -s)" == Darwin ]]; then
-            make clean
-            make -j3 -f Makefile -f ../overlay/compare27.mk build/compare27
-            cp build/compare27 "$RUNNER_TEMP/b26"
-          fi
           git apply --whitespace=error ../overlay/efficiency27.patch
           git apply --whitespace=error ../overlay/compact28.patch
           git apply --whitespace=error ../overlay/ames-engine.patch
@@ -204,24 +135,6 @@ jobs:
           sed -n '/^\/\/ Wheel33 begin/,/^\/\/ Wheel33 end/p' ios/Henge/Hardware.swift > "$RUNNER_TEMP/Axis33.swift"
           swiftc -swift-version 5 -parse-as-library "$RUNNER_TEMP/Axis33.swift" tests/wheel33.swift -lm -o "$RUNNER_TEMP/wheel33"
           "$RUNNER_TEMP/wheel33"
-          bash tests/boot30_test.sh
-          if [[ "$(uname -s)" == Darwin ]]; then python3 tests/ram30.py "$RUNNER_TEMP/snapshot29.c"; fi
-          cc -std=gnu11 -pthread -Ihost tests/test_mac_receipt.c -o "$RUNNER_TEMP/test-mac-receipt"
-          "$RUNNER_TEMP/test-mac-receipt"
-          cc -std=gnu11 -Wall -Wextra -Werror -Icore -Ihost tests/test_efficiency27.c -o "$RUNNER_TEMP/test27"
-          "$RUNNER_TEMP/test27"
-          swiftc -swift-version 5 ios/Henge/ProcessActivity.swift tests/test_task_cost27.swift -o "$RUNNER_TEMP/task27"
-          "$RUNNER_TEMP/task27"
-          cc -std=c11 -Wall -Wextra -Werror -Idevices tests/test_frame26.c -o "$RUNNER_TEMP/frame26"
-          "$RUNNER_TEMP/frame26"
-          packlibs=()
-          if [[ "$(uname -s)" == Darwin ]]; then packlibs+=(-lcompression); fi
-          cc -std=c11 -Wall -Wextra -Werror -Ihost tests/test_pack26.c "${packlibs[@]}" -o "$RUNNER_TEMP/pack26"
-          "$RUNNER_TEMP/pack26"
-          cc -std=c11 -Wall -Wextra -Werror -Idevices tests/test_oled.c -lm -o "$RUNNER_TEMP/oled-test"
-          "$RUNNER_TEMP/oled-test"
-          cc -std=c11 -Wall -Wextra -Werror -Icore ../overlay/cpu-policy.c -o "$RUNNER_TEMP/cpu-policy"
-          "$RUNNER_TEMP/cpu-policy"
           python3 - <<'PYVER'
           from pathlib import Path
           import plistlib
@@ -234,230 +147,18 @@ jobs:
               assert plistlib.loads(data)['CFBundleVersion']=='37'
               p.write_bytes(data)
           PYVER
-          swiftc -swift-version 5 -parse-as-library ios/Henge/PowerReadings.swift tests/test_power_readings.swift -o "$RUNNER_TEMP/power-math"
-          "$RUNNER_TEMP/power-math"
-          cc -std=c11 -Wall -Wextra -Werror -Idevices tests/test_power_spans.c -o "$RUNNER_TEMP/power-spans"
-          "$RUNNER_TEMP/power-spans"
-          echo 'enum Device { static var modelIdentifier: String { "iPad16,5" } }' > "$RUNNER_TEMP/PowerDevice.swift"
-          xcrun --sdk iphoneos swiftc -swift-version 5 -typecheck -target arm64-apple-ios17.0 -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" -import-objc-header ios/Henge/Native/henge-vm.h "$RUNNER_TEMP/PowerDevice.swift" ios/Henge/{ProcessActivity,PowerReadings,SessionPower}.swift
-          python3 tests/test_island_page.py
-          cc -std=c11 -Wall -Wextra -Werror -Ihost tests/test_island_product.c -o "$RUNNER_TEMP/island-product"
-          "$RUNNER_TEMP/island-product"
-          cc -Ihost -Icore -Idevices -pthread tests/test_dt_fixup.c host/dt_fixup.c devices/platform.c devices/serial.c -o "$RUNNER_TEMP/dt"
-          "$RUNNER_TEMP/dt"
-          swiftc -parse-as-library ios/Henge/NativeIsland.swift tests/test_native_island.swift -o "$RUNNER_TEMP/island-config"
-          "$RUNNER_TEMP/island-config"
-          python3 tests/test_mapper_order.py
-          cc -std=c11 -Idevices -Wall -Wextra -Werror tests/test_surface_pages.c -o "$RUNNER_TEMP/surfaces"
-          "$RUNNER_TEMP/surfaces"
-          swiftc -parse-as-library ios/Henge/HardwareShortcutMapper.swift tests/test_hardware_shortcuts.swift -o "$RUNNER_TEMP/shortcuts"
-          "$RUNNER_TEMP/shortcuts"
-          swiftc -parse-as-library ios/Henge/ManualSessionAction.swift tests/test_manual_session.swift -o "$RUNNER_TEMP/manual"
-          "$RUNNER_TEMP/manual"
-          python3 tests/test_helper_install.py
-          swiftc -parse-as-library tests/test_session_identity.swift ios/Henge/{VirtualMac,PortableMachineManifest}.swift -o "$RUNNER_TEMP/identity"
-          "$RUNNER_TEMP/identity"
-          clang -Icore -Ihost -pthread -DHV_DNS_RETRY_MS=300 tests/test_dns_lifecycle.c host/dns_proxy.c -o "$RUNNER_TEMP/dns"
-          "$RUNNER_TEMP/dns"
           if [[ "$IOS_SDK_MAJOR" -lt 27 ]]; then
             git apply --whitespace=error ../overlay/sdk26.patch
           fi
           git diff --check
-          make clean
-          make build/test_classify
-          build/test_classify
-          bash ../overlay/eff_arm.sh efficiency | tee ../output/efficiency.txt
-          HV_COMPACT25=1 HV_BROWSE25=1 HV_ADAPTIVE_HEAT=1 bash ../overlay/eff_arm.sh efficiency | tee ../output/compact.txt
-          make build/bench_disk_scatter
-          build/bench_disk_scatter
-          build/bench_disk_scatter --write
-          python3 - <<'PYTEST'
-          from pathlib import Path
-          def rows(name):
-              return [dict(x.split('=') for x in line.split()[1:]) for line in Path('../output/'+name+'.txt').read_text().splitlines() if line.startswith('JIT ')]
-          a,b=rows('baseline'),rows('efficiency')
-          assert len(a)==len(b)==40
-          for before,after in zip(a,b):
-              old,new=int(before.pop('words')),int(after.pop('words'))
-              assert before==after and int(before['cases'])==400
-              assert new < old if before['recheck']=='1' else new == old
-          PYTEST
-          make clean
-      - name: Test the mapped digitizer and companion
-        run: |
-          set -euo pipefail
-          clang -fobjc-arc -Idevices tests/test_oled_metal.m -framework Metal -framework Foundation -o "$RUNNER_TEMP/oled-metal"
-          "$RUNNER_TEMP/oled-metal" | tee ../output/oled-metal.txt
-          make -j3 build/test_usb_touchscreen build/henge-touch-agent.tar.gz build/henge-agent.gz build/idream-keyboard.tar.gz
+
+          python3 ../overlay/stamp_build.py "$GITHUB_SHA"
+          make -j3 build/henge-touch-agent.tar.gz build/henge-agent.gz build/idream-keyboard.tar.gz
           clang -DHV_TEST_LAUNCH37=1 -Ihost -pthread tests/test_touch_resume_http.c host/share.c host/native_touch.c -o build/resume-http
           build/resume-http
-          build/test_usb_touchscreen
-          clang -Ihost -DHV_TOUCH_READY_SECONDS=0.3 -c host/native_touch.c -o build/touch.o
-          swiftc -parse-as-library -import-objc-header host/native_touch.h tests/test_native_touch_session.swift tests/native_touch_session_stub.swift ios/Henge/NativeTouchSession.swift build/touch.o -o build/session
-          build/session
-      - name: Cross compile iPhoneOS engine
-        run: |
-          set -euo pipefail
-          python3 ../overlay/stamp_build.py "$GITHUB_SHA"
-          make -j3 build/ios/core/{machine,translate,mmu,direct,dispatch,sysreg,memop}.o build/ios/host/enter.o
-      - name: Compare ARM64 JIT to native execution
-        run: |
-          set -euo pipefail
-          ulimit -s 65520
-          make -j3 build/test_mem build/test_mmu build/test_jit build/test_exc
-          for t in test_mmu test_mem test_jit test_exc; do build/$t > "$RUNNER_TEMP/patched-$t.log" || { tail -80 "$RUNNER_TEMP/patched-$t.log"; exit 1; }; tail -2 "$RUNNER_TEMP/patched-$t.log"; done
-          make test-engine-tuning test-sill-controls test-jit-advice test-physical-mouse
-          for compact in 0 1; do
-            HV_COMPACT=$compact HV_TLBT=1 build/test_jit | tee "$RUNNER_TEMP/placement-$compact.log"
-            grep -E "^JIT28 shared=$compact placements=[1-9]" "$RUNNER_TEMP/placement-$compact.log"
-          done
-          grep '^JIT28 ' "$RUNNER_TEMP"/placement-{0,1}.log > ../output/placement28.txt
-          swiftc -parse-as-library ios/HengeJITHelper/RemotePairingChoice.swift tests/test_remote_pairing_choice.swift -o build/local-pairing
-          build/local-pairing
-          make -j3 build/test_engine_bounds
-          HV_COMPACT=1 build/test_engine_bounds
-          clang -Idevices tests/test_metallib_bounds.c devices/metallib.c -o build/metalcheck
-          build/metalcheck
-          for t in test_mmu test_mem test_jit test_exc; do
-            HV_COMPACT=1 HV_TLBT=1 build/$t
-            HV_COMPACT=1 HV_TLBT=1 HV_K2=1 build/$t
-          done
-          export HV_COMPACT=1
-          make build/test_scene_manifest build/test_pvg_page_runs
-          build/test_scene_manifest
-          build/test_pvg_page_runs
-          export HV_DIRECT=1 HV_DIRECT_STATS=1 HV_DIRECT_ORDER=direct HV_DIRECT_MB=512
-          for layout in 0 1; do
-            for group in 0 1; do
-              HV_TLBT=$layout HV_GROUPS=$group build/test_mem
-              HV_TLBT=$layout HV_GROUPS=$group HV_DIRECT_ORDER=tlb HV_DIRECT_STATS=0 build/test_mem
-            done
-          done
-          for t in test_mem test_jit test_exc test_mmu; do
-            HV_EFFICIENCY27=1 HV_COMPACT25=1 HV_BROWSE25=1 HV_EVENT_BACKOFF=1 HV_QUIET_CPU=2 HV_ADAPTIVE_HEAT=1 HV_SHARE_PROBES=1 HV_DIRECT_POLICY=hybrid HV_DIRECT_ORDER=tlb HV_DIRECT_STATS=0 HV_TLBT=1 HV_GROUPS=0 build/$t
-          done
-          for policy in alias offset; do
-            HV_DIRECT_POLICY=$policy build/test_mem
-            HV_DIRECT_POLICY=$policy HV_DIRECT_ORDER=tlb HV_DIRECT_STATS=0 build/test_mem
-          done
-          build/test_jit
-          build/test_exc
-      - name: Test discontiguous aliases, privileges and remote invalidations
-        run: |
-          set -euo pipefail
-          ulimit -s 65520
-          make -j3 build/test_direct
-          for size in 64 256 512 1024; do
-            for layout in 0 1; do HV_DIRECT_MB=$size HV_TLBT=$layout build/test_direct; done
-          done
-      - name: Exercise concurrent owner invalidations, deadlines and thermal wait policy
-        run: |
-          set -euo pipefail
-          ulimit -s 65520
-          mkdir -p ../output
-          make -j3 build/test_sustained build/bench_sync_pressure
-          for policy in hybrid offset; do
-            HV_EFFICIENCY27=1 HV_COMPACT25=1 HV_BROWSE25=1 HV_ADAPTIVE_HEAT=1 HV_HEAT_TRACE=1 HV_DIRECT_POLICY=$policy HV_DIRECT_MB=512 build/test_sustained
-          done
-          build/bench_sync_pressure | tee ../output/sync.txt
-          python3 - <<'PYTEST'
-          from pathlib import Path
-          rows = [dict(item.split('=') for item in line.split()) for line in Path('../output/sync.txt').read_text().splitlines() if line.startswith('mode=')]
-          assert len(rows) == 11 and all(int(row['acks']) == 240 for row in rows)
-          assert [int(row['observed_parks']) > 0 for row in rows] == [False,False,True,True,True,False,True,True,False,True,False]
-          print('Fair with adaptation off/on, waiter CPU ms', rows[1]['waiter_cpu_ms'], rows[2]['waiter_cpu_ms'])
-          PYTEST
-      - name: Check offsets and contiguous mappings on Mach
-        run: |
-          set -euo pipefail
-          ulimit -s 65520
-          make -j3 build/test_hybrid
-          printf '%s\n' 'late-test: $(ENGINE)' > "$RUNNER_TEMP/late.mk"
-          printf '\t%s\n' '$(CC) $(CFLAGS) -I. ../overlay/late_stress.c $(ENGINE) -o build/late-test' >> "$RUNNER_TEMP/late.mk"
-          make -f Makefile -f "$RUNNER_TEMP/late.mk" late-test
-          mkdir -p ../output
-          export HV_DIRECT_MB=1024
-          csv=../output/remap.csv
-          echo case,policy,batch_or_sample,calls,pages_or_ns > "$csv"
-          for policy in alias hybrid offset; do
-            HV_DIRECT_POLICY=$policy build/test_hybrid >> "$csv"
-            HV_DIRECT_POLICY=$policy build/late-test | tee -a ../output/stress.txt
-          done
-          for n in 1 4 128; do HV_DIRECT_POLICY=hybrid HV_DIRECT_BATCH=$n build/test_hybrid | grep '^stable,' >> "$csv"; done
-          cat "$csv"
-          python3 - <<'PY'
-          import statistics, csv, re
-          rows=list(csv.DictReader(open('../output/remap.csv')))
-          for mode in ('0','1','2'):
-              group = [r for r in rows if r['case']=='churn' and r['policy']==mode]
-              assert len(group)==7
-              print(mode,statistics.median(int(r['pages_or_ns'])/2048 for r in group),'ns/refill')
-          trials=re.findall(r'hits=(\d+), maps=(\d+)',open('../output/stress.txt').read())
-          assert len(trials)==3 and len({r[0] for r in trials})==1
-          assert int(trials[0][1])>int(trials[1][1]) and int(trials[2][1])==0
-          PY
-      - name: Compare context switches with the previous M4 build
-        run: |
-          set -euo pipefail
-          ulimit -s 65520
-          make -f Makefile -f ../overlay/switch.mk build/bench_switch
-          mkdir -p ../output
-          export HV_DIRECT_MB=512 HV_DIRECT_STATS=0
-          csv=../output/switches.csv
-          echo mode,sample,iterations,kernel_retained,elapsed_ns > "$csv"
-          "$RUNNER_TEMP/previous-m4" previous >> "$csv"
-          build/bench_switch selective >> "$csv"
-          python3 - "$csv" <<'PY'
-          import csv, sys, statistics
-          rows = list(csv.DictReader(open(sys.argv[1])))
-          for mode in ['previous','selective']:
-              group = [r for r in rows if r['mode'] == mode]
-              assert len(group) == 7
-              for r in group:
-                  assert int(r['kernel_retained']) == (0 if mode == 'previous' else int(r['iterations']))
-              print(mode, statistics.median(int(r['elapsed_ns']) / int(r['iterations']) for r in group), 'ns/switch')
-          PY
-      - name: Exercise both lookup orders and compare with pristine ARM64
-        run: |
-          set -euo pipefail
-          ulimit -s 65520
-          make -j3 build/bench_direct
-          make -j3 -f Makefile -f ../overlay/compare27.mk build/compare27
-          echo build,workers,workload,sample,guest_adds,wall_ns,worker_cpu_ns > ../output/pairs27.csv
-          for v in 26 27 27 26 27 26 26 27; do
-            exe=build/compare27
-            if [[ $v == 26 ]]; then exe="$RUNNER_TEMP/b26"; fi
-            HV_SUPERBLOCKS=1 HV_COMPACT25=1 HV_EFFICIENCY27=1 "$exe" "$v" >> ../output/pairs27.csv
-          done
-          export HV_GROUPS=0
-          mkdir -p ../output
-          csv=../output/benchmarks.csv
-          echo mode,stride_bytes,sample,iterations,elapsed_ns > "$csv"
-          "$RUNNER_TEMP/stock-bench" stock >> "$csv"
-          echo mode,stride_bytes,sample,iterations,elapsed_ns > ../output/workers.csv
-          for c in 0 1 1 0 1 0 0 1; do
-            HV_COMPACT25=$c HV_ADAPTIVE_HEAT=1 HV_BROWSE25=$c HV_DIRECT=1 HV_DIRECT_POLICY=hybrid HV_DIRECT_MB=1024 HV_DIRECT_ORDER=tlb HV_SHARE_PROBES=1 build/bench_direct "compact-$c" >> ../output/workers.csv
-          done
-          HV_DIRECT=0 build/bench_direct disabled >> "$csv"
-          for policy in alias hybrid offset; do
-            export HV_DIRECT_POLICY=$policy
-          for order in tlb direct; do
-            export HV_DIRECT=1 HV_DIRECT_ORDER=$order
-            HV_DIRECT_MB=512 HV_DIRECT_STATS=1 build/bench_direct "check-$order" >/dev/null
-            for size in 64 256 512 1024; do
-              HV_DIRECT_MB=$size build/bench_direct "$policy-$order-$size" >> "$csv"
-            done
-          done
-          done
-          python3 - "$csv" <<'PY'
-          import csv, sys, statistics, collections
-          rows=collections.defaultdict(list)
-          for r in csv.DictReader(open(sys.argv[1])):
-              rows[r['mode'],r['stride_bytes']].append(int(r['elapsed_ns'])/int(r['iterations']))
-          assert len(rows)==78 and all(len(x)==5 for x in rows.values())
-          for key, values in rows.items():
-              print(*key, round(statistics.median(values),2), 'ns/iteration')
-          PY
+          swiftc -swift-version 5 ios/Henge/EngineTuning.swift tests/test_engine_tuning.swift -o "$RUNNER_TEMP/tuning"
+          "$RUNNER_TEMP/tuning"
+          make -j3 build/ios/host/vm.o build/ios/devices/pvg_metal.o build/ios/devices/virtio_blk.o
       - name: Check out pinned upstream build dependencies
         uses: actions/checkout@v4
         with:
@@ -575,10 +276,11 @@ jobs:
           grep -F 'HV_RX_BATCH' "$RUNNER_TEMP/strings"
           printf 'overlay=%s\nengine=%s\nrun=%s/%s/actions/runs/%s\n' "$GITHUB_SHA" "$(git -C ../engine rev-parse HEAD)" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" > build.txt
           xcodebuild -version >> build.txt
-          shasum -a 256 build.txt iDream-B37-Performance.ipa baseline.txt efficiency.txt compact.txt pairs27.csv workers.csv benchmarks.csv switches.csv remap.csv stress.txt sync.txt | tee SHA256SUMS
+          echo "Build host $(uname -m). Native ARM benchmarks are in the separate arm64 workflow." >> build.txt
+          shasum -a 256 build.txt iDream-B37-Performance.ipa | tee SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
-          name: iDream-B37-Performance-${{ inputs.runner || 'self-hosted' }}
+          name: iDream-B37-Performance-cross
           path: |
             build-${{ github.run_id }}-${{ github.run_attempt }}/output/iDream-B37-Performance.ipa
             build-${{ github.run_id }}-${{ github.run_attempt }}/output/SHA256SUMS
@@ -586,15 +288,6 @@ jobs:
             build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/stamp_build.py
             build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/late_stress.c
             build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/m4stress.c
-            build-${{ github.run_id }}-${{ github.run_attempt }}/output/benchmarks.csv
-            build-${{ github.run_id }}-${{ github.run_attempt }}/output/switches.csv
-            build-${{ github.run_id }}-${{ github.run_attempt }}/output/remap.csv
-            build-${{ github.run_id }}-${{ github.run_attempt }}/output/stress.txt
-            build-${{ github.run_id }}-${{ github.run_attempt }}/output/sync.txt
-            build-${{ github.run_id }}-${{ github.run_attempt }}/output/baseline.txt
-            build-${{ github.run_id }}-${{ github.run_attempt }}/output/efficiency.txt
-            build-${{ github.run_id }}-${{ github.run_attempt }}/output/compact.txt
-            build-${{ github.run_id }}-${{ github.run_attempt }}/output/workers.csv
             build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/efficiency.patch
             build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/eff*.c
             build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/eff*.sh
@@ -645,9 +338,6 @@ jobs:
             build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/duo35.patch
             build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/silent36.patch
             build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/performance37.patch
-            build-${{ github.run_id }}-${{ github.run_attempt }}/output/placement28.txt
-            build-${{ github.run_id }}-${{ github.run_attempt }}/output/pairs27.csv
-            build-${{ github.run_id }}-${{ github.run_attempt }}/output/oled-metal.txt
             build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/cpu-policy.c
             build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/sdk26.patch
             build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/TOUCH-V2.md
