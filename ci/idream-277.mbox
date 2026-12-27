@@ -1,0 +1,757 @@
+From 78f3dd8d455bad52ed621bc014d399c9525824dd Mon Sep 17 00:00:00 2001
+From: Aaqib Ash <aaqib1924@outlook.com>
+Date: Sun, 27 Dec 2026 21:48:10 +0000
+Subject: [PATCH] Keep paired foreground host listening across timed Save &
+ Close and restore the exact Mac on authenticated reconnect
+
+---
+ ios/Henge/HengeApp.swift              |  20 ++++
+ ios/Henge/Remote/RemoteHost.swift     | 144 +++++++++++++++++++++-----
+ ios/Henge/Remote/RemoteSettings.swift | 110 +++++++++++++++++---
+ ios/Henge/Remote/RemoteViewer.swift   |  37 ++++++-
+ ios/Henge/Remote/RemoteWire.swift     |  58 ++++++++++-
+ ios/Henge/SessionView.swift           |  12 ++-
+ tests/test_remote_wire.swift          |  40 ++++++-
+ 7 files changed, 371 insertions(+), 50 deletions(-)
+
+diff --git a/ios/Henge/HengeApp.swift b/ios/Henge/HengeApp.swift
+index 442ed33..69bbe62 100644
+--- a/ios/Henge/HengeApp.swift
++++ b/ios/Henge/HengeApp.swift
+@@ -84,6 +84,23 @@ struct RootView: View {
+         }
+     }
+ 
++    @MainActor private func wakeRemoteMac(_ id: UUID) {
++        let host = HRHost.shared
++        guard host.wakeTarget == id else { return }
++        guard running == nil, launchMacID == nil, !machines.isBusy,
++              !jit.showSetup, !jit.busy, !moreRam.showSheet, JITBootstrap.ready,
++              henge_vm_can_start() != 0,
++              ProcessInfo.processInfo.thermalState != .critical,
++              let mac = machines.all.first(where: { $0.id == id }),
++              InstantResume.canReopen(mac), host.claimWake(id) else {
++            host.failedHandoff()
++            return
++        }
++        tab = .macs
++        autoSession = true
++        running = mac
++    }
++
+     @AppStorage(DeskAppearance.key) private var appearance = DeskAppearance.system
+ 
+     var body: some View {
+@@ -112,6 +129,9 @@ struct RootView: View {
+                 MacLaunchScreen(cancel: { launchMacID = nil })
+             }
+         }
++        .overlay {
++            if remoteRole == "host" { RemoteStandbyOverlay(wake: wakeRemoteMac) }
++        }
+         .background(WindowStyle(style: running != nil ? .dark : appearance.style))
+         .fullScreenCover(isPresented:$showRemote) { RemoteViewer() }
+         .onChange(of:tab) { _,new in
+diff --git a/ios/Henge/Remote/RemoteHost.swift b/ios/Henge/Remote/RemoteHost.swift
+index a8e2733..8907fae 100644
+--- a/ios/Henge/Remote/RemoteHost.swift
++++ b/ios/Henge/Remote/RemoteHost.swift
+@@ -5,6 +5,10 @@ import UIKit
+ import Combine
+ 
+ enum HRSettings {
++    static let delayKey = "hr.disconnectDelay", standby = "hr.standby"
++    static var delay: Int { HRStandby.delay(UserDefaults.standard.object(forKey: delayKey) as? Int) }
++    static var saves: Bool { isHost && UserDefaults.standard.bool(forKey: save) }
++    static var staysAvailable: Bool { saves && UserDefaults.standard.bool(forKey: standby) }
+     static let reserve = "hr.saveOnReserve"
+     static let role = "hr.role", automatic = "hr.openClient", curtain = "hr.curtain"
+     static let save = "hr.save", sound = "hr.sound", fps = "hr.fps", edge = "hr.edge"
+@@ -50,6 +54,12 @@ enum HRSettings {
+     @Published private(set) var connected = false
+     @Published private(set) var hidden = false
+     @Published private(set) var remaining = 0
++    @Published private(set) var handoff: HRHandoff = .idle
++    @Published private(set) var authenticated = false
++    private var macID: UUID?
++    var transitioning: Bool { handoff != .idle }
++    private var active: Bool { UIApplication.shared.applicationState == .active && HRSettings.isHost }
++    var wakeTarget: UUID? { handoff.wakeTarget(authenticated: authenticated, active: active) }
+     let requestSave = PassthroughSubject<UInt64,Never>()
+     private var listener: NWListener?
+     private var link: HRLink?
+@@ -88,10 +98,23 @@ enum HRSettings {
+         suspendedGeneration=henge_vm_generation()
+         stop()
+     }
+-    func start(manual: Bool = false, automatic: Bool = false) {
++    func start(mac: UUID? = nil, manual: Bool = false, automatic: Bool = false) {
++        if let mac { macID = mac }
+         if manual { suspendedGeneration=nil }
+         guard HRSettings.isHost, henge_vm_state() == 1, UIApplication.shared.applicationState == .active,
+               suspendedGeneration != henge_vm_generation() else { return }
++        if let mac, handoff == .restoring(mac) {
++            generation = henge_vm_generation()
++            handoff = .idle
++            if authenticated, let link {
++                begin(link)
++            } else {
++                status = "Waiting for reconnection"
++                armStandby(disconnected: true)
++            }
++            return
++        }
++        guard !transitioning else { return }
+         if listener != nil && alive { return }
+         stop()
+         generation = henge_vm_generation()
+@@ -111,10 +134,14 @@ enum HRSettings {
+                 MainActor.assumeIsolated {
+                     guard let self, let service, self.listener === service else { return }
+                     switch state {
+-                    case .ready: self.status="Waiting for paired device"
++                    case .ready:
++                        if !self.connected && !self.transitioning { self.status="Waiting for paired device" }
+                     case .failed:
+                         service.cancel()
+-                        self.listener=nil
++                        self.listener = nil
++                        // A listener failure must not cancel a pending save.
++                        // An established stream can still finish independently.
++                        if self.transitioning { self.failedHandoff() }
+                         self.status="Cannot listen. Check Local Network access or VPN."
+                     case .waiting: self.status="Waiting for network access"
+                     default: break
+@@ -123,7 +150,8 @@ enum HRSettings {
+             }
+             service.newConnectionHandler = { [weak self, weak service] connection in
+                 MainActor.assumeIsolated {
+-                    guard let self, let service, self.listener === service, self.link == nil, self.alive,
++                    guard let self, let service, self.listener === service, self.link == nil,
++                          self.active, (self.transitioning || self.alive),
+                           ProcessInfo.processInfo.systemUptime >= self.nextAttempt else { connection.cancel(); return }
+                     self.accept(connection,pair:pair)
+                 }
+@@ -136,26 +164,43 @@ enum HRSettings {
+         let remote = HRLink(connection,host:true,pair:pair)
+         link=remote
+         remote.onReceive = { [weak self, weak remote] kind, data in
+-            guard let self, let remote, self.link === remote, self.alive, UIApplication.shared.applicationState == .active else { return }
++            guard let self, let remote, self.link === remote else { return }
++            guard self.active, self.transitioning || self.alive else { remote.cancel(); return }
+             switch kind {
+-            case .ready: self.begin(remote)
++            case .ready:
++                // HRLink delivers ready only after authenticating the peer.
++                self.authenticated = true
++                if self.transitioning {
++                    remote.send(.progress)
++                } else {
++                    self.begin(remote)
++                }
++            case .setTimer:
++                guard self.connected, HRSettings.saves, let delay = HRStandby.decode(data) else {
++                    remote.cancel()
++                    return
++                }
++                UserDefaults.standard.set(delay, forKey: HRSettings.delayKey)
++                remote.send(.timer, HRStandby.packet(delay))
+             case .input:
+                 if self.connected, let event = HRInput(data) { self.apply(event) }
+                 else { remote.cancel() }
+-            case .refresh: hr_keyframe(); self.refresh()
++            case .refresh:
++                if self.connected { hr_keyframe(); self.refresh() }
+             default: remote.cancel()
+             }
+         }
+         remote.onClose = { [weak self, weak remote] reason in
+             guard let self, let remote, self.link === remote else { return }
+             self.link=nil
++            self.authenticated=false
+             if self.connected {
+-                self.disconnect()
++                self.disconnect(keepCurtain: HRSettings.staysAvailable && HRSettings.delay != HRStandby.never)
+                 self.status="Waiting for reconnection"
+                 self.armStandby(disconnected:true)
+             } else {
+                 self.nextAttempt=ProcessInfo.processInfo.systemUptime+0.5
+-                self.status=reason
++                if !self.transitioning { self.status=reason }
+             }
+         }
+         remote.start()
+@@ -165,6 +210,7 @@ enum HRSettings {
+         audioSkipped = 0
+         inputsReceived = 0
+         connected=true
++        if HRSettings.saves { remote.send(.timer, HRStandby.packet(HRSettings.delay)) }
+         status="Sharing with paired device"
+         let prefs = UserDefaults.standard
+         sound = prefs.bool(forKey:HRSettings.sound)
+@@ -274,7 +320,7 @@ enum HRSettings {
+         pressed.removeAll(); buttons.removeAll()
+     }
+     func darken() {
+-        guard connected, !hidden else { return }
++        guard connected || transitioning || remaining > 0, !hidden else { return }
+         previousBrightness=UIScreen.main.brightness
+         UIScreen.main.brightness=0
+         hidden=true
+@@ -289,35 +335,85 @@ enum HRSettings {
+         grace?.cancel(); grace=nil; remaining=0
+     }
+     func keepOpen() {
++        reveal()
+         localGeneration=generation
+         cancelGrace()
+     }
+     private func armStandby(disconnected: Bool) {
+         cancelGrace()
+-        guard let seconds=HRStandby.seconds(enabled:UserDefaults.standard.bool(forKey:HRSettings.save),
+-                                             automatic:!disconnected, disconnected:disconnected) else { return }
+-        let gen=generation
+-        remaining=seconds
+-        grace=Task { [weak self] in
+-            for left in (0..<seconds).reversed() {
+-                do { try await Task.sleep(nanoseconds:1_000_000_000) } catch { return }
+-                guard let self, !self.connected, self.alive, gen==self.generation else { return }
+-                self.remaining=left
+-                if HRStandby.saveDue(remaining:left, current:henge_vm_generation(), expected:gen,
+-                                     connected:self.connected, active:UIApplication.shared.applicationState == .active) {
+-                    self.stop()
++        guard let seconds = HRStandby.seconds(enabled: HRSettings.saves,
++                automatic: !disconnected, disconnected: disconnected, delay: HRSettings.delay) else {
++            reveal()
++            return
++        }
++        let gen = generation
++        let deadline = ProcessInfo.processInfo.systemUptime + Double(seconds)
++        remaining = seconds
++        grace = Task { [weak self] in
++            while !Task.isCancelled {
++                guard let self, !self.connected, self.alive, gen == self.generation else { return }
++                let interval = max(0, deadline - ProcessInfo.processInfo.systemUptime)
++                let left = Int(ceil(interval))
++                self.remaining = left
++                if HRStandby.saveDue(remaining: left, current: henge_vm_generation(), expected: gen,
++                                     connected: self.connected, active: self.active) {
++                    if HRSettings.staysAvailable, let id = self.macID, self.listener != nil {
++                        self.handoff = .saving(id)
++                        self.status = "Saving Mac…"
++                    } else {
++                        self.stop()
++                    }
+                     self.requestSave.send(gen)
++                    return
+                 }
++                do { try await Task.sleep(for: .seconds(min(1, max(0.1, interval)))) }
++                catch { return }
+             }
+         }
+     }
+-    private func disconnect() {
++
++    func saved(_ id: UUID) {
++        handoff.saved(id)
++        if transitioning { UIApplication.shared.isIdleTimerDisabled = true }
++    }
++
++    func sessionDidDisappear(_ id: UUID) {
++        guard handoff == .closing(id), active else { stop(); return }
++        UIApplication.shared.isIdleTimerDisabled = true
++        status = "Saved · Waiting for paired device"
++        handoff.didClose(id)
++    }
++
++    func claimWake(_ id: UUID) -> Bool {
++        guard HRSettings.staysAvailable,
++              handoff.claim(id, authenticated: authenticated, active: active) else { return false }
++        status = "Restoring Mac…"
++        return true
++    }
++
++    func failedHandoff() {
++        guard transitioning else { return }
++        if authenticated, let pending = link {
++            link = nil
++            pending.send(.unavailable) { pending.cancel() }
++        }
++        stop()
++        status = "Remote session interrupted. Check the Mac on this iPad."
++    }
++
++    private func disconnect(keepCurtain: Bool = false) {
+         work?.cancel(); work=nil
+         if connected { hr_end(); releaseInput() }
+-        reveal()
++        if !keepCurtain { reveal() }
+         connected=false; audioPending=0
+     }
+     func stop() {
++        switch handoff {
++        case .closing, .waiting: UIApplication.shared.isIdleTimerDisabled = false
++        default: break
++        }
++        handoff = .idle
++        authenticated = false
+         listener?.cancel(); listener=nil
+         link?.cancel(); link=nil
+         cancelGrace(); disconnect()
+diff --git a/ios/Henge/Remote/RemoteSettings.swift b/ios/Henge/Remote/RemoteSettings.swift
+index 1260f1f..df04856 100644
+--- a/ios/Henge/Remote/RemoteSettings.swift
++++ b/ios/Henge/Remote/RemoteSettings.swift
+@@ -6,6 +6,8 @@ struct RemoteSettings: View {
+     @AppStorage(HRSettings.curtain) private var curtain=false
+     @AppStorage(HRSettings.sound) private var audio=false
+     @AppStorage(HRSettings.reserve) private var reserve=false
++    @AppStorage(HRSettings.delayKey) private var delay = HRStandby.defaultDelay
++    @AppStorage(HRSettings.standby) private var standby = false
+     @AppStorage(HRSettings.save) private var save=false
+     @AppStorage(HRSettings.fps) private var fps=30
+     @AppStorage(HRSettings.edge) private var edge=1920
+@@ -82,11 +84,17 @@ struct RemoteSettings: View {
+         Section {
+             Toggle("Reopen Saved Mac on Activation",isOn:$reopen)
+             Toggle("Save & Close After Disconnect",isOn:$save)
++            if save {
++                RemoteDelayPicker(seconds: HRStandby.delay(delay)) { delay = $0 }
++                Toggle("Stay Available After Saving", isOn: $standby)
++            }
+             Toggle("Save & Close at 10% While Streaming",isOn:$reserve)
+-            Toggle("Black Out Host While Connected",isOn:$curtain)
++            Toggle("Black Out Host During Remote Use",isOn:$curtain)
+             Toggle("Share Guest Audio",isOn:$audio)
+         } header: { Text("Session") }
+-        footer: { Text("Use a Focus automation to open this app. Host mode can reopen a saved Mac after returning from the background. With automatic saving enabled here, the Mac saves after 60 seconds disconnected or if no device connects within 150 seconds of an automatic reopen. Tap Keep Open to cancel. Double-tap the black screen to reveal the Mac. At 10% or below, the optional battery safeguard disconnects the viewer and attempts to save once per Mac session while unplugged. A failed save leaves the Mac open. Audio also plays locally.") }
++        footer: {
++            Text("Your paired phone can change the disconnect timer while connected. Keep Open cancels one countdown. An automatic launch without a viewer waits 150 seconds. Stay Available keeps this iPad awake in the foreground after a timed save so a paired phone can restore that Mac. Leave it plugged in and secure. Double-tap to reveal the screen. Blackout does not lock the iPad. Battery and heat saves stop hosting.")
++        }
+         Section {
+             Picker("Maximum long edge",selection:$edge) {
+                 ForEach([1280,1920,2560,3840],id:\.self) { Text("\($0) px").tag($0) }
+@@ -114,12 +122,92 @@ struct RemoteSettings: View {
+                 }
+             }
+         } header: { Text("Connect to a Mac") }
+-        footer: { Text("Tap Remote in the tab bar to connect. For one-tap use, create a Shortcut that enables Remote Mac Focus and opens iDream. The host must be running the Mac. Touch to click, hold to drag and use two fingers to scroll or right-click.") }
++        footer: { Text("Tap Remote in the tab bar to connect. Connect on Activation opens the viewer automatically. Keep the iPad in Henge with the Mac running or in Remote standby. Touch to click, hold to drag and use two fingers to scroll or right-click.") }
++    }
++}
++
++struct RemoteDelayPicker: View {
++    let seconds: Int
++    let apply: (Int) -> Void
++    @State private var custom = false
++    @State private var draft = ""
++    private let choices = [0, 30, 60, 180, 300, 600, 1800, HRStandby.never]
++
++    private func label(_ value: Int) -> String {
++        switch value {
++        case HRStandby.never: return "Never"
++        case 0: return "Immediately"
++        case 60: return "1 minute"
++        case let n where n.isMultiple(of: 60): return "\(n / 60) minutes"
++        default: return "\(value) seconds"
++        }
++    }
++
++    var body: some View {
++        Menu {
++            ForEach(choices, id: \.self) { value in
++                Button { apply(value) } label: {
++                    if seconds == value { Label(label(value), systemImage: "checkmark") }
++                    else { Text(label(value)) }
++                }
++            }
++            Button("Custom…") {
++                draft = String(max(0, seconds))
++                custom = true
++            }
++        } label: {
++            Label("Save after disconnect · " + label(seconds), systemImage: "timer")
++        }
++        .alert("Seconds after disconnect", isPresented: $custom) {
++            TextField("0–86400", text: $draft).keyboardType(.numberPad)
++            Button("Cancel", role: .cancel) {}
++            Button("Apply") {
++                if let n = Int(draft), (0...86400).contains(n) { apply(n) }
++            }.disabled(!(0...86400).contains(Int(draft) ?? -1))
++        } message: { Text("Enter 0 to save immediately or up to 86400 seconds (24 hours).") }
++    }
++}
++
++// Lives above both SessionView and My Macs. The curtain must also cover
++// the save controls and the transition through the library while restoring.
++struct RemoteStandbyOverlay: View {
++    @ObservedObject private var host = HRHost.shared
++    @Environment(\.scenePhase) private var phase
++    let wake: (UUID) -> Void
++
++    var body: some View {
++        ZStack {
++            if host.handoff.waitingID != nil {
++                Color.black.ignoresSafeArea()
++                VStack(spacing: 18) {
++                    Image(systemName: "desktopcomputer").font(.largeTitle)
++                    Text(host.status)
++                    Button("Black Out Screen") { host.darken() }
++                    Button("Stop Hosting") { host.stop() }
++                }.foregroundStyle(.white).buttonStyle(.bordered)
++            }
++            if host.hidden {
++                Color.black.ignoresSafeArea().contentShape(Rectangle())
++                    .onTapGesture(count: 2) { host.reveal() }
++                    .accessibilityLabel("Remote Mac active")
++                    .accessibilityAction { host.reveal() }
++                    .statusBarHidden(true)
++                    .persistentSystemOverlays(.hidden)
++            }
++        }
++        .onChange(of: host.wakeTarget, initial: true) { _, target in
++            if let target { wake(target) }
++        }
++        .onChange(of: phase) { _, value in
++            if value != .active && host.transitioning { host.stop() }
++        }
++        .onDisappear { if host.transitioning { host.stop() } }
+     }
+ }
+ 
+ struct RemoteHostOverlay: View {
+     @ObservedObject private var host=HRHost.shared
++    let macID: UUID
+     let state: Int32
+     let pausedOrBusy: Bool
+     let automatic: Bool
+@@ -128,14 +216,7 @@ struct RemoteHostOverlay: View {
+     private var available: Bool { phase == .active && state == 1 && !pausedOrBusy }
+     var body: some View {
+         ZStack {
+-            if host.hidden {
+-                Color.black.ignoresSafeArea().contentShape(Rectangle())
+-                    .onTapGesture(count:2) { host.reveal() }
+-                    .accessibilityLabel("Remote Mac active")
+-                    .accessibilityAction { host.reveal() }
+-                    .statusBarHidden(true)
+-                    .persistentSystemOverlays(.hidden)
+-            } else if host.connected || host.remaining>0 {
++            if !host.hidden && (host.connected || host.remaining > 0) {
+                 VStack {
+                     HStack {
+                         if host.remaining>0 {
+@@ -153,11 +234,12 @@ struct RemoteHostOverlay: View {
+             }
+         }
+         .onChange(of:available,initial:true) { _,on in
+-            if on { host.start(automatic:automatic) } else { host.stop() }
++            if on { host.start(mac: macID, automatic: automatic) }
++            else if !host.transitioning { host.stop() }
+         }
+-        .onDisappear { host.stop() }
+         .onReceive(host.requestSave) { gen in
+-            if gen==henge_vm_generation() && available && henge_vm_state()==1 { save() }
++            if gen == henge_vm_generation() && available && henge_vm_state() == 1 { save() }
++            else if host.handoff == .saving(macID) { host.failedHandoff() }
+         }
+     }
+ }
+diff --git a/ios/Henge/Remote/RemoteViewer.swift b/ios/Henge/Remote/RemoteViewer.swift
+index 01bda5c..fdccc61 100644
+--- a/ios/Henge/Remote/RemoteViewer.swift
++++ b/ios/Henge/Remote/RemoteViewer.swift
+@@ -53,6 +53,7 @@ import AVFoundation
+     @Published var status="Looking for your Mac…"
+     @Published var aspect: CGFloat = 0
+     @Published var connected=false
++    @Published private(set) var delay: Int?
+     @Published var muted=false { didSet { if muted { speaker.reset() } } }
+     let layer=AVSampleBufferDisplayLayer()
+     private var decoder=HRDecoder()
+@@ -69,7 +70,7 @@ import AVFoundation
+         guard HRSettings.isClient, let pair=HRSettings.read(false) else { status="Enter the iPad pairing key in Settings"; waiting=false; return }
+         layer.videoGravity = .resizeAspect
+         UIApplication.shared.isIdleTimerDisabled=true
+-        deadline=ProcessInfo.processInfo.systemUptime+120
++        deadline=ProcessInfo.processInfo.systemUptime+300
+         waiting=true
+         find(pair)
+     }
+@@ -77,7 +78,7 @@ import AVFoundation
+         guard waiting,link==nil else { return }
+         guard ProcessInfo.processInfo.systemUptime < deadline else {
+             close()
+-            status="Host unavailable. Check Focus, Wi-Fi, pairing and the running Mac."
++            status="Host unavailable. Check the network, pairing and Remote status on the iPad."
+             return
+         }
+         let address=HRSettings.direct
+@@ -137,6 +138,23 @@ import AVFoundation
+                     self?.close()
+                     self?.status="No video from the Mac. Check the iPad display and try a lower resolution."
+                 }
++            case .progress:
++                // Healthy authenticated links keep exchanging heartbeats even
++                // while a multi-GB save or restore is still in flight.
++                self.firstFrame?.cancel()
++                self.status = "Waiting for the iPad to finish saving and restore your Mac…"
++                self.firstFrame = Task { [weak self, weak remote] in
++                    do { try await Task.sleep(for: .seconds(300)) } catch { return }
++                    guard let self, let remote, self.link === remote, self.aspect == 0 else { return }
++                    self.close()
++                    self.status = "Restore timed out. Check the saved Mac on the iPad."
++                }
++            case .unavailable:
++                self.close()
++                self.status = "The Mac needs attention on your iPad. Check its storage, power and JIT."
++            case .timer:
++                guard let delay = HRStandby.decode(data) else { remote.cancel(); return }
++                self.delay = delay
+             case .close:
+                 self.close()
+                 self.status="The host could not encode video. Try a lower resolution or restart the session."
+@@ -168,6 +186,11 @@ import AVFoundation
+         }
+         remote.start()
+     }
++    func updateDelay(_ value: Int) {
++        guard connected, delay != nil, HRStandby.limits.contains(value) else { return }
++        // Update the displayed value only after the host accepts it.
++        link?.send(.setTimer, HRStandby.packet(value))
++    }
+     func input(_ event: HRInput) {
+         if connected && aspect>0 { link?.send(.input,event.packet) }
+     }
+@@ -197,7 +220,7 @@ import AVFoundation
+     }
+     private func clearDisplay() {
+         firstFrame?.cancel(); firstFrame=nil
+-        aspect=0; connected=false
++        aspect=0; connected=false; delay=nil
+         layer.flushAndRemoveImage(); decoder=HRDecoder()
+         speaker.reset()
+     }
+@@ -374,7 +397,7 @@ struct RemoteViewer: View {
+                         Image(systemName:"desktopcomputer").font(.system(size:44))
+                         Text(viewer.status).multilineTextAlignment(.center)
+                         if !viewer.connected {
+-                            Text("Open the saved Mac on your iPad using Remote Mac Focus or the host app.")
++                            Text("Leave Henge open on the iPad with your Mac running or in Remote standby.")
+                                 .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                             Button("Try Again") { viewer.open() }.buttonStyle(.bordered)
+                         } else { ProgressView() }
+@@ -392,6 +415,12 @@ struct RemoteViewer: View {
+                                 viewer.input(HRInput(.release)); laptop.toggle()
+                             }
+                             button(viewer.muted ? "speaker.slash":"speaker.wave.2","Mute audio") { viewer.muted.toggle() }
++                            if let delay = viewer.delay {
++                                RemoteDelayPicker(seconds: delay, apply: viewer.updateDelay)
++                                    .labelStyle(.iconOnly)
++                                    .foregroundStyle(.white)
++                                    .frame(width: 44, height: 44)
++                            }
+                             button("xmark","Disconnect") { dismiss() }
+                         }
+                     }.background(.ultraThinMaterial,in:Capsule())
+diff --git a/ios/Henge/Remote/RemoteWire.swift b/ios/Henge/Remote/RemoteWire.swift
+index 33bbc97..f1c555a 100644
+--- a/ios/Henge/Remote/RemoteWire.swift
++++ b/ios/Henge/Remote/RemoteWire.swift
+@@ -2,7 +2,7 @@ import Foundation
+ import CryptoKit
+ import Network
+ 
+-enum HRKind: UInt8 { case ready = 1, video, audio, input, ping, pong, close, refresh }
++enum HRKind: UInt8 { case ready = 1, video, audio, input, ping, pong, close, refresh, timer, setTimer, progress, unavailable }
+ 
+ enum HRWireError: Error { case format, pairing }
+ 
+@@ -42,9 +42,32 @@ struct HRStandby {
+         // A brightness adjustment while streaming belongs to the user.
+         current.isFinite && current == 0
+     }
+-    static func seconds(enabled: Bool, automatic: Bool, disconnected: Bool) -> Int? {
++    static let defaultDelay = 180
++    static let never = -1
++    static let limits = never...86400
++
++    static func delay(_ raw: Int?) -> Int {
++        guard let raw, limits.contains(raw) else { return defaultDelay }
++        return raw
++    }
++
++    // Exactly four bytes, including a signed sentinel for Never. Invalid
++    // requests must not silently change a host preference.
++    static func packet(_ seconds: Int) -> Data {
++        withUnsafeBytes(of: Int32(seconds).bigEndian) { Data($0) }
++    }
++
++    static func decode(_ data: Data) -> Int? {
++        guard data.count == 4 else { return nil }
++        let value = data.withUnsafeBytes { Int(Int32(bigEndian: $0.loadUnaligned(as: Int32.self))) }
++        return limits.contains(value) ? value : nil
++    }
++
++    static func seconds(enabled: Bool, automatic: Bool, disconnected: Bool,
++                        delay: Int = defaultDelay) -> Int? {
+         guard enabled else { return nil }
+-        if disconnected { return 60 }
++        if delay == never { return nil }
++        if disconnected { return self.delay(delay) }
+         return automatic ? 150 : nil
+     }
+     static func saveDue(remaining: Int, current: UInt64, expected: UInt64, connected: Bool, active: Bool) -> Bool {
+@@ -52,6 +75,35 @@ struct HRStandby {
+     }
+ }
+ 
++// A saved target is scoped to one foreground host session. Do not infer it
++// from the last Mac used, or wake before the old session view has torn down.
++enum HRHandoff: Equatable {
++    case idle, saving(UUID), closing(UUID), waiting(UUID), restoring(UUID)
++
++    var waitingID: UUID? {
++        if case let .waiting(id) = self { return id }
++        return nil
++    }
++
++    func wakeTarget(authenticated: Bool, active: Bool) -> UUID? {
++        authenticated && active ? waitingID : nil
++    }
++
++    mutating func saved(_ id: UUID) {
++        if self == .saving(id) { self = .closing(id) }
++    }
++
++    mutating func didClose(_ id: UUID) {
++        if self == .closing(id) { self = .waiting(id) }
++    }
++
++    mutating func claim(_ id: UUID, authenticated: Bool, active: Bool) -> Bool {
++        guard wakeTarget(authenticated: authenticated, active: active) == id else { return false }
++        self = .restoring(id)
++        return true
++    }
++}
++
+ struct HRHello {
+     let key = Curve25519.KeyAgreement.PrivateKey()
+     var bytes: Data { Data("HR01".utf8) + key.publicKey.rawRepresentation }
+diff --git a/ios/Henge/SessionView.swift b/ios/Henge/SessionView.swift
+index 2178f24..e6ae6f9 100644
+--- a/ios/Henge/SessionView.swift
++++ b/ios/Henge/SessionView.swift
+@@ -304,12 +304,15 @@ struct SessionView: View {
+         .overlay { launchOverlay }
+         .overlay {
+             if HRSettings.isHost {
+-                RemoteHostOverlay(state:state, pausedOrBusy:busy != nil || manuallyPaused || bootRAM == 0, automatic:resumeOnly) {
++                RemoteHostOverlay(macID: mac.id, state:state, pausedOrBusy:busy != nil || manuallyPaused || bootRAM == 0, automatic:resumeOnly) {
+                     manualAction(.saveAndClose)
+                 }
+             }
+         }
+         .overlay { if manuallyPaused || busy != nil { manualControls } }
++        .onChange(of: error) { _, message in
++            if message != nil && HRSettings.isHost { HRHost.shared.failedHandoff() }
++        }
+         .alert("Mac session", isPresented: Binding(get: { manualError != nil }, set: { if !$0 { manualError = nil } })) {
+             Button("OK") { manualError = nil }
+         } message: { Text(manualError ?? "") }
+@@ -369,7 +372,8 @@ struct SessionView: View {
+             VolumeClicks.shared.start()
+         }
+         .onDisappear {
+-            UIApplication.shared.isIdleTimerDisabled = false
++            if HRSettings.isHost { HRHost.shared.sessionDidDisappear(mac.id) }
++            UIApplication.shared.isIdleTimerDisabled = HRSettings.isHost && HRHost.shared.handoff.waitingID != nil
+             zoomFollowing?.cancel()
+             StickyKeys.shared.releaseAll()
+             HardwareKeys.releaseAll()
+@@ -784,7 +788,7 @@ struct SessionView: View {
+     private func manualAction(_ action: ManualSessionAction) {
+         guard busy == nil, bootRAM > 0 else { return }
+         let currentMac = runningMac ?? mac
+-        if HRSettings.isHost { HRHost.shared.stop() }
++        if HRSettings.isHost && HRHost.shared.handoff != .saving(currentMac.id) { HRHost.shared.stop() }
+         busy = action
+         let actionTime = ProcessInfo.processInfo.systemUptime
+         DeviceReport.shared.record(action == .pause ? .pause : (action == .resume ? .resume : .save))
+@@ -804,8 +808,10 @@ struct SessionView: View {
+             manuallyPaused = state == 4
+             UIApplication.shared.isIdleTimerDisabled = state == 1
+             let ms = Int64((ProcessInfo.processInfo.systemUptime-actionTime)*1000)
++            if HRSettings.isHost && result != .saved { HRHost.shared.failedHandoff() }
+             switch result {
+             case .saved:
++                if HRSettings.isHost { HRHost.shared.saved(currentMac.id) }
+                 DeviceReport.shared.record(.saved, [.durationMs:ms])
+                 close()
+             case .paused:
+diff --git a/tests/test_remote_wire.swift b/tests/test_remote_wire.swift
+index 0025cd8..c26a817 100644
+--- a/tests/test_remote_wire.swift
++++ b/tests/test_remote_wire.swift
+@@ -24,8 +24,37 @@ import Network
+         for flags in 0..<8 {
+             let enabled=flags&1 != 0, automatic=flags&2 != 0, disconnected=flags&4 != 0
+             let seconds=HRStandby.seconds(enabled:enabled,automatic:automatic,disconnected:disconnected)
+-            precondition(seconds == [nil,nil,nil,150,nil,60,nil,60][flags])
++            precondition(seconds == [nil,nil,nil,150,nil,180,nil,180][flags])
+         }
++        precondition(HRStandby.delay(nil) == 180)
++        for n in [-1, 0, 1, 30, 60, 180, 300, 600, 1800, 2467, 86400] {
++            precondition(HRStandby.decode(HRStandby.packet(n)) == n)
++            precondition(HRStandby.seconds(enabled: true, automatic: true, disconnected: true, delay: n)
++                         == (n == -1 ? nil : n))
++        }
++        for n in [-2, 86401, Int(Int32.max), Int(Int32.min)] {
++            precondition(HRStandby.decode(HRStandby.packet(n)) == nil && HRStandby.delay(n) == 180)
++        }
++        precondition(HRStandby.decode(Data(count: 3)) == nil && HRStandby.decode(Data(count: 5)) == nil)
++        let id = UUID(), other = UUID()
++        var phase = HRHandoff.saving(id)
++        phase.saved(other)
++        phase.didClose(id)
++        precondition(phase == .saving(id) && phase.wakeTarget(authenticated: true, active: true) == nil)
++        phase.saved(id)
++        phase.didClose(other)
++        precondition(phase == .closing(id) && !phase.claim(id, authenticated: true, active: true))
++        phase.didClose(id)
++        precondition(!phase.claim(id, authenticated: false, active: true))
++        precondition(!phase.claim(id, authenticated: true, active: false))
++        precondition(!phase.claim(other, authenticated: true, active: true))
++        precondition(phase.claim(id, authenticated: true, active: true))
++        precondition(phase == .restoring(id) && !phase.claim(id, authenticated: true, active: true))
++        phase = .idle
++        phase.saved(id)
++        phase.didClose(id)
++        precondition(phase == .idle && !phase.claim(id, authenticated: true, active: true))
++        print("Remote timer bounds, exact saved Mac, authentication and single restore passed")
+         for flags in 0..<16 {
+             let due=HRStandby.saveDue(remaining:flags&1, current:flags&2 == 0 ? 5 : 6, expected:5,
+                                       connected:flags&4 != 0, active:flags&8 != 0)
+@@ -62,7 +91,12 @@ import Network
+             let s = HRLink(connection,host:true,pair:pair)
+             server=s
+             s.onReceive = { kind,body in
+-                if kind == .ready { server?.send(.video,payload) }
++                if kind == .ready { server?.send(.progress) }
++                if kind == .setTimer {
++                    precondition(HRStandby.decode(body) == 321)
++                    server?.send(.timer, body)
++                    server?.send(.video,payload)
++                }
+                 if kind == .input {
+                     precondition(HRInput(body) == key)
+                     print("Remote loopback: authenticated frame and input round trip passed")
+@@ -76,6 +110,8 @@ import Network
+                 let link = HRLink(NWConnection(host:"127.0.0.1",port:port,using:HRLink.parameters(wifi:false)),host:false,pair:pair)
+                 viewer=link
+                 link.onReceive = { kind,body in
++                    if kind == .progress { viewer?.send(.setTimer, HRStandby.packet(321)) }
++                    if kind == .timer { precondition(HRStandby.decode(body) == 321) }
+                     if kind == .video {
+                         precondition(body==payload)
+                         viewer?.send(.input,key.packet)
