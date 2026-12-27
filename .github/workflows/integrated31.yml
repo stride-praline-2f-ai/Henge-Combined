@@ -179,7 +179,7 @@ jobs:
           cc -Wall -Wextra -Werror -std=c11 -Icore tests/pointer33.c -o "$RUNNER_TEMP/pointer33"
           "$RUNNER_TEMP/pointer33"
           sed -n '/^\/\/ Wheel33 begin/,/^\/\/ Wheel33 end/p' ios/Henge/Hardware.swift > "$RUNNER_TEMP/Axis33.swift"
-          swiftc -swift-version 5 -parse-as-library "$RUNNER_TEMP/Axis33.swift" tests/wheel33.swift -o "$RUNNER_TEMP/wheel33"
+          swiftc -swift-version 5 -parse-as-library "$RUNNER_TEMP/Axis33.swift" tests/wheel33.swift -lm -o "$RUNNER_TEMP/wheel33"
           "$RUNNER_TEMP/wheel33"
           bash tests/boot30_test.sh
           if [[ "$(uname -s)" == Darwin ]]; then python3 tests/ram30.py "$RUNNER_TEMP/snapshot29.c"; fi
@@ -682,7 +682,7 @@ jobs:
           cc -Wall -Wextra -Werror -std=c11 -Icore tests/pointer33.c -o "$RUNNER_TEMP/pointer33"
           "$RUNNER_TEMP/pointer33"
           sed -n '/^\/\/ Wheel33 begin/,/^\/\/ Wheel33 end/p' ios/Henge/Hardware.swift > "$RUNNER_TEMP/Axis33.swift"
-          swiftc -swift-version 5 -parse-as-library "$RUNNER_TEMP/Axis33.swift" tests/wheel33.swift -o "$RUNNER_TEMP/wheel33"
+          swiftc -swift-version 5 -parse-as-library "$RUNNER_TEMP/Axis33.swift" tests/wheel33.swift -lm -o "$RUNNER_TEMP/wheel33"
           "$RUNNER_TEMP/wheel33"
           bash tests/boot30_test.sh
           if [[ "$(uname -s)" == Darwin ]]; then python3 tests/ram30.py "$RUNNER_TEMP/snapshot29.c"; fi
