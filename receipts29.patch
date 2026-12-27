@@ -1,0 +1,561 @@
+diff --git a/Makefile b/Makefile
+index e39c8b9..dbe0132 100644
+--- a/Makefile
++++ b/Makefile
+@@ -63,9 +63,10 @@ $(B)/idream-keyboard.tar.gz: tools/keyboard.m tools/guest_http.h tools/package_k
+ 	env -u SDKROOT -u IPHONEOS_DEPLOYMENT_TARGET xcrun --sdk macosx clang -arch arm64 -mmacosx-version-min=12.0 -fobjc-arc -Wall -Wextra -O2 -framework AppKit -framework ApplicationServices $< -o $(B)/idream-keyboard
+ 	python3 -B tools/package_keyboard.py $(B)/idream-keyboard $@
+ 
+-$(B)/henge-touch-agent: tools/henge-touch-agent.swift tools/native-touch/*.swift
++$(B)/henge-touch-agent: tools/henge-touch-agent.swift tools/native-touch/*.swift tools/native-touch/receipt.c tools/native-touch/receipt.h host/touch_report.h
+ 	@mkdir -p $(B)
+-	env -u SDKROOT -u IPHONEOS_DEPLOYMENT_TARGET xcrun --sdk macosx swiftc -parse-as-library -target arm64-apple-macos15.0 -O tools/henge-touch-agent.swift tools/native-touch/*.swift -o $@
++	env -u SDKROOT -u IPHONEOS_DEPLOYMENT_TARGET xcrun --sdk macosx clang -target arm64-apple-macos15.0 -O2 -c tools/native-touch/receipt.c -o $(B)/receipt.o
++	env -u SDKROOT -u IPHONEOS_DEPLOYMENT_TARGET xcrun --sdk macosx swiftc -parse-as-library -target arm64-apple-macos15.0 -import-objc-header tools/native-touch/receipt.h -O tools/henge-touch-agent.swift tools/native-touch/*.swift $(B)/receipt.o -framework IOKit -o $@
+ 
+ $(B)/henge-touch-agent.tar.gz: $(B)/henge-touch-agent tools/package_native_touch.py
+ 	python3 tools/package_native_touch.py --binary $< --output $@
+diff --git a/host/native_touch.c b/host/native_touch.c
+index 8e6ba86..2bc5774 100644
+--- a/host/native_touch.c
++++ b/host/native_touch.c
+@@ -64,6 +64,10 @@ static struct {
+     double next_health, last_read;
+     int idle_pending, press_pending;
+     HvTouchHealth health;
++    struct {
++        uint32_t observer, token, key, seq, first, second;
++        double sent, reply, first_at, second_at;
++    } guest;
+     double sent_at, resume_at, last_input, paused_setup, last_keepalive;
+     double reuse_after[128], sample;
+     unsigned hz;
+@@ -93,6 +97,16 @@ void hv_native_touch_began(unsigned count, unsigned filtered) {
+ HvTouchHealth hv_native_touch_health(void) {
+     pthread_mutex_lock(&mutex);
+     HvTouchHealth h = panel.health;
++    double t = now();
++    h.mac_parked = panel.parked;
++    h.mac_monitor = panel.guest.observer && panel.guest.token == panel.challenge &&
++                    t - panel.guest.reply <= 1.25;
++    h.mac_missing = h.mac_monitor && panel.guest.second &&
++        t - panel.guest.second_at >= 1.5 && t - panel.guest.second_at <= 6 &&
++        panel.guest.reply >= panel.guest.second_at + 1.25 &&
++        status == HV_TOUCH_READY && !panel.parked && !panel.verifying &&
++        !queued && !panel.down.count && !panel.in_flight && !panel.retiring &&
++        !(panel.evidence & 64) && !panel.live_probe;
+     h.age = panel.last_read ? now() - panel.last_read : -1;
+     h.pending = panel.idle_pending || panel.reader_pending || panel.in_flight;
+     pthread_mutex_unlock(&mutex);
+@@ -191,6 +205,7 @@ static int recover_reader_locked(double t) {
+     panel.health.stalls++;
+     panel.sample = marker.sample = 0;
+     panel.scan += 2;
++    memset(&panel.guest, 0, sizeof panel.guest);
+     panel.verifying = 1;
+     panel.challenge = next_challenge();
+     started = t; taken = 0; picked = 0;
+@@ -322,6 +337,11 @@ static void pump_locked(void) {
+     if (!panel.down.count && next.count) {
+         panel.press_pending = 1;
+         panel.health.presses++;
++        if (v2) {
++            panel.guest.key = ((panel.scan & 65535u) << 8) | report[2];
++            panel.guest.seq = panel.health.presses;
++            panel.guest.sent = t;
++        }
+     }
+     panel.down = next;
+     panel.retiring = lifting;
+@@ -514,6 +534,7 @@ int hv_native_touch_park(void) {
+     }
+     if (ok && !panel.parked) {
+         fprintf(stderr, "hengevm: native touch: parked USB (epoch %u)\n", epoch);
++        memset(&panel.guest, 0, sizeof panel.guest);
+         panel.parked = 1;
+         panel.reader_pending = 0;
+         panel.sample = marker.sample = 0;
+@@ -575,6 +596,7 @@ int hv_native_touch_live_probe(void) {
+     int ok = enabled && status == HV_TOUCH_READY && panel.reader_verified &&
+              !panel.parked && !panel.down.count && !queued && !panel.in_flight && !panel.retiring;
+     if (ok) {
++        memset(&panel.guest, 0, sizeof panel.guest);
+         panel.challenge = panel.live_probe = next_challenge();
+         panel.probe_deadline = now() + 8;
+         panel.evidence &= ~224u;
+@@ -701,6 +723,47 @@ void hv_native_touch_report(uint32_t generation, int value) {
+ void hv_native_touch_report_info(uint32_t generation, int value, uint32_t evidence) {
+     hv_native_touch_ack(generation, value, evidence, 0);
+ }
++/* HID receipts are independent of a USB read or a helper heartbeat.
++   Older guests never send one and retain the original USB-only recovery.
++   Never wait on the helper from the input path. */
++void hv_native_touch_receipt(uint32_t generation, uint32_t challenge, uint32_t observer,
++                             uint32_t checked, uint32_t seen) {
++    pthread_mutex_lock(&mutex);
++    double t = now();
++    if (!enabled || generation != epoch || !(direct & ENHANCED) || !challenge ||
++        challenge != panel.challenge || panel.parked || status != HV_TOUCH_READY) goto done;
++    if (panel.guest.token != challenge || panel.guest.observer != observer ||
++        t - panel.guest.reply > 1.25) {
++        panel.guest.first = panel.guest.second = 0;
++        panel.guest.token = challenge;
++        panel.guest.observer = observer;
++        panel.guest.reply = t;
++        /* A new observer may have missed a gesture before it was scheduled. */
++        if (!seen) goto done;
++    }
++    if (!observer || checked != panel.guest.seq) goto done;
++    if (!checked || panel.press_pending) { panel.guest.reply = t; goto done; }
++    if (seen && seen != panel.guest.key) goto done;
++    panel.guest.reply = t;
++    if (seen && t - panel.guest.sent <= 2.5) {
++        panel.health.mac_confirmed = checked;
++        panel.guest.first = panel.guest.second = 0;
++    } else if (!seen && checked != panel.health.mac_confirmed &&
++               t - panel.guest.sent >= 0.25 && t - panel.guest.sent <= 2.0 &&
++               !panel.down.count && !queued && !panel.in_flight && !panel.retiring) {
++        if (!panel.guest.first || t - panel.guest.first_at > 8) {
++            panel.guest.first = checked;
++            panel.guest.first_at = t;
++            panel.guest.second = 0;
++        } else if (checked != panel.guest.first && !panel.guest.second) {
++            panel.guest.second = checked;
++            panel.guest.second_at = t;
++        }
++    }
++done:
++    pthread_mutex_unlock(&mutex);
++}
++
+ void hv_native_touch_ack(uint32_t generation, int value, uint32_t evidence, uint32_t challenge) {
+     pthread_mutex_lock(&mutex); expire_locked();
+     if (enabled && generation == epoch && value >= HV_TOUCH_READY && value <= HV_TOUCH_DEVICE) {
+@@ -785,10 +848,14 @@ size_t hv_native_touch_next(char *json, size_t capacity) {
+         fprintf(stderr, "hengevm: native touch: the Mac's companion took the command (epoch %u)\n", epoch);
+     }
+     if (panel.live_probe != panel.challenge || now() > panel.probe_deadline) panel.live_probe = 0;
++    char receipt[80] = {0};
++    if (enabled && (direct & ENHANCED) && !panel.parked)
++        snprintf(receipt, sizeof receipt, "\"receipt\":%u,\"press\":%u,",
++                 now() - panel.guest.sent <= 2.5 ? panel.guest.key : 0, panel.guest.seq);
+     size_t n = (size_t)snprintf(json, capacity,
+-        "{\"version\":1,\"epoch\":%u,\"enabled\":%s,\"usb\":%s,"
++        "{\"version\":1,\"epoch\":%u,\"enabled\":%s,\"usb\":%s,%s"
+         "\"challenge\":%u,\"restore\":%s,\"retained\":%s,\"integrated\":%s,\"probe\":%s,\"liveProbe\":%u,\"contacts\":[",
+-        epoch, enabled ? "true" : "false", usb.connect ? "true" : "false",
++        epoch, enabled ? "true" : "false", usb.connect ? "true" : "false", receipt,
+         enabled && direct ? panel.challenge : 0, panel.restoring ? "true" : "false",
+         enabled && (panel.reader_verified || panel.restoring) ? "true" : "false",
+         enabled && (direct & TRY_INTEGRATED) ? "true" : "false",
+diff --git a/host/native_touch.h b/host/native_touch.h
+index 0a6a2ad..a827af4 100644
+--- a/host/native_touch.h
++++ b/host/native_touch.h
+@@ -19,6 +19,8 @@ typedef struct {
+     uint32_t began, presses, reads, checks, stalls, filtered;
+     double age;
+     int pending;
++    uint32_t mac_confirmed; /* last gesture number matched, not a count */
++    int mac_monitor, mac_missing, mac_parked;
+ } HvTouchHealth;
+ void hv_native_touch_began(unsigned count, unsigned filtered);
+ HvTouchHealth hv_native_touch_health(void);
+@@ -41,6 +43,7 @@ int hv_native_touch_restore(unsigned saved_hz, unsigned requested_hz, int integr
+ int hv_native_touch_park(void);
+ int hv_native_touch_resume(void);
+ int hv_native_touch_agent_recent(void);
++void hv_native_touch_receipt(uint32_t epoch, uint32_t challenge, uint32_t observer, uint32_t checked, uint32_t seen);
+ void hv_native_touch_ack(uint32_t generation, int status, uint32_t evidence, uint32_t challenge);
+ int hv_native_touch_poll(void);
+ uint32_t hv_native_touch_epoch(void);
+diff --git a/host/share.c b/host/share.c
+index f9a3ba2..dfa6292 100644
+--- a/host/share.c
++++ b/host/share.c
+@@ -1458,17 +1458,22 @@ static int serve_henge(Conn *c, Request *r, size_t prefix_len) {
+         size_t length;
+         char *body = body_small(c, r, &length);
+         if (!body) return -1;
+-        unsigned generation, evidence = 0, challenge = 0;
++        unsigned generation, evidence = 0, challenge = 0, observer = 0, checked = 0, seen = 0;
++        int receipt = 0;
+         int status, used = 0;
+         int ok = sscanf(body, "%u %d %n", &generation, &status, &used) == 2 &&
+                  status >= HV_TOUCH_READY && status <= HV_TOUCH_DEVICE;
+         if (ok && status == HV_TOUCH_READY && body[used]) {
+             char extra;
+-            ok = (sscanf(body + used, "hid=%u ack=%u%c", &evidence, &challenge, &extra) == 2 ||
++            receipt = sscanf(body + used, "hid=%u ack=%u watch=%u checked=%u seen=%u%c",
++                             &evidence, &challenge, &observer, &checked, &seen, &extra) == 5;
++            ok = ((receipt && challenge && seen <= 0xffffff && (!seen || (observer && checked))) ||
++                  sscanf(body + used, "hid=%u ack=%u%c", &evidence, &challenge, &extra) == 2 ||
+                   sscanf(body + used, "hid=%u%c", &evidence, &extra) == 1) && evidence <= 255;
+         }
+         if (ok) {
+             hv_native_touch_ack(generation, status, evidence, challenge);
++            if (receipt) hv_native_touch_receipt(generation, challenge, observer, checked, seen);
+             if (status != HV_TOUCH_READY && body[used] && generation == hv_native_touch_epoch())
+                 hv_native_touch_reason(body + used);
+         }
+diff --git a/ios/Henge/NativeTouchSession.swift b/ios/Henge/NativeTouchSession.swift
+index c62f927..bb6ff7f 100644
+--- a/ios/Henge/NativeTouchSession.swift
++++ b/ios/Henge/NativeTouchSession.swift
+@@ -16,6 +16,7 @@ import Observation
+     private var nextAllowed: TimeInterval = 0
+ 
+     var hasMisses: Bool { firstMiss != nil }
++    var holding: Bool { downAt != nil }
+ 
+     func clear() {
+         downAt = nil
+@@ -61,6 +62,7 @@ final class NativeTouchSession {
+     static let autoKey = "idream.touch.autoRecovery"
+     let delivery = TouchDeliveryWatch()
+     private(set) var autoRefreshes = 0
++    private var nextMacRefresh: TimeInterval = 0
+ 
+     var requested = false {
+         didSet { defaults.set(requested, forKey: Self.key) }
+@@ -189,6 +191,7 @@ final class NativeTouchSession {
+ 
+     func beginBoot() {
+         autoRefreshes = 0
++        nextMacRefresh = 0
+         // A previous VM may have fallen back to the five-contact profile.
+         // Each boot negotiates from the saved preference, including after restart.
+         probePending = false
+@@ -353,6 +356,17 @@ final class NativeTouchSession {
+                 }
+             }
+         }
++        if ready && direct && enhanced && !resuming && !parked && !delivery.holding &&
++           now() >= nextMacRefresh && (defaults.object(forKey: Self.autoKey) as? Bool ?? true) &&
++           hv_native_touch_health().mac_missing != 0 {
++            nextMacRefresh = now() + 30
++            autoRefreshes += 1
++            probePending = false
++            changedRequest()
++            lastCheck = "Reconnecting after two gestures without Mac HID confirmation."
++            HengeLog.log("input", lastCheck)
++            return
++        }
+         if ready && direct && !resuming && delivery.hasMisses {
+             let allowed = defaults.object(forKey: Self.autoKey) as? Bool ?? true
+             if !allowed {
+diff --git a/ios/Henge/SessionView.swift b/ios/Henge/SessionView.swift
+index b4560e4..4018181 100644
+--- a/ios/Henge/SessionView.swift
++++ b/ios/Henge/SessionView.swift
+@@ -1918,7 +1918,21 @@ private struct TouchReaderStatus: View {
+                 Text("Finger or pencil starts \(h.began) · Filtered \(h.filtered)")
+                 Text("Gestures sent \(h.presses) · USB reads of first press \(h.reads)")
+                 Text("Idle checks read \(h.checks) · Stalls \(h.stalls)")
+-                Text("Counts cover this connection. USB reads do not confirm that an app acted on the touch.")
++                if h.mac_confirmed != 0 {
++                    Text("Last gesture confirmed by Mac HID #\(h.mac_confirmed)")
++                }
++                if h.mac_parked != 0 {
++                    Text(h.presses > h.mac_confirmed ? "Paused. Latest gesture unconfirmed by Mac HID." : "Mac HID checks paused.")
++                } else if h.mac_missing != 0 {
++                    Text("Mac HID has missed two gestures.").foregroundStyle(.orange)
++                } else if h.mac_monitor == 0 {
++                    Text("Mac HID confirmation unavailable. Requires the updated helper and V2.")
++                } else if h.presses > h.mac_confirmed {
++                    Text("Latest gesture unconfirmed by Mac HID.")
++                } else if h.presses == 0 {
++                    Text("Waiting for a real gesture.")
++                }
++                Text("A Mac HID receipt confirms input at the digitiser. Use the direct tap test to check AppKit.")
+                     .foregroundStyle(.secondary)
+             }
+             .font(.footnote.monospacedDigit())
+diff --git a/tests/test_mac_receipt.c b/tests/test_mac_receipt.c
+new file mode 100644
+index 0000000..6ab328c
+--- /dev/null
++++ b/tests/test_mac_receipt.c
+@@ -0,0 +1,79 @@
++/* Test the real report decoder and supervisor with a deterministic clock. */
++#include <assert.h>
++#include <time.h>
++static double instant = 100;
++static int fixture_time(clockid_t clock, struct timespec *t) {
++    (void)clock;
++    t->tv_sec = (time_t)instant;
++    t->tv_nsec = (long)((instant - t->tv_sec) * 1e9);
++    return 0;
++}
++#define clock_gettime fixture_time
++#include "../host/native_touch.c"
++#undef clock_gettime
++#define RECEIPT_FIXTURE 1
++#include "../tools/native-touch/receipt.c"
++static void reply(uint32_t seq, uint32_t seen) {
++    hv_native_touch_receipt(epoch, panel.challenge, receipt_observer(), seq, seen);
++}
++static void press(uint32_t seq, uint32_t key) {
++    panel.health.presses = panel.health.reads = seq;
++    panel.guest.key = key;
++    panel.guest.seq = seq;
++    panel.guest.sent = instant;
++    instant += 0.35;
++}
++int main(void) {
++    direct = DIRECT_USB | ENHANCED;
++    enabled = 1;
++    status = HV_TOUCH_READY;
++    panel.challenge = 76;
++    panel.reader_verified = 1;
++    samples.observer = 1234;
++    uint8_t report[HV_V2_BYTES] = {1,3,7};
++    report[HV_V2_SCAN] = 24;
++    report[HV_V2_COUNT] = 1;
++    uint32_t key = (24u << 8) | 7;
++    observe_report(report, 23, instant);
++    assert(!receipt_observer());
++    report[1] = 2;
++    observe_report(report, sizeof report, instant);
++    assert(receipt_observer() && !matched(key,instant));
++    reply(0,0);
++    report[1] = 3;
++    report[HV_V2_COUNT] = 0;
++    observe_report(report, sizeof report, instant);
++    assert(!matched(key,instant));
++    report[HV_V2_COUNT] = 1;
++    observe_report(report+1, sizeof report-1, instant);
++    assert(matched(key,instant)==key && !matched(key+1,instant) && !matched(key,instant+3));
++    press(1,key);
++    hv_native_touch_receipt(epoch+1,76,1234,1,key);
++    hv_native_touch_receipt(epoch,75,1234,1,key);
++    reply(2,key);reply(1,key+1);
++    assert(!hv_native_touch_health().mac_confirmed);
++    reply(1,matched(key,instant));
++    assert(hv_native_touch_health().mac_confirmed==1);
++    press(2,key+1);reply(2,0);reply(2,0);
++    assert(!hv_native_touch_health().mac_missing);
++    press(3,key+2);reply(3,0);
++    instant+=0.8; reply(3,0);
++    assert(!hv_native_touch_health().mac_missing);
++    instant+=0.8; reply(3,0);
++    assert(hv_native_touch_health().mac_missing);
++    panel.down.count = 1; assert(!hv_native_touch_health().mac_missing);
++    panel.down.count = 0; panel.parked = 1; assert(!hv_native_touch_health().mac_missing);
++    panel.parked = 0; reply(3,key+2);
++    assert(hv_native_touch_health().mac_confirmed==3 && !hv_native_touch_health().mac_missing);
++    press(4,key+3);reply(4,0);
++    press(5,key+4);reply(5,0);
++    instant += 1.6;
++    assert(!hv_native_touch_health().mac_missing && !hv_native_touch_health().mac_monitor);
++    samples.observer++;
++    reply(5,0);
++    assert(!hv_native_touch_health().mac_missing);
++    samples.live=0;
++    reply(5,0);
++    assert(!hv_native_touch_health().mac_monitor);
++    puts("PASS HID receipt, wrong/stale identity, USB-only misses, late match, held, parked, silence and observer restart");
++}
+diff --git a/tests/test_touch_resume_http.c b/tests/test_touch_resume_http.c
+index 2f46967..8716f8a 100644
+--- a/tests/test_touch_resume_http.c
++++ b/tests/test_touch_resume_http.c
+@@ -122,6 +122,11 @@ int main(void) {
+     snprintf(body,sizeof body,"%u 2 hid=31 ack=%u",e,fresh);
+     exchange(body,204);
+     assert(hv_native_touch_status()==HV_TOUCH_READY && hv_native_touch_evidence()==31);
++    snprintf(body,sizeof body,"%u 2 hid=31 ack=%u watch=111 checked=0 seen=0",e,fresh);
++    exchange(body,204);
++    assert(hv_native_touch_health().mac_monitor);
++    exchange("10 2 hid=31 ack=2 watch=1 checked=2 seen=1junk",400);
++    exchange("10 2 hid=31 ack=2 watch=0 checked=2 seen=1",400);
+     exchange("10 2 hid=31 ack=2oops",400);
+     hv_native_touch_enable(0);
+     e=hv_native_touch_enable_v2(1,0,120);
+diff --git a/tools/henge-touch-agent.swift b/tools/henge-touch-agent.swift
+index cbbdd3e..7e5beb5 100644
+--- a/tools/henge-touch-agent.swift
++++ b/tools/henge-touch-agent.swift
+@@ -39,6 +39,8 @@ private struct Command: Decodable {
+     let probe: Bool?
+     let liveProbe: UInt32?
+     let challenge: UInt32?
++    let receipt: UInt32?
++    let press: UInt32?
+     let restore: Bool?
+     let retained: Bool?
+     let contacts: [NativeTouchContact]
+@@ -216,7 +218,16 @@ private enum TouchAgent {
+                 if state.failure == 0, let device = state.device {
+                     let bits = device.evidence
+                     said = " hid=\(bits)"
+-                    if let nonce = command.challenge, nonce != 0 { said += " ack=\(nonce)" }
++                    if let nonce = command.challenge, nonce != 0 {
++                        said += " ack=\(nonce)"
++                        // Only negotiate on V2 hosts advertising this extension.
++                        if let key = command.receipt, let press = command.press {
++                            device.watch(nonce)
++                            let observer = receipt_observer()
++                            let seen = receipt_match(key)
++                            said += " watch=\(observer) checked=\(press) seen=\(seen)"
++                        }
++                    }
+                     if state.lastEvidence != bits {
+                         state.lastEvidence = bits
+                         diagnostic("HID evidence \(bits), direct AppKit tap \(bits & 32 != 0)")
+diff --git a/tools/native-touch/SystemNativeTouchDevice.swift b/tools/native-touch/SystemNativeTouchDevice.swift
+index b652a70..8601d7c 100644
+--- a/tools/native-touch/SystemNativeTouchDevice.swift
++++ b/tools/native-touch/SystemNativeTouchDevice.swift
+@@ -29,6 +29,7 @@ final class SystemNativeTouchDevice: NativeTouchDevice {
+     /// no touch; HengeTouch1 (Transport=USB, ...)").
+     var note: String { usb.note }
+     var evidence: UInt32 { usb.evidence }
++    func watch(_ challenge: UInt32) { if started && direct { usb.watch(challenge) } }
+     func showProbe(on display: CGDirectDisplayID) {
+         if started && direct { usb.showProbe(on: display) }
+     }
+diff --git a/tools/native-touch/USBTouchTransport.swift b/tools/native-touch/USBTouchTransport.swift
+index c5aa32b..278284b 100644
+--- a/tools/native-touch/USBTouchTransport.swift
++++ b/tools/native-touch/USBTouchTransport.swift
+@@ -110,7 +110,30 @@ private final class USBDisplayMapper {
+         return iterator
+     }
+ 
+-    func disarm() { hadServiceUUID = false; armed = false; binding = nil; evidence = 0 }
++    private var watching: UInt64?
++    private var watchChallenge: UInt32 = 0
++    private var nextAttempt: TimeInterval = 0
++
++    func disarm() {
++        receipt_close()
++        watching = nil
++        watchChallenge = 0
++        hadServiceUUID = false; armed = false; binding = nil; evidence = 0
++    }
++
++    func watch(_ challenge: UInt32) {
++        guard let binding, armed, challenge != 0 else { return }
++        let now = ProcessInfo.processInfo.systemUptime
++        if watching == binding.provider && watchChallenge == challenge &&
++            (receipt_observer() != 0 || now < nextAttempt) { return }
++        receipt_close()
++        watching = binding.provider
++        watchChallenge = challenge
++        nextAttempt = now + 15
++        visit("IOHIDDevice") { entry in
++            if id(entry) == binding.provider { receipt_open(entry, challenge) }
++        }
++    }
+ 
+     // A relaunched companion may observe the exact already-mapped service.
+     // Do not set properties or bind any new device on this path.
+@@ -264,6 +287,7 @@ final class USBTouchTransport {
+         probe?.show(on: display)
+     }
+     var evidence: UInt32 { mapper.evidence | (probe?.evidence ?? 0) }
++    func watch(_ challenge: UInt32) { if active { mapper.watch(challenge) } }
+ 
+     init(connection: GuestConnection, epoch: UInt32, integrated: Bool, test: Bool, retained: Bool = false) {
+         self.retained = retained
+diff --git a/tools/native-touch/receipt.c b/tools/native-touch/receipt.c
+new file mode 100644
+index 0000000..40b77d9
+--- /dev/null
++++ b/tools/native-touch/receipt.c
+@@ -0,0 +1,79 @@
++#include "receipt.h"
++#include <stddef.h>
++#include <string.h>
++#include "../../host/touch_report.h"
++
++/* Record only a short-lived scan time and contact ID. No positions, no
++   system event tap, no access to the keyboard, pointer or other screens. */
++static struct {
++    uint32_t observer;
++    int live;
++    unsigned next;
++    struct { uint32_t key; double at; } recent[256];
++} samples;
++
++static void observe_report(const uint8_t *p, size_t len, double t) {
++    if (len == HV_V2_BYTES && p[0] == 1) { p++; len--; }
++    if (len != HV_V2_BYTES - 1 || p[HV_V2_COUNT-1] > HV_V2_CONTACTS) return;
++    samples.live = 1;
++    if (!p[HV_V2_COUNT-1] || !(p[0] & 1) || !p[1] || p[1] > 127) return;
++    uint32_t scan = p[HV_V2_SCAN-1] | ((uint32_t)p[HV_V2_SCAN] << 8);
++    unsigned i = samples.next++ % 256;
++    samples.recent[i].key = (scan << 8) | p[1];
++    samples.recent[i].at = t;
++}
++
++static uint32_t matched(uint32_t key, double t) {
++    if (!key || !samples.live) return 0;
++    for (unsigned i = 0; i < 256; i++) {
++        double age = t - samples.recent[i].at;
++        if (samples.recent[i].key == key && age >= 0 && age <= 2) return key;
++    }
++    return 0;
++}
++uint32_t receipt_observer(void) { return samples.live ? samples.observer : 0; }
++
++#ifndef RECEIPT_FIXTURE
++#include <CoreFoundation/CoreFoundation.h>
++#include <IOKit/hid/IOHIDLib.h>
++#include <IOKit/hid/IOHIDDevice.h>
++#include <stdlib.h>
++#include <time.h>
++static uint8_t buffer[128];
++static IOHIDDeviceRef device;
++static uint32_t token;
++static double seconds(void) { return clock_gettime_nsec_np(CLOCK_MONOTONIC) / 1e9; }
++uint32_t receipt_match(uint32_t key) { return matched(key, seconds()); }
++static void on_input(void *ctx, IOReturn result, void *sender, IOHIDReportType type,
++                     uint32_t reportID, uint8_t *report, CFIndex length) {
++    (void)sender;
++    if (device && (uintptr_t)ctx == token && result == kIOReturnSuccess &&
++        type == kIOHIDReportTypeInput && reportID == 1 && report && length > 0)
++        observe_report(report, (size_t)length, seconds());
++    if (report == buffer) memset(buffer, 0, sizeof buffer);
++}
++void receipt_close(void) {
++    IOHIDDeviceRef old = device;
++    device = NULL;
++    token = 0;
++    if (old) {
++        IOHIDDeviceUnscheduleFromRunLoop(old, CFRunLoopGetMain(), kCFRunLoopDefaultMode);
++        IOHIDDeviceClose(old, kIOHIDOptionsTypeNone);
++        CFRelease(old);
++    }
++    memset(&samples, 0, sizeof samples);
++    memset(buffer, 0, sizeof buffer);
++}
++void receipt_open(uint32_t service, uint32_t challenge) {
++    receipt_close();
++    if (!service || !challenge) return;
++    IOHIDDeviceRef d = IOHIDDeviceCreate(kCFAllocatorDefault, service);
++    if (!d) return;
++    if (IOHIDDeviceOpen(d, kIOHIDOptionsTypeNone) != kIOReturnSuccess) { CFRelease(d); return; }
++    device = d;
++    token = challenge;
++    samples.observer = arc4random_uniform(UINT32_MAX) + 1;
++    IOHIDDeviceRegisterInputReportCallback(d, buffer, sizeof buffer, on_input, (void *)(uintptr_t)token);
++    IOHIDDeviceScheduleWithRunLoop(d, CFRunLoopGetMain(), kCFRunLoopDefaultMode);
++}
++#endif
+diff --git a/tools/native-touch/receipt.h b/tools/native-touch/receipt.h
+new file mode 100644
+index 0000000..f4bdf95
+--- /dev/null
++++ b/tools/native-touch/receipt.h
+@@ -0,0 +1,9 @@
++#ifndef IDREAM_RECEIPT_H
++#define IDREAM_RECEIPT_H
++#include <stdint.h>
++/* Called only on the companion's main run loop. One bound V2 panel. */
++void receipt_close(void);
++void receipt_open(uint32_t service, uint32_t challenge);
++uint32_t receipt_observer(void);
++uint32_t receipt_match(uint32_t key);
++#endif
