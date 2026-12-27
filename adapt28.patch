@@ -1,3 +1,540 @@
+diff --git a/core/direct.h b/core/direct.h
+index 300f3a1..49b6f84 100644
+--- a/core/direct.h
++++ b/core/direct.h
+@@ -325,8 +325,9 @@ static inline void dm_fill(HvCpu *cpu, uint64_t va, int el, const HvWalk *w, HvR
+            A hash collision affects cost only. Every permission still
+            comes from the current walk. */
+         uint16_t prior = d->displaced[idx];
+-        d->displaced[idx] = previous == HV_TLB_INVALID ? 0 : dm_fingerprint(previous + HV_TLB_ADJ);
+-        if (previous == HV_TLB_INVALID || previous == tag || prior != dm_fingerprint(va)) {
++        int intentionally_empty = hv_tlb_is_none(previous);
++        d->displaced[idx] = intentionally_empty ? 0 : dm_fingerprint(previous + HV_TLB_ADJ);
++        if (intentionally_empty || previous == tag || prior != dm_fingerprint(va)) {
+             d->skipped++;
+             return;
+         }
+diff --git a/devices/pvg_metal.m b/devices/pvg_metal.m
+index ab8d228..3278ba3 100644
+--- a/devices/pvg_metal.m
++++ b/devices/pvg_metal.m
+@@ -357,6 +357,7 @@ static HvFrame *new_frame(uint32_t w, uint32_t h) {
+ - (HvObject *)object:(uint32_t)ref task:(uint32_t)task;
+ - (id)get:(uint32_t)ref kind:(uint32_t)kind task:(uint32_t)task;
+ - (void)drawCursor;
++- (void)drawCursorLocked;
+ - (BOOL)hasDisplayLayer;
+ - (void)kickPresenter:(BOOL)fresh;
+ - (void)present:(uint64_t)mapping;
+@@ -3278,16 +3279,17 @@ static const uint8_t *half_to_byte(void) {
+         [self complain:@"pointer image unreadable"];
+         return;
+     }
+-    free(cursor);
+     MTLTextureDescriptor *ct = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm width:w height:h mipmapped:NO];
+     ct.storageMode = MTLStorageModeShared;
+     id<MTLTexture> glyph = [device newTextureWithDescriptor:ct];
+     [glyph replaceRegion:MTLRegionMake2D(0, 0, w, h) mipmapLevel:0 withBytes:bits bytesPerRow:(NSUInteger)stride];
+     os_unfair_lock_lock(&screen_lock);
++    uint8_t *oldCursor = cursor;
+     cursor = bits, cursor_w = w, cursor_h = h, cursor_stride = (uint32_t)stride, cursor_hot_x = hx, cursor_hot_y = hy;
+     cursor_tex = glyph;
+-    os_unfair_lock_unlock(&screen_lock);
+     if (getenv("HV_PVG_CURSOR_LOG")) fprintf(stderr, "pvgcursor glyph %ux%u hot %d,%d stride %u first alpha %u\n", w, h, hx, hy, (uint32_t)stride, bits[(size_t)(h / 2) * stride + (size_t)(w / 2) * 4 + 3]);
++    os_unfair_lock_unlock(&screen_lock);
++    free(oldCursor);
+     [self drawCursor];
+ }
+ 
+@@ -3304,6 +3306,12 @@ static const uint8_t *half_to_byte(void) {
+         [self screenChanged];
+         return;
+     }
++    os_unfair_lock_lock(&screen_lock);
++    [self drawCursorLocked];
++    os_unfair_lock_unlock(&screen_lock);
++}
++
++- (void)drawCursorLocked {
+     if (!frame || !base) return;
+     uint8_t *shown = frame->pixels;
+     uint32_t w = frame->w, h = frame->h;
+@@ -3632,7 +3640,7 @@ static NSString *const screen_shaders = @"#include <metal_stdlib>\n"
+                     // A monitor can connect before its first drawable is available.
+                     // Retry even if the guest is idle, but never poll a hidden target forever.
+                     drawable_retry_pending = YES;
+-                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC), presenter, ^{
++                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (drawable_retry_deadline - now > 1.8 ? 16 : 100) * NSEC_PER_MSEC), presenter, ^{
+                         os_unfair_lock_lock(&self->screen_lock);
+                         if (self->layer_generation == generation) {
+                             self->drawable_retry_pending = NO;
+@@ -3963,8 +3971,8 @@ void hv_pvg_metal_destroy(HvPvgMetal *m) {
+             free(r->base); r->base = NULL;
+             os_unfair_lock_lock(&r->screen_lock);
+             r->frame = nil;
+-            os_unfair_lock_unlock(&r->screen_lock);
+             free(r->cursor); r->cursor = NULL;
++            os_unfair_lock_unlock(&r->screen_lock);
+             free(cp.pend_src); cp.pend_src = NULL;
+             cp.on = 0;
+         });
+@@ -4012,7 +4020,8 @@ void hv_pvg_metal_submit(HvPvgMetal *m, HvPvgLite *lite, uint32_t ch, uint32_t *
+                     /* "May be thrown away": Apple's host only marks it purgeable, and the bytes stay
+                        until the system needs the memory. Here they just stay. */
+                 } else if (op == 0x20 && n >= 4) {
+-                    [r removeTask:args[0] >> 1];
++                    /* Only define (0x38) packs a flag into the task word. */
++                    [r removeTask:args[0]];
+                 } else {
+                     hv_pvg_lite_command(lite, cmd, len);
+                     if (op == 8 && n >= 16) {
+diff --git a/devices/virtio_blk.c b/devices/virtio_blk.c
+index 83b4d90..8a35267 100644
+--- a/devices/virtio_blk.c
++++ b/devices/virtio_blk.c
+@@ -11,17 +11,22 @@
+ #define F_RO (1ull << 5)
+ #define F_BLK_SIZE (1ull << 6)
+ #define F_FLUSH (1ull << 9)
++#define F_DISCARD (1ull << 13)
++#define F_WRITE_ZEROES (1ull << 14)
+ 
+ #define T_IN 0
+ #define T_OUT 1
+ #define T_FLUSH 4
+ #define T_GET_ID 8
++#define T_DISCARD 11
++#define T_WRITE_ZEROES 13
+ #define T_APPLE_BARRIER 0x10000
+ 
+ #define S_OK 0
+ #define S_IOERR 1
+ #define S_UNSUPP 2
+ 
++#define ZERO_SEGS 32
+ #define MAX_BYTES (256u << 20)
+ /* Each descriptor is a separate guest buffer, but their disk offsets are consecutive. */
+ static int seg_read(HvVirtioBlk *b, const HvVirtqElem *e, uint64_t disk_off, uint32_t len) {
+@@ -118,6 +123,36 @@ static int handle(HvVirtioBlk *b, HvVirtqElem *e, uint32_t type, uint32_t *writt
+     case T_FLUSH:
+         if (hv_disk_flush(b->disk) != 0) status = S_IOERR;
+         break;
++    case T_DISCARD:
++    case T_WRITE_ZEROES: {
++        /* Both read back as zeros here: the aux disk's panic store is "cleared" by
++           DumpPanic with DKIOCUNMAP, which becomes a discard, and an unmapped
++           store has to read as empty or the old panic is reported every boot. */
++        uint64_t feature = hdr.type == T_DISCARD ? F_DISCARD : F_WRITE_ZEROES;
++        if (!(v->features & v->driver_features & feature)) { status = S_UNSUPP; break; }
++        uint64_t n = readable(e) - sizeof hdr;
++        struct Range { uint64_t sector; uint32_t count, flags; } ranges[ZERO_SEGS];
++        if (!n || n > sizeof ranges || n % sizeof *ranges ||
++            hv_virtq_read(v, e, sizeof hdr, ranges, (uint32_t)n) != n) {
++            status = S_IOERR;
++            break;
++        }
++        /* Validate the entire snapshot before changing even one sector. */
++        uint64_t capacity = b->disk->size / 512, budget = MAX_BYTES / 512;
++        for (size_t i = 0; i < n / sizeof *ranges; ++i) {
++            struct Range r = ranges[i];
++            if (r.flags & ~(hdr.type == T_WRITE_ZEROES ? 1u : 0u)) { status = S_UNSUPP; break; }
++            if (r.sector > capacity || r.count > capacity - r.sector || r.count > budget) {
++                status = S_IOERR;
++                break;
++            }
++            budget -= r.count;
++        }
++        for (size_t i = 0; status == S_OK && i < n / sizeof *ranges; ++i)
++            if (hv_disk_zero(b->disk, ranges[i].sector * 512, (uint64_t)ranges[i].count * 512))
++                status = S_IOERR;
++        break;
++    }
+     case T_GET_ID: {
+         char id[20] = "hengevm-disk";
+         uint32_t n = data < 20 ? data : 20;
+@@ -340,7 +375,9 @@ HvVirtioBlk *hv_virtio_blk_create(HvMachine *m, HvPcie *bus, HvDisk *disk, int a
+     HvVirtioBlk *b = calloc(1, sizeof *b);
+     if (!b) return NULL;
+     HvVirtio *v = &b->vio;
+-    hv_virtio_init(v, m, 2, 0x010000, 1, F_SEG_MAX | F_BLK_SIZE | F_FLUSH | (disk->readonly ? F_RO : 0));
++    /* Discard and write-zeroes on the aux disk only, where the guest keeps its panic store. */
++    uint64_t zeroing = apple_variant == HV_VBLK_AUX && !disk->readonly ? F_DISCARD | F_WRITE_ZEROES : 0;
++    hv_virtio_init(v, m, 2, 0x010000, 1, F_SEG_MAX | F_BLK_SIZE | F_FLUSH | zeroing | (disk->readonly ? F_RO : 0));
+     v->dev = b;
+     v->notify = notify;
+     b->disk = disk;
+@@ -371,6 +408,14 @@ HvVirtioBlk *hv_virtio_blk_create(HvMachine *m, HvPcie *bus, HvDisk *disk, int a
+     memcpy(v->config + 12, &seg_max, 4);
+     memcpy(v->config + 20, &blk_size, 4);
+     memcpy(v->config + 34, &num_queues, 2);
++    if (zeroing) {
++        uint32_t max_sectors = capacity > MAX_BYTES / 512 ? MAX_BYTES / 512 : (uint32_t)capacity, segs = ZERO_SEGS, align = 1;
++        memcpy(v->config + 36, &max_sectors, 4); /* max_discard_sectors */
++        memcpy(v->config + 40, &segs, 4);        /* max_discard_seg */
++        memcpy(v->config + 44, &align, 4);       /* discard_sector_alignment */
++        memcpy(v->config + 48, &max_sectors, 4); /* max_write_zeroes_sectors */
++        memcpy(v->config + 52, &segs, 4);        /* max_write_zeroes_seg */
++    }
+     memcpy(v->config + 60, &apple_type, 4);
+     v->config_len = 96;
+     if (apple_variant) {
+diff --git a/devices/virtio_snd.c b/devices/virtio_snd.c
+index 8fff954..db72a55 100644
+--- a/devices/virtio_snd.c
++++ b/devices/virtio_snd.c
+@@ -40,6 +40,40 @@ static uint64_t now_ns(void) {
+     return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+ }
+ 
++/* A notification can arrive after teardown. It must never dereference the VM. */
++static _Atomic unsigned audio_route;
++void henge_vm_audio_kick(void) {
++    atomic_fetch_add(&audio_route, 1);
++}
++
++static void host_start(HvVirtioSnd *d) {
++    d->host_on = 0;
++    if (!d->backend.start) return;
++    if (d->backend.start(d->backend.opaque, d->channels, d->format, d->rate_hz) == 0) {
++        if (d->host_failures) fprintf(stderr, "hengevm: sound: the host's output plays again (after %u failed starts)\n", d->host_failures);
++        d->host_on = 1;
++        d->host_failures = 0;
++        return;
++    }
++    if (!d->host_failures) fprintf(stderr, "hengevm: sound: the host's output would not start; trying again\n");
++    d->host_failures++;
++    unsigned wait_s = d->host_failures < 4 ? 1 : d->host_failures < 10 ? 4 : 15;
++    d->host_retry_ns = now_ns() + (uint64_t)wait_s * 1000000000ull;
++}
++
++static void host_stop(HvVirtioSnd *d) {
++    if (d->host_on && d->backend.stop) d->backend.stop(d->backend.opaque);
++    d->host_on = 0;
++}
++
++static void restart_player(HvVirtioSnd *d) {
++    d->seen_route = atomic_load(&audio_route);
++    d->clock_start_ns = now_ns();
++    d->clock_start_consumed = atomic_load(&d->consumed);
++    d->host_failures = 0;
++    host_start(d);
++}
++
+ static unsigned format_bytes(unsigned f) {
+     return f == HV_VSND_FMT_S16 ? 2 : 4;
+ }
+@@ -166,10 +200,7 @@ static uint32_t control(HvVirtioSnd *d, const HvVirtqElem *e) {
+             if (!d->prepared) { status = S_BAD_MSG; break; }
+             if (!d->running) {
+                 d->running = 1;
+-                d->clock_start_ns = now_ns();
+-                d->clock_start_consumed = atomic_load(&d->consumed);
+-                if (d->backend.start && d->backend.start(d->backend.opaque, d->channels, d->format, d->rate_hz) != 0)
+-                    d->backend.start = NULL;
++                restart_player(d);
+             }
+         } else if (stream == 1) {
+             if (!d->rx_prepared) { status = S_BAD_MSG; break; }
+@@ -187,7 +218,7 @@ static uint32_t control(HvVirtioSnd *d, const HvVirtqElem *e) {
+         break;
+     case R_PCM_STOP:
+         if (stream == 0) {
+-            if (d->running && d->backend.stop) d->backend.stop(d->backend.opaque);
++            host_stop(d);
+             d->running = 0;
+         } else if (stream == 1) {
+             if (d->rx_running && d->rx_backend.stop) d->rx_backend.stop(d->rx_backend.opaque);
+@@ -198,7 +229,7 @@ static uint32_t control(HvVirtioSnd *d, const HvVirtqElem *e) {
+         break;
+     case R_PCM_RELEASE:
+         if (stream == 0) {
+-            if (d->running && d->backend.stop) d->backend.stop(d->backend.opaque);
++            host_stop(d);
+             d->running = 0;
+             d->prepared = 0;
+             for (; d->pcopy != d->ptail; d->pcopy++) d->pending_end[d->pcopy % HV_VSND_PENDING] = atomic_load(&d->written);
+@@ -320,8 +351,14 @@ uint32_t hv_virtio_snd_push(HvVirtioSnd *d, const void *buf, uint32_t len) {
+ void hv_virtio_snd_poll(HvVirtioSnd *d) {
+     if (!d) return;
+     HvVirtio *v = &d->vio;
++    if (d->running && d->seen_route != atomic_load(&audio_route)) {
++        host_stop(d);
++        restart_player(d);
++    } else if (d->running && !d->host_on && d->backend.start && now_ns() >= d->host_retry_ns) {
++        host_start(d);
++    }
+     /* Output pacing fallback when no host playback backend is active */
+-    if (d->running && !d->backend.start && d->frame_bytes) {
++    if (d->running && !d->host_on && d->frame_bytes) {
+         uint64_t now = now_ns();
+         uint64_t target = d->clock_start_consumed +
+                           (now - d->clock_start_ns) * d->rate_hz / 1000000000ull * d->frame_bytes;
+@@ -447,10 +484,8 @@ HvVirtioSnd *hv_virtio_snd_create(HvMachine *m, HvPcie *bus) {
+ 
+ void hv_virtio_snd_resume(HvVirtioSnd *d) {
+     if (!d) return;
+-    d->clock_start_ns = now_ns();
+-    d->clock_start_consumed = atomic_load(&d->consumed);
+-    if (d->running && d->backend.start && d->backend.start(d->backend.opaque, d->channels, d->format, d->rate_hz) != 0)
+-        d->backend.start = NULL;
++    d->host_on = 0;
++    if (d->running) restart_player(d);
+     if (d->rx_running && d->rx_backend.start)
+         d->rx_backend.start(d->rx_backend.opaque, d->rx_channels, d->rx_format, d->rx_rate_hz);
+ }
+diff --git a/devices/virtio_snd.h b/devices/virtio_snd.h
+index 75aa75a..2ab881f 100644
+--- a/devices/virtio_snd.h
++++ b/devices/virtio_snd.h
+@@ -30,6 +30,9 @@ typedef struct HvVirtioSnd {
+     unsigned channels, format, rate, frame_bytes, rate_hz;
+     uint32_t buffer_bytes, period_bytes;
+     int prepared, running;
++    int host_on;
++    unsigned host_failures, seen_route;
++    uint64_t host_retry_ns;
+     uint8_t *ring;
+     _Atomic uint64_t written, consumed;
+     uint64_t clock_start_ns, clock_start_consumed;
+diff --git a/host/audio_mac.c b/host/audio_mac.c
+index b8d29ea..1422ebe 100644
+--- a/host/audio_mac.c
++++ b/host/audio_mac.c
+@@ -63,13 +63,22 @@ static int start(void *opaque, unsigned channels, unsigned format, unsigned rate
+         cur_channels = channels, cur_format = format, cur_rate = rate_hz;
+     }
+     if (!unit_running && AudioOutputUnitStart(unit) == noErr) unit_running = 1;
+-    return unit_running ? 0 : -1;
++    if (unit_running) return 0;
++    AudioUnitUninitialize(unit);
++    AudioComponentInstanceDispose(unit);
++    unit = NULL;
++    return -1;
+ }
+ 
+ static void stop(void *opaque) {
+     (void)opaque;
+     if (unit && unit_running) AudioOutputUnitStop(unit); /* waits for the render callback to finish */
+     unit_running = 0;
++    if (unit) {
++        AudioUnitUninitialize(unit);
++        AudioComponentInstanceDispose(unit);
++        unit = NULL;
++    }
+ }
+ 
+ 
+diff --git a/host/disk.c b/host/disk.c
+index 3f3945a..9ba468b 100644
+--- a/host/disk.c
++++ b/host/disk.c
+@@ -134,6 +134,18 @@ int hv_disk_sync(HvDisk *d) {
+     return rc;
+ }
+ 
++int hv_disk_zero(HvDisk *d, uint64_t off, uint64_t len) {
++    static const uint8_t zeros[64 << 10];
++    if (d->readonly || off > d->size || len > d->size - off) return -1;
++    while (len) {
++        uint64_t n = len > sizeof zeros ? sizeof zeros : len;
++        if (hv_disk_write(d, off, zeros, n) != 0) return -1;
++        off += n;
++        len -= n;
++    }
++    return 0;
++}
++
+ /* HV_FLUSH: 0 fsync; 1 nothing here, what was written is safe in the host's cache as long as the
+    host runs; 2 fcntl(F_BARRIERFSYNC). */
+ int hv_disk_flush(HvDisk *d) {
+diff --git a/host/disk.h b/host/disk.h
+index 20aad5e..a42effa 100644
+--- a/host/disk.h
++++ b/host/disk.h
+@@ -23,6 +23,8 @@ uint64_t hv_disk_readv(HvDisk *d, uint64_t off, struct iovec *vec, int count);
+ /* Preflights the full range. Like readv, consumes scratch vectors on short I/O. */
+ uint64_t hv_disk_writev(HvDisk *d, uint64_t off, struct iovec *vec, int count);
+ int hv_disk_write(HvDisk *d, uint64_t off, const void *buf, uint64_t len);
++/* Make a range read back as zeros (a discard or write-zeroes request). */
++int hv_disk_zero(HvDisk *d, uint64_t off, uint64_t len);
+ int hv_disk_flush(HvDisk *d);
+ /* A lifecycle boundary always requests a file sync, regardless of the guest's flush policy. */
+ int hv_disk_sync(HvDisk *d);
+diff --git a/ios/Henge/HengeApp.swift b/ios/Henge/HengeApp.swift
+index c10fcfe..3a883b1 100644
+--- a/ios/Henge/HengeApp.swift
++++ b/ios/Henge/HengeApp.swift
+@@ -19,6 +19,7 @@ struct HengeApp: App {
+         // Without the guard, a brk no debugger answers kills the app instead of failing.
+         JITBootstrap.installTrapGuard()
+         try? AVAudioSession.sharedInstance().setCategory(.playback, options: [.mixWithOthers])
++        HengeAudio.shared.start()
+         Machines.shared.collectImports()
+         // The display question: does this iOS have Apple's paravirtualized graphics at all?
+         for path in ["/System/Library/Frameworks/ParavirtualizedGraphics.framework/ParavirtualizedGraphics",
+@@ -115,3 +116,79 @@ extension View {
+         navigationDestination(for: data, destination: destination)
+     }
+ }
++
++/// The Mac's sound on this device: the audio session it plays through, and what brings it back.
++///
++/// The engine plays the Mac's sound through RemoteIO (host/audio_mac.c). A phone call, Siri or an alarm
++/// interrupts that unit and iOS doesn't start it again; when iOS resets its media services the unit is
++/// gone for good. Either way the Mac's sound stayed silent until Henge was relaunched. Here the session is
++/// made active again and the engine is told to build a new player (henge_vm_audio_kick). The output
++/// (speaker, AirPods, the display's HDMI audio) is logged as it changes, so a device log says where the
++/// sound went.
++final class HengeAudio {
++    static let shared = HengeAudio()
++    private var observers: [NSObjectProtocol] = []
++
++    /// At launch, once.
++    func start() {
++        guard observers.isEmpty else { return }
++        let center = NotificationCenter.default
++        let session = AVAudioSession.sharedInstance()
++        observers.append(center.addObserver(forName: AVAudioSession.interruptionNotification, object: session, queue: .main) { [weak self] note in
++            self?.interrupted(note)
++        })
++        observers.append(center.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: session, queue: .main) { [weak self] _ in
++            HengeLog.log("audio", "media services were reset")
++            self?.comeBack()
++        })
++        observers.append(center.addObserver(forName: AVAudioSession.routeChangeNotification, object: session, queue: .main) { [weak self] note in
++            self?.routeChanged(note)
++        })
++    }
++
++    /// A Mac is starting: its sound needs the session active (RemoteIO won't start in an inactive one).
++    func activate() {
++        let session = AVAudioSession.sharedInstance()
++        do {
++            // Sharing owns the current category, including playAndRecord.
++            try session.setActive(true)
++            HengeLog.log("audio", "session active, output \(Self.describe(session.currentRoute)), \(Int(session.sampleRate)) Hz")
++        } catch {
++            HengeLog.log("audio", "session not active: \(error.localizedDescription)")
++        }
++    }
++
++    private func interrupted(_ note: Notification) {
++        guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
++              let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
++        switch type {
++        case .began:
++            HengeLog.log("audio", "interrupted")
++        case .ended:
++            HengeLog.log("audio", "interruption ended")
++            comeBack()
++        @unknown default:
++            break
++        }
++    }
++
++    private func routeChanged(_ note: Notification) {
++        guard let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
++              let reason = AVAudioSession.RouteChangeReason(rawValue: raw) else { return }
++        let route = AVAudioSession.sharedInstance().currentRoute
++        HengeLog.log("audio", "output now \(Self.describe(route)) (reason \(raw))")
++        // A new output, or the old one gone: a fresh player is made for whatever is current. RemoteIO
++        // usually follows on its own; this covers the times it stops instead (a display's audio going away).
++        if reason == .newDeviceAvailable || reason == .oldDeviceUnavailable { henge_vm_audio_kick() }
++    }
++
++    private func comeBack() {
++        activate()
++        henge_vm_audio_kick()
++    }
++
++    private static func describe(_ route: AVAudioSessionRouteDescription) -> String {
++        let outputs = route.outputs.map { "\($0.portName) (\($0.portType.rawValue))" }
++        return outputs.isEmpty ? "none" : outputs.joined(separator: ", ")
++    }
++}
+diff --git a/ios/Henge/InstallView.swift b/ios/Henge/InstallView.swift
+index e746d30..bd12316 100644
+--- a/ios/Henge/InstallView.swift
++++ b/ios/Henge/InstallView.swift
+@@ -380,6 +380,8 @@ struct InstallView: View {
+             .padding(.horizontal, 17)
+             .padding(.bottom, 10)
+             .frame(maxWidth: .infinity, alignment: .leading)
++            Text("Memory here applies to new Macs. Change an existing Mac’s memory in its settings while it is shut down.")
++                .font(.footnote).foregroundStyle(.secondary)
+             MemoryStatusView(ramMB: ramMB)
+                 .padding(.horizontal, 17)
+                 .padding(.bottom, 12)
+diff --git a/ios/Henge/Native/henge-vm.h b/ios/Henge/Native/henge-vm.h
+index 1f62cad..f869969 100644
+--- a/ios/Henge/Native/henge-vm.h
++++ b/ios/Henge/Native/henge-vm.h
+@@ -5,6 +5,7 @@
+ #include <stddef.h>
+ #include <stdint.h>
+ 
++void henge_vm_audio_kick(void);
+ void hv_power_gpu_enable(int on);
+ uint64_t hv_power_gpu_ns(void);
+ 
+diff --git a/tests/test_devices.c b/tests/test_devices.c
+index dbbae19..4e1b112 100644
+--- a/tests/test_devices.c
++++ b/tests/test_devices.c
+@@ -382,6 +382,32 @@ static void test_virtio_blk(HvDisk *aux) {
+     hv_virtio_blk_drain(board.aux_blk); /* requests complete on the worker thread */
+     check("unknown request UNSUPP", ram(status)[0], 2);
+     check("four requests used", used_idx(ring), 4);
++
++    /* Discard: DumpPanic clears the aux panic store with DKIOCUNMAP, and the
++       range must then read as zeros or the old panic is reported every boot. */
++    wr32(bar + 0x00, 0);
++    check("aux offers DISCARD and WRITE_ZEROES", rd32(bar + 0x04) & (3u << 13), 3u << 13);
++    check("max_discard_seg", rd32(bar + 0x2000 + 40), 32);
++    h[0] = 11;
++    h[2] = 0;
++    memcpy(ram(hdr), h, 16);
++    uint32_t range[4] = {9, 0, 1, 0}; /* sector 9 (low, high), 1 sector, no flags */
++    memcpy(ram(data), range, 16);
++    put_desc(ring, 0, hdr, 16, 1, 1);
++    put_desc(ring, 1, data, 16, 1, 2);
++    put_desc(ring, 2, status, 1, 2, 0);
++    offer(ring, 0);
++    wr16(bar + 0x3000, 0);
++    hv_virtio_blk_drain(board.aux_blk);
++    check("discard UNSUPP unless negotiated", ram(status)[0], 2);
++    board.aux_blk->vio.driver_features |= 3ull << 13;
++    offer(ring, 0);
++    wr16(bar + 0x3000, 0);
++    hv_virtio_blk_drain(board.aux_blk);
++    static const uint8_t zero[512];
++    hv_disk_read(aux, 9 * 512, back, 512);
++    check("discard status", ram(status)[0], 0);
++    check("discarded sector reads as zeros", memcmp(back, zero, 512), 0);
+     rd8(bar + 0x1000);
+ 
+     /* A split OUT request may put data after the header in the same descriptor. */
+diff --git a/tests/test_jit.c b/tests/test_jit.c
+index dafa8fb..7dec63f 100644
+--- a/tests/test_jit.c
++++ b/tests/test_jit.c
+@@ -37,6 +37,7 @@ int main(void) {
+         printf("machine init failed\n");
+         return 1;
+     }
++    m.heat_trace = 1;
+     /* The programs' own text is guest RAM at PA = host address, so ADR and
+        pointer values agree with the native run. */
+     hv_machine_add_ram(&m, (uint64_t)(uintptr_t)jit_programs_begin, jit_programs_finish - jit_programs_begin,
+@@ -134,6 +135,8 @@ int main(void) {
+         }
+         printf("with a 1 KB JIT region: %llu flushes\n", (unsigned long long)small.stats.block_flushes);
+     }
++    printf("JIT28 block placements=%llu emitted=%llu bytes hotRegionBytes=%zu\n",
++           (unsigned long long)m.placed_count28, (unsigned long long)m.placed_bytes28, (size_t)m.jit.used * 4);
+     printf("%zu programs x 2 seeds, %d failures, %d blocks translated\n", count, failed, m.nblocks);
+     return failed != 0;
+ }
 diff --git a/tests/test_mapper_order.py b/tests/test_mapper_order.py
 index 490a786..3347d7f 100644
 --- a/tests/test_mapper_order.py
