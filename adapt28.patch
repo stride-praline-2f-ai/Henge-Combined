@@ -85,7 +85,7 @@ index aa7307f..766f5ea 100644
     Each returns 1 if the block must leave. */
  int hv_sysreg_mrs(HvCpu *cpu, uint32_t insn, uint64_t pc);
 diff --git a/core/translate.c b/core/translate.c
-index c6a548f..e0f6650 100644
+index c6a548f..14d7d37 100644
 --- a/core/translate.c
 +++ b/core/translate.c
 @@ -8,6 +8,7 @@
@@ -118,7 +118,21 @@ index c6a548f..e0f6650 100644
      case SR(3, 3, 14, 0, 2): /* CNTVCT_EL0 */
      case SR(3, 3, 14, 0, 6): /* CNTVCTSS_EL0 */
      case SR(3, 3, 14, 0, 1): /* CNTPCT_EL0 */
-@@ -2349,7 +2365,10 @@ static int chunk_take(HvMachine *m, uint32_t hot, uint32_t cold, uint32_t **hot_
+@@ -2290,6 +2306,13 @@ int hv_branch_retarget(uint32_t *w, int64_t off) {
+         *w = (op & 0xfc000000) | (off & 0x3ffffff);
+         return 1;
+     }
++    /* Flat layout can chain a TBZ/TBNZ directly. Its imm14 ends before
++       the bit selector. Using an imm19 here changes the guest condition. */
++    if ((op & 0x7e000000) == 0x36000000) {
++        if (off < -(1 << 13) || off >= (1 << 13)) return 0;
++        patch_branch(w, off);
++        return 1;
++    }
+     if (off < -(1 << 18) || off >= (1 << 18)) return 0;
+     *w = (op & ~(0x7ffffu << 5)) | (uint32_t)(off & 0x7ffff) << 5;
+     return 1;
+@@ -2349,7 +2372,10 @@ static int chunk_take(HvMachine *m, uint32_t hot, uint32_t cold, uint32_t **hot_
          (size_t)(chunk.cold - chunk.hot) < (size_t)hot + cold) {
          size_t want = JIT_CHUNK_WORDS;
          if (want > m->jit.capacity) want = m->jit.capacity;
@@ -130,7 +144,7 @@ index c6a548f..e0f6650 100644
          if (needed > want) return -1;
          uint32_t *p = hv_jit_reserve(&m->jit, want);
          if (!p) {
-@@ -2359,7 +2378,7 @@ static int chunk_take(HvMachine *m, uint32_t hot, uint32_t cold, uint32_t **hot_
+@@ -2359,7 +2385,7 @@ static int chunk_take(HvMachine *m, uint32_t hot, uint32_t cold, uint32_t **hot_
          chunk.m = m, chunk.instance_id = m->instance_id, chunk.gen = gen;
          chunk.hot = p, chunk.cold = p + ((want + 1) & ~(size_t)1);
          chunk.islands = NULL;
@@ -847,10 +861,19 @@ index 79d53da..da514a9 100644
  static inline int panel_product(const char *name, uint8_t *data, uint32_t len, uint32_t *seen) {
      static const struct { const char *key; uint32_t flag, size, words[5]; } fields[] = {
 diff --git a/ios/Henge/EngineTuning.swift b/ios/Henge/EngineTuning.swift
-index a72c558..b881d62 100644
+index a72c558..d6df6b0 100644
 --- a/ios/Henge/EngineTuning.swift
 +++ b/ios/Henge/EngineTuning.swift
-@@ -64,6 +64,7 @@ enum EngineTuning {
+@@ -13,6 +13,8 @@ enum EngineTuning {
+         supportsM4Preset(model: Device.modelIdentifier, physicalBytes: ProcessInfo.processInfo.physicalMemory)
+     }
+ 
++    static let duoKey = "idream.duo.light28"
++    static var isDuo: Bool { Device.modelIdentifier == "iPhone19,4" }
+     static let directKey = "idream.perf.directRAM"
+     static let windowKey = "idream.perf.directWindowMiB"
+     static let orderKey = "idream.perf.directFirst"
+@@ -64,6 +66,7 @@ enum EngineTuning {
          let compact = (d.object(forKey: compact25Key) as? Bool) ?? true
          env["HV_EFFICIENCY27"] = ((d.object(forKey: efficiencyKey) as? Bool) ?? true) ? "1" : "0"
          env["HV_BROWSE25"] = adaptive && lightWork ? "1" : "0"
@@ -858,6 +881,22 @@ index a72c558..b881d62 100644
          env["HV_COMPACT"] = (d.object(forKey: shared28Key) as? Bool ?? true) ? "1" : "0"
          env["HV_COMPACT25"] = compact ? "1" : "0"
          env["HV_ADAPTIVE_HEAT"] = adaptive ? "1" : "0"
+@@ -127,6 +130,15 @@ enum EngineTuning {
+         if d.object(forKey: fastFlushKey) as? Bool == false { env["HV_FLUSH"] = "0" }
+ #endif
+         if d.bool(forKey: pCoreQosKey) { env["HV_QOS"] = "ui" }
++        // Session-only overrides. Keep machine settings and explicit developer overrides intact.
++        if isDuo && d.bool(forKey: duoKey) {
++            env.merge(["HV_HZ":"60", "HV_MOTION26":"0", "HV_ADAPTIVE_HEAT":"1",
++                       "HV_BROWSE25":"1", "HV_WFI_SPIN":"0", "HV_QUIET_CPU":"2",
++                       "HV_EVENT_BACKOFF":"1", "HV_EFFICIENCY27":"1", "HV_COMPACT25":"1",
++                       "HV_QOS":"init", "HV_DIRECT":"1", "HV_DIRECT_ORDER":"tlb",
++                       "HV_DIRECT_POLICY":"offset", "HV_DIRECT_MB":"256", "HV_DIRECT_STATS":"0",
++                       "HV_COMPACT_JIT_METADATA":"1"]) { _, profile in profile }
++        }
+         let docs = documents ?? FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+         // GPU command trace: on while Documents/trace-on exists (it is checked every frame, so it can be toggled live).
+         env["HV_PVG_TRACE_FILE"] = docs.appendingPathComponent("trace-on").path
 diff --git a/ios/Henge/Hardware.swift b/ios/Henge/Hardware.swift
 index 9a4296c..e7db09f 100644
 --- a/ios/Henge/Hardware.swift
@@ -1807,18 +1846,25 @@ index 39ab72b..6ddf84d 100644
          started = Date()
          var used = configuredMac
 diff --git a/ios/Henge/SettingsView.swift b/ios/Henge/SettingsView.swift
-index 2fd7fda..6d3e4b7 100644
+index 2fd7fda..587028d 100644
 --- a/ios/Henge/SettingsView.swift
 +++ b/ios/Henge/SettingsView.swift
-@@ -337,6 +337,7 @@ struct SettingsView: View {
+@@ -335,17 +335,25 @@ struct SettingsView: View {
+ }
+ 
  private struct LightWorkSettings: View {
++    @AppStorage(EngineTuning.duoKey) private var duoLight = false
      @AppStorage(EngineTuning.efficiencyKey) private var efficiency = true
      @AppStorage(EngineTuning.browseKey) private var lightWork = EngineTuning.m4Eligible
 +    @AppStorage("idream.archive28") private var archive28 = false
      @AppStorage(EngineTuning.shared28Key) private var shared28 = true
      @AppStorage(EngineTuning.compact25Key) private var compact = true
      var body: some View {
-@@ -344,8 +345,10 @@ private struct LightWorkSettings: View {
++        if EngineTuning.isDuo {
++            Toggle("Duo Light (experimental)", isOn: $duoLight)
++            Text("Keeps your display size, CPU count and RAM. Uses 60 Hz, adaptive scheduling, compact code and metadata, and a 256 MB offset cache range per CPU. Overrides individual performance settings until switched off. Fully shut down and restart the Mac to apply.").font(.caption)
++        }
+         Toggle("Build 27 CPU efficiency", isOn: $efficiency)
          Text("Reuse translated code, reduce shared counter writes and update timers separately from device polls. Turn off for comparison. Shut down and restart the Mac after changing this setting.").font(.caption)
          Toggle("Light workload scheduling", isOn: $lightWork)
          Text("Reduce polling during quiet periods. With adaptive scheduling, use worker demand to balance CPU priority. Sustained CPU pacing can slow background tasks.").font(.caption)
@@ -1960,6 +2006,39 @@ index dbbae19..4e1b112 100644
      rd8(bar + 0x1000);
  
      /* A split OUT request may put data after the header in the same descriptor. */
+diff --git a/tests/test_engine_tuning.swift b/tests/test_engine_tuning.swift
+index 0e64575..3b0c84c 100644
+--- a/tests/test_engine_tuning.swift
++++ b/tests/test_engine_tuning.swift
+@@ -1,7 +1,7 @@
+ import Foundation
+ 
+ enum Device {
+-    static let modelIdentifier = "test"
++    static var modelIdentifier = "test"
+     static var maxDisplayRefreshHz = 60
+ }
+ 
+@@ -176,6 +176,19 @@ struct EngineTuningTests {
+             expect(environment(key) == expected, "Restored custom preference " + key)
+         }
+ 
++        preferences.set(true, forKey: EngineTuning.duoKey)
++        EngineTuning.apply(defaults: preferences, documents: documents, eligible: false)
++        expect(environment("HV_DIRECT") == "0", "Duo preset cannot affect other hosts")
++        Device.modelIdentifier = "iPhone19,4"
++        EngineTuning.apply(defaults: preferences, documents: documents, eligible: false)
++        for (key, value) in ["HV_HZ":"60", "HV_MOTION26":"0","HV_DIRECT":"1","HV_DIRECT_POLICY":"offset",
++                             "HV_DIRECT_ORDER":"tlb","HV_DIRECT_MB":"256","HV_BROWSE25":"1",
++                             "HV_QUIET_CPU":"2","HV_WFI_SPIN":"0","HV_COMPACT_JIT_METADATA":"1"] {
++            expect(environment(key) == value, "Duo preset " + key)
++        }
++        preferences.set(false, forKey: EngineTuning.duoKey)
++        EngineTuning.apply(defaults: preferences, documents: documents, eligible: false)
++        expect(environment("HV_DIRECT_POLICY") == "alias" && environment("HV_DIRECT_MB") == "64", "Duo restores preferences")
+         print("Engine tuning: \(checks) checks passed")
+     }
+ }
 diff --git a/tests/test_exc.c b/tests/test_exc.c
 index 52bf4de..a1714fd 100644
 --- a/tests/test_exc.c
@@ -2023,10 +2102,33 @@ index 7a94a2e..2699c8a 100644
      assert(panel_product("partially-occluded-display",dst,4,&fields)==1 && fields==8);
      assert(panel_product("partially-occluded-display",dst,4,&fields)==0);
 diff --git a/tests/test_jit.c b/tests/test_jit.c
-index dafa8fb..30c9c6c 100644
+index dafa8fb..32aec42 100644
 --- a/tests/test_jit.c
 +++ b/tests/test_jit.c
-@@ -37,6 +37,8 @@ int main(void) {
+@@ -1,4 +1,5 @@
+ #include "harness.h"
++#include "translate.h"
+ 
+ #include <stdlib.h>
+ 
+@@ -31,12 +32,25 @@ static void at_el0(HvCpu *cpu) {
+ }
+ 
+ int main(void) {
++    for (unsigned bit = 0; bit < 64; bit++) for (unsigned nz = 0; nz < 2; nz++) {
++        uint32_t original = 0x36000001u | (nz << 24) | ((bit & 31) << 19) | ((bit >> 5) << 31);
++        const int deltas[] = {-8193, -8192, -1, 0, 1, 8191, 8192};
++        for (size_t k = 0; k < sizeof deltas / sizeof *deltas; k++) {
++            int delta = deltas[k];
++            uint32_t word = original;
++            int good = delta >= -8192 && delta < 8192;
++            if (hv_branch_retarget(&word, delta) != good ||
++                word != (original | (good ? ((uint32_t)delta & 0x3fff) << 5 : 0))) return 4;
++        }
++    }
+     setvbuf(stdout, NULL, _IONBF, 0);
+     static HvMachine m;
+     if (hv_machine_init(&m, 4 << 20) != 0) {
          printf("machine init failed\n");
          return 1;
      }
@@ -2035,7 +2137,7 @@ index dafa8fb..30c9c6c 100644
      /* The programs' own text is guest RAM at PA = host address, so ADR and
         pointer values agree with the native run. */
      hv_machine_add_ram(&m, (uint64_t)(uintptr_t)jit_programs_begin, jit_programs_finish - jit_programs_begin,
-@@ -134,6 +136,14 @@ int main(void) {
+@@ -134,6 +148,14 @@ int main(void) {
          }
          printf("with a 1 KB JIT region: %llu flushes\n", (unsigned long long)small.stats.block_flushes);
      }
