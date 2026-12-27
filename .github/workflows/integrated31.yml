@@ -195,7 +195,7 @@ jobs:
           git apply --whitespace=error ../overlay/performance37.patch
           echo "7d7510d6649d75d4a0b201522bb43a6dfd29973c4e530bd78c888eff9f2f0927  ../overlay/remote38.patch" | shasum -a 256 -c -
           git apply --whitespace=error ../overlay/remote38.patch
-          echo "34f3dae4fb98bb001e6ba0542dc3c729a1275749a1c8017f55e1a11d7a915100  ../overlay/stability39.patch" | shasum -a 256 -c -
+          echo "6984f83cf0720d3830fe2b5d60c30bb10bc8f3312faefe3321f0ae5c72f6cf9b  ../overlay/stability39.patch" | shasum -a 256 -c -
           git apply --whitespace=error ../overlay/stability39.patch
           cc -std=c11 -Wall -Wextra -Werror tests/test_remote_sound.c -o "$RUNNER_TEMP/sound38"
           "$RUNNER_TEMP/sound38"
@@ -758,7 +758,7 @@ jobs:
           git apply --whitespace=error ../overlay/performance37.patch
           echo "7d7510d6649d75d4a0b201522bb43a6dfd29973c4e530bd78c888eff9f2f0927  ../overlay/remote38.patch" | shasum -a 256 -c -
           git apply --whitespace=error ../overlay/remote38.patch
-          echo "34f3dae4fb98bb001e6ba0542dc3c729a1275749a1c8017f55e1a11d7a915100  ../overlay/stability39.patch" | shasum -a 256 -c -
+          echo "6984f83cf0720d3830fe2b5d60c30bb10bc8f3312faefe3321f0ae5c72f6cf9b  ../overlay/stability39.patch" | shasum -a 256 -c -
           git apply --whitespace=error ../overlay/stability39.patch
           cc -std=c11 -Wall -Wextra -Werror tests/test_remote_sound.c -o "$RUNNER_TEMP/sound38"
           "$RUNNER_TEMP/sound38"

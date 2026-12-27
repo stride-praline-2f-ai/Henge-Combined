@@ -1,3 +1,19 @@
+diff --git a/ios/Henge/EngineTuning.swift b/ios/Henge/EngineTuning.swift
+index 39c03b3..7e7f1e1 100644
+--- a/ios/Henge/EngineTuning.swift
++++ b/ios/Henge/EngineTuning.swift
+@@ -13,6 +13,11 @@ enum EngineTuning {
+         supportsM4Preset(model: Device.modelIdentifier, physicalBytes: ProcessInfo.processInfo.physicalMemory)
+     }
+ 
++    static let launchGuardKey = "idream.launchGuard39"
++    static func cacheMB39(_ requested: Int, physicalMiB: UInt64, m4: Bool, guardEnabled: Bool) -> Int {
++        physicalMiB < 10000 || (m4 && guardEnabled) ? min(requested, 1024) : requested
++    }
++
+     static let warmKey = "idream.plans30"
+     static let readAheadKey = "idream.readAhead30"
+     static let fastKey = "idream.fastSave30"
 diff --git a/ios/Henge/HengeApp.swift b/ios/Henge/HengeApp.swift
 index 6b3d284..91ed007 100644
 --- a/ios/Henge/HengeApp.swift
@@ -46,6 +62,29 @@ index ee01780..27ac120 100644
      }
  
      /// Use the same queue as background saves. A manual save completes before
+diff --git a/ios/Henge/JIT/JITBootstrap.swift b/ios/Henge/JIT/JITBootstrap.swift
+index 7ba2e9c..f676cd4 100644
+--- a/ios/Henge/JIT/JITBootstrap.swift
++++ b/ios/Henge/JIT/JITBootstrap.swift
+@@ -81,12 +81,12 @@ enum JITBootstrap {
+         let physMB = ProcessInfo.processInfo.physicalMemory >> 20
+         let stored = UserDefaults.standard.object(forKey: codeCacheKey) as? Int
+         let rawChoice = stored ?? defaultCodeCacheMB
+-        let chosen: Int
+-        if physMB < 10_000 && rawChoice > 1024 {
+-            HengeLog.log("jit", "capping stored codeCacheMB \(rawChoice) -> 1024 MB on \(physMB) MiB host to balance JIT capacity and guest RAM")
+-            chosen = 1024
+-        } else {
+-            chosen = rawChoice
++        // The high address reservations still exist during the initial UI transition.
++        // Leave room for UIKit even on an M4 with ample physical memory.
++        let chosen = EngineTuning.cacheMB39(rawChoice, physicalMiB: physMB, m4: EngineTuning.m4Eligible,
++            guardEnabled: UserDefaults.standard.object(forKey: EngineTuning.launchGuardKey) as? Bool ?? true)
++        if chosen != rawChoice {
++            HengeLog.log("jit", "Launch headroom: requested \(rawChoice) MiB, using \(chosen) MiB")
+         }
+         switch chosen {
+         case 1792: return 1792 << 20
 diff --git a/ios/Henge/ManualSessionAction.swift b/ios/Henge/ManualSessionAction.swift
 index 32666d7..e84adcd 100644
 --- a/ios/Henge/ManualSessionAction.swift
@@ -289,6 +328,56 @@ index e2ae499..7d38995 100644
                  InstantResume.suspend(current, ramMB: bootRAM, cpus: bootCPUs)
              }
          }
+diff --git a/ios/Henge/SettingsView.swift b/ios/Henge/SettingsView.swift
+index a99b7c3..95c2883 100644
+--- a/ios/Henge/SettingsView.swift
++++ b/ios/Henge/SettingsView.swift
+@@ -34,6 +34,7 @@ struct SettingsView: View {
+     @AppStorage(EngineTuning.wfiSpinKey) private var wfiSpin = false
+     @AppStorage(EngineTuning.superblocksKey) private var superblocks = true
+     @AppStorage(EngineTuning.compactJitMetadataKey) private var compactJitMetadata = (ProcessInfo.processInfo.physicalMemory < (10_000 << 20))
++    @AppStorage(EngineTuning.launchGuardKey) private var launchGuard = true
+     @AppStorage(JITBootstrap.codeCacheKey) private var codeCacheMB = JITBootstrap.defaultCodeCacheMB
+     @AppStorage(DeskAppearance.key) private var appearance = DeskAppearance.system
+     @AppStorage(InstantResume.key) private var instantResume = false
+@@ -192,6 +193,10 @@ struct SettingsView: View {
+                     QuietCPUSettings()
+                     LightWorkSettings()
+                     EfficiencyExperiments()
++                    if EngineTuning.m4Eligible {
++                        Toggle("Reserve memory for Mac startup", isOn: $launchGuard)
++                        Text("Limits the code cache to 1 GB on this iPad to leave space for the app. Larger caches may reduce recompilation. Restart iDream to apply.").font(.footnote).foregroundStyle(.secondary)
++                    }
+                     Picker(L10n.text("JIT Code Cache Size"), selection: $codeCacheMB) {
+                         Text("512 MB").tag(512)
+                         Text("768 MB").tag(768)
+@@ -200,6 +205,9 @@ struct SettingsView: View {
+                         Text("1.5 GB").tag(1536)
+                         Text("1.75 GB").tag(1792)
+                     }
++                    if EngineTuning.m4Eligible && launchGuard && codeCacheMB > 1024 {
++                        Text("Your larger selection is saved. The startup limit takes priority.").font(.caption)
++                    }
+                     Text(L10n.text("A larger code cache reduces recompilation and improves smoothness (requires restarting iDream); lower this if JIT fails to enable on lower-memory devices."))
+                         .font(.footnote).foregroundStyle(.secondary)
+                     Toggle(isOn: $compactJitMetadata) {
+diff --git a/tests/test_engine_tuning.swift b/tests/test_engine_tuning.swift
+index 5e5f542..a293495 100644
+--- a/tests/test_engine_tuning.swift
++++ b/tests/test_engine_tuning.swift
+@@ -13,6 +13,12 @@ enum HengeLog {
+ struct EngineTuningTests {
+     static func main() throws {
+         let suite = "com.henge.tests.tuning.\(UUID().uuidString)"
++        for mb in [512,768,1024,1280,1536,1792] {
++            precondition(EngineTuning.cacheMB39(mb, physicalMiB: 15416, m4: true, guardEnabled: true) == min(mb,1024))
++            precondition(EngineTuning.cacheMB39(mb, physicalMiB: 15416, m4: true, guardEnabled: false) == mb)
++            precondition(EngineTuning.cacheMB39(mb, physicalMiB: 11500, m4: false, guardEnabled: true) == mb)
++            precondition(EngineTuning.cacheMB39(mb, physicalMiB: 7644, m4: false, guardEnabled: false) == min(mb,1024))
++        }
+         let preferences = UserDefaults(suiteName: suite)!
+         let documents = FileManager.default.temporaryDirectory
+             .appendingPathComponent("ipac-tuning-test-\(UUID().uuidString)", isDirectory: true)
 diff --git a/tests/test_manual_session.swift b/tests/test_manual_session.swift
 index 51cde7b..40379c4 100644
 --- a/tests/test_manual_session.swift
