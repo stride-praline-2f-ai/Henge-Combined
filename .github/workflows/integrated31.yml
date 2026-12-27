@@ -178,7 +178,7 @@ jobs:
           git apply --whitespace=error ../overlay/interaction33.patch
           echo "18b2bcaaa99ec9b4ec04dc36645af565c455480e33268b8eff8ccd9a9daffd5c  ../overlay/boost34.patch" | shasum -a 256 -c -
           git apply --whitespace=error ../overlay/boost34.patch
-          echo "1cdb717e3431d0e647ea9b906e74478a1ddafff6cda70208db1a7a40e8492fe8  ../overlay/duo35.patch" | shasum -a 256 -c -
+          echo "6f3cebd1d492a126f42a89169bd2df9777a9f39d80b16f0066e6fb1c33cbf5ac  ../overlay/duo35.patch" | shasum -a 256 -c -
           git apply --whitespace=error ../overlay/duo35.patch
           python3 tests/test_audio28.py
           cc -Wall -Wextra -Werror -std=c11 -Icore tests/boost34.c -o "$RUNNER_TEMP/boost34"
@@ -698,7 +698,7 @@ jobs:
           git apply --whitespace=error ../overlay/interaction33.patch
           echo "18b2bcaaa99ec9b4ec04dc36645af565c455480e33268b8eff8ccd9a9daffd5c  ../overlay/boost34.patch" | shasum -a 256 -c -
           git apply --whitespace=error ../overlay/boost34.patch
-          echo "1cdb717e3431d0e647ea9b906e74478a1ddafff6cda70208db1a7a40e8492fe8  ../overlay/duo35.patch" | shasum -a 256 -c -
+          echo "6f3cebd1d492a126f42a89169bd2df9777a9f39d80b16f0066e6fb1c33cbf5ac  ../overlay/duo35.patch" | shasum -a 256 -c -
           git apply --whitespace=error ../overlay/duo35.patch
           python3 tests/test_audio28.py
           cc -Wall -Wextra -Werror -std=c11 -Icore tests/boost34.c -o "$RUNNER_TEMP/boost34"

@@ -318,7 +318,7 @@ index d10b9a7..7f41dd5 100644
                      next=mask!=0;
                  }
 diff --git a/ios/Henge/EngineTuning.swift b/ios/Henge/EngineTuning.swift
-index 0d1ed35..d2f3aaa 100644
+index 0d1ed35..f8a3fa8 100644
 --- a/ios/Henge/EngineTuning.swift
 +++ b/ios/Henge/EngineTuning.swift
 @@ -42,6 +42,12 @@ enum EngineTuning {
@@ -357,7 +357,7 @@ index 0d1ed35..d2f3aaa 100644
 +            env.merge(["HV_HZ":"60", "HV_MOTION26":"0", "HV_ADAPTIVE_HEAT":"1",
 +                       "HV_BROWSE25":"1", "HV_WFI_SPIN":"0", "HV_QUIET_CPU":"2",
 +                       "HV_EVENT_BACKOFF":"1", "HV_EFFICIENCY27":"1", "HV_COMPACT25":"1",
-+                       "HV_QOS":"init", "HV_DIRECT":"1", "HV_DIRECT_ORDER":"tlb",
++                       "HV_DIRECT":"1", "HV_DIRECT_ORDER":"tlb",
 +                       "HV_DIRECT_POLICY":"offset", "HV_DIRECT_MB":"256", "HV_DIRECT_STATS":"0",
 +                       "HV_COMPACT_JIT_METADATA":"1"]) { _, profile in profile }
 +        }
@@ -1155,7 +1155,7 @@ index 0000000..34b1ede
 +                   input=code,text=True,check=True)
 +    subprocess.run([exe],check=True)
 diff --git a/tests/test_engine_tuning.swift b/tests/test_engine_tuning.swift
-index 4d1ed99..a5a9a97 100644
+index 4d1ed99..32d7c25 100644
 --- a/tests/test_engine_tuning.swift
 +++ b/tests/test_engine_tuning.swift
 @@ -1,7 +1,7 @@
@@ -1167,7 +1167,7 @@ index 4d1ed99..a5a9a97 100644
      static var maxDisplayRefreshHz = 60
  }
  
-@@ -203,6 +203,26 @@ struct EngineTuningTests {
+@@ -203,6 +203,31 @@ struct EngineTuningTests {
              expect(environment(key) == expected, "Restored custom preference " + key)
          }
  
@@ -1178,6 +1178,11 @@ index 4d1ed99..a5a9a97 100644
 +        Device.modelIdentifier = "iPhone19,4"
 +        EngineTuning.apply(defaults: preferences, documents: documents, eligible: false)
 +        expect(environment("HV_DUO_COOL") == "1", "Default on Duo")
++        expect(environment("HV_QOS") == "init", "Duo default priority")
++        preferences.set(true, forKey: EngineTuning.pCoreQosKey)
++        EngineTuning.apply(defaults: preferences, documents: documents, eligible: false)
++        expect(environment("HV_QOS") == "ui" && environment("HV_POINTER33") == "1", "Duo honours cursor-aware boost")
++        preferences.set(false, forKey: EngineTuning.pCoreQosKey)
 +        for n in 1...8 {
 +            expect(EngineTuning.sessionCPUs(requested: n, memoryGB: 12, safeLimit: 4, allowAll: false, cool: true) == min(n, 3), "Cool ceiling")
 +        }
