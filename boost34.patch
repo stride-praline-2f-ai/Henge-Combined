@@ -1,0 +1,152 @@
+diff --git a/core/dispatch.c b/core/dispatch.c
+index df6346a81fb56a17b8ee02488771d007605e5bf2..fe81e3a312be7f09b84dbfc047e2db15b9d3b2ac 100644
+--- a/core/dispatch.c
++++ b/core/dispatch.c
+@@ -1,5 +1,6 @@
+ #include "dispatch.h"
+ #include "sustained.h"
++#include "interaction33.h"
+ #include <pthread/qos.h>
+ #include <time.h>
+ #include "direct.h"
+@@ -1175,9 +1176,17 @@ static int run_loop(HvCpu *cpu, int one) {
+            request after the load stays pending for the next checked exit. */
+         int kicked = (!m->efficiency27 || __atomic_load_n(&cpu->exit_req,__ATOMIC_RELAXED)) &&
+                      __atomic_exchange_n(&cpu->exit_req, 0, __ATOMIC_RELAXED) != 0;
+-        if ((kicked || initial) && (m->heat_trace || m->browse25 || m->quiet_mode || (m->adaptive_heat && m->boost_requested))) {
++        if ((kicked || initial) && (m->cursor_boost34 || m->heat_trace || m->browse25 || m->quiet_mode || (m->adaptive_heat && m->boost_requested))) {
+             int want = hv_reduce_boost(m->boost_requested, m->adaptive_heat, hv_heat_level());
+-            uint64_t stamp = (m->heat_trace || m->balance_boost || m->quiet_mode || m->browse25) ? mach_absolute_time() : 0;
++            uint64_t hover34 = m->cursor_boost34 && cpu->index ?
++                __atomic_load_n(&m->hover34,__ATOMIC_ACQUIRE) : 0;
++            uint64_t stamp = (m->cursor_boost34 || m->heat_trace || m->balance_boost || m->quiet_mode || m->browse25) ? mach_absolute_time() : 0;
++            /* Check on existing exits, not just half-second load samples.
++               Combine all reasons before applying a single QoS transition. */
++            if (!want && m->cursor_boost34 && cpu->index) {
++                uint64_t strong=__atomic_load_n(&m->last_input,__ATOMIC_ACQUIRE);
++                want = b34_hover(cpu->index,m->ncpus,m->boost_requested,m->cursor_boost34,stamp,hover34,strong);
++            }
+             if (m->heat_trace && !initial) {
+                 HvSustainedSample *s = &cpu->pc_state->sustained;
+                 /* Dispatcher samples, not elapsed time or retired instructions. */
+diff --git a/core/interaction33.h b/core/interaction33.h
+index b9a59d1598a47589656e797efa1b1a56a1b2e3c7..b52c50fe2744b35627b1eb8fe49efeb6d0b2c103 100644
+--- a/core/interaction33.h
++++ b/core/interaction33.h
+@@ -22,4 +22,13 @@ static inline unsigned b33_span(const uint64_t *off, unsigned left, unsigned iss
+            off[n] == off[n-1]+unit) n++;
+     return n;
+ }
++/* 24 MHz host timebase. Service stays fast. Keep an unbroken motion
++   burst from repeatedly changing QoS. A newer strong input cancels
++   the hold immediately, even when the two timestamps are equal. */
++static inline int b34_hover(unsigned cpu, unsigned cpus, int boost, int split,
++                            uint64_t now, uint64_t hover, uint64_t strong) {
++    if (!boost || !split || !cpu || cpu>=cpus || !hover || hover<=strong ||
++        now<hover || now-hover>=18000000ull) return 0;
++    return !strong || now-strong>=4800000ull;
++}
+ #endif
+diff --git a/core/machine.h b/core/machine.h
+index 065f54c78c72312f84ae5a6fee1c52577fc72bc8..b6c8901a8cb7584c005038514f8724e8c9182407 100644
+--- a/core/machine.h
++++ b/core/machine.h
+@@ -357,6 +357,9 @@ typedef struct HvMachine {
+     uint64_t jit_overflows; /* resets with an over-capacity reservation, counted once per reset */
+     struct Boot30 *boot30;
+     int restoring;
++    /* Host policy only. No guest register or snapshot dependency. */
++    int cursor_boost34;
++    uint64_t hover34;
+ } HvMachine;
+ 
+ static inline int hv_jit_metadata_compact_supported(const HvJitRegion *jit) {
+diff --git a/host/vm.c b/host/vm.c
+index dc355944a1bd46ba63e780c93e6b31074ad67a19..d10b9a79ae4f7f94def3842936dba0bff62094b0 100644
+--- a/host/vm.c
++++ b/host/vm.c
+@@ -246,7 +246,9 @@ static void note_input(void) {
+ }
+ static void note_move33(void) {
+     if (b33_strong(atomic_load(&split33),atomic_load(&buttons33),0,0)) { note_input(); return; }
+-    atomic_store(&last_pointer33,mach_absolute_time());
++    uint64_t tick=mach_absolute_time();
++    atomic_store(&last_pointer33,tick);
++    if (m.cursor_boost34) __atomic_store_n(&m.hover34,tick,__ATOMIC_RELEASE);
+     if (m.heat_trace) atomic_fetch_add(&pointer33,1);
+     wake_service33();
+ }
+@@ -451,6 +453,9 @@ int hv_vm_create(const HvVmConfig *c, char *err, size_t errlen) {
+     const char *pointer_mode33=getenv("HV_POINTER33");
+     atomic_store(&split33, !pointer_mode33 || strcmp(pointer_mode33,"0")!=0);
+ #endif
++    m.cursor_boost34=atomic_load(&split33) && m.boost_requested && ncpus>1;
++    __atomic_store_n(&m.hover34,0,__ATOMIC_RELEASE);
++    fprintf(stderr,"iDream cursor boost guard=%d requested=%d\n",m.cursor_boost34,m.boost_requested);
+     atomic_store(&content33,0);
+     atomic_store(&last_pointer33,0);
+     atomic_store(&pointer33,0);
+diff --git a/ios/Henge/SessionView.swift b/ios/Henge/SessionView.swift
+index 138dd3a1138e54d7742ec3ac397632ebbbba1be7..1d3804a47b7f3f2ece15a8d87c9b15a274a772f8 100644
+--- a/ios/Henge/SessionView.swift
++++ b/ios/Henge/SessionView.swift
+@@ -2055,6 +2055,7 @@ private struct SessionPolicy31: View {
+             LabeledContent("Panel ceiling", value: value("HV_HZ") + " Hz")
+             LabeledContent("Adaptive presentation", value: flag("HV_MOTION26"))
+             LabeledContent("Efficient cursor movement", value: flag("HV_POINTER33"))
++            LabeledContent("CPU boost requested", value: value("HV_QOS") == "ui" ? "On" : "Off")
+             LabeledContent("Light workload", value: flag("HV_BROWSE25"))
+             LabeledContent("Thermal scheduling", value: flag("HV_ADAPTIVE_HEAT"))
+             LabeledContent("CPU efficiency", value: flag("HV_EFFICIENCY27"))
+diff --git a/ios/Henge/SettingsView.swift b/ios/Henge/SettingsView.swift
+index cc377ba2bf4094ce1a6fd70f68d11906d9369a6b..a157db876d176f48ddbfafcdbf3864ca4c52b873 100644
+--- a/ios/Henge/SettingsView.swift
++++ b/ios/Henge/SettingsView.swift
+@@ -161,7 +161,7 @@ struct SettingsView: View {
+                     }
+                     .pickerStyle(.segmented)
+                     Toggle("Efficient cursor movement", isOn: $pointer33)
+-                    Text("Keep plain pointer motion separate from CPU boost and desktop animation. Clicks, drags, scrolling and touch keep their normal priority. Restart the Mac to apply.").font(.caption)
++                    Text("With CPU boost enabled, keep the device service CPU boosted during pointer movement and relax secondary CPU priority. Clicks, drags, scrolling and touch end this limit. Thermal protection still applies. Restart the Mac to apply.").font(.caption)
+                     Toggle("Adaptive thermal scheduling", isOn: $adaptiveHeat)
+                     Text("At Fair or higher, pause CPU boost and idle polling and park long waits. The display setting stays unchanged. Restart the virtual Mac to apply.").font(.caption)
+                     PowerControls()
+diff --git a/tests/boost34.c b/tests/boost34.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..09984e6d149f2f27b523fcde0f57dfc19add1ab0
+--- /dev/null
++++ b/tests/boost34.c
+@@ -0,0 +1,33 @@
++#include "interaction33.h"
++#include "sustained.h"
++#include <assert.h>
++#include <stdio.h>
++int main(void) {
++    const uint64_t start=2400000000ull;
++    for (unsigned n=1;n<=8;n++) {
++        unsigned changes=0;
++        for (unsigned cpu=0;cpu<n;cpu++) {
++            int reduced=0;
++            uint64_t hover=start;
++            for (unsigned i=0;i<5000;i++) {
++                uint64_t t=start+i*24000ull;
++                if (!(i%8)) hover=t;
++                int want=b34_hover(cpu,n,1,1,t,hover,start-24000000);
++                assert(want==(cpu!=0));
++                changes+=want!=reduced;
++                reduced=want;
++                assert(!b34_hover(cpu,n,1,1,t,hover,t));
++                assert(!b34_hover(cpu,n,1,0,t,hover,0));
++                assert(!b34_hover(cpu,n,0,1,t,hover,0));
++            }
++            assert(!b34_hover(cpu,n,1,1,hover+18000000,hover,0));
++            assert(!b34_hover(cpu,n,1,1,hover-1,hover,0));
++        }
++        assert(changes==n-1);
++    }
++    assert(!b34_hover(1,8,1,1,start,start,start-4799999));
++    assert(b34_hover(1,8,1,1,start,start,start-4800000));
++    assert(hv_reduce_boost(1,1,1) && hv_reduce_boost(1,1,2));
++    assert(!b34_hover(4,8,1,1,start,0,0));
++    puts("Boost34 PASS 1-8 vCPUs, 5000 ticks, one entry per secondary, service priority, strong input, expiry, opt-out, thermal override");
++}
