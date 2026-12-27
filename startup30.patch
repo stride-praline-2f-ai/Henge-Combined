@@ -375,7 +375,7 @@ index 0000000..4e3bb75
 +}
 +#endif
 diff --git a/host/snapshot.c b/host/snapshot.c
-index feaae32..9aa87c6 100644
+index feaae32..9eacf4c 100644
 --- a/host/snapshot.c
 +++ b/host/snapshot.c
 @@ -23,6 +23,7 @@
@@ -492,7 +492,7 @@ index feaae32..9aa87c6 100644
      uint32_t nchunks = (uint32_t)((ram->size + CHUNK_BYTES - 1) / CHUNK_BYTES);
      RamHdr rh = {ram->pa, ram->size, CHUNK_PAGES, nchunks};
      w_raw(w, &(SecHdr){TAG('R', 'A', 'M', ' '), 0, sizeof rh}, sizeof(SecHdr));
-@@ -337,7 +393,7 @@ static int save_ram(W *w, HvRam *ram, uint64_t *stored_pages, int file_backed) {
+@@ -337,17 +393,19 @@ static int save_ram(W *w, HvRam *ram, uint64_t *stored_pages, int file_backed) {
      void (^pack)(Slot *, uint32_t, uint32_t) = ^(Slot *sl, uint32_t first, uint32_t n) {
          dispatch_group_async(packing, q, ^{
              double t0 = mono();
@@ -501,7 +501,12 @@ index feaae32..9aa87c6 100644
              packed += mono() - t0;
          });
      };
-@@ -348,6 +404,7 @@ static int save_ram(W *w, HvRam *ram, uint64_t *stored_pages, int file_backed) {
+     uint32_t n0 = nchunks < BATCH ? nchunks : BATCH;
+-    if (n0) pack(set[0], 0, n0);
++    if (superseded()) w->err = ECANCELED;
++    if (n0 && !w->err) pack(set[0], 0, n0);
+     int cur = 0;
+     for (uint32_t first = 0; first < nchunks && !w->err; first += BATCH, cur ^= 1) {
          uint32_t n = nchunks - first < BATCH ? nchunks - first : BATCH;
          double t0 = mono();
          dispatch_group_wait(packing, DISPATCH_TIME_FOREVER);
@@ -509,7 +514,7 @@ index feaae32..9aa87c6 100644
          double t1 = mono();
          uint32_t next = first + BATCH;
          if (next < nchunks) pack(set[cur ^ 1], next, nchunks - next < BATCH ? nchunks - next : BATCH);
-@@ -360,12 +417,18 @@ static int save_ram(W *w, HvRam *ram, uint64_t *stored_pages, int file_backed) {
+@@ -360,12 +418,18 @@ static int save_ram(W *w, HvRam *ram, uint64_t *stored_pages, int file_backed) {
              at[k] = pos;
              pos += sizeof sl[k].h + sl[k].h.bytes;
              *stored_pages += sl[k].h.stored;
@@ -529,7 +534,7 @@ index feaae32..9aa87c6 100644
              size_t want = v[0].iov_len + v[1].iov_len, done = 0;
              while (done < want) {
                  ssize_t got = pwritev(fd, v, v[1].iov_len ? 2 : 1, (off_t)(atp[k] + done));
-@@ -393,26 +456,93 @@ static int save_ram(W *w, HvRam *ram, uint64_t *stored_pages, int file_backed) {
+@@ -393,26 +457,93 @@ static int save_ram(W *w, HvRam *ram, uint64_t *stored_pages, int file_backed) {
      return w->err ? -1 : 0;
  }
  
@@ -636,7 +641,7 @@ index feaae32..9aa87c6 100644
      RamHdr rh;
      if (r_section(r, TAG('R', 'A', 'M', ' '), &rh, sizeof rh)) return -1;
      uint32_t nchunks = (uint32_t)((ram->size + CHUNK_BYTES - 1) / CHUNK_BYTES);
-@@ -435,11 +565,15 @@ static int load_ram(R *r, HvRam *ram) {
+@@ -435,11 +566,15 @@ static int load_ram(R *r, HvRam *ram) {
          Slot *sl = set[cur];
          double t0 = mono();
          for (uint32_t k = 0; k < n; k++) {
@@ -654,7 +659,7 @@ index feaae32..9aa87c6 100644
          }
          read_secs += mono() - t0;
          dispatch_group_wait(unpacking, DISPATCH_TIME_FOREVER); /* the other set is free again */
-@@ -447,7 +581,7 @@ static int load_ram(R *r, HvRam *ram) {
+@@ -447,7 +582,7 @@ static int load_ram(R *r, HvRam *ram) {
          dispatch_group_async(unpacking, q, ^{
              double t1 = mono();
              dispatch_apply(n, q, ^(size_t k) {
@@ -663,7 +668,7 @@ index feaae32..9aa87c6 100644
              });
              unpacked += mono() - t1;
          });
-@@ -650,23 +784,39 @@ int hv_snapshot_save(const char *path, const char *ident, char *err, size_t errl
+@@ -650,23 +785,39 @@ int hv_snapshot_save(const char *path, const char *ident, char *err, size_t errl
          if (s.cntp_ctl & 1) fprintf(stderr, "hengevm: snapshot: cpu %d has its physical timer on (host counter based)\n", i);
      }
      save_devices(&w, b);
@@ -705,7 +710,7 @@ index feaae32..9aa87c6 100644
      fprintf(stderr, "hengevm: snapshot: saved %d CPUs and %llu MB of RAM (%llu pages with data) in %llu MB, %.2f s "
                      "(compressing %.2f s alongside writing %.2f s; %.2f s waiting for compression)\n", ncpus, (unsigned long long)(b->ram_size >> 20),
              (unsigned long long)stored, (unsigned long long)(t.total >> 20), secs, pack_secs, write_secs, wait_secs);
-@@ -744,8 +894,11 @@ int hv_snapshot_restore(const char *path, const char *ident, char *err, size_t e
+@@ -744,8 +895,11 @@ int hv_snapshot_restore(const char *path, const char *ident, char *err, size_t e
      void *display = NULL;
      uint64_t display_len = 0;
      if (!bad) bad = load_devices(&r, b, &display, &display_len);
@@ -718,7 +723,7 @@ index feaae32..9aa87c6 100644
      Trailer t;
      if (!bad) bad = r_raw(&r, &t, sizeof t) || t.tag != TAG('E', 'N', 'D', ' ');
      free(r.buf);
-@@ -763,6 +916,8 @@ int hv_snapshot_restore(const char *path, const char *ident, char *err, size_t e
+@@ -763,6 +917,8 @@ int hv_snapshot_restore(const char *path, const char *ident, char *err, size_t e
      hv_gicv3_update(b->gic);
      if (b->snd) hv_virtio_snd_resume(b->snd);
      clock_gettime(CLOCK_MONOTONIC, &t1);
@@ -953,7 +958,7 @@ index 7934d25..6167db4 100644
      /// Legacy callers use whole GB; new controls preserve the detected MB value.
      static var suggestedRAMGB: Int {
 diff --git a/ios/Henge/InstantResume.swift b/ios/Henge/InstantResume.swift
-index aa181a3..dc69a2f 100644
+index aa181a3..a453785 100644
 --- a/ios/Henge/InstantResume.swift
 +++ b/ios/Henge/InstantResume.swift
 @@ -96,6 +96,7 @@ enum InstantResume {
@@ -996,11 +1001,12 @@ index aa181a3..dc69a2f 100644
                  clearManual(mac)
                  let bytes = (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? Int64) ?? 0
                  HengeLog.log("resume", "saved the Mac in \(took) s (\(ByteText.string(UInt64(max(bytes, 0)))))")
-@@ -142,11 +146,12 @@ enum InstantResume {
+@@ -142,14 +146,16 @@ enum InstantResume {
      /// Back in the foreground before iOS closed Henge (or active again after a moment inactive): the saved file, if
      /// any, is out of date the moment the Mac runs on.
      static func cameBack(_ mac: VirtualMac, finished: @escaping () -> Void) {
 +        let ticket = henge_auto_ticket()
++        let requestTime = ProcessInfo.processInfo.systemUptime
          let generation = henge_vm_generation()
          queue.async {
              // The UI can be active while the serial save is still running.
@@ -1009,12 +1015,40 @@ index aa181a3..dc69a2f 100644
 +            guard henge_vm_generation() == generation, henge_auto_current(ticket) != 0, henge_vm_state() == 4 else { return }
              if henge_vm_continue() == 0 {
                  discardConsumed(for: mac)
-                 HengeLog.log("resume", "back: the Mac runs on")
+-                HengeLog.log("resume", "back: the Mac runs on")
++                HengeLog.log("resume", String(format: "warm return to running %.3f s", ProcessInfo.processInfo.systemUptime - requestTime))
+             } else {
+                 HengeLog.log("resume", "back: the Mac could not run on; saved snapshot retained")
+             }
+@@ -174,6 +180,7 @@ enum InstantResume {
+     /// releasing RAM, and never takes the destructive forceStop path.
+     static func manual(_ action: ManualSessionAction, mac: VirtualMac, ramMB: UInt64, cpus: Int,
+                        completion: @escaping (ManualSessionAction.Outcome) -> Void) {
++        _ = henge_auto_ticket()
+         let generation = henge_vm_generation()
+         let path = file(for: mac).path
+         let identity = ident(for: mac, ramMB: ramMB, cpus: cpus)
+@@ -219,6 +226,7 @@ enum InstantResume {
+     }
+ 
+     static func forceStop(_ mac: VirtualMac) {
++        _ = henge_auto_ticket()
+         let generation = henge_vm_generation()
+         queue.async {
+             let state = henge_vm_state()
 diff --git a/ios/Henge/Native/henge-vm.c b/ios/Henge/Native/henge-vm.c
-index 4b978af..aac3ea3 100644
+index 4b978af..c2d19e2 100644
 --- a/ios/Henge/Native/henge-vm.c
 +++ b/ios/Henge/Native/henge-vm.c
-@@ -19,6 +19,7 @@
+@@ -9,6 +9,7 @@
+ #include <os/proc.h>
+ #include <TargetConditionals.h>
+ #include <stdio.h>
++#include <time.h>
+ #include <pthread.h>
+ #include <stdatomic.h>
+ #include <stdlib.h>
+@@ -19,6 +20,7 @@
  #include "net_slirp.h"
  #include "dns_proxy.h"
  #include "vm.h"
@@ -1022,7 +1056,7 @@ index 4b978af..aac3ea3 100644
  #include "install.h"
  #include "snapshot.h"
  #include "audio_mac.h"
-@@ -196,6 +197,16 @@ int henge_vm_pause(char *err, size_t errlen) {
+@@ -196,6 +198,16 @@ int henge_vm_pause(char *err, size_t errlen) {
      return 0;
  }
  
@@ -1039,7 +1073,7 @@ index 4b978af..aac3ea3 100644
  int henge_vm_save(const char *path, const char *ident, char *err, size_t errlen) {
      pthread_rwlock_rdlock(&api_lock);
      if (state != 4) {
-@@ -225,10 +236,8 @@ int henge_vm_continue(void) {
+@@ -225,10 +237,8 @@ int henge_vm_continue(void) {
      state = 1;
      int r = hv_vm_continue();
      if (r != 0) {
@@ -1052,7 +1086,7 @@ index 4b978af..aac3ea3 100644
      }
      pthread_rwlock_unlock(&api_lock);
      fprintf(stderr, "henge: the Mac runs on%s\n", r ? " -- no, its CPU threads could not start" : "");
-@@ -245,7 +254,7 @@ static int boot_or_resume(const char *rom, const char *disk, const char *aux, ui
+@@ -245,7 +255,7 @@ static int boot_or_resume(const char *rom, const char *disk, const char *aux, ui
          snprintf(err, errlen, "Henge has no JIT region. Turn on JIT first.");
          return failed_start();
      }
@@ -1061,7 +1095,20 @@ index 4b978af..aac3ea3 100644
                      .serial = identity_serial[0] ? identity_serial : NULL,
                      .model = identity_model[0] ? identity_model : NULL,
                      .soc_name = identity_soc[0] ? identity_soc : NULL,
-@@ -405,6 +414,14 @@ uint64_t henge_vm_dns(int which) {
+@@ -263,7 +273,12 @@ static int boot_or_resume(const char *rom, const char *disk, const char *aux, ui
+     }
+     fprintf(stderr, "henge: booting with %d CPUs, %llu MB RAM, a %zu MB JIT region\n", cpus, (unsigned long long)ram_mb,
+             jit->size >> 20);
++    struct timespec start30, created30;
++    clock_gettime(CLOCK_MONOTONIC, &start30);
+     if (hv_vm_create(&c, err, errlen) != 0) return failed_start();
++    clock_gettime(CLOCK_MONOTONIC, &created30);
++    fprintf(stderr, "henge: startup: %s VM creation %.3f s\n", resume ? "restore" : "cold",
++            (double)(created30.tv_sec - start30.tv_sec) + 1e-9 * (created30.tv_nsec - start30.tv_nsec));
+     if (resume) {
+         unsigned touch = atomic_exchange(&restore_touch, 0);
+         int restored = hv_snapshot_restore(resume, ident, err, errlen);
+@@ -405,6 +420,14 @@ uint64_t henge_vm_dns(int which) {
      return which >= 0 && which < 3 ? n[which] : 0;
  }
  
@@ -1217,10 +1264,10 @@ index 0000000..b2ac79f
 +"$tmp/startup"
 diff --git a/tests/ram30.inc b/tests/ram30.inc
 new file mode 100644
-index 0000000..a12d0f2
+index 0000000..18cdb05
 --- /dev/null
 +++ b/tests/ram30.inc
-@@ -0,0 +1,111 @@
+@@ -0,0 +1,112 @@
 +/* Included after each revision's real save_ram/load_ram definitions. */
 +#if VERSION
 +#define save_test save_new
@@ -1285,7 +1332,8 @@ index 0000000..a12d0f2
 +    hv_auto_ticket();
 +    assert(superseded());
 +    HvRam ram = {.size=CHUNK_BYTES, .host=calloc(1, CHUNK_BYTES)};
-+    W w = {.fd=-1};
++    uint8_t metadata[256];
++    W w = {.fd=-1, .buf=metadata, .cap=sizeof metadata};
 +    CopyStats stats = {0};
 +    uint64_t stored = 0;
 +    assert(save_ram(&w, &ram, &stored, 1, &stats) && w.err == ECANCELED);
