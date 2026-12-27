@@ -162,6 +162,10 @@ jobs:
           fi
           git apply --whitespace=error ../overlay/efficiency27.patch
           git apply --whitespace=error ../overlay/compact28.patch
+          git apply --whitespace=error ../overlay/ames-engine.patch
+          git apply --whitespace=error ../overlay/ames-devices.patch
+          git apply --whitespace=error ../overlay/ames-graphics.patch
+          git apply --whitespace=error ../overlay/ames-services.patch
           cc -std=gnu11 -Wall -Wextra -Werror -Icore -Ihost tests/test_efficiency27.c -o "$RUNNER_TEMP/test27"
           "$RUNNER_TEMP/test27"
           swiftc -swift-version 5 ios/Henge/ProcessActivity.swift tests/test_task_cost27.swift -o "$RUNNER_TEMP/task27"
@@ -261,6 +265,12 @@ jobs:
           make -j3 build/test_mem build/test_mmu build/test_jit build/test_exc
           for t in test_mmu test_mem test_jit test_exc; do build/$t > "$RUNNER_TEMP/patched-$t.log" || { tail -80 "$RUNNER_TEMP/patched-$t.log"; exit 1; }; tail -2 "$RUNNER_TEMP/patched-$t.log"; done
           make test-engine-tuning test-sill-controls test-jit-advice
+          swiftc -parse-as-library ios/HengeJITHelper/RemotePairingChoice.swift tests/test_remote_pairing_choice.swift -o build/local-pairing
+          build/local-pairing
+          make -j3 build/test_engine_bounds
+          HV_COMPACT=1 build/test_engine_bounds
+          clang -Idevices tests/test_metallib_bounds.c devices/metallib.c -o build/metalcheck
+          build/metalcheck
           for t in test_mmu test_mem test_jit test_exc; do
             HV_COMPACT=1 HV_TLBT=1 build/$t
             HV_COMPACT=1 HV_TLBT=1 HV_K2=1 build/$t
@@ -560,6 +570,10 @@ jobs:
             build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/motion26.patch
             build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/efficiency27.patch
             build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/compact28.patch
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/ames-engine.patch
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/ames-devices.patch
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/ames-graphics.patch
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/ames-services.patch
             build-${{ github.run_id }}-${{ github.run_attempt }}/output/pairs27.csv
             build-${{ github.run_id }}-${{ github.run_attempt }}/output/oled-metal.txt
             build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/cpu-policy.c
@@ -620,6 +634,10 @@ jobs:
           fi
           git apply --whitespace=error ../overlay/efficiency27.patch
           git apply --whitespace=error ../overlay/compact28.patch
+          git apply --whitespace=error ../overlay/ames-engine.patch
+          git apply --whitespace=error ../overlay/ames-devices.patch
+          git apply --whitespace=error ../overlay/ames-graphics.patch
+          git apply --whitespace=error ../overlay/ames-services.patch
           cc -std=gnu11 -Wall -Wextra -Werror -Icore -Ihost tests/test_efficiency27.c -o "$RUNNER_TEMP/test27"
           "$RUNNER_TEMP/test27"
           swiftc -swift-version 5 ios/Henge/ProcessActivity.swift tests/test_task_cost27.swift -o "$RUNNER_TEMP/task27"

@@ -1,0 +1,2071 @@
+diff --git a/core/classify.c b/core/classify.c
+index c5144cc..e43a79c 100644
+--- a/core/classify.c
++++ b/core/classify.c
+@@ -1,7 +1,11 @@
+ #include "classify.h"
+ 
+ /* Decoding follows the A64 top-level encoding table in the Arm ARM:
+-   bits 28..25 pick the group, then each group is narrowed by mask and value. */
++   bits 28..25 pick the group, then each group is narrowed by mask and value.
++
++   Copied words run on the host's CPU as they are, so only encodings that the guest's ID
++   registers (sysreg.c) advertise are copied. Everything else is undefined to the guest:
++   the host may lack it, or have it with registers hv_gpr_fields does not know. */
+ 
+ static HvInsnKind classify_hint(uint32_t insn) {
+     /* HINT #imm: CRm in 11..8, op2 in 7..5. */
+@@ -33,16 +37,12 @@ static HvInsnKind classify_system(uint32_t insn) {
+         if (l == 0 && crn == 2 && op1 == 3 && (insn & 0x1f) == 0x1f) return classify_hint(insn);
+         if (l == 0 && crn == 3 && op1 == 3 && (insn & 0x1f) == 0x1f) {
+             uint32_t op2 = (insn >> 5) & 7;
+-            /* CLREX, DSB, DMB, ISB, SB and the DSB nXS forms. */
+-            (void)op2;
+-            return HV_INSN_BARRIER;
++            if (op2 == 7) return ((insn >> 8) & 0xf) == 0 ? HV_INSN_BARRIER : HV_INSN_UNDEFINED; /* SB */
++            /* CLREX, DSB, DMB, ISB; the DSB nXS forms (op2 1) are not advertised. */
++            return op2 == 2 || (op2 >= 4 && op2 <= 6) ? HV_INSN_BARRIER : HV_INSN_UNDEFINED;
+         }
+         if (l == 0 && crn == 4) return HV_INSN_SYSREG; /* MSR (immediate) to PSTATE */
+-        if (l == 0 && crn == 1 && op1 == 3 && (insn & 0x1f) == 0x1f) {
+-            /* WFET, WFIT (FEAT_WFxT) live in CRn=1. */
+-            return HV_INSN_WAIT;
+-        }
+-        return HV_INSN_UNDEFINED;
++        return HV_INSN_UNDEFINED; /* WFET, WFIT (CRn 1) among them: not advertised */
+     }
+     if (op0 == 1) return HV_INSN_SYS;     /* SYS, SYSL */
+     return HV_INSN_SYSREG;                /* MRS, MSR (register) */
+@@ -79,12 +79,218 @@ static HvInsnKind classify_memory(uint32_t insn) {
+     return HV_INSN_MEMORY;
+ }
+ 
++/* 1 if the immediate of a logical instruction (N, immr, imms) means anything. */
++static int logical_imm_ok(uint32_t insn) {
++    uint32_t sf = insn >> 31, n = (insn >> 22) & 1, imms = (insn >> 10) & 0x3f;
++    if (n && !sf) return 0;
++    if (n) return imms != 63;
++    uint32_t size = 32; /* the element: 32 for 0xxxxx, 16 for 10xxxx, down to 2 for 11110x */
++    while (size > 1 && (imms & size)) size >>= 1;
++    return size > 1 && (imms & (size - 1)) != size - 1;
++}
++
++static int dp_immediate_ok(uint32_t insn) {
++    uint32_t sf = insn >> 31, opc = (insn >> 29) & 3, n = (insn >> 22) & 1;
++    switch ((insn >> 23) & 7) {
++    case 2: return 1;                                          /* add/sub */
++    case 4: return logical_imm_ok(insn);
++    case 5: return opc != 1 && (sf || !n);                     /* move wide: bit 22 is the shift's top bit */
++    case 6: return opc != 3 && n == sf && (sf || !(insn & (1u << 21 | 1u << 15))); /* bitfield */
++    case 7: return opc == 0 && !((insn >> 21) & 1) && n == sf && (sf || !((insn >> 15) & 1)); /* extract */
++    default: return 0; /* 3: ADDG, SUBG, MAX and MIN (immediate); 0 and 1 are ADR and ADRP */
++    }
++}
++
+ static HvInsnKind classify_dp_register(uint32_t insn) {
+-    /* Data-processing (1 source) with opcode2 = 00001: PAC*, AUT*, XPAC*. */
+-    if ((insn & 0xffff0000) == 0xdac10000) return HV_INSN_PAC;
+-    /* PACGA: Data-processing (2 source), opcode 001100. */
+-    if ((insn & 0xffe0fc00) == 0x9ac03000) return HV_INSN_PAC;
+-    return HV_INSN_COPY;
++    uint32_t sf = insn >> 31, s = (insn >> 29) & 1, op2 = (insn >> 21) & 0xf, opcode = (insn >> 10) & 0x3f;
++    int ok = 0;
++    if (!((insn >> 28) & 1)) {
++        if ((op2 & 9) == 9) ok = !(op2 & 6) && ((insn >> 10) & 7) <= 4; /* add/sub (extended register) */
++        else ok = (sf || opcode < 32) && !((op2 & 8) && (op2 & 6) == 6); /* logical, add/sub (shifted register) */
++        return ok ? HV_INSN_COPY : HV_INSN_UNDEFINED;
++    }
++    switch (op2) {
++    case 0:                                                    /* ADC, SBC; RMIF; SETF8, SETF16 */
++        ok = opcode == 0 || (insn & 0xffe07c10) == 0xba000400 || (insn & 0xffffbc1f) == 0x3a00080d;
++        break;
++    case 2:                                                    /* CCMN, CCMP */
++        ok = s && !(insn & (1u << 10 | 1u << 4));
++        break;
++    case 4:                                                    /* CSEL and friends */
++        ok = !s && !((insn >> 11) & 1);
++        break;
++    case 6:
++        if (s) break;
++        if ((insn >> 30) & 1) { /* 1 source; opcode2 is in Rm */
++            uint32_t opcode2 = (insn >> 16) & 0x1f;
++            if (opcode2 == 0) ok = sf ? opcode < 6 : opcode < 6 && opcode != 3; /* RBIT, REV*, CLZ, CLS */
++            /* PAC*, AUT*, XPAC*: those without a modifier have 31 for Rn */
++            if (opcode2 == 1 && sf && (opcode < 8 || (opcode < 18 && ((insn >> 5) & 0x1f) == 31))) return HV_INSN_PAC;
++        } else { /* 2 source */
++            if (sf && opcode == 12) return HV_INSN_PAC;        /* PACGA */
++            ok = opcode == 2 || opcode == 3 || (opcode >= 8 && opcode < 12) || /* UDIV, SDIV, shifts */
++                 (opcode >= 16 && opcode < 24 && ((opcode & 3) == 3) == sf);   /* CRC32 */
++        }
++        break;
++    default:
++        if (op2 & 8) { /* 3 source: MADD, SMADDL, UMADDL, SMULH, UMULH and their MSUB forms */
++            uint32_t op31 = op2 & 7, o0 = (insn >> 15) & 1;
++            ok = !((insn >> 29) & 3) && (op31 == 0 || (sf && (op31 == 1 || op31 == 5 || ((op31 == 2 || op31 == 6) && !o0))));
++        }
++        break;
++    }
++    return ok ? HV_INSN_COPY : HV_INSN_UNDEFINED;
++}
++
++/* SIMD tables: [U][opcode], a bit for each size (bits 23..22) that exists. For the floating-point
++   opcodes the size is a:sz, where a picks one of two instructions. */
++static const uint8_t vec_same[2][32] = {
++    {7, 15, 7, 15, 7, 15, 15, 15, 15, 15, 15, 15, 7, 7, 7, 7, 15, 15, 7, 7, 7, 7, 6, 15, 15, 15, 15, 3, 3, 5, 15, 15},
++    {7, 15, 7, 15, 7, 15, 15, 15, 15, 15, 15, 15, 7, 7, 7, 7, 15, 15, 7, 1, 7, 7, 6, 0, 15, 5, 15, 3, 15, 15, 15, 3},
++};
++static const uint8_t sca_same[2][32] = {
++    {0, 15, 0, 0, 0, 15, 8, 8, 8, 15, 8, 15, 0, 0, 0, 0, 8, 8, 0, 0, 0, 0, 6, 0, 0, 0, 0, 3, 3, 0, 0, 15},
++    {0, 15, 0, 0, 0, 15, 8, 8, 8, 15, 8, 15, 0, 0, 0, 0, 8, 8, 0, 0, 0, 0, 6, 0, 0, 0, 12, 0, 15, 15, 0, 0},
++};
++static const uint8_t vec_misc[2][32] = {
++    {7, 1, 7, 15, 7, 1, 7, 15, 15, 15, 15, 15, 12, 12, 12, 12, 0, 0, 7, 0, 7, 0, 3, 3, 15, 15, 15, 15, 7, 15, 3, 3},
++    {3, 0, 7, 15, 7, 3, 7, 15, 15, 15, 0, 15, 12, 12, 0, 12, 0, 0, 7, 7, 7, 0, 2, 0, 3, 15, 15, 15, 7, 15, 3, 15},
++};
++static const uint8_t sca_misc[2][32] = {
++    {0, 0, 0, 15, 0, 0, 0, 15, 8, 8, 8, 8, 12, 12, 12, 0, 0, 0, 0, 0, 7, 0, 0, 0, 0, 0, 15, 15, 3, 15, 0, 12},
++    {0, 0, 0, 15, 0, 0, 0, 15, 8, 8, 0, 8, 12, 12, 0, 0, 0, 0, 7, 0, 7, 0, 2, 0, 0, 0, 15, 15, 3, 15, 0, 0},
++};
++
++/* Scalar floating point: bits 30 and 28 are 0 and 1. */
++static int scalar_fp_ok(uint32_t insn) {
++    uint32_t sf = insn >> 31, type = (insn >> 22) & 3, rmode = (insn >> 19) & 3, opcode = (insn >> 16) & 7;
++    if ((insn >> 29) & 1) return 0;
++    if ((insn >> 24) & 1) return !sf && type != 2;             /* FMADD and friends */
++    if (!((insn >> 21) & 1))                                   /* to and from fixed point */
++        return type != 2 && (sf || ((insn >> 15) & 1)) && ((rmode == 0 && (opcode == 2 || opcode == 3)) || (rmode == 3 && opcode < 2));
++    if (((insn >> 10) & 0x3f) == 0) {                          /* to and from integer */
++        if (opcode < 6) return type != 2 && (opcode < 2 || rmode == 0);
++        if (rmode == 0) return type == 3 || type == sf;        /* FMOV */
++        if (rmode == 1) return sf && type == 2;                /* FMOV of the top half */
++        return rmode == 3 && opcode == 6 && !sf && type == 1;  /* FJCVTZS */
++    }
++    if (sf || type == 2) return 0;
++    switch ((insn >> 10) & 3) {
++    case 1: case 3: return 1;                                  /* FCCMP, FCSEL */
++    case 2: return ((insn >> 12) & 0xf) <= 8;                  /* 2 source */
++    }
++    if ((insn >> 12) & 1) return ((insn >> 5) & 0x1f) == 0;    /* FMOV (immediate) */
++    if ((insn >> 13) & 1) return ((insn >> 14) & 3) == 0 && (insn & 7) == 0; /* FCMP */
++    /* 1 source: FMOV FABS FNEG FSQRT, FCVT to S D H (4 5 7), FRINT*, FRINT32*, FRINT64* */
++    static const uint32_t ops[4] = {0x000fdfaf, 0x000fdf9f, 0, 0x0000df3f};
++    uint32_t op = (insn >> 15) & 0x3f;
++    return ((insn >> 14) & 1) && op < 32 && ((ops[type] >> op) & 1);
++}
++
++/* By element: scalar and vector forms. */
++static int simd_indexed_ok(uint32_t insn, uint32_t u, uint32_t size, int scalar, uint32_t q) {
++    uint32_t op = (insn >> 12) & 0xf;
++    int mid = size == 1 || size == 2;
++    if (op == 9 || (!u && (op == 1 || op == 5)))               /* FMUL, FMULX, FMLA, FMLS */
++        return size == 0 || size == 2 || (size == 3 && q && !((insn >> 21) & 1));
++    if (scalar) return mid && ((u ? 0xa000u : 0x3888u) >> op & 1);
++    if (op == 14) return size == 2;                            /* SDOT, UDOT */
++    if (u ? op == 8 || op == 12 : op == 0 || op == 4) return size == 2; /* FMLAL, FMLSL and the 2 forms */
++    if (u && (op & 9) == 1)                                    /* FCMLA */
++        return (size == 1 && (q || !((insn >> 11) & 1))) || (size == 2 && q && !((insn >> 21) & 1));
++    return mid && ((u ? 0xa455u : 0x3dccu) >> op & 1);
++}
++
++static int simd_shift_ok(uint32_t insn, uint32_t u, int scalar, uint32_t q) {
++    uint32_t immh = (insn >> 19) & 0xf, op = (insn >> 11) & 0x1f;
++    if (op == 0x1c || op == 0x1f) return immh >= 2 && (immh < 8 || q); /* to and from fixed point */
++    if (op >= 0x10) return immh < 8 && ((scalar ? (u ? 0xfu : 0xcu) : 0x1fu) >> (op - 0x10) & 1); /* narrow, long */
++    if (!((u ? 0x5555u : 0x4455u) >> op & 1)) return 0;
++    if (scalar) return immh >= 8 || op >= 12;
++    return immh < 8 || q;
++}
++
++static int simd_ok(uint32_t insn) {
++    uint32_t q = (insn >> 30) & 1, u = (insn >> 29) & 1, size = (insn >> 22) & 3;
++    int scalar = (insn >> 28) & 1; /* then bit 30 is set, and no form needs q to be 0 */
++    if (insn >> 31) { /* SHA512*, RAX1; EOR3, BCAX; XAR */
++        return (insn & 0xffe0f000) == 0xce608000 || (insn & 0xfffffc00) == 0xcec08000 || (insn & 0xffc08000) == 0xce000000 ||
++               (insn & 0xffe00000) == 0xce800000;
++    }
++    if ((insn >> 24) & 1) {
++        if (!((insn >> 10) & 1)) return simd_indexed_ok(insn, u, size, scalar, q);
++        if ((insn >> 23) & 1) return 0;
++        if ((insn >> 19) & 0xf) return simd_shift_ok(insn, u, scalar, q);
++        uint32_t cmode = (insn >> 12) & 0xf; /* modified immediate */
++        if (scalar) return 0;
++        if ((insn >> 11) & 1) return !u && cmode == 15;
++        return !(u && cmode == 15) || q;
++    }
++    if ((insn & 0xffffcc00) == 0x4e284800) return 1;                            /* AES */
++    if ((insn & 0xffe08c00) == 0x5e000000) return ((insn >> 12) & 7) != 7;      /* SHA1, SHA256 */
++    if ((insn & 0xffffcc00) == 0x5e280800) return ((insn >> 12) & 3) != 3;
++
++    if (!((insn >> 21) & 1)) {
++        uint32_t b15 = (insn >> 15) & 1, op = (insn >> 11) & 0xf;
++        if (!((insn >> 10) & 1)) {
++            if (scalar || b15) return 0;
++            if (u) return size == 0 && (q || !((insn >> 14) & 1));             /* EXT */
++            if (!((insn >> 11) & 1)) return size == 0;                          /* TBL, TBX */
++            return ((insn >> 12) & 3) != 0 && (size != 3 || q);                 /* UZP, TRN, ZIP */
++        }
++        if (b15) { /* SQRDMLAH, SQRDMLSH; SDOT, UDOT; FCMLA, FCADD */
++            if (op < 2) return u && (size == 1 || size == 2);
++            if (scalar) return 0;
++            if (op == 2) return size == 2;
++            return u && (op >> 2 == 2 || op == 12 || op == 14) && size && (size != 3 || q);
++        }
++        if (size == 0) { /* copies between elements and registers */
++            uint32_t imm5 = (insn >> 16) & 0x1f;
++            if (!(imm5 & 0xf)) return 0;
++            if (scalar) return !u && op == 0;
++            if (u) return q;
++            switch (op) {
++            case 0: case 1: return (imm5 & 7) || q;                             /* DUP */
++            case 3: return q;                                                   /* INS */
++            case 5: return (imm5 & 3) || (q && (imm5 & 4));                     /* SMOV */
++            case 7: return q ? (imm5 & 0xf) == 8 : (imm5 & 7) != 0;             /* UMOV */
++            }
++            return 0;
++        }
++        /* Half precision, three registers: as single and double, whose size is a:1 here. */
++        return (size & 1) == 1 && op < 8 && ((scalar ? sca_same : vec_same)[u][0x18 | op] >> size & 1);
++    }
++
++    if ((insn >> 10) & 1) { /* three registers of one type */
++        uint32_t op = (insn >> 11) & 0x1f;
++        if (!((scalar ? sca_same : vec_same)[u][op] >> size & 1)) return 0;
++        return q || op == 3 || (op >= 0x18 ? !(size & 1) : size != 3);
++    }
++    if (!((insn >> 11) & 1)) { /* three registers of different types */
++        uint32_t op = (insn >> 12) & 0xf;
++        if (op == 9 || op == 11 || op == 13) return !u && (size == 1 || size == 2);
++        if (scalar) return 0;
++        if (op == 14) return !u && (size == 0 || size == 3);                    /* PMULL */
++        return op != 15 && size != 3;
++    }
++    uint32_t op = (insn >> 12) & 0x1f;
++    const uint8_t *misc = (scalar ? sca_misc : vec_misc)[u];
++    switch ((insn >> 17) & 0xf) {
++    case 0: /* two registers */
++        if (!(misc[op] >> size & 1)) return 0;
++        return q || (op >= 0x18 || (op >= 12 && op < 16) ? !(size & 1) : op >= 12 || size != 3);
++    case 12: /* half precision: as single and double, but for the conversions between them and FRINT32, FRINT64 */
++        if (!(size & 1) || op < 12 || (op >= 0x10 && op < 0x18) || op == 0x1e || (op == 0x1f && size == 1)) return 0;
++        return misc[op] >> size & 1;
++    case 8:
++        if (scalar) { /* pairwise */
++            if (op == 0x1b) return !u && size == 3;                             /* ADDP */
++            return op == 13 ? !(size & 2) && (u || !size) : (op == 12 || op == 15) && (u || !(size & 1)); /* FADDP, FMAX*P, FMIN*P */
++        }
++        if (op == 12 || op == 15) return !(size & 1) && (!u || q);              /* FMAX*V, FMIN*V */
++        return (op == 3 || op == 10 || op == 0x1a || (op == 0x1b && !u)) && (size < 2 || (size == 2 && q));
++    }
++    return 0;
+ }
+ 
+ HvInsnKind hv_classify(uint32_t insn) {
+@@ -93,15 +299,15 @@ HvInsnKind hv_classify(uint32_t insn) {
+     if ((op0 & 0xc) == 0x0) return HV_INSN_UNDEFINED;
+     if ((op0 & 0xe) == 0x8) {                   /* 100x: data processing, immediate */
+         if ((insn & 0x1f000000) == 0x10000000) return HV_INSN_PCREL;
+-        return HV_INSN_COPY;
++        return dp_immediate_ok(insn) ? HV_INSN_COPY : HV_INSN_UNDEFINED;
+     }
+     if ((op0 & 0xe) == 0xa) return classify_branch_group(insn); /* 101x */
+     if ((op0 & 0x5) == 0x4) return classify_memory(insn);       /* x1x0 */
+     if ((op0 & 0x7) == 0x5) return classify_dp_register(insn);  /* x101 */
+-    /* x111: SIMD and FP, copied as they are. Its op0 (bits 31..28) 1111 is unallocated: a word with 0xfe or 0xff on
+-       top is undefined, and copied it is undefined on the host, which kills the whole machine. Those are what an
+-       opaque pixel (0xffRRGGBB) looks like, so a block made from a page of pixels ends up full of them. */
+-    if ((op0 & 0x7) == 0x7) return insn >> 25 == 0x7f ? HV_INSN_UNDEFINED : HV_INSN_COPY;
++    if ((op0 & 0x7) == 0x7) {                                   /* x111: SIMD and FP */
++        int scalar_fp = (insn & 0x50000000) == 0x10000000;
++        return (scalar_fp ? scalar_fp_ok(insn) : simd_ok(insn)) ? HV_INSN_COPY : HV_INSN_UNDEFINED;
++    }
+     return HV_INSN_UNDEFINED;
+ }
+ 
+diff --git a/core/classify.h b/core/classify.h
+index 236a495..47dccb3 100644
+--- a/core/classify.h
++++ b/core/classify.h
+@@ -17,7 +17,7 @@ typedef enum {
+     HV_INSN_SYSREG,      /* MRS, MSR (register), MSR (immediate) to PSTATE */
+     HV_INSN_SYS,         /* SYS/SYSL: DC, IC, TLBI, AT */
+     HV_INSN_BARRIER,     /* DSB, DMB, ISB, CLREX, SB */
+-    HV_INSN_WAIT,        /* WFI, WFE, WFIT, WFET */
++    HV_INSN_WAIT,        /* WFI, WFE */
+     HV_INSN_PAC,         /* PAC*, AUT*, XPAC*, PACGA: strip or no-op */
+     HV_INSN_UNDEFINED,
+ } HvInsnKind;
+diff --git a/core/cpu.h b/core/cpu.h
+index 09f9047..a6e994c 100644
+--- a/core/cpu.h
++++ b/core/cpu.h
+@@ -22,7 +22,7 @@ typedef struct HvExitInfo {
+    translated code checks "same page, and the access ends in it" for any access
+    of up to 16 bytes with one subtract and shift: VA - tag = offset + 15 must
+    be below 16 KB. (An access in a page's last 15 bytes takes the slow path.)
+-   Invalid tags are HV_TLB_INVALID, which no address minus it brings near 0. */
++   An empty entry's tags are hv_tlb_none(its place): no address that looks in that slot is near them. */
+ typedef struct HvTlbEntry {
+     uint64_t read_tag;
+     uint64_t write_tag;
+@@ -38,7 +38,11 @@ static inline uint64_t hv_exec_key(uint64_t page_va, int64_t addend) {
+ 
+ #define HV_TLB_PAGE_BITS 14
+ #define HV_TLB_ADJ 15
+-#define HV_TLB_INVALID 0x8080808080808080ull /* what memset(0x80) leaves */
++#define HV_TLB_INVALID 0x8080808080808080ull /* what memset(0x80) leaves: the tags of an empty entry, but for four slots */
++/* The guest can form any 64-bit address, those just past an empty tag too. The ones past HV_TLB_INVALID look in slots
++   0x201..0x203 (a group's check starts up to 4 KB lower), so there the empty tag is this one, whose addresses look in
++   slots 0x3f..0x41. Neither can be a real read or write tag: those end in 0x3ff1. */
++#define HV_TLB_INVALID2 0x1010101010101010ull
+ /* 16384 entries per EL: 256 MB of 16 KB pages (xnu's working set overflowed 64 MB). A build can pick another size
+    (-DHV_TLB_BITS=12) to weigh the table's cache footprint against more refills: each table is 32 << bits bytes. */
+ #ifndef HV_TLB_BITS
+@@ -310,6 +314,9 @@ enum {
+ #define HV_PSTATE_DAIF   (0xfu << 6)
+ #define HV_PSTATE_I      (1u << 7)
+ #define HV_PSTATE_F      (1u << 6)
++/* What a guest can set in FPCR: AHP, DN, FZ, RMode, Stride, FZ16, Len. The trap enables (bits 8..12 and 15) read as
++   zero, which the architecture allows: the register is live while blocks run, so a trap would be the host's. */
++#define HV_FPCR_BITS     0x07ff0000ull
+ #define HV_PSTATE_PAN    (1u << 22)
+ 
+ /* Which TLB table accesses at this EL use (EL0 for LDTR/STTR). */
+@@ -326,5 +333,12 @@ static inline uint32_t hv_tlb_code(uint32_t slot, int table) {
+     return hv_tlb_tmajor ? (uint32_t)table << HV_TLB_BITS | slot : slot << 2 | (uint32_t)table;
+ }
+ static inline HvTlbEntry *hv_tlb_ent(HvCpu *cpu, uint32_t slot, int table) { return &cpu->tlb[hv_tlb_code(slot, table)]; }
++/* The tag of an empty entry at tlb[code]. */
++static inline uint64_t hv_tlb_none(uint32_t code) {
++    uint32_t slot = hv_tlb_tmajor ? code & (HV_TLB_SIZE - 1) : code >> 2;
++    return (slot & ~3u) == (0x200u & (HV_TLB_SIZE - 1)) ? HV_TLB_INVALID2 : HV_TLB_INVALID;
++}
++/* Is this the tag of an empty entry? */
++static inline int hv_tlb_is_none(uint64_t tag) { return tag == HV_TLB_INVALID || tag == HV_TLB_INVALID2; }
+ 
+ #endif
+diff --git a/core/dispatch.c b/core/dispatch.c
+index ce4cd09..df6346a 100644
+--- a/core/dispatch.c
++++ b/core/dispatch.c
+@@ -35,7 +35,8 @@ void hv_flush_blocks(HvMachine *m) {
+         if (m->cpus[i]) {
+             hv_ijc_reset(m->cpus[i], 0);
+             hv_ijc_reset(m->cpus[i], 1);
+-            hv_ret_clear(m->cpus[i]); /* they point at code that is going */
++            hv_ijc_empty(&m->percpu[i], 0xffff); /* a new salt leaves the old entries in place, and their code is going */
++            hv_ret_clear(m->cpus[i]);
+             memset(m->percpu[i].jc, 0, sizeof m->percpu[i].jc);
+             memset(m->percpu[i].victim, 0, sizeof m->percpu[i].victim);
+         }
+@@ -313,7 +314,7 @@ static uint32_t wfe(HvCpu *cpu, uint64_t pc) {
+     const HvTlbEntry *e = hv_tlb_ent(cpu, (va >> HV_TLB_PAGE_BITS) & (HV_TLB_SIZE - 1), hv_tlb_table(cpu, cpu->el));
+     uint64_t page = va & ~((1ull << HV_TLB_PAGE_BITS) - 1);
+     if (spin || va == ~0ull || (size != 1 && size != 2 && size != 4 && size != 8) || (va & (size - 1)) ||
+-        e->read_tag == HV_TLB_INVALID || e->read_tag + HV_TLB_ADJ != page) {
++        hv_tlb_is_none(e->read_tag) || e->read_tag + HV_TLB_ADJ != page) {
+         if (sample) sample->wfe_no_monitor++;
+         if (adapt && !spin && va == ~0ull &&
+             hv_repeated_wait(&state->event_site, mach_absolute_time(), pc, cpu->ttbr0_el1, va, 0) &&
+@@ -1052,6 +1053,7 @@ static void stop_the_world(HvCpu *cpu) {
+ int hv_run(HvCpu *cpu) {
+     if (cpu->pc_state) cpu->pc_state->thread = mach_thread_self();
+     hv_big_lock(cpu->m);
++    cpu->fpcr &= HV_FPCR_BITS; /* it may come from a snapshot */
+     hv_fp_enter(cpu);
+     int r = run(cpu, 0);
+     hv_fp_leave(cpu);
+@@ -1061,6 +1063,7 @@ int hv_run(HvCpu *cpu) {
+ 
+ int hv_run_one(HvCpu *cpu) {
+     hv_big_lock(cpu->m);
++    cpu->fpcr &= HV_FPCR_BITS; /* it may come from a snapshot */
+     hv_fp_enter(cpu);
+     int r = run(cpu, 1);
+     hv_fp_leave(cpu);
+@@ -1375,7 +1378,7 @@ static int run_loop(HvCpu *cpu, int one) {
+             }
+             if (m->stats_interval) { /* what the fill replaces: nothing (cold), another salt's entry, or another target */
+                 uint64_t old = ent[0];
+-                int kind = !old ? 0 : (old >> 48) != (tag >> 48) ? 1 : 2;
++                int kind = !(old >> 48) ? 0 : (old >> 48) != (tag >> 48) ? 1 : 2;
+                 if (kind == 1) { /* another salt: is it still in use, or dead (dropped address space, reset)? */
+                     uint32_t c = (uint32_t)(old >> 48);
+                     int alive = kernel ? (c ^ 0xffff) == cpu->kernel_gen : cpu->asid_cid[cpu->cid_asid[c]] == c;
+diff --git a/core/exception.c b/core/exception.c
+index a2fb15c..484ef67 100644
+--- a/core/exception.c
++++ b/core/exception.c
+@@ -179,25 +179,27 @@ static uint64_t psci(HvCpu *cpu, uint64_t fn) {
+         HvCpu *t = cpu_by_mpidr(cpu->m, cpu->x[1]);
+         if (!t) return (uint64_t)-2;                         /* INVALID_PARAMETERS */
+         if (!t->off) return (uint64_t)-4;                    /* ALREADY_ON */
+-        while (!__atomic_load_n(&t->parked_off, __ATOMIC_SEQ_CST)) {
+-            if (cpu->halted || t->halted) return (uint64_t)-3; /* DENIED: machine is stopping */
+-            sched_yield(); /* still on its way out of CPU_OFF */
+-        }
+         uint64_t mpidr = t->mpidr, entry = cpu->x[2], context = cpu->x[3];
+         if ((uint32_t)fn == 0x84000003) entry = (uint32_t)entry, context = (uint32_t)context;
+         /* As at reset: EL1h, MMU and caches off, everything masked. Its thread
+-           waits on wake_mu, so it cannot see the CPU half reset. */
+-        pthread_mutex_lock(&t->pc_state->wake_mu);
++           waits on wake_mu, so it cannot see the CPU half reset. That it still
++           waits is checked under the lock: another CPU_ON may have come first. */
+         HvPerCpu *pcs = t->pc_state;
+-        if (cpu->halted || t->halted) {
+-            pthread_mutex_unlock(&pcs->wake_mu);
+-            return (uint64_t)-3;
++        for (;;) {
++            if (cpu->halted || t->halted) return (uint64_t)-3; /* DENIED: machine is stopping */
++            if (!__atomic_load_n(&t->off, __ATOMIC_SEQ_CST)) return (uint64_t)-4;
++            if (__atomic_load_n(&t->parked_off, __ATOMIC_SEQ_CST)) {
++                pthread_mutex_lock(&pcs->wake_mu);
++                if (!cpu->halted && !t->halted && t->off && t->parked_off) break;
++                pthread_mutex_unlock(&pcs->wake_mu);
++                continue;
++            }
++            sched_yield(); /* still on its way out of CPU_OFF */
+         }
+         hv_cpu_reset_index(t, cpu->m, t->index);
+         t->mpidr = mpidr;
+         t->pc = entry;
+         t->x[0] = context;
+-        t->parked_off = 1;
+         __atomic_store_n(&t->off, 0, __ATOMIC_RELEASE);
+         pcs->wake_pending = 1;
+         pthread_cond_signal(&pcs->wake_cv);
+diff --git a/core/machine.c b/core/machine.c
+index 772619a..1fbaf29 100644
+--- a/core/machine.c
++++ b/core/machine.c
+@@ -396,9 +396,11 @@ void hv_cpu_kick(HvCpu *cpu) {
+     __asm__ volatile("sev" ::: "memory");
+ }
+ 
+-/* Return tables: nothing to return to. A tag is never 0: salts are not, and no VA has their bits. */
++/* Return tables: nothing to return to. A guest return address equal to the salt has tag 0 and looks in entry 0, so that
++   one's empty tag is 4, which looks in entry 1. */
+ void hv_ret_clear(HvCpu *cpu) {
+     memset(cpu->ret_tab, 0, sizeof cpu->ret_tab);
++    for (int t = 0; t < HV_IJC_TABLES; t++) memcpy(cpu->ret_tab[t], &(uint64_t){4}, 8);
+     cpu->ret_salt[0] = cpu->ret_salt[1] = 1ull << 48;
+ }
+ 
+@@ -611,7 +613,7 @@ void hv_invalidate_code(HvMachine *m, uint64_t pa) {
+ 
+ void hv_dma_written(HvMachine *m, uint64_t pa, uint64_t len) {
+     HvRam *r = hv_ram_lookup(m, pa);
+-    if (!r || !len || pa + len - r->pa > r->size) return;
++    if (!r || !len || len > r->size - (pa - r->pa)) return;
+     uint64_t first = (pa - r->pa) >> HV_TLB_PAGE_BITS, last = (pa + len - 1 - r->pa) >> HV_TLB_PAGE_BITS;
+     for (uint64_t pg = first; pg <= last; pg++)
+         if (__atomic_load_n(&r->code_pages[pg], __ATOMIC_ACQUIRE)) hv_invalidate_code(m, r->pa + (pg << HV_TLB_PAGE_BITS));
+@@ -627,12 +629,13 @@ HvMmio *hv_mmio_lookup(HvMachine *m, uint64_t pa) {
+ 
+ void *hv_phys_ptr(HvMachine *m, uint64_t pa, uint64_t len) {
+     HvRam *r = hv_ram_lookup(m, pa);
+-    if (!r || pa + len - r->pa > r->size) return NULL;
++    if (!r || len > r->size - (pa - r->pa)) return NULL; /* pa is in r (hv_ram_lookup) */
+     return r->host + (pa - r->pa);
+ }
+ 
+ /* MMIO is accessed in naturally sized pieces of at most 8 bytes. */
+ int hv_phys_read(HvMachine *m, uint64_t pa, void *buf, unsigned len) {
++    if (!len) return 0;
+     void *p = hv_phys_ptr(m, pa, len);
+     if (p) {
+         memcpy(buf, p, len);
+@@ -651,8 +654,9 @@ int hv_phys_read(HvMachine *m, uint64_t pa, void *buf, unsigned len) {
+ }
+ 
+ int hv_phys_write(HvMachine *m, uint64_t pa, const void *buf, unsigned len) {
++    if (!len) return 0; /* the pages it touches are counted from its last byte */
+     HvRam *r = hv_ram_lookup(m, pa);
+-    if (r && pa + len - r->pa <= r->size) {
++    if (r && len <= r->size - (pa - r->pa)) {
+         if (r->readonly) return 0; /* ROM: writes are ignored */
+         uint64_t off = pa - r->pa;
+         uint64_t first = off >> HV_TLB_PAGE_BITS, last = (off + len - 1) >> HV_TLB_PAGE_BITS;
+@@ -703,9 +707,7 @@ void hv_cpu_reset_index(HvCpu *cpu, HvMachine *m, uint32_t index) {
+     if (index == 0) m->cpu = cpu;
+     HvPerCpu *p = cpu->pc_state;
+     /* Ids start over, so entries tagged with the old ones must go. */
+-    for (int t = 0; t < HV_IJC_TABLES; t++)
+-        if (p->ijc_tables_used >> t & 1) memset(p->ijc + (size_t)t * (HV_IJC_TABLE_BYTES / 8), 0, HV_IJC_TABLE_BYTES);
+-    p->ijc_tables_used = 0;
++    hv_ijc_empty(p, 0xffff);
+     memset(p->ijc_keyed, 0, sizeof p->ijc_keyed);
+     p->ijc_keyed_count = 0;
+     memset(p->ijc_pages, 0, sizeof p->ijc_pages);
+@@ -718,7 +720,7 @@ void hv_cpu_reset_index(HvCpu *cpu, HvMachine *m, uint32_t index) {
+     hv_ret_clear(cpu);
+     cpu->next_cid = 1;
+     cpu->kernel_gen = 1;
+-    cpu->ijc_salt[1] = 1ull << 48; /* tags of an all-zero table never match */
++    cpu->ijc_salt[1] = 1ull << 48;
+     hv_ijc_switch(cpu);
+     cpu->exit_routine = (uint64_t)hv_exit;
+     cpu->helper_routine = (uint64_t)hv_helper_entry;
+diff --git a/core/memop.c b/core/memop.c
+index 621d8ed..01738ec 100644
+--- a/core/memop.c
++++ b/core/memop.c
+@@ -99,7 +99,7 @@ static int decode_exclusive(uint32_t insn, HvMemOp *op) {
+             op->rt2 = (insn >> 10) & 0x1f;
+             return 0;
+         }
+-        if ((op->rs & 1) || (op->rt & 1)) return -1;
++        if ((op->rs & 1) || (op->rt & 1) || op->rt2 != 31) return -1;
+         op->kind = HV_MEM_CASP;
+         op->load = op->store = 1;
+         return 0;
+@@ -111,6 +111,7 @@ static int decode_exclusive(uint32_t insn, HvMemOp *op) {
+         op->bytes = 1u << size;
+         return 0;
+     }
++    if (op->rt2 != 31) return -1; /* bits 14..10, which the copied instruction keeps */
+     op->kind = HV_MEM_CAS;
+     op->load = op->store = 1;
+     op->bytes = 1u << size;
+@@ -303,10 +304,10 @@ int hv_vmem_xfer(HvCpu *cpu, uint64_t va, void *buf, uint32_t len, int write, in
+         if (cpu->m->stats_interval) { /* --stats: was the TLB entry there before this access? */
+             HvTlbEntry *t = hv_tlb_ent(cpu, (va >> HV_TLB_PAGE_BITS) & (HV_TLB_SIZE - 1), hv_tlb_table(cpu, el));
+             uint64_t tag = write ? t->write_tag : t->read_tag;
+-            had_entry = tag != HV_TLB_INVALID && ((va - tag) >> HV_TLB_PAGE_BITS) == 0 ? 1 :
+-                        tag != HV_TLB_INVALID && ((va - tag - HV_TLB_ADJ) >> HV_TLB_PAGE_BITS) == 0 ? 2 : 0;
++            had_entry = !hv_tlb_is_none(tag) && ((va - tag) >> HV_TLB_PAGE_BITS) == 0 ? 1 :
++                        !hv_tlb_is_none(tag) && ((va - tag - HV_TLB_ADJ) >> HV_TLB_PAGE_BITS) == 0 ? 2 : 0;
+             if (!had_entry) {
+-                int other = t->read_tag != HV_TLB_INVALID || t->write_tag != HV_TLB_INVALID || t->exec_tag != HV_TLB_INVALID;
++                int other = !hv_tlb_is_none(t->read_tag) || !hv_tlb_is_none(t->write_tag) || !hv_tlb_is_none(t->exec_tag);
+                 cpu->m->stats.tlb_miss_kind[(el ? 2 : 0) + other]++;
+             }
+         }
+diff --git a/core/mmu.c b/core/mmu.c
+index 7711876..945047f 100644
+--- a/core/mmu.c
++++ b/core/mmu.c
+@@ -143,6 +143,15 @@ void hv_mmu_walk(HvCpu *cpu, uint64_t va, HvAccess acc, int el, HvWalk *out) {
+ 
+ int hv_tlb_tmajor;
+ 
++static inline uint64_t empty_tag(const HvCpu *cpu, const HvTlbEntry *e) {
++    return hv_tlb_none((uint32_t)(e - &cpu->tlb[0]));
++}
++
++static inline void tlb_empty(HvCpu *cpu, HvTlbEntry *e) {
++    e->read_tag = e->write_tag = e->exec_tag = empty_tag(cpu, e);
++    e->addend = 0;
++}
++
+ void hv_tlb_flush(HvCpu *cpu) {
+     dm_drop(cpu, 0, UINT64_MAX);
+     if (cpu->m) cpu->m->stats.tlb_flushes++;
+@@ -152,10 +161,12 @@ void hv_tlb_flush(HvCpu *cpu) {
+     /* Only the entries filled since the last flush can be valid (both logs, unless one ran over). */
+     uint32_t nu = cpu->nuser_fills, nk = cpu->nkernel_fills;
+     if (nu <= HV_USER_FILLS && nk <= HV_KERNEL_FILLS) {
+-        for (uint32_t k = 0; k < nu; k++) memset(&cpu->tlb[cpu->user_fills[k]], 0x80, sizeof cpu->tlb[0]);
+-        for (uint32_t k = 0; k < nk; k++) memset(&cpu->tlb[cpu->kernel_fills[k]], 0x80, sizeof cpu->tlb[0]);
++        for (uint32_t k = 0; k < nu; k++) tlb_empty(cpu, &cpu->tlb[cpu->user_fills[k]]);
++        for (uint32_t k = 0; k < nk; k++) tlb_empty(cpu, &cpu->tlb[cpu->kernel_fills[k]]);
+     } else {
+         memset(cpu->tlb, 0x80, sizeof cpu->tlb);
++        for (uint32_t i = 0; i < 4; i++) /* the slots whose empty tag is the other one */
++            for (int t = 0; t < 4; t++) tlb_empty(cpu, hv_tlb_ent(cpu, (0x200u & (HV_TLB_SIZE - 1)) + i, t));
+     }
+     cpu->nuser_fills = 0;
+     cpu->nkernel_fills = 0;
+@@ -167,15 +178,23 @@ static uint32_t hint_slot(uint64_t key) {
+     return (uint32_t)((key * 0x9e3779b97f4a7c15ull) >> 52);
+ }
+ 
++/* The tag of an empty way in the set at index (hv_ijc_index): one no lookup in that set compares with. A lookup of tag 0
++   (a guest branch to the salt itself) looks in set 0 only, and one of tag 4 in set 1. */
++static inline uint64_t ijc_none(uint32_t index) { return index ? 0 : 4; }
++
++void hv_ijc_empty(HvPerCpu *p, uint32_t tables) {
++    for (int t = 0; t < HV_IJC_TABLES; t++) {
++        uint64_t *tab = p->ijc + (size_t)t * (HV_IJC_TABLE_BYTES / 8);
++        if (tables & p->ijc_tables_used & 1u << t) memset(tab, 0, HV_IJC_TABLE_BYTES);
++        if (tables & 1u << t) tab[0] = tab[2] = ijc_none(0);
++    }
++    p->ijc_tables_used &= ~tables;
++}
++
+ static void ijc_clear(HvCpu *cpu, int kernel) {
+     if (!cpu->pc_state) return;
+     memset(cpu->pc_state->ijc_hint[kernel], 0, sizeof cpu->pc_state->ijc_hint[kernel]);
+-    uint32_t used = cpu->pc_state->ijc_tables_used;
+-    for (int t = kernel; t < HV_IJC_TABLES; t += 2) {
+-        if (!(used >> t & 1)) continue;
+-        memset(cpu->pc_state->ijc + (size_t)t * (HV_IJC_TABLE_BYTES / 8), 0, HV_IJC_TABLE_BYTES);
+-        cpu->pc_state->ijc_tables_used &= ~(1u << t);
+-    }
++    hv_ijc_empty(cpu->pc_state, kernel ? 0xaaaa : 0x5555);
+ }
+ 
+ /* ASIDs live in TTBR0 unless TCR.A1 puts them in TTBR1; then every process looks alike to us. */
+@@ -324,16 +343,16 @@ void hv_tlb_flush_user(HvCpu *cpu) {
+     if (n <= HV_USER_FILLS) {
+         for (uint32_t k = 0; k < n; k++) {
+             HvTlbEntry *e = &cpu->tlb[0] + cpu->user_fills[k];
+-            uint64_t tag = e->read_tag != HV_TLB_INVALID ? e->read_tag + HV_TLB_ADJ : e->exec_tag != HV_TLB_INVALID ? hv_exec_key(e->exec_tag, e->addend) : e->write_tag + HV_TLB_ADJ;
+-            if (e->read_tag != HV_TLB_INVALID || e->exec_tag != HV_TLB_INVALID || e->write_tag != HV_TLB_INVALID) if (!((tag >> 55) & 1)) memset(e, 0x80, sizeof *e); /* the slot may hold a kernel page by now */
++            uint64_t tag = !hv_tlb_is_none(e->read_tag) ? e->read_tag + HV_TLB_ADJ : !hv_tlb_is_none(e->exec_tag) ? hv_exec_key(e->exec_tag, e->addend) : e->write_tag + HV_TLB_ADJ;
++            if (!hv_tlb_is_none(e->read_tag) || !hv_tlb_is_none(e->exec_tag) || !hv_tlb_is_none(e->write_tag)) if (!((tag >> 55) & 1)) tlb_empty(cpu, e); /* the slot may hold a kernel page by now */
+         }
+         return;
+     }
+     for (int t = 0; t < 3; t++)
+         for (uint32_t i = 0; i < HV_TLB_SIZE; i++) {
+             HvTlbEntry *e = hv_tlb_ent(cpu, i, t);
+-            uint64_t tag = e->read_tag != HV_TLB_INVALID ? e->read_tag + HV_TLB_ADJ : e->exec_tag != HV_TLB_INVALID ? hv_exec_key(e->exec_tag, e->addend) : e->write_tag + HV_TLB_ADJ;
+-            if (e->read_tag != HV_TLB_INVALID || e->exec_tag != HV_TLB_INVALID || e->write_tag != HV_TLB_INVALID) if (!((tag >> 55) & 1)) memset(e, 0x80, sizeof *e);
++            uint64_t tag = !hv_tlb_is_none(e->read_tag) ? e->read_tag + HV_TLB_ADJ : !hv_tlb_is_none(e->exec_tag) ? hv_exec_key(e->exec_tag, e->addend) : e->write_tag + HV_TLB_ADJ;
++            if (!hv_tlb_is_none(e->read_tag) || !hv_tlb_is_none(e->exec_tag) || !hv_tlb_is_none(e->write_tag)) if (!((tag >> 55) & 1)) tlb_empty(cpu, e);
+         }
+ }
+ 
+@@ -350,12 +369,12 @@ void hv_tlb_flush_user_range(HvCpu *cpu, uint64_t va, uint64_t len) {
+     uint64_t lo = va & 0x00ffffffffffffffull;
+     for (uint32_t k = 0; k < n; k++) {
+         HvTlbEntry *e = &cpu->tlb[0] + cpu->user_fills[k];
+-        if (e->read_tag == HV_TLB_INVALID && e->exec_tag == HV_TLB_INVALID && e->write_tag == HV_TLB_INVALID) continue;
+-        uint64_t tag = e->read_tag != HV_TLB_INVALID ? e->read_tag + HV_TLB_ADJ : e->exec_tag != HV_TLB_INVALID ? hv_exec_key(e->exec_tag, e->addend) : e->write_tag + HV_TLB_ADJ;
++        if (hv_tlb_is_none(e->read_tag) && hv_tlb_is_none(e->exec_tag) && hv_tlb_is_none(e->write_tag)) continue;
++        uint64_t tag = !hv_tlb_is_none(e->read_tag) ? e->read_tag + HV_TLB_ADJ : !hv_tlb_is_none(e->exec_tag) ? hv_exec_key(e->exec_tag, e->addend) : e->write_tag + HV_TLB_ADJ;
+         if ((tag >> 55) & 1) continue; /* the slot holds a kernel page by now */
+         /* Any overlap (a 4 KB-granule range may start inside the page); tagged addresses: by the low 56 bits. */
+         uint64_t pg = tag & 0x00ffffffffffffffull;
+-        if (pg < lo + len && pg + PAGE_MASK + 1 > lo) memset(e, 0x80, sizeof *e);
++        if (pg < lo + len && pg + PAGE_MASK + 1 > lo) tlb_empty(cpu, e);
+     }
+ }
+ 
+@@ -375,11 +394,11 @@ void hv_tlb_flush_kernel_range(HvCpu *cpu, uint64_t va, uint64_t len) {
+     for (int t = 0; t < 3; t++)
+         for (uint32_t i = 0; i < HV_TLB_SIZE; i++) {
+             HvTlbEntry *e = hv_tlb_ent(cpu, i, t);
+-            if (e->read_tag == HV_TLB_INVALID && e->exec_tag == HV_TLB_INVALID && e->write_tag == HV_TLB_INVALID) continue;
+-            uint64_t tag = e->read_tag != HV_TLB_INVALID ? e->read_tag + HV_TLB_ADJ : e->exec_tag != HV_TLB_INVALID ? hv_exec_key(e->exec_tag, e->addend) : e->write_tag + HV_TLB_ADJ;
++            if (hv_tlb_is_none(e->read_tag) && hv_tlb_is_none(e->exec_tag) && hv_tlb_is_none(e->write_tag)) continue;
++            uint64_t tag = !hv_tlb_is_none(e->read_tag) ? e->read_tag + HV_TLB_ADJ : !hv_tlb_is_none(e->exec_tag) ? hv_exec_key(e->exec_tag, e->addend) : e->write_tag + HV_TLB_ADJ;
+             if (!((tag >> 55) & 1)) continue; /* a process's page */
+             uint64_t pg = tag & 0x00ffffffffffffffull;
+-            if (pg < hi && pg + PAGE_MASK + 1 > lo) memset(e, 0x80, sizeof *e);
++            if (pg < hi && pg + PAGE_MASK + 1 > lo) tlb_empty(cpu, e);
+         }
+     hv_ijc_reset(cpu, 1);
+ }
+@@ -387,7 +406,7 @@ void hv_tlb_flush_kernel_range(HvCpu *cpu, uint64_t va, uint64_t len) {
+ /* A page just got translated code: writes to it must take the slow path from now
+    on, so drop just the write permission of the entries that map it. */
+ static int maps_writable(const HvTlbEntry *e, const uint8_t *host_page) {
+-    return e->write_tag != HV_TLB_INVALID && (const uint8_t *)(uintptr_t)(e->write_tag + HV_TLB_ADJ + e->addend) == host_page;
++    return !hv_tlb_is_none(e->write_tag) && (const uint8_t *)(uintptr_t)(e->write_tag + HV_TLB_ADJ + e->addend) == host_page;
+ }
+ 
+ /* RAM page pg just became code: drop write permission from cpu's entries for it. */
+@@ -404,7 +423,7 @@ void hv_tlb_protect_code_page(HvCpu *cpu, HvRam *ram, uint64_t pg) {
+         uint64_t c = h >> (16 * k) & 0xffff;
+         if (!c) continue;
+         HvTlbEntry *e = &cpu->tlb[0] + (c - 1);
+-        if (maps_writable(e, host_page)) e->write_tag = HV_TLB_INVALID;
++        if (maps_writable(e, host_page)) e->write_tag = empty_tag(cpu, e);
+     }
+ }
+ 
+@@ -412,8 +431,8 @@ void hv_tlb_protect_code(HvCpu *cpu, const uint8_t *host_page) {
+     for (int t = 0; t < 3; t++)
+         for (uint32_t i = 0; i < HV_TLB_SIZE; i++) {
+             HvTlbEntry *e = hv_tlb_ent(cpu, i, t);
+-            if (e->write_tag != HV_TLB_INVALID && (const uint8_t *)(uintptr_t)(e->write_tag + HV_TLB_ADJ + e->addend) == host_page)
+-                e->write_tag = HV_TLB_INVALID;
++            if (!hv_tlb_is_none(e->write_tag) && (const uint8_t *)(uintptr_t)(e->write_tag + HV_TLB_ADJ + e->addend) == host_page)
++                e->write_tag = empty_tag(cpu, e);
+         }
+ }
+ 
+@@ -435,9 +454,10 @@ static void ijc_clear_page(HvCpu *cpu, uint64_t page, int kernel, uint64_t salt,
+             if (!(bits >> piece & 1)) continue;
+             for (uint32_t o = piece * 64; o < piece * 64 + 64; o++) {
+                 uint64_t tag = (page | (uint64_t)o << 2) ^ salt;
+-                uint64_t *ent = tab + (size_t)hv_ijc_index(tag) * 2;
+-                if (ent[0] == tag) ent[0] = 0;
+-                if (ent[2] == tag) ent[2] = 0;
++                uint32_t i = hv_ijc_index(tag);
++                uint64_t *ent = tab + (size_t)i * 2;
++                if (ent[0] == tag) ent[0] = ijc_none(i);
++                if (ent[2] == tag) ent[2] = ijc_none(i);
+             }
+         }
+     }
+@@ -501,7 +521,7 @@ static void flush_page_slots(HvCpu *cpu, uint64_t va, int asid) {
+     hv_ijc_drop_va(cpu, va, asid);
+     for (int el = 0; el < 3; el++) {
+         HvTlbEntry *e = hv_tlb_ent(cpu, idx, el);
+-        memset(e, 0x80, sizeof *e);
++        tlb_empty(cpu, e);
+     }
+ }
+ 
+@@ -534,7 +554,7 @@ void hv_tlb_flush_va_page(HvCpu *cpu, uint64_t va, int asid) {
+     if (!((va >> 55) & 1) && cpu->pc_state) stash_drop_va(cpu->pc_state, va, asid);
+     for (int el = 0; el < 3; el++) {
+         HvTlbEntry *e = hv_tlb_ent(cpu, idx, el);
+-        memset(e, 0x80, sizeof *e);
++        tlb_empty(cpu, e);
+     }
+ }
+ 
+@@ -622,7 +642,7 @@ static void write_hint(HvCpu *cpu, HvRam *ram, uint64_t pg, uint32_t code) {
+ static void write_guard(HvCpu *cpu, HvRam *ram, uint64_t pg, uint32_t code, HvTlbEntry *e) {
+     write_hint(cpu, ram, pg, code);
+     __atomic_thread_fence(__ATOMIC_SEQ_CST);
+-    if (__atomic_load_n(&ram->code_pages[pg], __ATOMIC_RELAXED)) e->write_tag = HV_TLB_INVALID;
++    if (__atomic_load_n(&ram->code_pages[pg], __ATOMIC_RELAXED)) e->write_tag = empty_tag(cpu, e);
+ }
+ 
+ /* HV_KVA_HIST (measuring, for a kernel fastmem window): which kernel VAs get TLB fills, per GB from the bottom of xnu's
+@@ -669,6 +689,7 @@ static void tlb_fill(HvCpu *cpu, uint64_t va, int el, const HvWalk *w, int data)
+     int table = hv_tlb_table(cpu, el);
+     uint32_t slot = (uint32_t)(va >> HV_TLB_PAGE_BITS) & (HV_TLB_SIZE - 1);
+     HvTlbEntry *e = hv_tlb_ent(cpu, slot, table);
++    uint64_t none = empty_tag(cpu, e);
+     if (!((page_va >> 55) & 1)) {
+         if (cpu->nuser_fills < HV_USER_FILLS) cpu->user_fills[cpu->nuser_fills] = (uint16_t)hv_tlb_code(slot, table);
+         if (cpu->nuser_fills <= HV_USER_FILLS) cpu->nuser_fills++;
+@@ -678,15 +699,15 @@ static void tlb_fill(HvCpu *cpu, uint64_t va, int el, const HvWalk *w, int data)
+     }
+     uint64_t previous = data && cpu->dm ? __atomic_load_n(&e->read_tag, __ATOMIC_RELAXED) : 0;
+     e->addend = (int64_t)((uint64_t)(uintptr_t)(ram->host + (page_pa - ram->pa)) - page_va);
+-    e->read_tag = w->r ? page_va - HV_TLB_ADJ : HV_TLB_INVALID;
++    e->read_tag = w->r ? page_va - HV_TLB_ADJ : none;
+     /* Writes to ROM or to pages we translated from take the slow path. */
+-    e->write_tag = w->w && !ram->readonly && !ram->code_pages[pg] ? page_va - HV_TLB_ADJ : HV_TLB_INVALID;
++    e->write_tag = w->w && !ram->readonly && !ram->code_pages[pg] ? page_va - HV_TLB_ADJ : none;
+     /* A watched page takes the slow path for every write. */
+     if (cpu->m->watch_va && (cpu->m->watch_va & ~PAGE_MASK & 0x00ffffffffffffffull) == (page_va & 0x00ffffffffffffffull))
+-        e->write_tag = HV_TLB_INVALID;
+-    if (cpu->m->watch_pa && (cpu->m->watch_pa & ~PAGE_MASK) == page_pa) e->write_tag = HV_TLB_INVALID;
+-    e->exec_tag = w->x ? hv_exec_key(page_va, e->addend) : HV_TLB_INVALID;
+-    if (e->write_tag != HV_TLB_INVALID) write_guard(cpu, ram, pg, hv_tlb_code(slot, table), e);
++        e->write_tag = none;
++    if (cpu->m->watch_pa && (cpu->m->watch_pa & ~PAGE_MASK) == page_pa) e->write_tag = none;
++    e->exec_tag = w->x ? hv_exec_key(page_va, e->addend) : none;
++    if (!hv_tlb_is_none(e->write_tag)) write_guard(cpu, ram, pg, hv_tlb_code(slot, table), e);
+     if (data && cpu->dm) dm_fill(cpu, va, el, w, ram, page_pa, pg, e, previous);
+ }
+ 
+@@ -721,7 +742,7 @@ uint32_t hv_mmu_access(HvCpu *cpu, uint64_t va, HvAccess acc, int el, uint64_t *
+     if (acc != HV_ACC_EXEC && cpu->m) {
+         const HvTlbEntry *e = hv_tlb_ent(cpu, (uint32_t)(va >> HV_TLB_PAGE_BITS) & (HV_TLB_SIZE - 1), hv_tlb_table(cpu, el));
+         uint64_t tag = acc == HV_ACC_WRITE ? e->write_tag : e->read_tag;
+-        if (tag != HV_TLB_INVALID && tag + HV_TLB_ADJ == (va & ~(uint64_t)PAGE_MASK)) {
++        if (!hv_tlb_is_none(tag) && tag + HV_TLB_ADJ == (va & ~(uint64_t)PAGE_MASK)) {
+             const uint8_t *host = (const uint8_t *)(uintptr_t)(va + (uint64_t)e->addend);
+             HvRam *ram = ram_of_host(cpu->m, host);
+             if (ram) {
+@@ -776,11 +797,11 @@ int hv_tlbi_drop_remote_va(HvCpu *target, uint64_t va, int asid) {
+     int fetched = 0; /* the target may be running code from the page: it must leave and look again */
+     for (int t = 0; t < 3; t++) { /* the slot whatever its tag byte, as hv_tlb_flush_va_asid does */
+         HvTlbEntry *e = hv_tlb_ent(target, idx, t);
+-        uint64_t x = __atomic_load_n(&e->exec_tag, __ATOMIC_RELAXED);
+-        if (x != HV_TLB_INVALID && ((hv_exec_key(x, e->addend) ^ va) & 0x00ffffffffffc000ull) == 0) fetched = 1;
+-        __atomic_store_n(&e->read_tag, HV_TLB_INVALID, __ATOMIC_RELAXED);
+-        __atomic_store_n(&e->write_tag, HV_TLB_INVALID, __ATOMIC_RELAXED);
+-        __atomic_store_n(&e->exec_tag, HV_TLB_INVALID, __ATOMIC_RELAXED);
++        uint64_t x = __atomic_load_n(&e->exec_tag, __ATOMIC_RELAXED), none = empty_tag(target, e);
++        if (!hv_tlb_is_none(x) && ((hv_exec_key(x, e->addend) ^ va) & 0x00ffffffffffc000ull) == 0) fetched = 1;
++        __atomic_store_n(&e->read_tag, none, __ATOMIC_RELAXED);
++        __atomic_store_n(&e->write_tag, none, __ATOMIC_RELAXED);
++        __atomic_store_n(&e->exec_tag, none, __ATOMIC_RELAXED);
+     }
+     __atomic_thread_fence(__ATOMIC_SEQ_CST);
+     /* Its cached branch targets in the page too: a cache fill checks the TLB
+@@ -816,15 +837,15 @@ int hv_tlbi_drop_remote_range(HvCpu *target, uint64_t va, uint64_t npages, int a
+         uint32_t idx = (uint32_t)((va >> HV_TLB_PAGE_BITS) + i) & (HV_TLB_SIZE - 1);
+         for (int t = 0; t < 3; t++) {
+             HvTlbEntry *e = hv_tlb_ent(target, idx, t);
+-            uint64_t x = __atomic_load_n(&e->exec_tag, __ATOMIC_RELAXED);
++            uint64_t x = __atomic_load_n(&e->exec_tag, __ATOMIC_RELAXED), none = empty_tag(target, e);
+             /* the slot whatever its tag, as for one page; fetched if it holds code from the range */
+-            if (x != HV_TLB_INVALID) {
++            if (!hv_tlb_is_none(x)) {
+                 uint64_t off = ((hv_exec_key(x, e->addend) & 0x00ffffffffffc000ull) - (va & 0x00ffffffffffc000ull)) & 0x00ffffffffffffffull;
+                 if (off < (npages << HV_TLB_PAGE_BITS)) fetched = 1;
+             }
+-            __atomic_store_n(&e->read_tag, HV_TLB_INVALID, __ATOMIC_RELAXED);
+-            __atomic_store_n(&e->write_tag, HV_TLB_INVALID, __ATOMIC_RELAXED);
+-            __atomic_store_n(&e->exec_tag, HV_TLB_INVALID, __ATOMIC_RELAXED);
++            __atomic_store_n(&e->read_tag, none, __ATOMIC_RELAXED);
++            __atomic_store_n(&e->write_tag, none, __ATOMIC_RELAXED);
++            __atomic_store_n(&e->exec_tag, none, __ATOMIC_RELAXED);
+         }
+     }
+     __atomic_thread_fence(__ATOMIC_SEQ_CST);
+@@ -910,7 +931,7 @@ int hv_tlb_refill(HvCpu *cpu, uint64_t va, uint32_t flags) {
+         cpu->m->stats.refills++;
+         cpu->m->stats.refill_map[el][w.block_size <= (1ull << HV_TLB_PAGE_BITS) ? 0 : w.block_size <= (32ull << 20) ? 1 : 2]++;
+     }
+-    return tag != HV_TLB_INVALID && tag + HV_TLB_ADJ == (va & ~(uint64_t)PAGE_MASK) ? 0 : 1;
++    return !hv_tlb_is_none(tag) && tag + HV_TLB_ADJ == (va & ~(uint64_t)PAGE_MASK) ? 0 : 1;
+ }
+ 
+ /* Put block b in this CPU's indirect-branch cache under its VA (b->va must be in
+@@ -922,7 +943,7 @@ void hv_ijc_fill(HvCpu *cpu, HvBlock *b) {
+     uint64_t *t = pcs->ijc + (size_t)(b->flags & (HV_IJC_TABLES - 1)) * (HV_IJC_TABLE_BYTES / 8);
+     uint64_t tag = b->va ^ cpu->ijc_salt[kernel];
+     uint64_t *ent = t + (size_t)hv_ijc_index(tag) * 2;
+-    if (ent[0] != tag && ent[0]) ent[2] = ent[0], ent[3] = ent[1]; /* way 0's goes to way 1 (over this one's, if there) */
++    if (ent[0] != tag && ent[0] >> 48) ent[2] = ent[0], ent[3] = ent[1]; /* way 0's goes to way 1 (over this one's, if there) */
+     ent[0] = tag;
+     ent[1] = (uint64_t)(uintptr_t)b->code;
+     pcs->ijc_tables_used |= 1u << (b->flags & (HV_IJC_TABLES - 1));
+@@ -1081,7 +1102,7 @@ static void *ijc_resolve(HvCpu *cpu, uint64_t va, uint32_t flags) {
+         uint64_t *t = pcs->ijc + (size_t)(b->flags & (HV_IJC_TABLES - 1)) * (HV_IJC_TABLE_BYTES / 8);
+         uint64_t tag = b->va ^ cpu->ijc_salt[kernel];
+         uint64_t old = t[(size_t)hv_ijc_index(tag) * 2];
+-        int k = !old ? 0 : (old >> 48) != (tag >> 48) ? 1 : 2;
++        int k = !(old >> 48) ? 0 : (old >> 48) != (tag >> 48) ? 1 : 2;
+         if (k == 1) {
+             uint32_t c = (uint32_t)(old >> 48);
+             if (!(kernel ? (c ^ 0xffff) == cpu->kernel_gen : cpu->asid_cid[cpu->cid_asid[c]] == c)) k = 3;
+@@ -1123,12 +1144,12 @@ static void stash_drop_va(HvPerCpu *p, uint64_t va, int asid) {
+             HvTlbEntry *e = &s->ent[k];
+             uint64_t rt = __atomic_load_n(&e->read_tag, __ATOMIC_RELAXED), wt = __atomic_load_n(&e->write_tag, __ATOMIC_RELAXED),
+                      xt = __atomic_load_n(&e->exec_tag, __ATOMIC_RELAXED);
+-            if (rt == HV_TLB_INVALID && wt == HV_TLB_INVALID && xt == HV_TLB_INVALID) continue;
+-            uint64_t tag = rt != HV_TLB_INVALID ? rt + HV_TLB_ADJ : xt != HV_TLB_INVALID ? hv_exec_key(xt, e->addend) : wt + HV_TLB_ADJ;
++            if (hv_tlb_is_none(rt) && hv_tlb_is_none(wt) && hv_tlb_is_none(xt)) continue;
++            uint64_t tag = !hv_tlb_is_none(rt) ? rt + HV_TLB_ADJ : !hv_tlb_is_none(xt) ? hv_exec_key(xt, e->addend) : wt + HV_TLB_ADJ;
+             if ((tag & 0x00ffffffffffffffull & ~(uint64_t)PAGE_MASK) != pg) continue;
+-            __atomic_store_n(&e->read_tag, HV_TLB_INVALID, __ATOMIC_RELAXED);
+-            __atomic_store_n(&e->write_tag, HV_TLB_INVALID, __ATOMIC_RELAXED);
+-            __atomic_store_n(&e->exec_tag, HV_TLB_INVALID, __ATOMIC_RELAXED);
++            __atomic_store_n(&e->read_tag, hv_tlb_none(s->slot[k]), __ATOMIC_RELAXED);
++            __atomic_store_n(&e->write_tag, hv_tlb_none(s->slot[k]), __ATOMIC_RELAXED);
++            __atomic_store_n(&e->exec_tag, hv_tlb_none(s->slot[k]), __ATOMIC_RELAXED);
+         }
+     }
+ }
+@@ -1146,12 +1167,12 @@ static void stash_drop_range(HvPerCpu *p, uint64_t va, uint64_t npages, int asid
+             HvTlbEntry *e = &s->ent[k];
+             uint64_t rt = __atomic_load_n(&e->read_tag, __ATOMIC_RELAXED), wt = __atomic_load_n(&e->write_tag, __ATOMIC_RELAXED),
+                      xt = __atomic_load_n(&e->exec_tag, __ATOMIC_RELAXED);
+-            if (rt == HV_TLB_INVALID && wt == HV_TLB_INVALID && xt == HV_TLB_INVALID) continue;
+-            uint64_t tag = rt != HV_TLB_INVALID ? rt + HV_TLB_ADJ : xt != HV_TLB_INVALID ? hv_exec_key(xt, e->addend) : wt + HV_TLB_ADJ;
++            if (hv_tlb_is_none(rt) && hv_tlb_is_none(wt) && hv_tlb_is_none(xt)) continue;
++            uint64_t tag = !hv_tlb_is_none(rt) ? rt + HV_TLB_ADJ : !hv_tlb_is_none(xt) ? hv_exec_key(xt, e->addend) : wt + HV_TLB_ADJ;
+             if ((((tag & 0x00ffffffffffffffull & ~(uint64_t)PAGE_MASK) - lo) & 0x00ffffffffffffffull) >= span) continue;
+-            __atomic_store_n(&e->read_tag, HV_TLB_INVALID, __ATOMIC_RELAXED);
+-            __atomic_store_n(&e->write_tag, HV_TLB_INVALID, __ATOMIC_RELAXED);
+-            __atomic_store_n(&e->exec_tag, HV_TLB_INVALID, __ATOMIC_RELAXED);
++            __atomic_store_n(&e->read_tag, hv_tlb_none(s->slot[k]), __ATOMIC_RELAXED);
++            __atomic_store_n(&e->write_tag, hv_tlb_none(s->slot[k]), __ATOMIC_RELAXED);
++            __atomic_store_n(&e->exec_tag, hv_tlb_none(s->slot[k]), __ATOMIC_RELAXED);
+         }
+     }
+ }
+@@ -1161,8 +1182,8 @@ void hv_tlb_stash_drop(HvCpu *cpu, int asid) {
+ }
+ 
+ static int user_entry(const HvTlbEntry *e) {
+-    if (e->read_tag == HV_TLB_INVALID && e->exec_tag == HV_TLB_INVALID && e->write_tag == HV_TLB_INVALID) return 0;
+-    uint64_t tag = e->read_tag != HV_TLB_INVALID ? e->read_tag + HV_TLB_ADJ : e->exec_tag != HV_TLB_INVALID ? hv_exec_key(e->exec_tag, e->addend) : e->write_tag + HV_TLB_ADJ;
++    if (hv_tlb_is_none(e->read_tag) && hv_tlb_is_none(e->exec_tag) && hv_tlb_is_none(e->write_tag)) return 0;
++    uint64_t tag = !hv_tlb_is_none(e->read_tag) ? e->read_tag + HV_TLB_ADJ : !hv_tlb_is_none(e->exec_tag) ? hv_exec_key(e->exec_tag, e->addend) : e->write_tag + HV_TLB_ADJ;
+     return !((tag >> 55) & 1);
+ }
+ 
+@@ -1201,11 +1222,11 @@ int hv_tlb_check_all(HvCpu *cpu) {
+             if (!s) table = (int)(k / HV_TLB_SIZE), e = hv_tlb_ent(cpu, k % HV_TLB_SIZE, table);
+             else table = hv_tlb_tmajor ? s->slot[k] >> HV_TLB_BITS : s->slot[k] & 3, e = &s->ent[k];
+             uint64_t rt = e->read_tag, wt = e->write_tag, xt = e->exec_tag;
+-            if (rt == HV_TLB_INVALID && wt == HV_TLB_INVALID && xt == HV_TLB_INVALID) continue;
+-            uint64_t va = rt != HV_TLB_INVALID ? rt + HV_TLB_ADJ : wt != HV_TLB_INVALID ? wt + HV_TLB_ADJ : hv_exec_key(xt, e->addend);
++            if (hv_tlb_is_none(rt) && hv_tlb_is_none(wt) && hv_tlb_is_none(xt)) continue;
++            uint64_t va = !hv_tlb_is_none(rt) ? rt + HV_TLB_ADJ : !hv_tlb_is_none(wt) ? wt + HV_TLB_ADJ : hv_exec_key(xt, e->addend);
+             if (s && (va >> 55) & 1) continue; /* stashes hold the user half only */
+             HvWalk w;
+-            hv_mmu_walk(cpu, va, rt != HV_TLB_INVALID || wt != HV_TLB_INVALID ? HV_ACC_READ : HV_ACC_EXEC, table ? 1 : 0, &w);
++            hv_mmu_walk(cpu, va, !hv_tlb_is_none(rt) || !hv_tlb_is_none(wt) ? HV_ACC_READ : HV_ACC_EXEC, table ? 1 : 0, &w);
+             if (m->stats_interval) m->stats.flush_check_entries++;
+             const char *why = NULL;
+             if (w.fsc >= HV_FSC_ACCESS(0) && w.fsc <= HV_FSC_ACCESS(3)) {
+@@ -1282,12 +1303,12 @@ void hv_tlb_switch_user(HvCpu *cpu, uint64_t old, uint64_t now) {
+                 s->slot[k] = code;
+                 s->ent[k++] = *e;
+             }
+-            memset(e, 0x80, sizeof *e);
++            tlb_empty(cpu, e);
+         }
+     } else {
+         for (uint32_t i = 0; i < HV_TLB_SIZE; i++)
+             for (int t = 0; t < 3; t++)
+-                if (user_entry(hv_tlb_ent(cpu, i, t))) memset(hv_tlb_ent(cpu, i, t), 0x80, sizeof(HvTlbEntry));
++                if (user_entry(hv_tlb_ent(cpu, i, t))) tlb_empty(cpu, hv_tlb_ent(cpu, i, t));
+     }
+     if (s) s->n = k;
+ 
+@@ -1306,15 +1327,15 @@ void hv_tlb_switch_user(HvCpu *cpu, uint64_t old, uint64_t now) {
+         uint32_t npend = 0;
+         for (uint32_t j = 0; j < r->n; j++) {
+             const HvTlbEntry *from = &r->ent[j];
+-            if (from->read_tag == HV_TLB_INVALID && from->write_tag == HV_TLB_INVALID && from->exec_tag == HV_TLB_INVALID)
++            if (hv_tlb_is_none(from->read_tag) && hv_tlb_is_none(from->write_tag) && hv_tlb_is_none(from->exec_tag))
+                 continue; /* its page had a TLBI while it was put aside (stash_drop_va) */
+             HvTlbEntry *e = &cpu->tlb[0] + r->slot[j];
+             *e = *from;
+             cpu->user_fills[cpu->nuser_fills++] = r->slot[j];
+-            if (e->write_tag != HV_TLB_INVALID) {
++            if (!hv_tlb_is_none(e->write_tag)) {
+                 const uint8_t *host = (const uint8_t *)(uintptr_t)(from->write_tag + HV_TLB_ADJ + from->addend);
+                 HvRam *ram = ram_of_host(m, host);
+-                if (!ram) e->write_tag = HV_TLB_INVALID;
++                if (!ram) e->write_tag = empty_tag(cpu, e);
+                 else write_hint(cpu, ram, (uint64_t)(host - ram->host) >> HV_TLB_PAGE_BITS, r->slot[j]), pend[npend++] = (uint16_t)j;
+             }
+         }
+@@ -1324,7 +1345,7 @@ void hv_tlb_switch_user(HvCpu *cpu, uint64_t old, uint64_t now) {
+             const uint8_t *host = (const uint8_t *)(uintptr_t)(from->write_tag + HV_TLB_ADJ + from->addend);
+             HvRam *ram = ram_of_host(m, host);
+             if (ram && __atomic_load_n(&ram->code_pages[(uint64_t)(host - ram->host) >> HV_TLB_PAGE_BITS], __ATOMIC_RELAXED))
+-                (&cpu->tlb[0] + r->slot[pend[q]])->write_tag = HV_TLB_INVALID;
++                cpu->tlb[r->slot[pend[q]]].write_tag = hv_tlb_none(r->slot[pend[q]]);
+         }
+         if (m->stats_interval) m->stats.stash_hits++;
+         if (m->stats_interval) m->stats.stash_entries += r->n;
+diff --git a/core/mmu.h b/core/mmu.h
+index 52f05cb..694d2a5 100644
+--- a/core/mmu.h
++++ b/core/mmu.h
+@@ -42,6 +42,10 @@ void hv_tlb_switch_user(HvCpu *cpu, uint64_t old_ttbr0, uint64_t new_ttbr0); /*
+ void hv_tlb_stash_drop(HvCpu *cpu, int asid); /* asid -1: all */
+ /* Empty the indirect-branch cache for all user (0) or for kernel (1) VAs. */
+ void hv_ijc_reset(HvCpu *cpu, int kernel);
++/* Empty whole tables of it (a bit per block flags value), so nothing in them points at code any more. From the CPU's own
++   thread, or with every CPU stopped. */
++struct HvPerCpu;
++void hv_ijc_empty(struct HvPerCpu *p, uint32_t tables);
+ /* The indirect-branch cache slot of a tag (VA ^ salt); translated code computes the same. */
+ /* The cache is two-way: a tag's set is two entries, this one (way 0, the one
+    filled last) and the next. */
+diff --git a/core/operands.c b/core/operands.c
+index e899def..b3026c0 100644
+--- a/core/operands.c
++++ b/core/operands.c
+@@ -45,11 +45,9 @@ static uint32_t dp_register(uint32_t insn) {
+     if (op2 & 0x8) { /* data processing (3 source) */
+         return HV_FIELD_RD | HV_FIELD_RN | HV_FIELD_RM | HV_FIELD_RA;
+     }
+-    if (op2 == 0x0 && ((insn >> 10) & 0x3f) != 0) {
+-        /* RMIF, SETF8, SETF16: only Rn is a register. RMIF keeps an immediate in the
+-           Rm bits and a flag mask in the Rd bits. */
+-        return HV_FIELD_RN;
+-    }
++    /* RMIF, SETF8, SETF16: only Rn is a register. RMIF keeps an immediate in the
++       Rm bits and a flag mask in the Rd bits. */
++    if ((insn & 0xffe07c10) == 0xba000400 || (insn & 0xffffbc1f) == 0x3a00080d) return HV_FIELD_RN;
+     /* add/sub with carry, flag manipulation, conditional select, 2 source */
+     return HV_FIELD_RD | HV_FIELD_RN | HV_FIELD_RM;
+ }
+diff --git a/core/sysreg.c b/core/sysreg.c
+index 9bfab56..db5d616 100644
+--- a/core/sysreg.c
++++ b/core/sysreg.c
+@@ -179,7 +179,7 @@ static int write_reg(HvCpu *cpu, uint32_t reg, uint64_t v) {
+     case R(3, 0, 4, 2, 4): cpu->pstate_extra = (cpu->pstate_extra & ~(1ull << 23)) | (v & (1u << 23)); return 0;
+     case R(3, 3, 4, 2, 5): cpu->pstate_extra = (cpu->pstate_extra & ~(1ull << 24)) | (v & (1u << 24)); return 0;
+     case R(3, 3, 4, 2, 6): cpu->pstate_extra = (cpu->pstate_extra & ~(1ull << 12)) | (v & (1u << 12)); return 0;
+-    case R(3, 3, 4, 4, 0): v &= 0x07ff9f00; __asm__ volatile("msr fpcr, %0" ::"r"(v)); return 0;
++    case R(3, 3, 4, 4, 0): v &= HV_FPCR_BITS; __asm__ volatile("msr fpcr, %0" ::"r"(v)); return 0;
+     case R(3, 3, 4, 4, 1): v &= 0xf800009f; __asm__ volatile("msr fpsr, %0" ::"r"(v)); return 0;
+     case R(3, 0, 4, 1, 0):
+         if (!cpu->spsel) return -1; /* SP_EL0 is not accessible as a sysreg while it is the SP */
+diff --git a/core/translate.c b/core/translate.c
+index edf3dd4..c6a548f 100644
+--- a/core/translate.c
++++ b/core/translate.c
+@@ -690,7 +690,10 @@ static uint32_t slot_of(int reg) {
+ static void translate_copy(Emit *e, uint32_t insn) {
+     uint32_t fields = hv_gpr_fields(insn);
+     if (!fields) {
+-        put(e, insn);
++        /* Data processing (100x and x101 in bits 28..25) always names registers: one without known
++           fields must not run, for it would use the host's own x18 and x28. */
++        if ((insn & 0x1c000000) == 0x10000000 || (insn & 0x0e000000) == 0x0a000000) put_helper(e, e->cur_pc, insn, HV_OP_UNDEF);
++        else put(e, insn);
+         return;
+     }
+     int stolen[4] = {-1, -1, -1, -1}; /* per field: the guest register to rename, or -1 */
+@@ -1670,6 +1673,15 @@ static int translate_sysreg_inline(Emit *e, uint32_t insn, uint64_t pc) {
+         put_native_sysreg(e, insn, read);
+         return 1;
+     case SR(3, 3, 4, 4, 0): /* FPCR */
++        if (fp_ok && !read) { /* only the bits the guest has (HV_FPCR_BITS), through x15, which is free */
++            int from = is_stolen(rt) ? 15 : rt;
++            if (from != rt) put(e, LDR_X(15, 28, slot_of(rt)));
++            put(e, 0x92702800u | (uint32_t)from << 5 | 15);     /* and x15, from, #HV_FPCR_BITS */
++            _Static_assert(HV_FPCR_BITS == 0x7ffull << 16, "the AND above");
++            put(e, (insn & ~0x1fu) | 15);
++            return 1;
++        }
++        /* fall through */
+     case SR(3, 3, 4, 4, 1): /* FPSR */
+         if (!fp_ok) return 0; /* traps: leave it to the helper */
+         put_native_sysreg(e, insn, read);
+@@ -1898,7 +1910,7 @@ static int translate_one(Emit *e, uint32_t insn, uint64_t pc) {
+         return 0;
+     }
+     case HV_INSN_WAIT:
+-        if (((insn >> 5) & 7) == 3 || ((insn >> 12) & 0xf) == 1) put_helper(e, pc, insn, HV_OP_WFI); /* WFI, WFIT, WFET */
++        if (((insn >> 5) & 7) == 3) put_helper(e, pc, insn, HV_OP_WFI);
+         else { /* WFE: waiting for another CPU; the helper waits for the monitored word, then the block goes on */
+             put_helper(e, pc, insn, HV_OP_WFE);
+             if (e->no_ijc) put_exit(e, pc + 4);
+@@ -2183,16 +2195,20 @@ static int emit_group_copies(Emit *e, const uint32_t *code, uint64_t va, uint32_
+     return 0;
+ }
+ 
+-static int translate_emit(HvMachine *m, HvBlock *b, const uint32_t *code, uint32_t avail, int nogroup);
++static int translate_emit(HvMachine *m, HvBlock *b, const uint32_t *code, uint32_t max, int nogroup);
+ 
+-int hv_translate_emit(HvMachine *m, HvBlock *b, const uint32_t *code, uint32_t avail) {
++int hv_translate_emit(HvMachine *m, HvBlock *b, const uint32_t *guest, uint32_t avail) {
++    /* Another CPU may write these words meanwhile, and a word is looked at more than once (planned,
++       then translated, then copied): all of it works on one reading. */
++    uint32_t code[HV_MAX_BLOCK_INSNS], max = avail < HV_MAX_BLOCK_INSNS ? avail : HV_MAX_BLOCK_INSNS;
++    for (uint32_t i = 0; i < max; i++) code[i] = __atomic_load_n(&guest[i], __ATOMIC_RELAXED);
+     /* HV_GROUPS=1: group accesses (off by default: measured no faster, and the
+        plain copies make the code about 15% bigger, so the JIT region fills sooner). */
+-    if (hv_knob[HV_K_GROUPS] && translate_emit(m, b, code, avail, 0) == 0) return 0;
+-    return translate_emit(m, b, code, avail, 1);
++    if (hv_knob[HV_K_GROUPS] && translate_emit(m, b, code, max, 0) == 0) return 0;
++    return translate_emit(m, b, code, max, 1);
+ }
+ 
+-static int translate_emit(HvMachine *m, HvBlock *b, const uint32_t *code, uint32_t avail, int nogroup) {
++static int translate_emit(HvMachine *m, HvBlock *b, const uint32_t *code, uint32_t max, int nogroup) {
+     Emit *e = &E;
+     e->n = e->other_n = e->npool = e->nfix = e->nool = e->nsite = e->nrel = e->nisl = e->nback = 0;
+     e->w = e->hot;
+@@ -2211,7 +2227,6 @@ static int translate_emit(HvMachine *m, HvBlock *b, const uint32_t *code, uint32
+ 
+     /* No prologue: hv_enter, chained exits and the indirect-branch cache all
+        enter with guest x0 and x1 live. */
+-    uint32_t max = avail < HV_MAX_BLOCK_INSNS ? avail : HV_MAX_BLOCK_INSNS;
+     plan_groups(e, code, max, b->va);
+     uint32_t i = 0;
+     int ended = 0;
+diff --git a/host/boot_args.h b/host/boot_args.h
+new file mode 100644
+index 0000000..074d2ab
+--- /dev/null
++++ b/host/boot_args.h
+@@ -0,0 +1,33 @@
++#ifndef HENGEVM_BOOT_ARGS_H
++#define HENGEVM_BOOT_ARGS_H
++
++#include <stdint.h>
++
++#include "vmapple.h"
++
++/* The boot screen, as vm.c reads it from the guest's boot_args. The guest's CPUs may write them at any time, so each
++   field is loaded once and only that value is checked and used. */
++
++/* Widths and heights a boot screen may have, and the bytes a row may have beyond its pixels: a 16 KB page, more
++   than any alignment iBoot gives a row. */
++#define HV_BOOT_SCREEN_MAX 8192
++#define HV_BOOT_ROW_SLACK 0x4000
++
++typedef struct HvBootScreen {
++    uint64_t offset; /* of the pixels, in RAM */
++    uint32_t width, height, stride;
++} HvBootScreen;
++
++/* The Video part of the boot_args at `args`: 0 if it is a 32-bit screen that lies in RAM, or -1. */
++static inline int hv_boot_screen(const uint8_t *args, uint64_t ram_size, HvBootScreen *s) {
++    const volatile uint64_t *q = (const volatile uint64_t *)args;
++    uint64_t base = q[5], row = q[7], w = q[8], h = q[9], depth = q[10];
++    if (w < 320 || w > HV_BOOT_SCREEN_MAX || h < 200 || h > HV_BOOT_SCREEN_MAX || (depth & 0xff) != 32) return -1;
++    if (row < w * 4 || row > w * 4 + HV_BOOT_ROW_SLACK || base < VMAPPLE_MEM) return -1;
++    uint64_t offset = base - VMAPPLE_MEM, bytes = row * h;
++    if (bytes > ram_size || offset > ram_size - bytes) return -1;
++    *s = (HvBootScreen){.offset = offset, .width = (uint32_t)w, .height = (uint32_t)h, .stride = (uint32_t)row};
++    return 0;
++}
++
++#endif
+diff --git a/host/dt_fixup.c b/host/dt_fixup.c
+index 3d4da74..079192b 100644
+--- a/host/dt_fixup.c
++++ b/host/dt_fixup.c
+@@ -49,9 +49,10 @@ static int id_active; /* this machine's identity is in `identity` */
+    only by its magic in the scan does not. */
+ static int patch_real;
+ static _Atomic int active; /* the scan thread reads it; stop() clears it from the guest thread */
+-static _Atomic int scan_busy; /* 1 while the scan thread is inside a pass; stop() waits for it, so the RAM the
+-                                 thread reads is never freed under it (a guest restart tore the machine down
+-                                 while the thread still scanned -> SIGSEGV in hv_dt_fixup_poll) */
++static pthread_t scanner;
++static pthread_mutex_t scanner_lock = PTHREAD_MUTEX_INITIALIZER;
++static int scanner_started;
++
+ static int total_changed, diag, identity_logged;
+ static double started, last_pass;
+ static uint64_t tracked[8];
+@@ -263,7 +264,7 @@ static int replace_compatible(uint8_t *data, uint32_t len, const char *model) {
+     return 1;
+ }
+ 
+-static const char *adt_node_name(const uint8_t *p, uint64_t avail);
++static int adt_node_named(const uint8_t *p, uint64_t avail, const char *want);
+ 
+ /* Consume target-type so the ordinary model path cannot overwrite the board.
+    Never change property lengths. Restrict chip and panel keys to /product. */
+@@ -306,8 +307,7 @@ static uint64_t adt_walk(uint8_t *p, uint64_t avail, int depth, int *changed, in
+     if (depth > 64 || avail < 8) return 0;
+     uint32_t nprop = le32(p), nchild = le32(p + 4);
+     if (nprop > 4096 || nchild > 4096) return 0;
+-    const char *node = apply && panel_enabled && depth == 1 ? adt_node_name(p,avail) : NULL;
+-    int product = node && !strcmp(node,"product");
++    int product = apply && panel_enabled && depth == 1 && adt_node_named(p,avail,"product");
+     if (apply && panel_enabled && patch_real && depth == 0) panel_note(128);
+     uint64_t off = 8;
+     for (uint32_t i = 0; i < nprop; i++) {
+@@ -357,22 +357,23 @@ static uint64_t adt_walk(uint8_t *p, uint64_t avail, int depth, int *changed, in
+     return off;
+ }
+ 
+-/* Read a node's name from its "name" property. Returns the name or NULL. */
+-static const char *adt_node_name(const uint8_t *p, uint64_t avail) {
+-    if (avail < 8) return NULL;
++/* Is a node's "name" property this name? Compared within the property's own bytes. */
++static int adt_node_named(const uint8_t *p, uint64_t avail, const char *want) {
++    if (avail < 8) return 0;
+     uint32_t nprop = le32(p);
+-    if (nprop > 4096) return NULL;
++    if (nprop > 4096) return 0;
+     uint64_t off = 8;
+     for (uint32_t i = 0; i < nprop; i++) {
+-        if (off + 36 > avail) return NULL;
++        if (off + 36 > avail) return 0;
+         const char *pname = (const char *)(p + off);
+         uint32_t size = le32(p + off + 32) & 0x7fffffff;
+         off += 36;
+-        if (size > avail - off) return NULL;
+-        if (memchr(pname, 0, 32) && !strcmp(pname, "name") && memchr(p+off,0,size)) return (const char *)(p + off);
++        if (size > avail - off) return 0;
++        if (memchr(pname, 0, 32) && !strcmp(pname, "name"))
++            return size > strlen(want) && memcmp(p + off, want, strlen(want) + 1) == 0;
+         off += (size + 3) & ~3u;
+     }
+-    return NULL;
++    return 0;
+ }
+ 
+ /* The value of a node's property `want`, or NULL; sets *out_size when found. */
+@@ -466,8 +467,7 @@ static uint8_t *adt_find_path(uint8_t *root, uint64_t avail, const char *path, u
+         for (uint32_t i = 0; i < nchild; i++) {
+             if (cur_off + off + 8 > avail) return NULL;
+             uint8_t *child = cur + off;
+-            const char *cname = adt_node_name(child, avail - (cur_off + off));
+-            if (cname && !strcmp(cname, name)) { cur = child; cur_off += off; found = 1; break; }
++            if (adt_node_named(child, avail - (cur_off + off), name)) { cur = child; cur_off += off; found = 1; break; }
+             int dummy = 0;
+             uint64_t child_size = adt_walk(child, avail - (cur_off + off), 0, &dummy, 0);
+             if (!child_size) return NULL;
+@@ -481,9 +481,12 @@ static uint8_t *adt_find_path(uint8_t *root, uint64_t avail, const char *path, u
+ }
+ 
+ int hv_dt_fixup_blob(uint8_t *b, uint64_t avail) {
+-    if (!is_dtb(b, avail)) return 0;
+-    uint32_t off_struct = be32(b + 8), off_strings = be32(b + 12);
+-    uint32_t size_strings = be32(b + 32), size_struct = be32(b + 36);
++    uint8_t header[40];
++    if (avail < sizeof header) return 0;
++    memcpy(header, b, sizeof header);
++    if (!is_dtb(header, avail)) return 0;
++    uint32_t off_struct = be32(header + 8), off_strings = be32(header + 12);
++    uint32_t size_strings = be32(header + 32), size_struct = be32(header + 36);
+     const uint8_t *strings = b + off_strings, *stop = b + off_struct + size_struct;
+     const uint8_t *p = b + off_struct;
+     int depth = 0, in_product = 0, changed = 0;
+@@ -500,7 +503,7 @@ int hv_dt_fixup_blob(uint8_t *b, uint64_t avail) {
+             p += (4 - ((uintptr_t)p & 3)) & 3;
+             if (p > stop) break;
+             depth++;
+-            if (depth == 2) in_product = !strcmp((const char *)name, "product");
++            if (depth == 2) in_product = stop - name >= 8 && !memcmp(name, "product", 8);
+             continue;
+         }
+         if (tok == 2) { /* FDT_END_NODE */
+@@ -516,7 +519,11 @@ int hv_dt_fixup_blob(uint8_t *b, uint64_t avail) {
+         uint8_t *data = (uint8_t *)p;
+         p += (len + 3) & ~3u;
+         if (p > stop) break;
+-        const char *pname = (const char *)(strings + nameoff);
++        char pname[64];
++        size_t room = size_strings - nameoff;
++        if (room > sizeof pname) room = sizeof pname;
++        memcpy(pname, strings + nameoff, room);
++        if (!memchr(pname, 0, room)) continue;
+         if (panel_enabled && patch_real && depth==1) panel_note(128);
+         if (apply_panel_field(pname,data,len,depth==1,depth==2 && in_product,&changed)) continue;
+         if (want_model[0] && (!strcmp(pname, "target-type") || (depth == 1 && !strcmp(pname, "model")) ||
+@@ -546,6 +553,7 @@ void hv_dt_fixup_set_identity(const HvPlatformId *id) {
+ static void wait_thread_done(void);
+ 
+ int hv_dt_fixup_start(uint8_t *r, uint64_t size, uint64_t base, const char *product_name, const char *model_id) {
++    atomic_store(&active, 0);
+     wait_thread_done(); /* never re-point ram under a thread that still reads the old one */
+     panel_enabled = panel_pending && model_id && !strcmp(model_id, "Mac17,13");
+     panel_pending = 0;
+@@ -1060,21 +1068,25 @@ static void *scan_thread(void *arg) {
+         hv_dt_fixup_poll();
+         usleep(1000);
+     }
+-    atomic_store(&scan_busy, 0);
++
+     return NULL;
+ }
+ 
+ /* Wait until no scan thread is reading ram any more. */
+ static void wait_thread_done(void) {
+-    while (atomic_load(&scan_busy)) usleep(1000);
++    pthread_mutex_lock(&scanner_lock);
++    if (scanner_started) {
++        pthread_join(scanner, NULL);
++        scanner_started = 0;
++    }
++    pthread_mutex_unlock(&scanner_lock);
+ }
+ 
+ void hv_dt_fixup_run(void) {
+-    wait_thread_done(); /* a previous thread may still be draining from an earlier boot */
+-    pthread_t t;
+-    atomic_store(&scan_busy, 1); /* before create: the thread may finish before this call looks */
+-    if (pthread_create(&t, NULL, scan_thread, NULL) != 0) atomic_store(&scan_busy, 0);
+-    else pthread_detach(t);
++    pthread_mutex_lock(&scanner_lock);
++    if (!scanner_started && atomic_load(&active))
++        scanner_started = pthread_create(&scanner, NULL, scan_thread, NULL) == 0;
++    pthread_mutex_unlock(&scanner_lock);
+ }
+ 
+ void hv_dt_fixup_stop(void) {
+diff --git a/host/vm.c b/host/vm.c
+index 0e4dab3..7eb3000 100644
+--- a/host/vm.c
++++ b/host/vm.c
+@@ -24,6 +24,7 @@
+ #include <unistd.h>
+ 
+ #include "audio_mac.h"
++#include "boot_args.h"
+ #include "dispatch.h"
+ #include "dt_fixup.h"
+ #include "legacy_vmm.h"
+@@ -175,19 +176,15 @@ int hv_vm_boot_display(HvBootDisplay *d) {
+                 const uint16_t *h = (const uint16_t *)(ram + off);
+                 if (h[0] < 2 || h[0] > 3 || h[1] < 1 || h[1] > 3) continue; /* boot_args: revision, version */
+                 if (q[1] >> 40 != 0xfffffe || q[2] < VMAPPLE_MEM || q[2] >= VMAPPLE_MEM + size || q[3] == 0 || q[3] > size) continue;
+-                uint64_t base = q[5], row = q[7], w = q[8], hh = q[9], depth = q[10];
+-                if (w < 320 || w > 8192 || hh < 200 || hh > 8192 || row < w * 4 || (depth & 0xff) != 32) continue;
+-                if (base < VMAPPLE_MEM || base - VMAPPLE_MEM + row * hh > size) continue;
+-                boot_args_offset = off;
++                HvBootScreen screen;
++                if (hv_boot_screen(ram + off, size, &screen) == 0) boot_args_offset = off;
+             }
+         }
+         if (!boot_args_offset) return -1;
+-        const uint64_t *q = (const uint64_t *)(ram + boot_args_offset);
+-        uint64_t base = q[5], row = q[7], w = q[8], hh = q[9];
+-        if (q[1] >> 40 == 0xfffffe && w >= 320 && w <= 8192 && hh >= 200 && hh <= 8192 && base >= VMAPPLE_MEM &&
+-            base - VMAPPLE_MEM + row * hh <= size) {
+-            d->pixels = ram + (base - VMAPPLE_MEM);
+-            d->width = (uint32_t)w, d->height = (uint32_t)hh, d->stride = (uint32_t)row;
++        HvBootScreen screen;
++        if (((const uint64_t *)(ram + boot_args_offset))[1] >> 40 == 0xfffffe && hv_boot_screen(ram + boot_args_offset, size, &screen) == 0) {
++            d->pixels = ram + screen.offset;
++            d->width = screen.width, d->height = screen.height, d->stride = screen.stride;
+             return 0;
+         }
+     }
+diff --git a/ios/Henge/JIT/JITSetup.swift b/ios/Henge/JIT/JITSetup.swift
+index 84f28a3..77b3e26 100644
+--- a/ios/Henge/JIT/JITSetup.swift
++++ b/ios/Henge/JIT/JITSetup.swift
+@@ -583,6 +583,9 @@ enum RemotePairingPortDiscovery {
+         var finished = false
+         var resolvedPort: UInt16?
+         var pendingConnection: NWConnection?
++        var firstResultAt: Date?
++        var waitScheduled = false
++        var latestResults: [NWBrowser.Result] = []
+ 
+         func finish(_ port: UInt16?) {
+             resultLock.lock()
+@@ -600,23 +603,41 @@ enum RemotePairingPortDiscovery {
+             return finished
+         }
+ 
+-        browser.browseResultsChangedHandler = { results, _ in
++        // Other devices on the network advertise RemotePairing too; only this device's own (loopback) will do,
++        // unless none turns up within RemotePairingChoice.loopbackWait.
++        func evaluate() {
+             guard !hasFinished() else { return }
+-
+-            let preferred = results.first { result in
+-                result.interfaces.contains { $0.name == "lo0" }
+-            } ?? results.first
+-            guard let result = preferred, case .service = result.endpoint else { return }
+-
+             resultLock.lock()
+-            let alreadyConnecting = pendingConnection != nil
+-            if !alreadyConnecting {
+-                pendingConnection = NWConnection(to: result.endpoint, using: parameters)
++            let services = latestResults.filter { if case .service = $0.endpoint { return true } else { return false } }
++            if firstResultAt == nil, !services.isEmpty { firstResultAt = Date() }
++            let waited = firstResultAt.map { Date().timeIntervalSince($0) } ?? 0
++            let decision = RemotePairingChoice.choose(
++                interfaces: services.map { $0.interfaces.map(\.name) }, waited: waited)
++            var chosen: NWBrowser.Result?
++            switch decision {
++            case .none:
++                break
++            case .wait:
++                if !waitScheduled {
++                    waitScheduled = true
++                    queue.asyncAfter(deadline: .now() + RemotePairingChoice.loopbackWait) { evaluate() }
++                }
++            case .loopback(let index), .fallback(let index):
++                if pendingConnection == nil { chosen = services[index] }
++            }
++            var connection: NWConnection?
++            if let chosen {
++                pendingConnection = NWConnection(to: chosen.endpoint, using: parameters)
++                connection = pendingConnection
+             }
+-            let connection = pendingConnection
+             resultLock.unlock()
+ 
+-            guard !alreadyConnecting, let connection else { return }
++            guard let chosen, let connection else { return }
++            let loopback: Bool
++            if case .loopback = decision { loopback = true } else { loopback = false }
++            HengeLog.log("jit", "RemotePairing result chosen: \(chosen.endpoint) on "
++                        + chosen.interfaces.map(\.name).joined(separator: ",")
++                        + (loopback ? " (loopback)" : " (no loopback result within \(RemotePairingChoice.loopbackWait)s)"))
+ 
+             connection.stateUpdateHandler = { state in
+                 switch state {
+@@ -636,6 +657,13 @@ enum RemotePairingPortDiscovery {
+             connection.start(queue: queue)
+         }
+ 
++        browser.browseResultsChangedHandler = { results, _ in
++            resultLock.lock()
++            latestResults = Array(results)
++            resultLock.unlock()
++            evaluate()
++        }
++
+         browser.stateUpdateHandler = { state in
+             switch state {
+             case .failed, .cancelled:
+diff --git a/ios/HengeJITHelper/RSDPortResolver.swift b/ios/HengeJITHelper/RSDPortResolver.swift
+index d37025a..8cb2c22 100644
+--- a/ios/HengeJITHelper/RSDPortResolver.swift
++++ b/ios/HengeJITHelper/RSDPortResolver.swift
+@@ -8,7 +8,8 @@ import dnssd
+ /// 49152 StikJIT falls back to is closed then, so every attempt times out at 10.7.0.1:49152. Henge's own lookup
+ /// (RemotePairingPortDiscovery) connects to the service to learn its port, and on some devices that never
+ /// becomes ready. This reads the port from the service's SRV record with DNSServiceResolve instead, which
+-/// needs no connection.
++/// needs no connection. Other devices on the network advertise the same service, so it takes the result on the
++/// loopback interface, which is this device's own (see RemotePairingChoice).
+ enum RSDPortResolver {
+     struct Result {
+         var port: UInt16?
+@@ -40,9 +41,10 @@ enum RSDPortResolver {
+             DNSServiceRefDeallocate(browseRef)
+             state.resolveRefs.forEach(DNSServiceRefDeallocate)
+             state.resolveRefs.removeAll()
++            if !found { state.choose(final: true) }
+             state.finished = true
+-            if found, let port = state.port {
+-                return Result(port: port, detail: "resolved \(serviceType) to port \(port) on \(state.host ?? "?")")
++            if let port = state.port {
++                return Result(port: port, detail: "resolved \(serviceType) to port \(port) on \(state.host ?? "?") via \(state.chosenNote)")
+             }
+             var detail = "no port within \(Int(timeout))s: \(state.seen) service(s) seen"
+             if let error = state.lastError { detail += ", last error \(describe(error))" }
+@@ -58,13 +60,42 @@ enum RSDPortResolver {
+         var seen = 0
+         var port: UInt16?
+         var host: String?
++        var chosenNote = ""
+         var lastError: DNSServiceErrorType?
+         var finished = false
++        var candidates: [(port: UInt16, host: String, interface: String)] = []
++        var firstResultAt: Date?
++        var waitScheduled = false
+ 
+-        func finish(port: UInt16, host: String) {
+-            guard self.port == nil, !finished else { return }
+-            self.port = port
+-            self.host = host
++        func add(port: UInt16, host: String, interface: String) {
++            if firstResultAt == nil { firstResultAt = Date() }
++            candidates.append((port, host, interface))
++            choose(final: false)
++        }
++
++        /// `final` is the overall timeout: use what there is rather than nothing.
++        func choose(final: Bool) {
++            guard port == nil, !finished else { return }
++            let waited = final ? .infinity : Date().timeIntervalSince(firstResultAt ?? Date())
++            let decision = RemotePairingChoice.choose(interfaces: candidates.map { [$0.interface] }, waited: waited)
++            switch decision {
++            case .none:
++                return
++            case .wait:
++                guard !waitScheduled, let queue else { return }
++                waitScheduled = true
++                queue.asyncAfter(deadline: .now() + RemotePairingChoice.loopbackWait) { [self] in choose(final: false) }
++            case .loopback(let index):
++                take(index, note: "loopback interface \(candidates[index].interface)")
++            case .fallback(let index):
++                take(index, note: "\(candidates[index].interface), no loopback result within \(RemotePairingChoice.loopbackWait)s")
++            }
++        }
++
++        private func take(_ index: Int, note: String) {
++            port = candidates[index].port
++            host = candidates[index].host
++            chosenNote = note
+             done.signal()
+         }
+     }
+@@ -89,7 +120,7 @@ enum RSDPortResolver {
+         DNSServiceSetDispatchQueue(resolveRef, queue)
+     }
+ 
+-    private static let resolveCallback: DNSServiceResolveReply = { _, _, _, error, _, host, port, _, _, context in
++    private static let resolveCallback: DNSServiceResolveReply = { _, _, interface, error, _, host, port, _, _, context in
+         guard let context else { return }
+         let state = Unmanaged<State>.fromOpaque(context).takeUnretainedValue()
+         guard error == kDNSServiceErr_NoError else {
+@@ -99,7 +130,9 @@ enum RSDPortResolver {
+         // The port arrives in network byte order.
+         let value = UInt16(bigEndian: port)
+         guard value != 0 else { return }
+-        state.finish(port: value, host: host.map { String(cString: $0) } ?? "?")
++        var nameBuffer = [CChar](repeating: 0, count: Int(IF_NAMESIZE))
++        let interfaceName = if_indextoname(interface, &nameBuffer).map { String(cString: $0) } ?? "if\(interface)"
++        state.add(port: value, host: host.map { String(cString: $0) } ?? "?", interface: interfaceName)
+     }
+ 
+     private static func describe(_ error: DNSServiceErrorType) -> String {
+diff --git a/ios/HengeJITHelper/RemotePairingChoice.swift b/ios/HengeJITHelper/RemotePairingChoice.swift
+new file mode 100644
+index 0000000..3790a27
+--- /dev/null
++++ b/ios/HengeJITHelper/RemotePairingChoice.swift
+@@ -0,0 +1,36 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++import Foundation
++
++/// Which `_remotepairing._tcp` result to use. Compiled into both Henge and its JIT helper.
++///
++/// Every device on the Wi-Fi can advertise that service (an Apple TV did, on port 49152), and the first
++/// result to arrive is not always this phone's. The phone's own service comes in on the loopback
++/// interface, so a loopback result wins; a result on another interface is only used if none shows up in time.
++/// StikDebug makes the same choice (https://github.com/StikDebug/StikDebug, JITEnableContext.swift).
++enum RemotePairingChoice {
++    /// How long after the first result to hold out for a loopback one. The phone's own advertisement is
++    /// answered locally, so it normally lands within moments of the first result; the helper gives up
++    /// after 4 s and Henge's own lookup after 3 s, so this leaves room to connect to whatever is chosen.
++    static let loopbackWait: TimeInterval = 1.5
++
++    enum Decision: Equatable {
++        case none
++        case wait
++        case loopback(Int)
++        case fallback(Int)
++    }
++
++    /// `interfaces` holds, for each result so far in arrival order, the names of the interfaces it came in on.
++    /// `waited` is the time since the first result arrived.
++    static func choose(interfaces: [[String]], waited: TimeInterval) -> Decision {
++        if interfaces.isEmpty { return .none }
++        if let index = interfaces.firstIndex(where: { $0.contains(where: isLoopback) }) {
++            return .loopback(index)
++        }
++        return waited >= loopbackWait ? .fallback(0) : .wait
++    }
++
++    static func isLoopback(_ interfaceName: String) -> Bool {
++        interfaceName.hasPrefix("lo")
++    }
++}
+diff --git a/ios/project.yml b/ios/project.yml
+index 2be0285..5051aa7 100644
+--- a/ios/project.yml
++++ b/ios/project.yml
+@@ -48,6 +48,8 @@ targets:
+         buildPhase: resources
+       # The messages the app and its JIT helper exchange.
+       - path: HengeJITHelper/HengeJITMessages.swift
++      # Which RemotePairing result is this device's own.
++      - path: HengeJITHelper/RemotePairingChoice.swift
+     settings:
+       base:
+         PRODUCT_BUNDLE_IDENTIFIER: $(HENGE_BUNDLE_IDENTIFIER)
+diff --git a/tests/engine_bounds_programs.S b/tests/engine_bounds_programs.S
+new file mode 100644
+index 0000000..e025c94
+--- /dev/null
++++ b/tests/engine_bounds_programs.S
+@@ -0,0 +1,171 @@
++// Guest code at the edges of what the engine takes, run through the JIT only (it needs EL1).
++// The vector table records ESR, FAR, ELR in x20..x22, counts exceptions in x24 and data
++// aborts whose FAR is x9 in x11, ORs what ESR differs from an undefined instruction's by into
++// x12, and resumes at x27, or after the instruction when that is 0.
++#include "harness.h"
++
++    .arch armv8.4-a+fp16+fp16fml+sha3+crypto
++    .text
++    .p2align 14
++    .globl _bounds_programs_begin
++    .globl _bounds_programs_finish
++_bounds_programs_begin:
++
++    .p2align 11
++vectors:
++    .rept 16
++    .p2align 7
++    b exc_common
++    .endr
++
++exc_common:
++    mrs x20, esr_el1
++    mrs x21, far_el1
++    mrs x22, elr_el1
++    add x24, x24, #1
++    lsr x26, x20, #26
++    cmp x26, #0x25
++    b.ne 1f
++    cmp x21, x9
++    cinc x11, x11, eq
++1:  mov x26, #0x02000000
++    eor x26, x26, x20
++    orr x12, x12, x26
++    add x26, x22, #4
++    cmp x27, #0
++    csel x26, x26, x27, eq
++    msr elr_el1, x26
++    eret
++
++.macro SETUP
++    mov x24, #0
++    mov x11, #0
++    mov x12, #0
++    mov x27, #0
++    adr x26, vectors
++    msr vbar_el1, x26
++.endm
++
++// Every kind of TLB check, at an address no memory has (x9).
++PROGRAM p_unmapped
++    SETUP
++    ldr x0, [x9]
++    str xzr, [x9]
++    ldar w0, [x9]
++    ldxr x0, [x9]
++    ldp q0, q1, [x9]
++    dc zva, x9
++END p_unmapped
++
++PROGRAM p_ret
++    SETUP
++    adr x27, 1f
++    mov x30, x9
++    ret
++1:
++END p_ret
++
++PROGRAM p_br
++    SETUP
++    adr x27, 1f
++    br x9
++1:
++END p_br
++
++// At EL0: an indirect call, whose target the branch cache keeps.
++PROGRAM p_calls
++    adr x10, 2f
++    mov x11, #3
++1:  blr x10
++    subs x11, x11, #1
++    b.ne 1b
++    b 3f
++2:  ret
++3:
++END p_calls
++
++// Words that are unallocated, or belong to features the ID registers do not have.
++PROGRAM p_undefined
++    SETUP
++    .globl _undefined_words
++    .globl _undefined_words_end
++_undefined_words:
++    .inst 0x91c40380    // umax x0, x28, #0
++    .inst 0x91c4001c    // umax x28, x0, #0
++    .inst 0x9181039c    // addg x28, x28, #16, #0
++    .inst 0x91800000    // addg x0, x0, #0, #0
++    .inst 0x9a01201c    // addpt x28, x0, x1
++    .inst 0x12400000    // and w0, w0 with a 64-bit immediate
++    .inst 0x32800000    // move wide, opc 1
++    .inst 0x13400000    // sbfm w0 with N set
++    .inst 0x0b20f400    // add (extended register) with a shift of 5
++    .inst 0x0bc00000    // add with ROR
++    .inst 0x9ac01800    // no such 2-source operation
++    .inst 0x6e40fc00    // bfdot v0.4s, v0.8h, v0.8h
++    .inst 0x4e80a400    // smmla v0.4s, v0.16b, v0.16b
++    .inst 0xce60c000    // sm3partw1 v0.4s, v0.4s, v0.4s
++    .inst 0xcec08400    // sm4e v0.4s, v0.4s
++    .inst 0x1e634000    // bfcvt h0, s0
++    .inst 0x1ea02800    // fadd, floating-point type 2
++    .inst 0xd503301f    // barrier space, op2 0
++    .inst 0xd5033e3f    // dsb synxs
++    .inst 0xd50331ff    // sb with a CRm
++    .inst 0xd503101f    // wfet xzr
++    .inst 0x88a00041    // cas w0, w1, [x2] with bits 14..10 clear
++    .inst 0x08200082    // casp w0, w1, w2, w3, [x4] with bits 14..10 clear
++_undefined_words_end:
++END p_undefined
++
++// And words that must go on being copied.
++    .globl _copied_words
++    .globl _copied_words_end
++_copied_words:
++    setf8 w1
++    rmif x1, #3, #5
++    crc32cx w0, w1, x2
++    and x0, x1, #0x5555555555555555
++    fcadd v0.4s, v1.4s, v2.4s, #90
++    fcmla v0.2d, v1.2d, v2.2d, #270
++    sqrdmlah v0.4s, v1.4s, v2.4s
++    udot v0.4s, v1.16b, v2.4b[1]
++    fmlal v0.4s, v1.4h, v2.4h
++    eor3 v0.16b, v1.16b, v2.16b, v3.16b
++    aese v0.16b, v1.16b
++    sha256h q0, q1, v2.4s
++    pmull v0.1q, v1.1d, v2.1d
++    fjcvtzs w0, d1
++    fcvtzs v0.4s, v1.4s
++    movi v0.2d, #0xff00ff00ff00ff00
++    tbl v0.16b, {v1.16b}, v2.16b
++    fmul v0.8h, v1.8h, v2.h[7]
++_copied_words_end:
++
++// FPCR's trap enables (bits 8..12 and 15) read as zero; the other bits stay.
++PROGRAM p_fpcr
++    mrs x2, fpcr            // what the run began with
++    mov x1, #0x9f00
++    msr fpcr, x1
++    mrs x3, fpcr
++    mov x18, #0x9f00
++    movk x18, #0x0100, lsl #16
++    msr fpcr, x18
++    mrs x4, fpcr
++    mov x7, #0x9f00
++    msr fpcr, x7
++    mrs x7, fpcr
++    msr fpcr, xzr
++END p_fpcr
++
++PROGRAM p_divide
++    mov x1, #0x9f00
++    msr fpcr, x1
++    fmov d1, #1.0
++    movi d2, #0
++    fdiv d0, d1, d2
++    fmov x8, d0
++    msr fpcr, xzr
++END p_divide
++
++// A whole page, so that it gets a TLB entry and its blocks go in the branch cache.
++    .p2align 14
++_bounds_programs_finish:
+diff --git a/tests/test_engine_bounds.c b/tests/test_engine_bounds.c
+new file mode 100644
+index 0000000..31d0508
+--- /dev/null
++++ b/tests/test_engine_bounds.c
+@@ -0,0 +1,273 @@
++#include "harness.h"
++
++#include <pthread.h>
++#include <stdlib.h>
++#include <unistd.h>
++
++#include "boot_args.h"
++#include "classify.h"
++#include "exception.h"
++#include "memop.h"
++#include "mmu.h"
++
++/* What a guest can ask of the engine at the edges: lengths, addresses that look like an empty table
++   entry, instruction words the CPU does not have, FPCR's trap bits, and two CPU_ONs at once. And the boot
++   screen vm.c finds in boot_args (host/boot_args.h). */
++
++DECLARE_PROGRAM(p_unmapped);
++DECLARE_PROGRAM(p_ret);
++DECLARE_PROGRAM(p_br);
++DECLARE_PROGRAM(p_calls);
++DECLARE_PROGRAM(p_undefined);
++DECLARE_PROGRAM(p_fpcr);
++DECLARE_PROGRAM(p_divide);
++extern const char bounds_programs_begin[], bounds_programs_finish[];
++extern const uint32_t undefined_words[], undefined_words_end[], copied_words[], copied_words_end[];
++
++#define ADDR(sym) ((uint64_t)(uintptr_t)(sym))
++
++static HvMachine m;
++static uint8_t *stack;
++static HvCpu c;
++static int failures, checks;
++
++static int check(const char *prog, const char *what, uint64_t got, uint64_t want) {
++    checks++;
++    if (got == want) return 1;
++    printf("  %s: %s = %llx, expected %llx\n", prog, what, (unsigned long long)got, (unsigned long long)want);
++    failures++;
++    return 0;
++}
++
++static int run(const TestProgram *p, uint64_t x9, uint64_t fpcr, void (*setup)(HvCpu *)) {
++    static HvCpu init;
++    memset(&init, 0, sizeof init);
++    seed_cpu(&init, 7, ADDR(stack) + 32768);
++    init.x[9] = x9;
++    init.fpcr = fpcr;
++    if (run_jit(&m, p, &init, &c, setup)) {
++        failures++;
++        return -1;
++    }
++    return 0;
++}
++
++static void phys_lengths(void) {
++    static HvMachine pm;
++    if (hv_machine_init(&pm, 4 << 20)) exit(1);
++    uint8_t *ram = aligned_alloc(16384, 32768);
++    memset(ram, 0x5a, 32768);
++    hv_machine_add_ram(&pm, 0x10000000, 32768, ram, 0);
++    HvRam *r = hv_ram_lookup(&pm, 0x10000000);
++    uint8_t b[8] = {1, 2, 3, 4, 5, 6, 7, 8};
++    r->code_pages[0] = 1;
++    uint32_t gen = r->page_gen[0];
++    check("phys", "a write of nothing", (uint64_t)hv_phys_write(&pm, 0x10000000, b, 0), 0);
++    check("phys", "a read of nothing", (uint64_t)hv_phys_read(&pm, 0x10000000, b, 0), 0);
++    check("phys", "page generation after a write of nothing", r->page_gen[0], gen);
++    r->code_pages[0] = 0;
++
++    check("phys", "all of the region", ADDR(hv_phys_ptr(&pm, 0x10000000, 32768)), ADDR(ram));
++    check("phys", "its last byte", ADDR(hv_phys_ptr(&pm, 0x10007fff, 1)), ADDR(ram + 32767));
++    static const uint64_t far[][2] = {
++        {0x10000000, 32769}, {0x10007fff, 2}, {0x10000100, ~0ull - 0x50}, {0x10000001, ~0ull},
++        {0x10004000, 0ull - 0x4000}, {0x10007fff, 0ull - 0x10007fff},
++    };
++    for (size_t i = 0; i < sizeof far / sizeof far[0]; i++)
++        check("phys", "a range that leaves the region", ADDR(hv_phys_ptr(&pm, far[i][0], far[i][1])), 0);
++    check("phys", "a write past the end fails", hv_phys_write(&pm, 0x10007ffc, b, 8) != 0, 1);
++    check("phys", "and writes nothing", ram[32764], 0x5a);
++    hv_machine_free(&pm);
++    free(ram);
++}
++
++/* An address the empty tag of the slot it looks in lets through would be used with that entry's addend. */
++static int empty_entries(void) {
++    int before = failures;
++    hv_cpu_reset(&c, &m);
++    unsigned bad = 0;
++    for (uint32_t slot = 0; slot < HV_TLB_SIZE; slot++)
++        for (int t = 0; t < 4; t++) {
++            HvTlbEntry *e = hv_tlb_ent(&c, slot, t);
++            uint64_t tags[2] = {e->read_tag, e->write_tag};
++            for (int i = 0; i < 2; i++)
++                bad += ((tags[i] >> HV_TLB_PAGE_BITS) & (HV_TLB_SIZE - 1)) == slot ||
++                       (((tags[i] + 0x3fff) >> HV_TLB_PAGE_BITS) & (HV_TLB_SIZE - 1)) == slot;
++        }
++    check("empty TLB", "entries an address matches", bad, 0);
++
++    bad = 0;
++    for (int t = 0; t < HV_IJC_TABLES; t++) { /* a branch to the salt itself: tag 0 */
++        const uint64_t *tab = c.pc_state->ijc + (size_t)t * (HV_IJC_TABLE_BYTES / 8);
++        const uint64_t *ent = tab + (size_t)hv_ijc_index(0) * 2, *ent4 = tab + (size_t)hv_ijc_index(4) * 2;
++        bad += ent[0] == 0 || ent[2] == 0 || ent4[0] == 4 || ent4[2] == 4;
++    }
++    check("empty branch cache", "tables a branch to the salt matches", bad, 0);
++    bad = 0;
++    for (int t = 0; t < HV_IJC_TABLES; t++) {
++        uint64_t tag[4];
++        memcpy(tag, c.ret_tab[t], sizeof tag);
++        bad += tag[0] == 0 || tag[2] == 4; /* the entries of addresses with bits 14..2 of 0 and of 1 */
++    }
++    check("empty return tables", "tables a return to the salt matches", bad, 0);
++    return failures == before;
++}
++
++static void at_ret_salt(HvCpu *cpu) { cpu->x[9] = cpu->ret_salt[1]; }
++static void at_ijc_salt(HvCpu *cpu) { cpu->x[9] = cpu->ijc_salt[1]; }
++static void at_el0(HvCpu *cpu) { cpu->el = 0, cpu->spsel = 0; }
++
++static void odd_addresses(void) {
++    static const TestProgram unmapped = TEST_PROGRAM(p_unmapped), ret = TEST_PROGRAM(p_ret), br = TEST_PROGRAM(p_br);
++    static const uint64_t at[] = {0x8080808080808080ull, 0x808080808080bf00ull, 0x808080808080c000ull, 0x1010101010101040ull};
++    for (size_t i = 0; i < sizeof at / sizeof at[0]; i++) {
++        if (run(&unmapped, at[i], 0, NULL)) continue;
++        check("unmapped", "exceptions", c.x[24], 6);
++        check("unmapped", "data aborts at the address", c.x[11], 6);
++    }
++    if (!run(&ret, 0, 0, at_ret_salt)) {
++        check("ret", "the salt is still the address", c.ret_salt[1], c.x[9]);
++        check("ret", "exceptions", c.x[24], 1);
++        check("ret", "class", c.x[20] >> 26, 0x21);
++        check("ret", "FAR", c.x[21], c.x[9]);
++        check("ret", "ELR", c.x[22], c.x[9]);
++    }
++    if (!run(&br, 0, 0, at_ijc_salt)) {
++        check("br", "the salt is still the address", c.ijc_salt[1], c.x[9]);
++        check("br", "exceptions", c.x[24], 1);
++        check("br", "class", c.x[20] >> 26, 0x21);
++        check("br", "FAR", c.x[21], c.x[9]);
++        check("br", "ELR", c.x[22], c.x[9]);
++    }
++}
++
++static uint64_t cached_code(const HvCpu *cpu) {
++    uint64_t n = 0;
++    for (size_t i = 1; i < (size_t)HV_IJC_TABLES * (HV_IJC_TABLE_BYTES / 8); i += 2) n += cpu->pc_state->ijc[i] != 0;
++    return n;
++}
++
++/* Code that goes leaves nothing in the branch cache that points at it, whatever salt it was cached under. */
++static void dropped_code(void) {
++    static const TestProgram calls = TEST_PROGRAM(p_calls);
++    if (run(&calls, 0, 0, at_el0)) return;
++    check("calls", "targets cached", cached_code(&c) != 0, 1);
++    hv_flush_blocks(&m);
++    check("calls", "targets cached after a flush", cached_code(&c), 0);
++}
++
++static void instruction_words(void) {
++    int before = failures;
++    for (const uint32_t *w = undefined_words; w < undefined_words_end; w++) {
++        HvMemOp op;
++        HvInsnKind k = hv_classify(*w);
++        int refused = k == HV_INSN_UNDEFINED || (k == HV_INSN_MEMORY && hv_mem_decode(*w, &op) != 0);
++        if (!refused) printf("  %08x is %s\n", *w, hv_insn_kind_name(k));
++        check("words", "refused", (uint64_t)refused, 1);
++    }
++    for (const uint32_t *w = copied_words; w < copied_words_end; w++) {
++        HvInsnKind k = hv_classify(*w);
++        if (k != HV_INSN_COPY) printf("  %08x is %s\n", *w, hv_insn_kind_name(k));
++        check("words", "copied", k, HV_INSN_COPY);
++    }
++    if (failures != before) return; /* the host may not have them either */
++    static const TestProgram undefined = TEST_PROGRAM(p_undefined);
++    if (run(&undefined, 0, 0, NULL)) return;
++    check("undefined", "exceptions", c.x[24], (uint64_t)(undefined_words_end - undefined_words));
++    check("undefined", "ESR bits other than an undefined instruction's", c.x[12], 0);
++    check("undefined", "last ELR", c.x[22], ADDR(undefined_words_end - 1));
++}
++
++static void fpcr_traps(void) {
++    static const TestProgram fpcr = TEST_PROGRAM(p_fpcr), divide = TEST_PROGRAM(p_divide);
++    int before = failures;
++    if (run(&fpcr, 0, 0x01009f00, NULL)) return;
++    check("fpcr", "at the start", c.x[2], 0x01000000);
++    check("fpcr", "after setting the trap enables", c.x[3], 0);
++    check("fpcr", "after setting them and FZ from x18", c.x[4], 0x01000000);
++    check("fpcr", "after setting them from x7", c.x[7], 0);
++    if (failures != before) return; /* the divide would trap */
++    if (run(&divide, 0, 0, NULL)) return;
++    check("divide", "1 / 0", c.x[8], 0x7ff0000000000000ull);
++}
++
++static HvMachine pw;
++static HvCpu cpus[3];
++
++static void *power_on(void *arg) {
++    hv_exception_insn(arg, 0xd4000002, 0x10000); /* hvc #0 */
++    return NULL;
++}
++
++static void two_cpu_ons(void) {
++    if (hv_machine_init(&pw, 4 << 20)) exit(1);
++    for (int i = 0; i < 3; i++) {
++        hv_cpu_reset_index(&cpus[i], &pw, (uint32_t)i);
++        cpus[i].mpidr = (uint64_t)i;
++        cpus[i].x[0] = 0xc4000003; /* CPU_ON */
++        cpus[i].x[1] = 2;
++        cpus[i].x[2] = 0x1000u + (unsigned)i;
++    }
++    cpus[2].off = cpus[2].parked_off = 1;
++    pthread_t t[2];
++    pthread_mutex_lock(&cpus[2].pc_state->wake_mu); /* both callers get as far as this lock */
++    for (int i = 0; i < 2; i++) pthread_create(&t[i], NULL, power_on, &cpus[i]);
++    usleep(100000);
++    pthread_mutex_unlock(&cpus[2].pc_state->wake_mu);
++    for (int i = 0; i < 2; i++) pthread_join(t[i], NULL);
++    int winner = cpus[0].x[0] != 0;
++    check("CPU_ON twice", "the first", cpus[winner].x[0], 0);
++    check("CPU_ON twice", "the second (ALREADY_ON)", cpus[!winner].x[0], (uint64_t)-4);
++    check("CPU_ON twice", "where the CPU starts", cpus[2].pc, 0x1000u + (unsigned)winner);
++    check("CPU_ON twice", "the CPU is on", (uint64_t)cpus[2].off, 0);
++    hv_machine_free(&pw);
++}
++
++enum { BOOT_RAM = 64 << 20 };
++
++static int screen(uint64_t base_at, uint64_t row, uint64_t w, uint64_t h, HvBootScreen *s) {
++    uint64_t q[16] = {0};
++    q[5] = base_at, q[7] = row, q[8] = w, q[9] = h, q[10] = 32;
++    return hv_boot_screen((const uint8_t *)q, BOOT_RAM, s) == 0;
++}
++
++static void boot_screen(void) {
++    HvBootScreen s;
++    check("boot screen", "one that fits", (uint64_t)screen(VMAPPLE_MEM + 0x100000, 5120, 1280, 1024, &s), 1);
++    check("boot screen", "its place", s.offset, 0x100000);
++    check("boot screen", "its shape", s.width == 1280 && s.height == 1024 && s.stride == 5120, 1);
++    check("boot screen", "padded rows", (uint64_t)screen(VMAPPLE_MEM + 0x100000, 5504, 1366, 768, &s), 1);
++    check("boot screen", "at the end of RAM", (uint64_t)screen(VMAPPLE_MEM + BOOT_RAM - 5120 * 1024, 5120, 1280, 1024, &s), 1);
++    static const uint64_t refused[][4] = {
++        {VMAPPLE_MEM + BOOT_RAM - 5120 * 1024 + 4, 5120, 1280, 1024},
++        {VMAPPLE_MEM - 4, 5120, 1280, 1024},
++        {VMAPPLE_MEM, 5116, 1280, 1024},
++        /* Sums and products that come out small in 64 bits. */
++        {0xfffffc0070000000ull, 0x100001400ull, 1280, 1024},
++        {VMAPPLE_MEM + (1ull << 42) - 0x800000, (1ull << 54) - (1ull << 32) + 0x2000, 320, 1024},
++        {VMAPPLE_MEM, 0x400200100080041ull, 1920, 8191},
++        /* A row that is no screen's, though it fits. */
++        {VMAPPLE_MEM, BOOT_RAM / 200, 1280, 200},
++    };
++    for (size_t i = 0; i < sizeof refused / sizeof refused[0]; i++)
++        check("boot screen", "one that does not fit", (uint64_t)screen(refused[i][0], refused[i][1], refused[i][2], refused[i][3], &s), 0);
++}
++
++int main(void) {
++    setvbuf(stdout, NULL, _IONBF, 0);
++    alarm(60);
++    if (hv_machine_init(&m, 4 << 20)) return 1;
++    stack = aligned_alloc(16384, 65536);
++    hv_machine_add_ram(&m, ADDR(bounds_programs_begin), (uint64_t)(bounds_programs_finish - bounds_programs_begin),
++                       (void *)(uintptr_t)bounds_programs_begin, 1);
++    hv_machine_add_ram(&m, ADDR(stack), 65536, stack, 0);
++    phys_lengths();
++    if (empty_entries()) odd_addresses(); /* a match goes to a wild host address */
++    dropped_code();
++    instruction_words();
++    fpcr_traps();
++    two_cpu_ons();
++    boot_screen();
++    printf("engine bounds: %d checks, %d failures\n", checks, failures);
++    return failures != 0;
++}
+diff --git a/tests/test_jit_advice.swift b/tests/test_jit_advice.swift
+index af22d40..01cf63a 100644
+--- a/tests/test_jit_advice.swift
++++ b/tests/test_jit_advice.swift
+@@ -28,7 +28,7 @@ struct JITAdviceTests {
+         let cellular = JITNetworkAdvice.advice(forHelperMessage: timeout, situation: .cellularOnly)
+         precondition(cellular != nil)
+         let text = cellular?.message ?? ""
+-        for phrase in ["LocalDevVPN", "行動網路", "行動數據", "控制中心", "Wi-Fi", "熱點", "Tailscale"] {
++        for phrase in ["LocalDevVPN", "mobile network", "Cellular Data", "Control Center", "Wi-Fi", "hotspot", "Tailscale"] {
+             precondition(text.contains(phrase), "cellular advice should mention \(phrase)")
+         }
+         precondition(!text.contains("!"))
+@@ -36,15 +36,15 @@ struct JITAdviceTests {
+ 
+         // Advice: on Wi-Fi the same timeout still means LocalDevVPN is off.
+         let wifiAdvice = JITNetworkAdvice.advice(forHelperMessage: timeout, situation: .wifi)
+-        precondition(wifiAdvice?.message == "Henge 無法連線到此裝置。請先開啟 LocalDevVPN 後再試一次。")
++        precondition(wifiAdvice?.message == "iDream could not connect to this device. Turn on LocalDevVPN first and try again.")
+         precondition(wifiAdvice?.actions == [.connectLocalDevVPN])
+ 
+         // Advice: a pairing error keeps the pairing advice on every network.
+         let reset = "Connection reset by peer while talking to the device"
+         for situation in [NetworkSituation.wifi, .cellularOnly, .offline, .wired] {
+             let pairing = JITNetworkAdvice.advice(forHelperMessage: reset, situation: situation)
+-            precondition(pairing?.message.contains("重新配對") == true, "pairing advice on \(situation)")
+-            precondition(pairing?.message.contains("行動數據") == false)
++            precondition(pairing?.message.contains("Pair again") == true, "pairing advice on \(situation)")
++            precondition(pairing?.message.contains("Cellular Data") == false)
+             precondition(pairing?.actions == [.pairAgain, .connectLocalDevVPN])
+         }
+ 
+@@ -104,8 +104,8 @@ struct JITAdviceTests {
+ 
+         // Retry: what the screen says while it waits.
+         let retrying = JITRetryPolicy.statusText(nextAttempt: 2)
+-        precondition(retrying.hasPrefix("正透過") && retrying.contains("2/3") && !retrying.contains("!"))
+-        precondition(JITRetryPolicy.statusText(nextAttempt: 3).contains("3/3"))
++        precondition(retrying.hasPrefix("Retrying via") && retrying.contains("2 of 3") && !retrying.contains("!"))
++        precondition(JITRetryPolicy.statusText(nextAttempt: 3).contains("3 of 3"))
+         print("JIT advice: all checks passed")
+     }
+ }
+diff --git a/tests/test_remote_pairing_choice.swift b/tests/test_remote_pairing_choice.swift
+new file mode 100644
+index 0000000..18ffdff
+--- /dev/null
++++ b/tests/test_remote_pairing_choice.swift
+@@ -0,0 +1,40 @@
++import Foundation
++
++@main
++struct RemotePairingChoiceTests {
++    static func main() {
++        let wait = RemotePairingChoice.loopbackWait
++
++        // Situation: no results yet.
++        precondition(RemotePairingChoice.choose(interfaces: [], waited: 0) == .none)
++        precondition(RemotePairingChoice.choose(interfaces: [], waited: 100) == .none)
++
++        // Situation: only the phone's own service, on loopback.
++        precondition(RemotePairingChoice.choose(interfaces: [["lo0"]], waited: 0) == .loopback(0))
++
++        // Situation: an Apple TV on Wi-Fi answers first. Hold out for loopback instead of taking it.
++        let appleTVFirst = [["en0"]]
++        precondition(RemotePairingChoice.choose(interfaces: appleTVFirst, waited: 0) == .wait)
++        precondition(RemotePairingChoice.choose(interfaces: appleTVFirst, waited: wait - 0.1) == .wait)
++
++        // Situation: the loopback result arrives after the Apple TV's, and wins.
++        let loopbackSecond = [["en0"], ["lo0"]]
++        precondition(RemotePairingChoice.choose(interfaces: loopbackSecond, waited: 0.2) == .loopback(1))
++        precondition(RemotePairingChoice.choose(interfaces: loopbackSecond, waited: wait + 1) == .loopback(1))
++
++        // Situation: a result seen on several interfaces counts as loopback if one of them is.
++        precondition(RemotePairingChoice.choose(interfaces: [["en0"], ["en0", "lo0"]], waited: 0) == .loopback(1))
++
++        // Situation: nothing but other devices. After the wait, fall back to the first.
++        let others = [["en0"], ["awdl0"]]
++        precondition(RemotePairingChoice.choose(interfaces: others, waited: wait) == .fallback(0))
++        precondition(RemotePairingChoice.choose(interfaces: others, waited: wait + 2) == .fallback(0))
++
++        // Interface names: lo0 and friends are loopback, Wi-Fi and the VPN's utun are not.
++        precondition(RemotePairingChoice.isLoopback("lo0"))
++        precondition(!RemotePairingChoice.isLoopback("en0"))
++        precondition(!RemotePairingChoice.isLoopback("utun4"))
++
++        print("test_remote_pairing_choice: all passed")
++    }
++}

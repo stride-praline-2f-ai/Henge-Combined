@@ -1,0 +1,1415 @@
+diff --git a/devices/bdif.c b/devices/bdif.c
+index 1f12ea2..ac68e42 100644
+--- a/devices/bdif.c
++++ b/devices/bdif.c
+@@ -51,9 +51,10 @@ typedef struct {
+ } UsbDesc;
+ 
+ /* Walk a submitted chain; copy to (write) or from its buffers. */
+-static uint32_t usb_xfer(HvBdif *b, uint64_t chain, int write, uint8_t *buf, uint32_t len, uint32_t *room) {
++static uint32_t usb_xfer(HvBdif *b, uint64_t chain, int write, uint8_t *buf, uint32_t len, uint64_t *room) {
+     UsbDesc dsc[5];
+-    uint32_t done = 0, total = 0;
++    uint32_t done = 0;
++    uint64_t total = 0;
+     for (int i = 0; i < 5; i++) {
+         if (hv_phys_read(b->m, chain + 16u * i, &dsc[i], 16) != 0) break;
+         int dev_writes = (dsc[i].flags & 2) != 0;
+@@ -80,7 +81,7 @@ static void usb_deliver(HvBdif *b) {
+     if (!b->usb || !b->usb->rom_on || !q->pending || q->done) return;
+     HvVusbMsg m;
+     if (!hv_vusb_take_request(b->usb, &m)) return;
+-    uint32_t room = 0;
++    uint64_t room = 0;
+     usb_xfer(b, q->pending, 1, NULL, 0, &room);
+     uint32_t payload = m.data ? m.len : 0;
+     uint8_t *tmp = malloc(6 + payload);
+@@ -89,7 +90,7 @@ static void usb_deliver(HvBdif *b) {
+         tmp[4] = m.ep;
+         tmp[5] = m.type;
+         if (payload) memcpy(tmp + 6, m.data, payload);
+-        if (room < 6 + payload) fprintf(stderr, "bdif usb: request ep %#x len %u does not fit a %u-byte buffer\n", m.ep, payload, room);
++        if (room < 6 + payload) fprintf(stderr, "bdif usb: request ep %#x len %u does not fit a %llu-byte buffer\n", m.ep, payload, (unsigned long long)room);
+         usb_xfer(b, q->pending, 1, tmp, 6 + payload, NULL);
+         free(tmp);
+     }
+@@ -123,10 +124,12 @@ static void usb_write(HvBdif *b, uint64_t reg, uint64_t v) {
+         }
+         /* A response: take it now. */
+         if (!b->usb->rom_on) break;
+-        uint32_t room = 0;
++        uint64_t room = 0;
+         usb_xfer(b, v, 0, NULL, 0, &room);
++        /* One byte past the limit is enough for hv_vusb_put_response to refuse a longer one. */
++        if (room > 2 + HV_VUSB_MAX_RESPONSE + 1) room = 2 + HV_VUSB_MAX_RESPONSE + 1;
+         uint8_t *tmp = room ? malloc(room) : NULL;
+-        uint32_t n = tmp ? usb_xfer(b, v, 0, tmp, room, NULL) : 0;
++        uint32_t n = tmp ? usb_xfer(b, v, 0, tmp, (uint32_t)room, NULL) : 0;
+         if (n >= 2) hv_vusb_put_response(b->usb, tmp[0], tmp[1], tmp + 2, n - 2);
+         free(tmp);
+         q->done = 1;
+@@ -182,7 +185,8 @@ static void command(HvBdif *b, HvDisk *disk, uint64_t req_pa) {
+         fprintf(stderr, "bdif %s: sector %u len %u flags %x -> %s\n", disk == b->aux ? "aux" : "root", sector[2],
+                 req[1].len, req[1].flags, ret ? "failed" : "ok");
+     }
+-    hv_phys_write(b->m, req[2].addr, &ret, 1);
++    /* The result goes to RAM only, never to a device's register. */
++    if (hv_phys_ptr(b->m, req[2].addr, 1)) hv_phys_write(b->m, req[2].addr, &ret, 1);
+ }
+ 
+ static void bdif_write(void *opaque, uint64_t off, uint64_t v, unsigned size) {
+diff --git a/devices/virtio.c b/devices/virtio.c
+index 4311d9a..755150a 100644
+--- a/devices/virtio.c
++++ b/devices/virtio.c
+@@ -174,10 +174,20 @@ void hv_virtio_config_changed(HvVirtio *v) {
+ 
+ int hv_virtq_pop(HvVirtio *v, int qi, HvVirtqElem *e) {
+     HvVirtq *q = &v->q[qi];
++    /* The alignment the specification asks for. The atomic loads below need avail's. */
++    if ((q->desc & 15) || (q->avail & 1) || (q->used & 3)) return 0;
+     uint16_t *avail = hv_phys_ptr(v->m, q->avail, 4 + 2u * q->size);
+     if (!avail) return 0; /* not set up: nothing taken (-1 means an element was taken but is broken) */
+     uint16_t idx = __atomic_load_n(&avail[1], __ATOMIC_ACQUIRE);
+-    if (q->last_avail == idx) return 0;
++    uint16_t ahead = (uint16_t)(idx - q->last_avail);
++    if (!ahead) return 0;
++    if (ahead > q->size) { /* more than the ring holds: not an index the driver counted */
++        static int said;
++        if (said++ < 10)
++            fprintf(stderr, "virtio %04x q%d: avail index %u is %u ahead in a ring of %u; ignored\n",
++                    v->pci.config[2] | v->pci.config[3] << 8, qi, idx, ahead, q->size);
++        return 0;
++    }
+     /* The guest writes the ring entry (and the descriptors) before the index,
+        from another core: the acquire above keeps these reads after it, or a
+        stale entry (the driver fills unused ones with 0xffff) comes back. */
+diff --git a/devices/virtio.h b/devices/virtio.h
+index 196cb70..0d54300 100644
+--- a/devices/virtio.h
++++ b/devices/virtio.h
+@@ -51,7 +51,9 @@ typedef struct HvVirtio {
+    modern 0x1af4:0x1040+id and may be changed afterwards. */
+ void hv_virtio_init(HvVirtio *v, HvMachine *m, int device_id, uint32_t class_code, int nq, uint64_t features);
+ 
+-/* 1 and an element if the driver made one available, 0 if not, -1 if the ring is broken. */
++/* 1 and an element if the driver made one available, 0 if not, -1 if the ring is broken. A loop that empties a
++   queue takes at most q->size elements per call: the driver can keep adding while it runs, under the device lock.
++   Nothing is lost by stopping there, as what was added since comes with a notify of its own. */
+ int hv_virtq_pop(HvVirtio *v, int q, HvVirtqElem *e);
+ void hv_virtq_push(HvVirtio *v, int q, const HvVirtqElem *e, uint32_t written);
+ void hv_virtio_interrupt(HvVirtio *v);
+diff --git a/devices/virtio_balloon.c b/devices/virtio_balloon.c
+index 4eef93e..1b38b1a 100644
+--- a/devices/virtio_balloon.c
++++ b/devices/virtio_balloon.c
+@@ -87,8 +87,8 @@ static void notify(HvVirtio *v, int q) {
+     HvVirtioBalloon *b = v->dev;
+     if (q != INFLATEQ && q != DEFLATEQ) return;
+     static HvVirtqElem e;
+-    int any = 0, r;
+-    while ((r = hv_virtq_pop(v, q, &e)) > 0) {
++    int any = 0;
++    for (uint32_t left = v->q[q].size; left && hv_virtq_pop(v, q, &e) > 0; left--) {
+         handle(b, &e, q == INFLATEQ);
+         hv_virtq_push(v, q, &e, 0);
+         any = 1;
+diff --git a/devices/virtio_blk.c b/devices/virtio_blk.c
+index 3fe3c84..83b4d90 100644
+--- a/devices/virtio_blk.c
++++ b/devices/virtio_blk.c
+@@ -22,6 +22,7 @@
+ #define S_IOERR 1
+ #define S_UNSUPP 2
+ 
++#define MAX_BYTES (256u << 20)
+ /* Each descriptor is a separate guest buffer, but their disk offsets are consecutive. */
+ static int seg_read(HvVirtioBlk *b, const HvVirtqElem *e, uint64_t disk_off, uint32_t len) {
+     struct iovec vec[HV_VIRTQ_MAX_SEGS];
+@@ -86,13 +87,20 @@ static uint64_t readable(const HvVirtqElem *e) {
+     return n;
+ }
+ 
+-/* Worker thread. */
+-static int handle(HvVirtioBlk *b, HvVirtqElem *e, uint32_t *written) {
++static uint64_t all_bytes(const HvVirtqElem *e) {
++    uint64_t n = 0;
++    for (int s = 0; s < e->nseg; s++) n += e->seg[s].len;
++    return n;
++}
++
++/* Worker thread. Requests here hold at most MAX_BYTES, so the 32-bit sums above do not wrap. */
++static int handle(HvVirtioBlk *b, HvVirtqElem *e, uint32_t type, uint32_t *written) {
+     HvVirtio *v = &b->vio;
+     struct { uint32_t type, reserved; uint64_t sector; } hdr;
+     uint32_t wlen = hv_virtq_writable(e);
+     *written = 0;
+     if (wlen < 1 || hv_virtq_read(v, e, 0, &hdr, sizeof hdr) != sizeof hdr) return -1;
++    hdr.type = type; /* as notify read it, and counted the request by */
+     uint32_t data = wlen - 1; /* the status byte is the last writable one */
+     uint8_t status = S_OK;
+     switch (hdr.type) {
+@@ -162,8 +170,7 @@ static void *worker(void *opaque) {
+             pthread_cond_wait(&b->cv, &b->mu);
+         }
+         HvVblkReq *r = &b->ring[b->claimed % HV_VBLK_RING];
+-        uint32_t type = 0;
+-        hv_virtq_read(&b->vio, &r->e, 0, &type, 4);
++        uint32_t type = r->type;
+         int fence = (type == T_FLUSH && hv_knob[HV_K_FLUSH] != 1) || type == T_APPLE_BARRIER;
+         b->claimed++;
+         if (fence) {
+@@ -174,7 +181,7 @@ static void *worker(void *opaque) {
+         pthread_mutex_unlock(&b->mu);
+ 
+         uint64_t t0 = stats ? now_us() : 0;
+-        if (handle(b, &r->e, &r->written) != 0) r->written = 0;
++        if (handle(b, &r->e, type, &r->written) != 0) r->written = 0;
+         if (stats) {
+             uint64_t t1 = now_us();
+             busy += t1 - t0, reqs++;
+@@ -206,26 +213,45 @@ static void *worker(void *opaque) {
+     return NULL;
+ }
+ 
+-/* CPU thread: hand everything the driver made available to the worker, while the ring has room. */
++/* The status byte (the last writable one) of a request no worker sees. Its lengths can add up to any size. */
++static void fail_request(HvVirtio *v, const HvVirtqElem *e) {
++    for (int s = e->nseg - 1; s >= 0; s--) {
++        if (!e->seg[s].write || !e->seg[s].len) continue;
++        uint8_t *p = hv_phys_ptr(v->m, e->seg[s].addr + e->seg[s].len - 1, 1);
++        if (p) *p = S_IOERR;
++        return;
++    }
++}
++
++/* CPU thread: hand everything the driver made available to the worker, while the ring has room. What stays
++   behind for room is taken when a request before it completes. */
+ static void notify(HvVirtio *v, int q) {
+     HvVirtioBlk *b = v->dev;
+     int any = 0;
+-    while (b->submitted - b->published < HV_VBLK_RING) {
++    if (b->stopping) return; /* nobody to work on it: it stays in the guest's ring until the workers are back */
++    for (uint32_t left = v->q[q].size; left && b->submitted - b->published < HV_VBLK_RING && b->queued_bytes < MAX_BYTES; left--) {
+         HvVblkReq *r = &b->ring[b->submitted % HV_VBLK_RING];
+         int got = hv_virtq_pop(v, q, &r->e);
+-        if (got < 0) {
++        if (got == 0) break;
++        uint64_t bytes = all_bytes(&r->e);
++        if (got < 0 || bytes > MAX_BYTES) {
+             /* A chain this model cannot follow (too many segments, or outside
+-               RAM): it is already taken from the ring, so it must still be
+-               completed, or the guest loses that request slot for good. */
+-            fprintf(stderr, "virtio-blk: broken request chain (%d segments seen), failing it\n", r->e.nseg);
+-            uint8_t st = S_IOERR;
+-            if (hv_virtq_writable(&r->e)) hv_virtq_write(v, &r->e, hv_virtq_writable(&r->e) - 1, &st, 1);
++               RAM) or carry: it is already taken from the ring, so it must still
++               be completed, or the guest loses that request slot for good. */
++            static int said;
++            if (said++ < 20)
++                fprintf(stderr, "virtio-blk: %s request (%d segments seen, %llu bytes), failing it\n", got < 0 ? "broken" : "too large",
++                        r->e.nseg, (unsigned long long)bytes);
++            fail_request(v, &r->e);
+             hv_virtq_push(v, q, &r->e, 1);
+             hv_virtio_interrupt(v);
+             continue;
+         }
+-        if (got == 0) break;
+         r->q = q;
++        r->type = 0;
++        hv_virtq_read(v, &r->e, 0, &r->type, 4);
++        r->bytes = bytes;
++        b->queued_bytes += bytes;
+         pthread_mutex_lock(&b->mu);
+         __atomic_store_n(&b->submitted, b->submitted + 1, __ATOMIC_RELEASE);
+         pthread_mutex_unlock(&b->mu);
+@@ -255,6 +281,7 @@ int hv_virtio_blk_start(HvVirtioBlk *b) {
+     pthread_mutex_lock(&b->mu);
+     b->stopping = 0;
+     pthread_mutex_unlock(&b->mu);
++    b->look = 1;
+     for (int i = 0; i < HV_VBLK_WORKERS; i++) {
+         if (pthread_create(&b->worker[i], NULL, worker, b) != 0) break;
+         b->workers_started++;
+@@ -289,6 +316,7 @@ void hv_virtio_blk_poll(HvVirtioBlk *b) {
+         if (r->pushed || !__atomic_load_n(&r->done, __ATOMIC_ACQUIRE)) continue;
+         hv_virtq_push(&b->vio, r->q, &r->e, r->written);
+         r->pushed = 1;
++        b->queued_bytes -= r->bytes;
+         q = r->q;
+         b->requests++;
+     }
+@@ -298,9 +326,14 @@ void hv_virtio_blk_poll(HvVirtioBlk *b) {
+         __atomic_store_n(&r->done, 0, __ATOMIC_RELAXED);
+         b->published++;
+     }
+-    if (q < 0) return;
+-    hv_virtio_interrupt(&b->vio);
+-    notify(&b->vio, q); /* requests that waited for room in the ring */
++    if (q >= 0) {
++        hv_virtio_interrupt(&b->vio);
++        notify(&b->vio, q); /* requests that waited for room in the ring */
++    }
++    if (b->look && (b->vio.status & 4) && b->vio.q[0].enabled) { /* DRIVER_OK */
++        b->look = 0;
++        notify(&b->vio, 0);
++    }
+ }
+ 
+ HvVirtioBlk *hv_virtio_blk_create(HvMachine *m, HvPcie *bus, HvDisk *disk, int apple_variant) {
+@@ -311,6 +344,7 @@ HvVirtioBlk *hv_virtio_blk_create(HvMachine *m, HvPcie *bus, HvDisk *disk, int a
+     v->dev = b;
+     v->notify = notify;
+     b->disk = disk;
++    b->look = 1; /* a restored machine's ring */
+     b->ring = calloc(HV_VBLK_RING, sizeof *b->ring);
+     pthread_mutex_init(&b->mu, NULL);
+     pthread_cond_init(&b->cv, NULL);
+diff --git a/devices/virtio_blk.h b/devices/virtio_blk.h
+index e48d5b6..cade8db 100644
+--- a/devices/virtio_blk.h
++++ b/devices/virtio_blk.h
+@@ -21,6 +21,8 @@ typedef struct HvVblkReq {
+     HvVirtqElem e;
+     int q;
+     uint32_t written;
++    uint32_t type;       /* from its header, read once */
++    uint64_t bytes;      /* in all its buffers */
+     int done;            /* a worker finished it (CPU thread pushes it) */
+     int pushed;          /* in the used ring (the slot is free once all before it are too) */
+ } HvVblkReq;
+@@ -39,6 +41,8 @@ typedef struct HvVirtioBlk {
+     int fence;           /* a flush or barrier waits for everything before it: nothing else is taken meanwhile */
+     pthread_cond_t done_cv;
+     uint32_t published;  /* CPU thread: completions pushed to the used ring */
++    uint64_t queued_bytes; /* CPU thread: in the requests submitted and not yet pushed */
++    int look;            /* CPU thread: requests may be waiting that no notify will come for (after a pause) */
+     pthread_mutex_t mu;
+     pthread_cond_t cv;
+     pthread_t worker[HV_VBLK_WORKERS];
+diff --git a/devices/virtio_input.c b/devices/virtio_input.c
+index 3a70932..4930f92 100644
+--- a/devices/virtio_input.c
++++ b/devices/virtio_input.c
+@@ -90,7 +90,7 @@ static void notify(HvVirtio *v, int q) {
+     if (q != STATUSQ) return; /* new event buffers: delivered at the next poll */
+     static HvVirtqElem e;
+     int any = 0;
+-    while (hv_virtq_pop(v, q, &e) > 0) {
++    for (uint32_t left = v->q[q].size; left && hv_virtq_pop(v, q, &e) > 0; left--) {
+         hv_virtq_push(v, q, &e, 0);
+         any = 1;
+     }
+diff --git a/devices/virtio_net.c b/devices/virtio_net.c
+index 61e42c6..f08847a 100644
+--- a/devices/virtio_net.c
++++ b/devices/virtio_net.c
+@@ -16,7 +16,7 @@ static void notify(HvVirtio *v, int q) {
+     static HvVirtqElem e;
+     static uint8_t frame[MAX_FRAME];
+     int any = 0;
+-    while (hv_virtq_pop(v, q, &e) > 0) {
++    for (uint32_t left = v->q[q].size; left && hv_virtq_pop(v, q, &e) > 0; left--) {
+         uint32_t len = hv_virtq_read(v, &e, HDR_LEN, frame, sizeof frame);
+         if (n->transmit) n->transmit(n->opaque, frame, len);
+         n->tx_frames++;
+diff --git a/devices/virtio_snd.c b/devices/virtio_snd.c
+index a89c115..8fff954 100644
+--- a/devices/virtio_snd.c
++++ b/devices/virtio_snd.c
+@@ -414,7 +414,7 @@ static void notify(HvVirtio *v, int q) {
+     static HvVirtqElem e;
+     if (q == CTLQ) {
+         int any = 0;
+-        while (hv_virtq_pop(v, q, &e) > 0) {
++        for (uint32_t left = v->q[q].size; left && hv_virtq_pop(v, q, &e) > 0; left--) {
+             hv_virtq_push(v, q, &e, control(d, &e));
+             any = 1;
+         }
+diff --git a/devices/virtio_usb.c b/devices/virtio_usb.c
+index d1fa8d4..8e93194 100644
+--- a/devices/virtio_usb.c
++++ b/devices/virtio_usb.c
+@@ -17,18 +17,34 @@ static void msg_free(HvVusbMsg *m) {
+ static void drop_all_locked(HvVirtioUsb *d) {
+     while (d->out_head != d->out_tail) msg_free(&d->out[d->out_head++ % HV_VUSB_RING]);
+     while (d->in_head != d->in_tail) msg_free(&d->in[d->in_head++ % HV_VUSB_RING]);
++    d->in_bytes = 0;
+ }
+ 
+ static void put_msg(HvVirtioUsb *d, HvVusbMsg *m) {
+     if (d->log) fprintf(stderr, "virtio-usb: response type %u ep %#x len %u\n", m->type, m->ep, m->len);
+     pthread_mutex_lock(&d->mu);
+-    if (d->in_tail - d->in_head < HV_VUSB_RING) d->in[d->in_tail++ % HV_VUSB_RING] = *m;
+-    else msg_free(m);
++    if (d->in_tail - d->in_head < HV_VUSB_RING && m->len <= HV_VUSB_MAX_WAITING - d->in_bytes) {
++        d->in[d->in_tail++ % HV_VUSB_RING] = *m;
++        d->in_bytes += m->len;
++    } else
++        msg_free(m);
+     pthread_cond_broadcast(&d->cv);
+     pthread_mutex_unlock(&d->mu);
+ }
+ 
++/* A response too long to be an answer to any request: the host's transfer ends with an error. */
++static HvVusbMsg too_long(uint8_t ep) {
++    static int said;
++    if (said++ < 10) fprintf(stderr, "virtio-usb: response ep %#x is longer than %u bytes: refused\n", ep, HV_VUSB_MAX_RESPONSE);
++    return (HvVusbMsg){.type = HV_VUSB_RSP_ABORT, .ep = ep};
++}
++
+ void hv_vusb_put_response(HvVirtioUsb *d, uint8_t type, uint8_t ep, const void *data, uint32_t len) {
++    if (len > HV_VUSB_MAX_RESPONSE) {
++        HvVusbMsg m = too_long(ep);
++        put_msg(d, &m);
++        return;
++    }
+     HvVusbMsg m = {.type = type, .ep = ep, .len = len};
+     if (len) {
+         m.data = malloc(len);
+@@ -64,17 +80,18 @@ static void drain_responses(HvVirtioUsb *d) {
+     HvVirtio *v = &d->vio;
+     static HvVirtqElem e;
+     int any = 0;
+-    while (hv_virtq_pop(v, RSPQ, &e) > 0) {
+-        uint32_t total = 0;
++    for (uint32_t left = v->q[RSPQ].size; left && hv_virtq_pop(v, RSPQ, &e) > 0; left--) {
++        uint64_t total = 0;
+         for (int s = 0; s < e.nseg; s++)
+             if (!e.seg[s].write) total += e.seg[s].len;
+         uint8_t hdr[2] = {0, 0};
+         if (total >= 2) hv_virtq_read(v, &e, 0, hdr, 2);
+-        HvVusbMsg m = {.type = hdr[0], .ep = hdr[1], .len = total >= 2 ? total - 2 : 0};
+-        if (m.len) {
+-            m.data = malloc(m.len);
+-            if (m.data) hv_virtq_read(v, &e, 2, m.data, m.len);
+-            else m.len = 0;
++        HvVusbMsg m = {.type = hdr[0], .ep = hdr[1]};
++        if (total > 2 + HV_VUSB_MAX_RESPONSE) {
++            m = too_long(m.ep);
++        } else if (total > 2) {
++            m.data = malloc(total - 2);
++            if (m.data) m.len = hv_virtq_read(v, &e, 2, m.data, (uint32_t)total - 2); /* less if a buffer is not in RAM */
+         }
+         put_msg(d, &m);
+         hv_virtq_push(v, RSPQ, &e, 0);
+@@ -217,6 +234,7 @@ int hv_vusb_recv(HvVirtioUsb *d, uint8_t ep, HvVusbMsg *out, int timeout_ms) {
+             HvVusbMsg *m = &d->in[i % HV_VUSB_RING];
+             if (ep == 0xff || m->ep == ep || m->type == HV_VUSB_RSP_RESET) {
+                 *out = *m;
++                d->in_bytes -= m->len;
+                 for (uint32_t j = i; j != d->in_head; j--) d->in[j % HV_VUSB_RING] = d->in[(j - 1) % HV_VUSB_RING];
+                 d->in_head++;
+                 pthread_mutex_unlock(&d->mu);
+diff --git a/devices/virtio_usb.h b/devices/virtio_usb.h
+index 0f987ba..d1449b5 100644
+--- a/devices/virtio_usb.h
++++ b/devices/virtio_usb.h
+@@ -35,6 +35,10 @@
+ #define HV_VUSB_RSP_PAUSED 5
+ 
+ #define HV_VUSB_RING 256
++/* The largest response taken from the guest, and the most response data waiting for the host. The guest answers
++   the host's reads: usbmux's are 16 KB, control reads at most 64 KB, and a device write can run past one read. */
++#define HV_VUSB_MAX_RESPONSE (4u << 20)
++#define HV_VUSB_MAX_WAITING (64u << 20)
+ 
+ typedef struct HvVusbMsg {
+     uint8_t type, ep;
+@@ -50,6 +54,7 @@ typedef struct HvVirtioUsb {
+     uint32_t out_head, out_tail;
+     HvVusbMsg in[HV_VUSB_RING];    /* responses waiting for the host */
+     uint32_t in_head, in_tail;
++    uint32_t in_bytes;             /* data in `in` */
+     uint32_t session;              /* bumps on every connect and disconnect */
+     int online;                    /* a front-end is connected */
+     int pci_on;                    /* the PCI front-end saw DRIVER_OK */
+@@ -76,7 +81,8 @@ void hv_vusb_flush(HvVirtioUsb *d);
+ 
+ /* For the boot ROM's front-end (bdif channel 0x100000, the same messages
+    over Apple's MMIO transport): connect or disconnect, take the next request
+-   (1 if there was one; free m->data), hand over a response. */
++   (1 if there was one; free m->data), hand over a response. One longer than
++   HV_VUSB_MAX_RESPONSE reaches the host as an abort without data. */
+ void hv_vusb_set_online(HvVirtioUsb *d, int on);
+ int hv_vusb_take_request(HvVirtioUsb *d, HvVusbMsg *m);
+ void hv_vusb_put_response(HvVirtioUsb *d, uint8_t type, uint8_t ep, const void *data, uint32_t len);
+diff --git a/devices/xhci.c b/devices/xhci.c
+index 317cb35..64a7d7c 100644
+--- a/devices/xhci.c
++++ b/devices/xhci.c
+@@ -382,12 +382,16 @@ static int xlog(void) {
+ 
+ /* ---- guest memory ---- */
+ 
++/* The controller's DMA reaches RAM only, never a device's registers: a write to its own doorbells would run the
++   rings from inside a ring. Elsewhere a read gives zeros and a write is dropped. */
+ static void rd(HvXhci *x, uint64_t pa, void *buf, unsigned len) {
+-    if (hv_phys_read(x->m, pa, buf, len) != 0) memset(buf, 0, len);
++    const void *p = hv_phys_ptr(x->m, pa, len);
++    if (p) memcpy(buf, p, len);
++    else memset(buf, 0, len);
+ }
+ 
+ static void wr(HvXhci *x, uint64_t pa, const void *buf, unsigned len) {
+-    hv_phys_write(x->m, pa, buf, len);
++    if (len && hv_phys_ptr(x->m, pa, len)) hv_phys_write(x->m, pa, buf, len);
+ }
+ 
+ static uint32_t rd32(HvXhci *x, uint64_t pa) {
+@@ -448,13 +452,18 @@ static void transfer_event(HvXhci *x, uint64_t trb_pa, int cc, uint32_t residual
+ 
+ /* ---- rings ---- */
+ 
+-/* Next TRB the guest owns on a ring, following links; 0 if the ring is empty. */
++/* The most TRBs taken from a ring in one go; hv_xhci_poll takes the rest. A ring can link back to itself, and the
++   device lock is held here. macOS rings the doorbell for a few at a time, and its ring segments hold 256. */
++#define RING_BUDGET 4096
++
++/* Next TRB the guest owns on a ring, following links; 0 if the ring is empty or not in RAM. */
+ static int ring_peek(HvXhci *x, HvXhciRing *r, uint32_t trb[4], uint64_t *at) {
+     for (int guard = 0; guard < 64; guard++) {
+         /* The guest writes the TRB, then its cycle bit, from another core:
+            read the control word first (acquire), then the rest. */
+         uint32_t *ctl = hv_phys_ptr(x->m, r->dequeue + 12, 4);
+-        uint32_t c = ctl ? __atomic_load_n(ctl, __ATOMIC_ACQUIRE) : 0;
++        if (!ctl) return 0;
++        uint32_t c = __atomic_load_n(ctl, __ATOMIC_ACQUIRE);
+         if ((c & 1) != (uint32_t)r->ccs) return 0;
+         rd(x, r->dequeue, trb, 12);
+         trb[3] = c;
+@@ -682,7 +691,7 @@ static int control(HvXhci *x, int slot, const uint8_t setup[8], uint8_t *out, in
+                 src = tmp;
+             } else if (rid == 0x3f) { /* the vendor data channel: nothing on it */
+                 memset(tmp, 0, 16);
+-                len = 16;
++                src = tmp, len = 16;
+             } else { /* 0x44 is a constant report: zeros, as far as we are concerned */
+                 memset(out, 0, (size_t)max);
+                 return max;
+@@ -713,14 +722,20 @@ static int control(HvXhci *x, int slot, const uint8_t setup[8], uint8_t *out, in
+     return len;
+ }
+ 
+-/* Run the control transfers queued on the device's endpoint 0. */
++/* Run the control transfers queued on the device's endpoint 0. ep_running[0] (no endpoint has that index) says
++   whether the budget ran out before the ring did. */
+ static void run_ep0(HvXhci *x, int slot) {
+     HvXhciRing *r = &x->slots[slot].ep[1];
+     uint32_t trb[4];
+     uint64_t at;
+     uint8_t setup[8], reply[HV_XHCI_REPLY_MAX];
+-    int reply_len = 0, stalled = 0, data_off = 0;
++    int reply_len = 0, stalled = 0, data_off = 0, budget = RING_BUDGET;
++    x->slots[slot].ep_running[0] = 0;
+     while (ring_peek(x, r, trb, &at)) {
++        if (budget-- == 0) {
++            x->slots[slot].ep_running[0] = 1;
++            return;
++        }
+         int type = (trb[3] >> 10) & 0x3f;
+         int ioc = (trb[3] >> 5) & 1;
+         if (type == TRB_SETUP) {
+@@ -810,9 +825,10 @@ static void run_ep_in(HvXhci *x, int slot) {
+     HvXhciRing *r = &s->ep[dci];
+     uint32_t trb[4];
+     uint64_t at;
++    int budget = RING_BUDGET; /* a TRB of another type uses up no report */
+     pthread_mutex_lock(&x->mu);
+     if (s->dev == 0) {
+-        while (x->rhead != x->rtail && ring_peek(x, r, trb, &at)) {
++        while (x->rhead != x->rtail && budget-- > 0 && ring_peek(x, r, trb, &at)) {
+             int type = (trb[3] >> 10) & 0x3f;
+             ring_advance(r);
+             if (type != TRB_NORMAL) continue;
+@@ -917,7 +933,7 @@ static void run_ep_in(HvXhci *x, int slot) {
+             transfer_event(x, at, completion, copied ? want - n : want, slot, dci);
+         }
+     } else {
+-        while (x->tp_rhead != x->tp_rtail && ring_peek(x, r, trb, &at)) {
++        while (x->tp_rhead != x->tp_rtail && budget-- > 0 && ring_peek(x, r, trb, &at)) {
+             int type = (trb[3] >> 10) & 0x3f;
+             ring_advance(r);
+             if (type != TRB_NORMAL) continue;
+@@ -1023,10 +1039,17 @@ static int configure_endpoints(HvXhci *x, int slot, uint64_t input, int deconfig
+     return CC_SUCCESS;
+ }
+ 
++/* Slot 0 is no device's: its ep_running[0] says the same for the command ring as in run_ep0. */
+ static void run_commands(HvXhci *x) {
+     uint32_t trb[4];
+     uint64_t at;
++    int budget = RING_BUDGET;
++    x->slots[0].ep_running[0] = 0;
+     while (ring_peek(x, &x->cmd, trb, &at)) {
++        if (budget-- == 0) {
++            x->slots[0].ep_running[0] = 1;
++            return;
++        }
+         ring_advance(&x->cmd);
+         int type = (trb[3] >> 10) & 0x3f;
+         int slot = (int)(trb[3] >> 24);
+@@ -1038,6 +1061,11 @@ static void run_commands(HvXhci *x) {
+             cmd_completion(x, at, CC_SLOT_NOT_ENABLED, slot);
+             continue;
+         }
++        int dci = (trb[3] >> 16) & 0x1f; /* endpoint IDs start at 1: index 0 in the context is the slot's own */
++        if ((type == TRB_RESET_EP || type == TRB_STOP_EP || type == TRB_SET_TR_DEQUEUE) && dci == 0) {
++            cmd_completion(x, at, CC_TRB_ERROR, slot);
++            continue;
++        }
+         switch (type) {
+         case TRB_ENABLE_SLOT: {
+             int s = 1;
+@@ -1073,13 +1101,10 @@ static void run_commands(HvXhci *x) {
+             }
+             break;
+         }
+-        case TRB_RESET_EP: {
+-            int dci = (trb[3] >> 16) & 0x1f;
++        case TRB_RESET_EP:
+             set_ep_state(x, slot, dci, 3); /* stopped */
+             break;
+-        }
+         case TRB_STOP_EP: {
+-            int dci = (trb[3] >> 16) & 0x1f;
+             if (x->slots[slot].dev == 3 && dci == 3 && x->uvc_streaming) {
+                 x->uvc_streaming = 0;
+                 cam_notify_state(0);
+@@ -1092,7 +1117,6 @@ static void run_commands(HvXhci *x) {
+             break;
+         }
+         case TRB_SET_TR_DEQUEUE: {
+-            int dci = (trb[3] >> 16) & 0x1f;
+             uint64_t p = (uint64_t)trb[1] << 32 | trb[0];
+             x->slots[slot].ep[dci].dequeue = p & ~0xfull;
+             x->slots[slot].ep[dci].ccs = (int)(p & 1);
+@@ -1208,7 +1232,7 @@ static uint64_t bar_read(HvPciDev *d, int bar, uint64_t off, unsigned size) {
+         if (n++ < 60) fprintf(stderr, "xhci: read +%llx (%u)\n", (unsigned long long)off, size);
+     }
+     if (off < CAPLENGTH) {
+-        static const uint32_t cap[8] = {
++        static const uint32_t cap[CAPLENGTH / 4] = { /* the rest of the space reads as zero */
+             CAPLENGTH | 0x0100u << 16,                           /* CAPLENGTH, HCIVERSION 1.0 */
+             HV_XHCI_SLOTS | (uint32_t)HV_XHCI_INTRS << 8 | (uint32_t)HV_XHCI_PORTS << 24, /* slots, interrupters, ports */
+             1u << 4,                                             /* ERST max 2 segments */
+@@ -1220,7 +1244,7 @@ static uint64_t bar_read(HvPciDev *d, int bar, uint64_t off, unsigned size) {
+         };
+         uint32_t i = (uint32_t)off / 4;
+         v = cap[i];
+-        if (size == 8 && i + 1 < 8) v |= (uint64_t)cap[i + 1] << 32;
++        if (size == 8 && i + 1 < CAPLENGTH / 4) v |= (uint64_t)cap[i + 1] << 32;
+         v >>= 8 * (off & 3);
+     } else if (off >= XECP && off < XECP + 16) { /* Supported Protocol: USB 2.0 on every port */
+         static const uint32_t ext[4] = {2u | 0x0200u << 16, 0x20425355, 1u | (uint32_t)HV_XHCI_PORTS << 8, 0};
+@@ -1914,6 +1938,11 @@ void hv_xhci_poll(HvXhci *x) {
+             if (x->slots[slot].dev == 4 && x->slots[slot].ep_running[1]) run_ep0(x, slot);
+         }
+     }
++    if (x->slots[0].ep_running[0]) run_commands(x);
++    for (int i = 1; i <= HV_XHCI_SLOTS; ++i) {
++        struct HvXhciSlot *s = &x->slots[i];
++        if (s->dev >= 0 && s->ep_running[0] && s->ep_running[1]) run_ep0(x, i);
++    }
+     int have_kbd = __atomic_load_n(&x->rhead, __ATOMIC_RELAXED) != __atomic_load_n(&x->rtail, __ATOMIC_ACQUIRE);
+     int have_tp = __atomic_load_n(&x->tp_rhead, __ATOMIC_RELAXED) != __atomic_load_n(&x->tp_rtail, __ATOMIC_ACQUIRE);
+     int have_abs = __atomic_load_n(&x->abs_head, __ATOMIC_RELAXED) != __atomic_load_n(&x->abs_tail, __ATOMIC_ACQUIRE);
+diff --git a/host/net_slirp.c b/host/net_slirp.c
+index 9e9c239..7413e7d 100644
+--- a/host/net_slirp.c
++++ b/host/net_slirp.c
+@@ -326,11 +326,18 @@ void hv_net_inject_mdns_ipv4(const uint8_t *payload, uint32_t len, uint32_t src_
+     if (push_notify(&to_guest, frame, frame_len)) hv_machine_wake(machine);
+ }
+ 
++/* An IPv4 frame to 127.0.0.0/8 or 0.0.0.0/8: neither belongs on a wire, and older versions of libslirp (the iOS
++   build's) would connect it to the host itself. */
++static int to_this_host(const uint8_t *p, uint32_t len) {
++    return len >= 14 + 20 && p[12] == 0x08 && p[13] == 0x00 && (p[30] == 127 || p[30] == 0);
++}
++
+ /* CPU thread: the guest sent a frame. */
+ static void transmit(void *opaque, const uint8_t *frame, uint32_t len) {
+     (void)opaque;
+     hv_net_tx_frames++;
+     log_frame("tx", frame, len);
++    if (to_this_host(frame, len)) return;
+     if (mdns_intercept_tx(frame, len)) return;
+     if (hv_dns_proxy_take(frame, len, dns_send)) return;
+     if (push_notify(&to_host, frame, len)) {
+@@ -371,6 +378,7 @@ int hv_net_attach(HvMachine *m, HvVirtioNet *n) {
+     cfg.vhostname = "hengevm";
+     cfg.if_mtu = 1500;
+     cfg.if_mru = 1500;
++    cfg.disable_host_loopback = true; /* 10.0.2.2 is a gateway, not a way to what listens on the host's 127.0.0.1 */
+     slirp = slirp_new(&cfg, &callbacks, NULL);
+     if (!slirp) { hv_net_detach(); return -1; }
+     if (getenv("HV_NET_FWD")) { /* debugging: "hostport:guestport", from this Mac's loopback into the guest */
+diff --git a/tests/test_usb_bounds.c b/tests/test_usb_bounds.c
+new file mode 100644
+index 0000000..836cd64
+--- /dev/null
++++ b/tests/test_usb_bounds.c
+@@ -0,0 +1,415 @@
++/* The USB controller (devices/xhci.c) and the USB device port (devices/virtio_usb.c, devices/bdif.c): rings, lengths and
++   addresses that do not fit. The guest's driver is played here; nothing is translated or run. */
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/mman.h>
++#include <unistd.h>
++
++#include "bdif.h"
++#include "vmapple.h"
++#include "xhci.h"
++
++static int failures;
++#define CHECK(cond) do { if (!(cond)) { fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); failures++; } } while (0)
++
++#define RAM_SIZE (32ull << 20)
++#define BAR VMAPPLE_PCIE_MMIO /* the controller's registers */
++#define DOORBELL(n) (BAR + 0x2000 + 4u * (n))
++
++static HvMachine m;
++static HvPcie *bus;
++static HvXhci *x;
++static HvBdif *bdif;
++static HvVirtioUsb *port;
++
++static uint32_t rd32(uint64_t pa) {
++    uint32_t v = 0;
++    hv_phys_read(&m, pa, &v, 4);
++    return v;
++}
++static void wr32(uint64_t pa, uint32_t v) { hv_phys_write(&m, pa, &v, 4); }
++static void wr64(uint64_t pa, uint64_t v) { hv_phys_write(&m, pa, &v, 8); }
++static uint8_t *ram(uint64_t pa) { return hv_phys_ptr(&m, pa, 1); }
++
++/* ---- the USB controller ---- */
++
++/* Where the driver keeps its structures. */
++enum {
++    DCBAA = VMAPPLE_MEM + 0x10000, ERST = VMAPPLE_MEM + 0x11000, INPUT = VMAPPLE_MEM + 0x12000,
++    OUTPUT = VMAPPLE_MEM + 0x13000, EP0_RING = VMAPPLE_MEM + 0x14000, IN_RING = VMAPPLE_MEM + 0x15000,
++    BUFFER = VMAPPLE_MEM + 0x16000, CMD_RING = VMAPPLE_MEM + 0x20000, EVENT_RING = VMAPPLE_MEM + 0x100000,
++};
++#define EVENTS 0x8000u /* more than any test makes, so the event ring never wraps */
++#define EP_IN 3        /* the interrupt IN endpoint's index */
++#define IOC (1u << 5)
++
++enum { NORMAL = 1, SETUP = 2, DATA = 3, STATUS = 4, LINK = 6, NOOP = 8, ENABLE_SLOT = 9, ADDRESS_DEVICE = 11, CONFIGURE_EP = 12,
++       DISABLE_SLOT = 10, RESET_EP = 14, STOP_EP = 15, SET_DEQUEUE = 16, NOOP_CMD = 23, TRANSFER_EVENT = 32, COMMAND_EVENT = 33 };
++
++typedef struct { uint64_t ring; unsigned n; } Ring;
++static Ring cmd, ep0, in_ep;
++static unsigned seen; /* events read so far */
++
++static uint64_t trb(Ring *r, uint64_t param, uint32_t status, uint32_t control) {
++    uint64_t at = r->ring + 16ull * r->n++;
++    uint32_t t[4] = {(uint32_t)param, (uint32_t)(param >> 32), status, control | 1};
++    memcpy(ram(at), t, 16);
++    return at;
++}
++static uint64_t command(int type, uint64_t param, int slot, int ep) {
++    return trb(&cmd, param, 0, (uint32_t)type << 10 | (uint32_t)ep << 16 | (uint32_t)slot << 24);
++}
++
++typedef struct { uint64_t param; uint32_t status; int type, cc; } Event;
++/* The next event the driver has not seen; type 0 if there is none. */
++static Event next_event(void) {
++    uint32_t t[4];
++    memcpy(t, ram(EVENT_RING + 16ull * seen), 16);
++    if (!(t[3] & 1)) return (Event){0};
++    seen++;
++    return (Event){(uint64_t)t[1] << 32 | t[0], t[2], (t[3] >> 10) & 0x3f, (int)(t[2] >> 24)};
++}
++static unsigned skip_events(void) {
++    unsigned n = 0;
++    while (next_event().type) n++;
++    return n;
++}
++
++/* Reset the controller and give it empty rings, as a driver does at start. */
++static void start_controller(void) {
++    memset(ram(DCBAA), 0, 0x10000);
++    memset(ram(CMD_RING), 0, EVENT_RING - CMD_RING);
++    memset(ram(EVENT_RING), 0, EVENTS * 16);
++    cmd = (Ring){CMD_RING, 0}, ep0 = (Ring){EP0_RING, 0}, in_ep = (Ring){IN_RING, 0};
++    seen = 0;
++    wr32(BAR + 0x40, 2); /* HCRST */
++    uint64_t segment[2] = {EVENT_RING, EVENTS};
++    memcpy(ram(ERST), segment, 16);
++    wr32(BAR + 0x1000 + 0x28, 1);
++    wr64(BAR + 0x1000 + 0x30, ERST);
++    wr64(BAR + 0x40 + 0x30, DCBAA);
++    wr64(BAR + 0x40 + 0x18, CMD_RING | 1);
++    wr32(BAR + 0x40, 1); /* run */
++    skip_events();
++}
++
++/* Slot 1: the device on a port (1 keyboard, 2 trackpad), addressed and with its interrupt endpoint configured. */
++static void start_device(int on_port) {
++    start_controller();
++    wr64(DCBAA + 8, OUTPUT);
++    uint32_t *in = (uint32_t *)ram(INPUT); /* control context, slot context, then the endpoints by index */
++    in[1] = 1 | 2 | 1u << EP_IN;
++    in[8 + 1] = (uint32_t)on_port << 16;
++    in[8 * 2 + 2] = (uint32_t)EP0_RING | 1;
++    in[8 * (EP_IN + 1) + 2] = (uint32_t)IN_RING | 1;
++    command(ENABLE_SLOT, 0, 0, 0);
++    command(ADDRESS_DEVICE, INPUT, 1, 0);
++    command(CONFIGURE_EP, INPUT, 1, 0);
++    wr32(DOORBELL(0), 0);
++    for (int i = 0; i < 3; i++) {
++        Event e = next_event();
++        CHECK(e.type == COMMAND_EVENT && e.cc == 1);
++    }
++    CHECK(x->slots[1].dev == on_port - 1);
++    wr32(DOORBELL(1), EP_IN);
++}
++
++static uint64_t setup(uint8_t type, uint8_t request, uint16_t value, uint16_t length) {
++    return trb(&ep0, type | (uint64_t)request << 8 | (uint64_t)value << 16 | (uint64_t)length << 48, 8, (uint32_t)SETUP << 10 | 1u << 6);
++}
++static uint64_t data_in(uint64_t buffer, uint32_t length) {
++    return trb(&ep0, buffer, length, (uint32_t)DATA << 10 | 1u << 16 | IOC);
++}
++
++static void test_capabilities(void) {
++    CHECK((rd32(BAR) & 0xff) == 0x40);
++    CHECK(rd32(BAR + 0x14) == 0x2000); /* DBOFF */
++    for (uint32_t off = 0x1c; off < 0x40; off += 4) CHECK(rd32(BAR + off) == 0);
++    uint64_t v = ~0ull;
++    hv_phys_read(&m, BAR + 0x38, &v, 8);
++    CHECK(v == 0);
++}
++
++static void test_reports(void) {
++    /* A key arrives in the buffer the driver posted. */
++    start_device(1);
++    memset(ram(BUFFER), 0xee, 16);
++    uint64_t at = trb(&in_ep, BUFFER, 8, (uint32_t)NORMAL << 10 | IOC);
++    hv_xhci_key(x, 4, 1);
++    hv_xhci_poll(x);
++    Event e = next_event();
++    CHECK(e.type == TRANSFER_EVENT && e.cc == 1 && e.param == at);
++    CHECK(ram(BUFFER)[2] == 4 && ram(BUFFER)[8] == 0xee);
++    /* A buffer of no bytes at the very start of RAM takes the report and nothing is written. */
++    memset(ram(VMAPPLE_MEM), 0xee, 8);
++    at = trb(&in_ep, VMAPPLE_MEM, 0, (uint32_t)NORMAL << 10 | IOC);
++    hv_xhci_key(x, 4, 0);
++    hv_xhci_poll(x);
++    e = next_event();
++    CHECK(e.type == TRANSFER_EVENT && e.cc == 1 && e.param == at);
++    CHECK(ram(VMAPPLE_MEM)[0] == 0xee);
++}
++
++static void test_control_requests(void) {
++    start_device(2);
++    memset(ram(BUFFER), 0xee, 64);
++    setup(0x80, 6, 0x100, 18); /* the device descriptor */
++    data_in(BUFFER, 18);
++    trb(&ep0, 0, 0, (uint32_t)STATUS << 10 | IOC);
++    setup(0xa1, 1, 0x013f, 16); /* input report 0x3f: sixteen zeros */
++    data_in(BUFFER + 32, 16);
++    trb(&ep0, 0, 0, (uint32_t)STATUS << 10 | IOC);
++    wr32(DOORBELL(1), 1);
++    CHECK(ram(BUFFER)[0] == 18 && ram(BUFFER)[8] == 0xac && ram(BUFFER)[18] == 0xee);
++    int zeros = 1;
++    for (int i = 0; i < 16; i++) zeros &= ram(BUFFER + 32)[i] == 0;
++    CHECK(zeros);
++    CHECK(ram(BUFFER + 32)[16] == 0xee);
++    CHECK(skip_events() == 4);
++}
++
++/* DMA reaches RAM only: a transfer or a context placed on the controller's own doorbells rings none of them. */
++static void test_dma_to_registers(void) {
++    start_device(1);
++    command(DISABLE_SLOT, 0, 1, 0); /* waits for a doorbell */
++    memset(ram(BUFFER), 0xee, 32);
++    setup(0x80, 0, 0, 2); /* GET_STATUS: two zeros */
++    data_in(DOORBELL(0), 2);
++    setup(0x80, 6, 0x100, 18);
++    data_in(BUFFER, 18);
++    wr32(DOORBELL(1), 1);
++    CHECK(x->slots[1].dev == 0);
++    CHECK(ram(BUFFER)[0] == 18);
++    CHECK(next_event().type == TRANSFER_EVENT && next_event().type == TRANSFER_EVENT && next_event().type == 0);
++
++    /* The trackpad's report starts with 2: as a doorbell value, an endpoint of the same slot. */
++    start_device(2);
++    uint64_t at = trb(&in_ep, DOORBELL(1), 4, (uint32_t)NORMAL << 10 | IOC);
++    hv_xhci_touch_button(x, 1);
++    hv_xhci_poll(x);
++    CHECK(x->slots[1].ep_running[2] == 0);
++    CHECK(next_event().param == at);
++    hv_xhci_touch_button(x, 0);
++
++    /* An output context whose endpoint 2 is doorbell 0: the commands still finish in order. */
++    start_controller();
++    wr64(DCBAA + 8, DOORBELL(0) - 32 * 2);
++    uint64_t first = command(RESET_EP, 0, 1, 2), second = command(ENABLE_SLOT, 0, 0, 0);
++    wr32(DOORBELL(0), 0);
++    CHECK(next_event().param == first);
++    CHECK(next_event().param == second);
++}
++
++static void test_endpoint_ids(void) {
++    start_device(1);
++    uint32_t before[8];
++    memcpy(before, ram(OUTPUT), 32);
++    static const int types[3] = {RESET_EP, STOP_EP, SET_DEQUEUE};
++    for (int i = 0; i < 3; i++) command(types[i], 0, 1, 0);
++    wr32(DOORBELL(0), 0);
++    for (int i = 0; i < 3; i++) CHECK(next_event().cc == 5); /* TRB error */
++    CHECK(!memcmp(before, ram(OUTPUT), 32)); /* the slot's own context */
++    command(STOP_EP, 0, 1, EP_IN);
++    wr32(DOORBELL(0), 0);
++    CHECK(next_event().cc == 1);
++    CHECK((rd32(OUTPUT + 32 * EP_IN) & 7) == 3 && !x->slots[1].ep_running[EP_IN]);
++}
++
++/* Rings without an end, or outside RAM: each doorbell comes back (or the test's alarm ends it). */
++static void test_rings(void) {
++    /* A dequeue pointer above RAM, with the cycle state an address without memory would match. */
++    start_controller();
++    wr64(BAR + 0x40 + 0x18, 1ull << 44);
++    wr32(DOORBELL(0), 0);
++    CHECK(skip_events() == 0);
++
++    /* A command and a link back to it that does not toggle the cycle. */
++    start_controller();
++    command(NOOP_CMD, 0, 0, 0);
++    trb(&cmd, CMD_RING, 0, (uint32_t)LINK << 10);
++    wr32(DOORBELL(0), 0);
++    CHECK(skip_events() > 0);
++    /* The driver ends the loop: the next commands run. */
++    cmd.n = 0;
++    uint64_t at = command(ENABLE_SLOT, 0, 0, 0);
++    memset(ram(CMD_RING + 16), 0, 16);
++    hv_xhci_poll(x);
++    CHECK(next_event().param == at);
++
++    /* More commands at once than one go takes: polling gets them all. */
++    start_controller();
++    for (int i = 0; i < 10000; i++) command(NOOP_CMD, 0, 0, 0);
++    wr32(DOORBELL(0), 0);
++    for (int i = 0; i < 10; i++) hv_xhci_poll(x);
++    CHECK(skip_events() == 10000);
++
++    /* The same for the control endpoint. */
++    start_device(1);
++    trb(&ep0, 0, 0, (uint32_t)NOOP << 10);
++    trb(&ep0, EP0_RING, 0, (uint32_t)LINK << 10);
++    wr32(DOORBELL(1), 1);
++    hv_xhci_poll(x);
++    command(SET_DEQUEUE, 1ull << 44, 1, 1);
++    wr32(DOORBELL(0), 0);
++    wr32(DOORBELL(1), 1);
++    CHECK(x->slots[1].ep[1].dequeue == 1ull << 44);
++
++    /* And the interrupt endpoint, where such a TRB takes no report. */
++    start_device(1);
++    trb(&in_ep, 0, 0, (uint32_t)NOOP << 10);
++    trb(&in_ep, IN_RING, 0, (uint32_t)LINK << 10);
++    hv_xhci_key(x, 5, 1);
++    hv_xhci_poll(x);
++    CHECK(x->rhead != x->rtail);
++    hv_xhci_key(x, 5, 0);
++}
++
++/* ---- the USB device port ---- */
++
++#define VQ (VMAPPLE_MEM + 0x200000)        /* the response queue: descriptors, available ring, used ring */
++#define PAYLOAD (VMAPPLE_MEM + 0x400000)   /* one 4 MB buffer */
++#define NOWHERE 0x0000100000000000ull      /* no memory and no device */
++#define MAX_RESPONSE (4u << 20)            /* HV_VUSB_MAX_RESPONSE */
++#define MAX_WAITING (64ull << 20)          /* HV_VUSB_MAX_WAITING */
++
++typedef struct { uint64_t addr; uint32_t len; uint16_t flags, next; } Desc;
++
++static uint64_t waiting_bytes(void) {
++    uint64_t n = 0;
++    for (uint32_t i = port->in_head; i != port->in_tail; i++) n += port->in[i % HV_VUSB_RING].len;
++    return n;
++}
++
++static void start_queue(void) {
++    memset(ram(VQ), 0, 0x3000);
++    HvVirtq *q = &port->vio.q[1];
++    memset(q, 0, sizeof *q);
++    q->size = 64, q->enabled = 1;
++    q->desc = VQ, q->avail = VQ + 0x1000, q->used = VQ + 0x2000;
++    port->vio.status = 0;
++    hv_virtio_usb_poll(port);
++    port->vio.status = 4; /* DRIVER_OK */
++    hv_virtio_usb_poll(port);
++}
++
++/* Offer a response in n readable buffers. */
++static void offer(const HvVirtqSeg *seg, int n) {
++    Desc *d = (Desc *)ram(VQ);
++    for (int i = 0; i < n; i++) d[i] = (Desc){seg[i].addr, seg[i].len, i + 1 < n, (uint16_t)(i + 1)};
++    uint16_t *avail = (uint16_t *)ram(VQ + 0x1000);
++    avail[2 + avail[1] % 64] = 0;
++    avail[1]++;
++    hv_virtio_usb_poll(port);
++}
++
++static void test_virtio_responses(void) {
++    start_queue();
++    uint8_t *p = ram(PAYLOAD);
++    for (uint32_t i = 0; i < 65536; i++) p[i] = (uint8_t)(i * 7);
++    p[0] = HV_VUSB_RSP_DATA, p[1] = 0x81;
++    /* 64 KB in four pieces arrives whole. */
++    HvVirtqSeg s[32];
++    for (int i = 0; i < 4; i++) s[i] = (HvVirtqSeg){PAYLOAD + 16384u * i, 16384, 0};
++    offer(s, 4);
++    HvVusbMsg r = {0};
++    CHECK(hv_vusb_recv(port, 0x81, &r, 0) == 1);
++    CHECK(r.type == HV_VUSB_RSP_DATA && r.len == 65534 && r.data && !memcmp(r.data, p + 2, 65534));
++    free(r.data);
++
++    /* Its second buffer is not in memory: only what was copied counts. */
++    s[0] = (HvVirtqSeg){PAYLOAD, 8, 0};
++    s[1] = (HvVirtqSeg){NOWHERE, 0x80000000u, 0};
++    offer(s, 2);
++    CHECK(waiting_bytes() <= MAX_RESPONSE);
++    hv_vusb_flush(port);
++    s[1].len = 64;
++    offer(s, 2);
++    memset(&r, 0, sizeof r);
++    CHECK(hv_vusb_recv(port, 0x81, &r, 0) == 1 && r.len == 6);
++    free(r.data);
++
++    /* The same 4 MB over and over: refused, the host's read ends, and the driver gets its buffer back. */
++    for (int i = 0; i < 32; i++) s[i] = (HvVirtqSeg){PAYLOAD, 4u << 20, 0};
++    uint16_t used = ((uint16_t *)ram(VQ + 0x2000))[1];
++    offer(s, 32);
++    CHECK((uint16_t)(((uint16_t *)ram(VQ + 0x2000))[1] - used) == 1);
++    memset(&r, 0, sizeof r);
++    CHECK(hv_vusb_recv(port, 0x81, &r, 0) == 1);
++    CHECK(r.type == HV_VUSB_RSP_ABORT && r.len == 0);
++    free(r.data);
++
++    /* Responses nobody reads stop at the total, and reading makes room again. */
++    s[0] = (HvVirtqSeg){PAYLOAD, 4u << 20, 0};
++    for (int i = 0; i < 20; i++) offer(s, 1);
++    uint64_t full = waiting_bytes();
++    CHECK(full <= MAX_WAITING && full > MAX_WAITING / 2);
++    memset(&r, 0, sizeof r);
++    CHECK(hv_vusb_recv(port, 0x81, &r, 0) == 1);
++    free(r.data);
++    offer(s, 1);
++    CHECK(waiting_bytes() == full);
++    hv_vusb_flush(port);
++    CHECK(waiting_bytes() == 0);
++    offer(s, 1);
++    CHECK(waiting_bytes() == (4u << 20) - 2);
++    port->vio.status = 0;
++    hv_virtio_usb_poll(port);
++}
++
++static void test_rom_responses(void) {
++    uint64_t channel = VMAPPLE_BDOOR + 0x100000, chain = VMAPPLE_MEM + 0x210000;
++    wr32(channel + 0x400, 1);
++    wr32(channel + 0x410, 1);
++    struct { uint64_t addr; uint32_t len; uint16_t one, flags; } d[5];
++    ram(PAYLOAD)[0] = HV_VUSB_RSP_DATA, ram(PAYLOAD)[1] = 0x81;
++    d[0].addr = PAYLOAD, d[0].len = 4096, d[0].one = 1, d[0].flags = 0;
++    memcpy(ram(chain), d, 16);
++    wr64(channel + 0x408, chain);
++    HvVusbMsg r = {0};
++    CHECK(hv_vusb_recv(port, 0x81, &r, 0) == 1 && r.type == HV_VUSB_RSP_DATA && r.len == 4094);
++    free(r.data);
++    for (int i = 0; i < 5; i++) d[i] = d[0], d[i].len = 4u << 20, d[i].flags = i < 4;
++    memcpy(ram(chain), d, sizeof d);
++    wr64(channel + 0x408, chain);
++    CHECK(rd32(channel + 0x10) == 1); /* done */
++    memset(&r, 0, sizeof r);
++    CHECK(hv_vusb_recv(port, 0x81, &r, 0) == 1);
++    CHECK(r.type == HV_VUSB_RSP_ABORT && r.len == 0);
++    free(r.data);
++    wr32(channel + 0x400, 0);
++}
++
++int main(void) {
++    alarm(120); /* a ring or a lock that never ends fails here; the whole test takes a few seconds */
++    if (hv_machine_init(&m, 4 << 20) != 0) {
++        fprintf(stderr, "no machine\n");
++        return 1;
++    }
++    uint8_t *mem = mmap(NULL, RAM_SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
++    if (mem == MAP_FAILED || hv_machine_add_ram(&m, VMAPPLE_MEM, RAM_SIZE, mem, 0) != 0) {
++        fprintf(stderr, "no guest memory\n");
++        return 1;
++    }
++    HvGic *gic = hv_gicv3_create(&m, VMAPPLE_GIC_DIST, VMAPPLE_GIC_REDIST);
++    bus = hv_pcie_create(&m, gic, VMAPPLE_PCIE_ECAM, 0x10000000, VMAPPLE_PCIE_MMIO, 0x1fff0000, 32 + VMAPPLE_IRQ_PCIE);
++    x = hv_xhci_create(&m, bus);
++    port = hv_virtio_usb_create(&m, bus);
++    bdif = hv_bdif_create(&m, VMAPPLE_BDOOR, NULL, NULL);
++    bdif->usb = port;
++    uint64_t cfg = VMAPPLE_PCIE_ECAM + ((uint64_t)x->pci.slot << 15);
++    wr32(cfg + 0x10, (uint32_t)BAR);
++    wr32(cfg + 0x14, 0);
++    wr32(cfg + 0x04, 0x6); /* memory, bus master */
++
++    test_capabilities();
++    test_reports();
++    test_control_requests();
++    test_dma_to_registers();
++    test_endpoint_ids();
++    test_rings();
++    test_virtio_responses();
++    test_rom_responses();
++    printf(failures ? "%d failures\n" : "ok\n", failures);
++    return failures != 0;
++}
+diff --git a/tests/test_virtio_bounds.c b/tests/test_virtio_bounds.c
+new file mode 100644
+index 0000000..8f95f5c
+--- /dev/null
++++ b/tests/test_virtio_bounds.c
+@@ -0,0 +1,341 @@
++/* The virtio devices, the guest's network (host/net_slirp.c) and the interrupt controller, on rings,
++   lengths, addresses and register offsets that do not fit. The guest's driver is played here; nothing is translated
++   or run, and the network test needs no more than the host's own loopback. */
++#include <arpa/inet.h>
++#include <poll.h>
++#include <signal.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/mman.h>
++#include <sys/socket.h>
++#include <unistd.h>
++
++#include "net_slirp.h"
++#include "virtio_balloon.h"
++#include "virtio_blk.h"
++#include "virtio_input.h"
++#include "virtio_net.h"
++#include "virtio_snd.h"
++#include "virtio_usb.h"
++#include "vmapple.h"
++
++static int failures;
++#define CHECK(cond) do { if (!(cond)) { fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); failures++; } } while (0)
++
++#define RAM_SIZE (32ull << 20)
++#define QSIZE 64
++enum {
++    DESC = VMAPPLE_MEM + 0x10000, AVAIL = VMAPPLE_MEM + 0x11000, USED = VMAPPLE_MEM + 0x12000,
++    BUFFER = VMAPPLE_MEM + 0x20000, HEADER = VMAPPLE_MEM + 0x30000, STATUS = VMAPPLE_MEM + 0x31000,
++    LARGE = VMAPPLE_MEM + 0x1000000, /* the second half of RAM */
++};
++#define LARGE_SIZE (16u << 20)
++#define F_NEXT 1
++#define F_WRITE 2
++
++static HvMachine m;
++static HvPcie *bus;
++static uint8_t *mem;
++
++static uint8_t *ram(uint64_t pa) { return mem + (pa - VMAPPLE_MEM); }
++static void wr(HvVirtio *v, uint64_t off, uint64_t val, unsigned size) { v->pci.bar_write(&v->pci, 4, off, val, size); }
++static void kick(HvVirtio *v, int q) { wr(v, 0x3000 + 4u * (unsigned)q, (uint64_t)q, 2); }
++
++/* Reset the device and give it one queue with these rings, all of them empty. */
++static void start(HvVirtio *v, int q, uint64_t desc, uint64_t avail, uint64_t used) {
++    memset(ram(DESC), 0, 0x3000);
++    wr(v, 0x14, 0, 1);
++    wr(v, 0x16, (uint64_t)q, 2);
++    wr(v, 0x18, QSIZE, 2);
++    wr(v, 0x20, desc, 8);
++    wr(v, 0x28, avail, 8);
++    wr(v, 0x30, used, 8);
++    wr(v, 0x1c, 1, 2);
++    wr(v, 0x14, 1 | 2 | 8 | 4, 1);
++}
++
++static void put_desc(int i, uint64_t addr, uint32_t len, uint16_t flags, uint16_t next) {
++    uint8_t *d = ram(DESC) + 16 * i;
++    memcpy(d, &addr, 8);
++    memcpy(d + 8, &len, 4);
++    memcpy(d + 12, &flags, 2);
++    memcpy(d + 14, &next, 2);
++}
++
++static uint16_t rd16(uint64_t pa) {
++    uint16_t v;
++    memcpy(&v, ram(pa), 2);
++    return v;
++}
++static void wr16(uint64_t pa, uint16_t v) { memcpy(ram(pa), &v, 2); }
++static void offer(uint16_t head) {
++    uint16_t idx = rd16(AVAIL + 2);
++    wr16(AVAIL + 4 + 2 * (idx % QSIZE), head);
++    wr16(AVAIL + 2, (uint16_t)(idx + 1));
++}
++
++static const char *running = "";
++static void out_of_time(int sig) {
++    (void)sig;
++    (void)!write(2, "FAIL: no end to ", 16);
++    (void)!write(2, running, strlen(running));
++    (void)!write(2, "\n", 1);
++    _exit(1);
++}
++
++/* ---- rings ---- */
++
++/* With the used ring on top of the available ring, each completion makes one more element available. */
++static void test_shared_ring(HvVirtio *v, int q, const char *name) {
++    running = name;
++    start(v, q, DESC, AVAIL, AVAIL);
++    put_desc(0, 0, 0, v->pci.config[2] == 0x00 && v->pci.config[3] == 0x1a ? F_NEXT : 0, 0); /* disks: chains without an end */
++    put_desc(1, 0, 0, v->pci.config[2] == 0x00 && v->pci.config[3] == 0x1a ? F_NEXT : 0, 1);
++    offer(0);
++    kick(v, q);
++    if (v->q[q].last_avail < 1 || v->q[q].last_avail > QSIZE) {
++        fprintf(stderr, "FAIL: %s took %u elements for one notify\n", name, v->q[q].last_avail);
++        failures++;
++    }
++    running = "the test after it";
++}
++
++static void test_ring_addresses(HvVirtioNet *net) {
++    HvVirtio *v = &net->vio;
++    uint64_t frames = net->tx_frames;
++    /* 13: the index then lies across a 16-byte boundary. */
++    const uint64_t rings[][3] = {{DESC, AVAIL + 13, USED}, {DESC, AVAIL + 1, USED}, {DESC, AVAIL, USED + 2}, {DESC + 8, AVAIL, USED}};
++    for (int i = 0; i < 4; i++) {
++        start(v, 1, rings[i][0], rings[i][1], rings[i][2]);
++        wr16(rings[i][1] + 2, 1);
++        kick(v, 1);
++        CHECK(net->tx_frames == frames);
++    }
++    start(v, 1, DESC, AVAIL, USED);
++    offer(0);
++    kick(v, 1);
++    CHECK(net->tx_frames == frames + 1);
++    CHECK(rd16(USED + 2) == 1);
++}
++
++static void test_index_too_far(HvVirtioNet *net) {
++    HvVirtio *v = &net->vio;
++    uint64_t frames = net->tx_frames;
++    start(v, 1, DESC, AVAIL, USED);
++    wr16(AVAIL + 2, 1000);
++    kick(v, 1);
++    CHECK(net->tx_frames == frames);
++    wr16(AVAIL + 2, QSIZE); /* a full ring is not too far */
++    for (int i = 0; i < QSIZE; i++) wr16(AVAIL + 4 + 2 * (uint64_t)i, (uint16_t)i);
++    kick(v, 1);
++    CHECK(net->tx_frames == frames + QSIZE);
++    CHECK(rd16(USED + 2) == QSIZE);
++}
++
++/* ---- the disk ---- */
++
++static void disk_header(uint32_t type) {
++    struct { uint32_t type, reserved; uint64_t sector; } h = {type, 0, 0};
++    memcpy(ram(HEADER), &h, sizeof h);
++}
++
++/* A read of `segments` times 16 MB, all into the same memory: descriptors from `at`, status byte `n`. */
++static void large_read(int at, int segments, int n) {
++    put_desc(at, HEADER, 16, F_NEXT, (uint16_t)(at + 1));
++    for (int i = 1; i <= segments; i++) put_desc(at + i, LARGE, LARGE_SIZE, F_NEXT | F_WRITE, (uint16_t)(at + i + 1));
++    put_desc(at + segments + 1, STATUS + (uint64_t)n, 1, F_WRITE, 0);
++    ram(STATUS)[n] = 0xff;
++    offer((uint16_t)at);
++}
++
++static void test_disk_limits(HvVirtioBlk *b) {
++    HvVirtio *v = &b->vio;
++    disk_header(0);
++    start(v, 0, DESC, AVAIL, USED);
++    large_read(0, 17, 0); /* 272 MB: the disk has as much, one request may not move it */
++    kick(v, 0);
++    hv_virtio_blk_drain(b);
++    CHECK(rd16(USED + 2) == 1);
++    CHECK(ram(STATUS)[0] == 1);
++
++    /* Eight reads of 64 MB: only four are taken before one has finished, and then the rest. */
++    start(v, 0, DESC, AVAIL, USED);
++    for (int i = 0; i < 8; i++) large_read(i * 6, 4, i);
++    kick(v, 0);
++    CHECK(b->submitted - b->published == 4);
++    for (int i = 0; i < 8; i++) hv_virtio_blk_drain(b);
++    CHECK(rd16(USED + 2) == 8);
++    for (int i = 0; i < 8; i++) CHECK(ram(STATUS)[i] == 0);
++}
++
++/* A request offered while the workers are away stays in the guest's ring, and is done once they are back. */
++static void test_disk_pause(HvVirtioBlk *b) {
++    HvVirtio *v = &b->vio;
++    disk_header(0);
++    start(v, 0, DESC, AVAIL, USED);
++    hv_virtio_blk_stop(b);
++    put_desc(0, HEADER, 16, F_NEXT, 1);
++    put_desc(1, BUFFER, 512, F_NEXT | F_WRITE, 2);
++    put_desc(2, STATUS, 1, F_WRITE, 0);
++    ram(STATUS)[0] = 0xff;
++    offer(0);
++    kick(v, 0);
++    CHECK(hv_virtio_blk_idle(b));
++    CHECK(rd16(USED + 2) == 0);
++    CHECK(hv_virtio_blk_start(b) == 0);
++    hv_virtio_blk_poll(b);
++    hv_virtio_blk_drain(b);
++    CHECK(rd16(USED + 2) == 1);
++    CHECK(ram(STATUS)[0] == 0);
++}
++
++static int make_disk(HvDisk *d, uint64_t size) {
++    const char *dir = getenv("TMPDIR");
++    char path[1024];
++    snprintf(path, sizeof path, "%s/henge-virtio-XXXXXX", dir && *dir ? dir : "/tmp");
++    int fd = mkstemp(path);
++    if (fd < 0) return -1;
++    int bad = ftruncate(fd, (off_t)size) != 0 || hv_disk_open(d, path, 0, 0) != 0;
++    close(fd);
++    unlink(path);
++    return bad ? -1 : 0;
++}
++
++/* ---- the network ---- */
++
++static void put16(uint8_t *p, unsigned v) { p[0] = (uint8_t)(v >> 8), p[1] = (uint8_t)v; }
++
++/* An Ethernet frame with a UDP datagram from the guest; `extra` is added to the IP length only. Returns its length. */
++static uint32_t udp_frame(uint8_t *f, const char *to, unsigned port, const void *data, unsigned len, unsigned extra) {
++    static const uint8_t macs[12] = {0x52, 0x55, 10, 0, 2, 2, 2, 0, 0, 0x12, 0x34, 0x56};
++    unsigned iplen = 20 + 8 + len + extra;
++    memcpy(f, macs, 12);
++    f[12] = 0x08, f[13] = 0;
++    uint8_t *ip = f + 14, *udp = ip + 20;
++    memset(ip, 0, 28);
++    ip[0] = 0x45, ip[8] = 64, ip[9] = 17;
++    put16(ip + 2, iplen);
++    inet_pton(AF_INET, "10.0.2.15", ip + 12);
++    inet_pton(AF_INET, to, ip + 16);
++    uint32_t sum = 0;
++    for (int i = 0; i < 20; i += 2) sum += (uint32_t)(ip[i] << 8 | ip[i + 1]);
++    while (sum >> 16) sum = (sum & 0xffff) + (sum >> 16);
++    put16(ip + 10, ~sum & 0xffff);
++    put16(udp, 5000);
++    put16(udp + 2, port);
++    put16(udp + 4, 8 + len);
++    memcpy(udp + 8, data, len);
++    memset(udp + 8 + len, 0x41, extra);
++    return 14 + iplen;
++}
++
++/* What listens on the host's 127.0.0.1 hears nothing from the guest. */
++static void test_host_loopback(HvVirtioNet *net) {
++    int s = socket(AF_INET, SOCK_DGRAM, 0);
++    struct sockaddr_in at = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
++    socklen_t n = sizeof at;
++    if (s < 0 || bind(s, (struct sockaddr *)&at, sizeof at) != 0 || getsockname(s, (struct sockaddr *)&at, &n) != 0) {
++        printf("no loopback socket here: host loopback not tested\n");
++        if (s >= 0) close(s);
++        return;
++    }
++    if (hv_net_attach(&m, net) != 0) {
++        CHECK(!"the network starts");
++        close(s);
++        return;
++    }
++    start(&net->vio, 0, DESC, AVAIL, USED);
++    for (int i = 0; i < 8; i++) {
++        put_desc(i, BUFFER + 0x800 * (uint64_t)i, 0x800, F_WRITE, 0);
++        offer((uint16_t)i);
++    }
++    static const char *const to[] = {"10.0.2.2", "255.255.255.255", "127.0.0.1", "0.0.0.0"};
++    uint8_t frame[128];
++    for (int i = 0; i < 4; i++) net->transmit(net->opaque, frame, udp_frame(frame, to[i], ntohs(at.sin_port), "hello", 5, 0));
++    /* Then an ARP request for the gateway. Frames are handled in order: once anything comes back, so were the first. */
++    static const uint8_t arp[60] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 2, 0, 0, 0x12, 0x34, 0x56, 8, 6, 0, 1, 8, 0, 6, 4, 0, 1,
++                                    2, 0, 0, 0x12, 0x34, 0x56, 10, 0, 2, 15, 0, 0, 0, 0, 0, 0, 10, 0, 2, 2};
++    net->transmit(net->opaque, arp, sizeof arp);
++    int arp_answered = 0;
++    for (int i = 0; i < 5000 && !arp_answered; i++) {
++        usleep(1000);
++        hv_net_poll();
++        for (int k = 0; k < rd16(USED + 2) && k < 8; k++) {
++            const uint8_t *f = ram(BUFFER) + 0x800 * k + 12;
++            if (f[12] == 8 && f[13] == 6 && f[21] == 2) arp_answered = 1; /* buffers are used in the order they were offered */
++        }
++    }
++    CHECK(arp_answered);
++    struct pollfd p = {.fd = s, .events = POLLIN};
++    CHECK(poll(&p, 1, 300) == 0);
++    hv_net_detach();
++    close(s);
++}
++
++/* ---- the interrupt controller ---- */
++
++static void test_gic_routes(HvGic *g) {
++    uint64_t before[sizeof g->spi_on / 8], v = 3;
++    memcpy(before, g->spi_on, sizeof before);
++    HvGicCpu cpu = g->cpu[0];
++    CHECK(hv_phys_write(&m, VMAPPLE_GIC_DIST + 0x6000 + 8 * (HV_GIC_NUM_IRQS - 1), &v, 8) == 0);
++    CHECK(g->route[HV_GIC_NUM_IRQS - 1] == 3); /* the last SPI's */
++    for (uint64_t off = 0x6000 + 8 * HV_GIC_NUM_IRQS; off < 0x6000 + 8 * HV_GIC_NUM_IRQS + 0x200; off += 8) {
++        v = ~0ull;
++        hv_phys_write(&m, VMAPPLE_GIC_DIST + off, &v, 8);
++        hv_phys_read(&m, VMAPPLE_GIC_DIST + off, &v, 8);
++        CHECK(v == 0);
++    }
++    CHECK(!memcmp(before, g->spi_on, sizeof before));
++    CHECK(!memcmp(&cpu, &g->cpu[0], sizeof cpu));
++}
++
++int main(void) {
++    signal(SIGALRM, out_of_time);
++    alarm(60); /* a ring that never ends fails here; the whole test takes a few seconds */
++    if (hv_machine_init(&m, 4 << 20) != 0) {
++        fprintf(stderr, "no machine\n");
++        return 1;
++    }
++    mem = mmap(NULL, RAM_SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
++    static HvDisk large, small;
++    if (mem == MAP_FAILED || hv_machine_add_ram(&m, VMAPPLE_MEM, RAM_SIZE, mem, 0) != 0 ||
++        make_disk(&large, 320ull << 20) != 0 || make_disk(&small, 64 << 10) != 0) { /* files without data: they take no room */
++        fprintf(stderr, "no guest memory or disk\n");
++        return 1;
++    }
++    HvGic *gic = hv_gicv3_create(&m, VMAPPLE_GIC_DIST, VMAPPLE_GIC_REDIST);
++    bus = hv_pcie_create(&m, gic, VMAPPLE_PCIE_ECAM, 0x10000000, VMAPPLE_PCIE_MMIO, 0x1fff0000, 32 + VMAPPLE_IRQ_PCIE);
++    static const uint8_t mac[6] = {2, 0, 0, 0x12, 0x34, 0x56};
++    HvVirtioNet *net = hv_virtio_net_create(&m, bus, mac);
++    HvVirtioInput *keyboard = hv_virtio_input_create(&m, bus, HV_VINPUT_KEYBOARD);
++    HvVirtioSnd *sound = hv_virtio_snd_create(&m, bus);
++    HvVirtioBalloon *balloon = hv_virtio_balloon_create(&m, bus, mem, VMAPPLE_MEM, RAM_SIZE, -1);
++    HvVirtioUsb *usb = hv_virtio_usb_create(&m, bus);
++    HvVirtioBlk *root = hv_virtio_blk_create(&m, bus, &large, HV_VBLK_ROOT), *aux = hv_virtio_blk_create(&m, bus, &small, HV_VBLK_AUX);
++    if (!root || !aux) {
++        fprintf(stderr, "no disk workers\n");
++        return 1;
++    }
++
++    test_gic_routes(gic);
++    test_ring_addresses(net);
++    test_index_too_far(net);
++    test_disk_limits(root);
++    test_disk_pause(root);
++    test_host_loopback(net);
++    test_shared_ring(&net->vio, 1, "network transmit");
++    test_shared_ring(&keyboard->vio, 1, "keyboard status");
++    test_shared_ring(&sound->vio, 0, "sound control");
++    test_shared_ring(&sound->vio, 3, "sound capture");
++    test_shared_ring(&balloon->vio, 0, "balloon inflate");
++    test_shared_ring(&balloon->vio, 1, "balloon deflate");
++    test_shared_ring(&usb->vio, 1, "USB responses");
++    test_shared_ring(&aux->vio, 0, "disk");
++
++    hv_virtio_blk_destroy(root);
++    hv_virtio_blk_destroy(aux);
++    printf(failures ? "%d failures\n" : "ok\n", failures);
++    return failures != 0;
++}
