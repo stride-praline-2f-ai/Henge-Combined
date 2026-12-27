@@ -1,0 +1,328 @@
+diff --git a/ios/Henge/HengeApp.swift b/ios/Henge/HengeApp.swift
+index 6b3d284..91ed007 100644
+--- a/ios/Henge/HengeApp.swift
++++ b/ios/Henge/HengeApp.swift
+@@ -90,6 +90,7 @@ struct RootView: View {
+             .tint(Desk.accentLight)
+             if let running {
+                 SessionView(mac: running, remoteResume: remoteResume) { self.running = nil; remoteResume = false }
++                    .id(running.id)
+                     .environment(\.colorScheme, .dark) // still dark while it fades out over a light page
+                     .transition(.opacity)
+             }
+diff --git a/ios/Henge/InstantResume.swift b/ios/Henge/InstantResume.swift
+index ee01780..27ac120 100644
+--- a/ios/Henge/InstantResume.swift
++++ b/ios/Henge/InstantResume.swift
+@@ -57,10 +57,17 @@ enum InstantResume {
+         checkedSave(for: mac, ramMB: ramMB, cpus: cpus).date
+     }
+ 
+-    static func checkedSave(for mac: VirtualMac, ramMB: UInt64, cpus: Int) -> (date: Date?, status: Int32) {
++    static func checkedSave(for mac: VirtualMac, ramMB: UInt64, cpus: Int) -> (date: Date?, status: Int32, identity: String) {
++        let identity = ident(for: mac, ramMB: ramMB, cpus: cpus)
++        let path = file(for: mac).path
+         var at: Int64 = 0
+-        let result = henge_vm_saved_ok(file(for: mac).path, ident(for: mac, ramMB: ramMB, cpus: cpus), nil, &at)
+-        return (result == 0 ? Date(timeIntervalSince1970: TimeInterval(at)) : nil, result)
++        let result = henge_vm_saved_ok(path, identity, nil, &at)
++        if result == -2, let prior = ResumeCompatibility39.previous(identity),
++           henge_vm_saved_ok(path, prior, nil, &at) == 0 {
++            HengeLog.log("resume", "Matched Build 38 snapshot with unchanged engine and machine settings")
++            return (Date(timeIntervalSince1970: TimeInterval(at)), 0, prior)
++        }
++        return (result == 0 ? Date(timeIntervalSince1970: TimeInterval(at)) : nil, result, identity)
+     }
+ 
+     /// Whether a file is there at all (the Home screen's hint; the start checks it properly).
+@@ -195,8 +202,8 @@ enum InstantResume {
+         UserDefaults.standard.string(forKey: manualKey(mac)) != nil
+     }
+ 
+-    static func canResume(_ mac: VirtualMac, ramMB: UInt64, cpus: Int) -> Bool {
+-        enabled || UserDefaults.standard.string(forKey: manualKey(mac)) == ident(for: mac, ramMB: ramMB, cpus: cpus)
++    static func canResume(_ mac: VirtualMac, identity: String) -> Bool {
++        enabled || UserDefaults.standard.string(forKey: manualKey(mac)) == identity
+     }
+ 
+     /// Use the same queue as background saves. A manual save completes before
+diff --git a/ios/Henge/ManualSessionAction.swift b/ios/Henge/ManualSessionAction.swift
+index 32666d7..e84adcd 100644
+--- a/ios/Henge/ManualSessionAction.swift
++++ b/ios/Henge/ManualSessionAction.swift
+@@ -29,3 +29,14 @@ enum ManualSessionAction: Equatable {
+         return close() ? .saved : .failed("The Mac could not close cleanly. The snapshot was retained.")
+     }
+ }
++// Build 39 changes the Swift UI lifecycle only. Keep the Build 38 engine,
++// snapshot fingerprint, complete machine identity and native disk validation.
++enum ResumeCompatibility39 {
++    static func previous(_ identity: String) -> String? {
++        let prefix = "Henge 0.0.2 (39) ce54699322b4 "
++        guard identity.hasPrefix(prefix) else { return nil }
++        let tail = identity.dropFirst(prefix.count).drop(while: { $0 != " " })
++        guard tail.hasPrefix(" mac ") else { return nil }
++        return "Henge 0.0.2 (38) ce54699322b4 2026-12-27T22:26:47Z" + String(tail)
++    }
++}
+diff --git a/ios/Henge/NativeTouchSession.swift b/ios/Henge/NativeTouchSession.swift
+index 74ffbe3..82a8c68 100644
+--- a/ios/Henge/NativeTouchSession.swift
++++ b/ios/Henge/NativeTouchSession.swift
+@@ -109,7 +109,12 @@ final class NativeTouchSession {
+     private var recoveryFloor32: UInt32 = 0
+ 
+     var requested = false {
+-        didSet { defaults.set(requested, forKey: Self.key) }
++        didSet {
++            // Observing a preference must never write it back into SwiftUI.
++            if Self.setting(defaults, Self.key) != requested {
++                defaults.set(requested, forKey: Self.key)
++            }
++        }
+     }
+     private(set) var ready = false
+     private(set) var status: Int32 = 0
+@@ -180,7 +185,7 @@ final class NativeTouchSession {
+     // Adopt the pending verification without a changedRequest() unplug.
+     func adoptSavedPanel() {
+         guard hv_native_touch_status() != 0 else { return }
+-        guard defaults.bool(forKey: Self.key), defaults.bool(forKey: Self.directKey),
++        guard Self.setting(defaults, Self.key), Self.setting(defaults, Self.directKey),
+               (defaults.object(forKey: Self.enhancedKey) as? Bool ?? true) else {
+             stop()
+             return
+@@ -235,6 +240,10 @@ final class NativeTouchSession {
+     }
+ 
+     func beginBoot() {
++        // The companion travels in the app bundle, and the helper update command installs it
++        // from there. Without it the Mac's helper has nothing to launch, and nothing else says so.
++        let package = Bundle.main.path(forResource: "henge-touch-agent.tar", ofType: "gz")
++        HengeLog.log("input", "native touch: requested \(requested), helper package \(package == nil ? "missing" : "present")")
+         autoRefreshes = 0
+         nextMacRefresh = 0
+         receipts32 = ReceiptRecovery32()
+@@ -266,18 +275,15 @@ final class NativeTouchSession {
+     private var toldStatus: Int32 = -1
+     private var toldRequest: Bool?
+ 
++    private static func setting(_ defaults: UserDefaults, _ key: String) -> Bool {
++        defaults.object(forKey: key) as? Bool ?? true
++    }
++
+     init(defaults: UserDefaults = .standard,
+          now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
+-        // Match the SwiftUI defaults for a clean install and a restored VM.
+-        // Registration does not overwrite choices saved by the user.
+-        defaults.register(defaults: [Self.key: true, Self.directKey: true])
+         self.defaults = defaults
+         self.now = now
+-        requested = defaults.bool(forKey: Self.key)
+-        // The companion travels in the app bundle, and the helper update command installs it
+-        // from there. Without it the Mac's helper has nothing to launch, and nothing else says so.
+-        let package = Bundle.main.path(forResource: "henge-touch-agent.tar", ofType: "gz")
+-        HengeLog.log("input", "native touch: requested \(requested), helper package \(package == nil ? "missing" : "present")")
++        requested = Self.setting(defaults, Self.key)
+     }
+ 
+     func changedRequest() {
+@@ -293,11 +299,11 @@ final class NativeTouchSession {
+     func poll(active: Bool, helperRunning: Bool, maxHz: Int = 60) {
+         // The switch now lives in Settings, not beside this session: read what it stored, and
+         // a change made while the Mac runs acts like a toggle here.
+-        if defaults.bool(forKey: Self.key) != requested {
+-            requested = defaults.bool(forKey: Self.key)
++        if Self.setting(defaults, Self.key) != requested {
++            requested = Self.setting(defaults, Self.key)
+             changedRequest()
+         }
+-        let useDisplay = defaults.bool(forKey: Self.directKey)
++        let useDisplay = Self.setting(defaults, Self.directKey)
+         let tryPanel = useDisplay && (defaults.object(forKey: Self.integratedKey) as? Bool ?? true)
+         let v2 = useDisplay && (defaults.object(forKey: Self.enhancedKey) as? Bool ?? true)
+         if direct != useDisplay || integrated != tryPanel || wantsEnhanced != v2 {
+diff --git a/ios/Henge/SessionView.swift b/ios/Henge/SessionView.swift
+index e2ae499..7d38995 100644
+--- a/ios/Henge/SessionView.swift
++++ b/ios/Henge/SessionView.swift
+@@ -29,7 +29,7 @@ struct SessionView: View {
+     @State private var framesIn: UInt64 = 0
+     @State private var log: [String] = []
+     @State private var started = Date()
+-    @State private var powerMonitor = SessionPower()
++    private var powerMonitor: SessionPower { owner.power }
+     @State private var taskStart27: TaskCost27?
+     @State private var taskReport27 = ""
+     @AppStorage(SessionPower.key) private var powerEnabled = false
+@@ -121,7 +121,16 @@ struct SessionView: View {
+     @State private var inputSuspended = true
+     @State private var fallbackFour = false
+     @State private var resumeTicket: UInt64 = 0
+-    @State private var nativeTouch = NativeTouchSession()
++    // StateObject constructs its wrapped object lazily, once per mounted Mac.
++    // SwiftUI still tracks reads of the nested @Observable touch session.
++    @MainActor private final class SessionOwner: ObservableObject {
++        let touch = NativeTouchSession()
++        let power = SessionPower()
++        var phase: ScenePhase?
++        var visible = false
++    }
++    @StateObject private var owner = SessionOwner()
++    private var nativeTouch: NativeTouchSession { owner.touch }
+     @State private var helperOutdated = false
+     @State private var dnsFailures: UInt64 = 0
+     @State private var shown = CGSize(width: 0.5, height: 0.5) // how much of the Mac's screen the zoomed view shows
+@@ -622,7 +631,9 @@ struct SessionView: View {
+         .onChange(of: cursorScale) { value in henge_vm_set_cursor_style(Int32(display.isExternal ? 1 : value), sharpCursor ? 1 : 0) }
+         .onChange(of: sharpCursor) { value in henge_vm_set_cursor_style(Int32(display.isExternal ? 1 : cursorScale), value ? 1 : 0) }
+         .onAppear {
+-            inputSuspended = scenePhase != .active
++            owner.visible = true
++            owner.phase = scenePhase
++            inputSuspended = scenePhase != .active || manualPaused || manualBusy != nil
+             UIApplication.shared.isIdleTimerDisabled = true
+             henge_vm_set_cursor_style(Int32(display.isExternal ? 1 : cursorScale), sharpCursor ? 1 : 0)
+             VendorMice.shared.setExternalDisplay(display.isExternal)
+@@ -631,6 +642,7 @@ struct SessionView: View {
+         }
+         .onDisappear {
+             HengeAudio.shared.silent.end()
++            owner.visible = false
+             henge_cancel_start31(creationTicket31)
+             setMeter(false)
+             henge_focus_enable(0)
+@@ -679,6 +691,7 @@ struct SessionView: View {
+     }
+ 
+     private func sceneChanged(_ phase: ScenePhase) {
++        owner.phase = phase
+         if phase == .active {
+             HengeAudio.shared.silent.end()
+             if pauseRequested { handlePauseRequest() }
+@@ -695,7 +708,7 @@ struct SessionView: View {
+             display.refresh()
+             let ticket = resumeTicket
+             InstantResume.cameBack(currentMac) {
+-                guard ticket == resumeTicket else { return }
++                guard ticket == resumeTicket, owner.visible, owner.phase == .active else { return }
+                 if henge_vm_state() == 1 { nativeTouch.resumeInput() }
+                 else if henge_vm_state() == 4 { manualPaused = true }
+                 else { nativeTouch.stop() }
+@@ -1644,6 +1657,7 @@ struct SessionView: View {
+         }
+         henge_vm_set_recovery(wantRecovery ? 1 : 0)
+         var restoredAt: Date? = nil
++        var restoreIdentity: String?
+         if hasSnapshot && !wantRecovery {
+             failurePhase = "snapshot identity"
+             let check = InstantResume.checkedSave(for: configuredMac, ramMB: ram, cpus: activeCPUs)
+@@ -1656,12 +1670,13 @@ struct SessionView: View {
+                 return
+             }
+             failurePhase = "resume setting"
+-            guard InstantResume.canResume(configuredMac, ramMB: ram, cpus: activeCPUs) || resumeOnce == at else {
++            guard InstantResume.canResume(configuredMac, identity: check.identity) || resumeOnce == at else {
+                 retainedSnapshot = true
+                 offeredSave = at
+                 error = "Auto-Save State on Background is off. Resume the saved Mac once or close to keep the snapshot. A successful resume consumes the snapshot."
+                 return
+             }
++            restoreIdentity = check.identity
+             restoredAt = at
+         }
+         launchStatus = restoredAt == nil ? "Starting virtual Mac…" : "Restoring saved Mac…"
+@@ -1703,7 +1718,7 @@ struct SessionView: View {
+             disk: configuredMac.disk.path, aux: configuredMac.aux.path, ecid: configuredMac.ecid,
+             seed: configuredMac.seed, ram: ram, cpus: Int32(activeCPUs),
+             snapshot: restoring ? InstantResume.file(for: configuredMac).path : nil,
+-            identity: InstantResume.ident(for: configuredMac, ramMB: ram, cpus: activeCPUs))
++            identity: restoreIdentity ?? InstantResume.ident(for: configuredMac, ramMB: ram, cpus: activeCPUs))
+         let begin31 = ProcessInfo.processInfo.systemUptime
+         let (rc, reason) = await InstantResume.launch31(request)
+         if creationTicket31 == ticket31 { creationTicket31 = 0 }
+@@ -1733,10 +1748,11 @@ struct SessionView: View {
+         rollbackServices = false
+         retainedSnapshot = false
+         bootRAM = ram
+-        if scenePhase != .active {
++        let completedPhase = owner.phase ?? scenePhase
++        if completedPhase != .active {
+             inputSuspended = true
+             nativeTouch.suspendInput()
+-            leaveMac(configuredMac, phase: scenePhase)
++            leaveMac(configuredMac, phase: completedPhase)
+         }
+         ramMode = henge_vm_ram_mode()
+         henge_vm_set_cursor_style(Int32(display.isExternal ? 1 : cursorScale), sharpCursor ? 1 : 0)
+@@ -1898,12 +1914,14 @@ struct SessionView: View {
+         nativeTouch.suspendInput()
+         if henge_vm_state() == 1 { MacPreview.saveNow(for: current) }
+         InstantResume.manual(action, mac: current, ramMB: bootRAM, cpus: bootCPUs) { result in
++            guard owner.visible else { return }
+             manualBusy = nil
++            if result == .stale { return }
++            let phase = owner.phase ?? scenePhase
+             if HRSettings.isHost {
+                 if result == .saved { HRHost.shared.saved(current.id) }
+                 else { HRHost.shared.failedHandoff() }
+             }
+-            if result == .stale { return }
+             if result == .saved {
+                 QuickActions.clear()
+                 close()
+@@ -1914,14 +1932,14 @@ struct SessionView: View {
+             UIApplication.shared.isIdleTimerDisabled = state == 1
+             if case .failed(let reason) = result { manualError = reason }
+             if state == 1 {
+-                if scenePhase == .active {
++                if phase == .active {
+                     display.refresh()
+                     applyHostHeat(ProcessInfo.processInfo.thermalState)
+                     nativeTouch.resumeInput()
+                     inputSuspended = false
+-                } else { leaveMac(current, phase: scenePhase) }
++                } else { leaveMac(current, phase: phase) }
+             }
+-            if scenePhase == .background && state == 4 {
++            if phase == .background && state == 4 {
+                 InstantResume.suspend(current, ramMB: bootRAM, cpus: bootCPUs)
+             }
+         }
+diff --git a/tests/test_manual_session.swift b/tests/test_manual_session.swift
+index 51cde7b..40379c4 100644
+--- a/tests/test_manual_session.swift
++++ b/tests/test_manual_session.swift
+@@ -39,6 +39,12 @@ enum ManualSessionTests {
+     }
+ 
+     @MainActor static func main() {
++        let suffix39 = " mac AA ram 8192 cpus 4 screen 2752x2064 retina false panel a06e host iPad16,5 phys 15416"
++        let current39 = "Henge 0.0.2 (39) ce54699322b4 stamp" + suffix39
++        precondition(ResumeCompatibility39.previous(current39) == "Henge 0.0.2 (38) ce54699322b4 2026-12-27T22:26:47Z" + suffix39)
++        precondition(ResumeCompatibility39.previous(current39.replacingOccurrences(of: "(39)", with: "(40)")) == nil)
++        precondition(ResumeCompatibility39.previous(current39.replacingOccurrences(of: "ce54699322b4", with: "other")) == nil)
++        precondition(ResumeCompatibility39.previous("Henge 0.0.2 (39) ce54699322b4 stamp") == nil)
+         let vm = Machine()
+         precondition(vm.run(.pause) == .paused && vm.calls == ["pause"])
+         precondition(vm.run(.pause) == .paused && vm.calls.isEmpty)
+diff --git a/tests/test_native_touch_session.swift b/tests/test_native_touch_session.swift
+index da21303..2b77b35 100644
+--- a/tests/test_native_touch_session.swift
++++ b/tests/test_native_touch_session.swift
+@@ -21,6 +21,15 @@ import CoreGraphics
+         let suite = "NativeTouchSessionTests.\(UUID().uuidString)"
+         let defaults = UserDefaults(suiteName: suite)!
+         defer { defaults.removePersistentDomain(forName: suite) }
++        // Reproduce the repeated view construction seen in both Build 38 logs.
++        let registration = defaults.volatileDomain(forName: UserDefaults.registrationDomain)
++        for _ in 0..<800 {
++            precondition(NativeTouchSession(defaults: defaults).requested)
++        }
++        for key in [NativeTouchSession.key, NativeTouchSession.directKey] {
++            precondition(defaults.persistentDomain(forName: suite)?[key] == nil)
++            precondition((defaults.volatileDomain(forName: UserDefaults.registrationDomain)[key] as? Bool) == (registration[key] as? Bool))
++        }
+         var time: TimeInterval = 0
+         let session = NativeTouchSession(defaults: defaults, now: { time })
+         session.beginBoot()
