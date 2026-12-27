@@ -1,0 +1,346 @@
+diff --git a/devices/frame26.h b/devices/frame26.h
+index 528218e..4fc9330 100644
+--- a/devices/frame26.h
++++ b/devices/frame26.h
+@@ -41,4 +41,20 @@ static inline void b26_motion(B26Motion *m, double t, int active) {
+     }
+     m->previous=t;
+ }
++/* Host ticks at 24 MHz. Keep guest time independent of display cadence. */
++static inline int b29_rate(int heat, uint64_t now, uint64_t input) {
++    int active = input && now >= input && now - input < 18000000ull;
++    if (heat == 0) return active ? 60 : 30;
++    if (heat == 1) return active ? 30 : 20;
++    if (heat == 2) return active ? 24 : 15;
++    return active ? 15 : 10;
++}
++/* Only pace busy secondary workers. Keep CPU 0 and the first worker free.
++   Resume immediately on input. Deadlines and IRQs still win in worker_rest. */
++static inline unsigned b29_workers(const int *pct, int count, int heat, uint64_t idle) {
++    if (count < 3 || count > 8 || heat < 1 || idle < (heat >= 2 ? 12000000ull : 36000000ull)) return 0;
++    unsigned mask = 0;
++    for (int i=2;i<count;i++) if (pct[i] >= (heat>=2 ? 40 : 65)) mask |= 1u<<i;
++    return mask;
++}
+ #endif
+diff --git a/devices/pvg_metal.m b/devices/pvg_metal.m
+index b34a3a0..d6f406f 100644
+--- a/devices/pvg_metal.m
++++ b/devices/pvg_metal.m
+@@ -304,7 +304,8 @@ static HvFrame *new_frame(uint32_t w, uint32_t h) {
+     uint32_t cursor_w, cursor_h, cursor_stride;
+     int cursor_hot_x, cursor_hot_y;
+     BOOL cursor_shown;
+-    BOOL heat_trace, adaptive_present;
++    BOOL heat_trace, adaptive_present, cool29;
++    double lastSubmit29;
+     B26Motion motion;
+     uint64_t commandBytes, paddingSkipped, planeChecksSaved;
+     uint64_t lastInputStamp;
+@@ -3789,6 +3790,24 @@ static NSString *const screen_shaders = @"#include <metal_stdlib>\n"
+             os_unfair_lock_unlock(&screen_lock);
+             return;
+         }
++#if TARGET_OS_IOS
++        if (cool29 && lastSubmit29 > 0) {
++            extern int hv_vm_duo_rate(void);
++            double gap = 1.0 / hv_vm_duo_rate();
++            double remaining = gap - (now_seconds() - lastSubmit29);
++            if (remaining > 0.00025) {
++                /* Keep a single scheduled presentation. New guest frames
++                   replace the pending texture without acquiring a drawable. */
++                HvReplay *__weak weak = self;
++                os_unfair_lock_unlock(&screen_lock);
++                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(remaining * NSEC_PER_SEC)), presenter, ^{
++                    HvReplay *r = weak;
++                    if (r && !atomic_load(&r->stopping)) [r presentLoop];
++                });
++                return;
++            }
++        }
++#endif
+         screen_dirty = NO;
+         CAMetalLayer *target = layer; // retained across nextDrawable and a concurrent disconnect
+         uint64_t generation = layer_generation, requests = screen_requests;
+@@ -3973,6 +3992,7 @@ static NSString *const screen_shaders = @"#include <metal_stdlib>\n"
+ #endif
+                 [cb presentDrawable:drawable];
+             [cb commit];
++            if (cool29) lastSubmit29 = now_seconds();
+             gpu_frames++;
+         } else {
+             screen_dirty = YES;
+@@ -4083,6 +4103,7 @@ HvPvgMetal *hv_pvg_metal_create(HvPvgLite *lite) {
+         if (proto) class_addProtocol([HvContext class], proto);
+         HvReplay *r = [HvReplay new];
+         r->lite = lite;
++        r->cool29 = getenv("HV_DUO_COOL") && !strcmp(getenv("HV_DUO_COOL"),"1");
+         r->adaptive_present = getenv("HV_HZ") && !strcmp(getenv("HV_HZ"),"120") &&
+             getenv("HV_ADAPTIVE_HEAT") && !strcmp(getenv("HV_ADAPTIVE_HEAT"),"1") &&
+             getenv("HV_BROWSE25") && !strcmp(getenv("HV_BROWSE25"),"1") &&
+@@ -4254,6 +4275,7 @@ void hv_pvg_metal_set_layer(HvPvgMetal *m, void *layer) {
+     // Invalidate immediately, even when the guest GPU worker has a backlog.
+     os_unfair_lock_lock(&r->screen_lock);
+     r->layer_generation++; /* reattaching the same layer also wakes a stopped presenter */
++    r->lastSubmit29 = 0;
+     r->layer = l;
+     NSNumber *setting = l ? objc_getAssociatedObject(l, &oledKey) : nil;
+     r->requestedColor = setting.intValue;
+diff --git a/host/vm.c b/host/vm.c
+index 7eb3000..a30aa4e 100644
+--- a/host/vm.c
++++ b/host/vm.c
+@@ -2,6 +2,7 @@
+ #include "xhci.h"
+ #include "vm.h"
+ #include "pvg_lite.h"
++#include "frame26.h"
+ 
+ #include <TargetConditionals.h>
+ #include <CoreFoundation/CoreFoundation.h>
+@@ -206,6 +207,9 @@ const char *hv_vm_reason_name(int r) {
+ uint64_t hv_vm_input_stamp(void) {
+     return __atomic_load_n(&m.last_input,__ATOMIC_ACQUIRE);
+ }
++int hv_vm_duo_rate(void) {
++    return b29_rate(hv_heat_level(), mach_absolute_time(), hv_vm_input_stamp());
++}
+ int hv_vm_lightwork_rate(void) {
+     uint64_t last=__atomic_load_n(&m.last_input,__ATOMIC_ACQUIRE);
+     uint64_t now=mach_absolute_time();
+@@ -487,6 +491,7 @@ void hv_vm_destroy(void) {
+ static void *kicker_thread(void *unused) {
+     (void)unused;
+     uint32_t tick = 0;
++    int cool = getenv("HV_DUO_COOL") && !strcmp(getenv("HV_DUO_COOL"), "1");
+     HvQuiet policy = {0};
+     policy.last = mach_absolute_time();
+     uint64_t start = hv_quiet_origin(policy.last, m.quiet_uptime);
+@@ -536,7 +541,7 @@ static void *kicker_thread(void *unused) {
+                 report_at=stamp;
+             }
+         }
+-        if (m.quiet_mode && !m.big_lock_on && m.ncpus >= 4) {
++        if (m.quiet_mode && !m.big_lock_on && m.ncpus >= (cool ? 3 : 4)) {
+             uint64_t clock = mach_absolute_time();
+             if (clock - policy.last >= HV_BALANCE_STEP) {
+                 unsigned busy = 0;
+@@ -556,6 +561,8 @@ static void *kicker_thread(void *unused) {
+                     if (frames >= 30 && input<=clock && (m.quiet_mode==2 || heat>=1))
+                         mask=b25_pace(&streak,pct,m.ncpus,clock-start,clock-input,span,changes,heat);
+                     else streak=0;
++                    if (cool && clock >= input && (frames >= 30 || clock-start >= 720000000ull))
++                        mask |= b29_workers(pct,m.ncpus,heat,clock-input);
+                     __atomic_store_n(&m.browse_mask,mask,__ATOMIC_RELEASE);
+                     next=mask!=0;
+                 }
+diff --git a/ios/Henge/EngineTuning.swift b/ios/Henge/EngineTuning.swift
+index d6df6b0..7a0f623 100644
+--- a/ios/Henge/EngineTuning.swift
++++ b/ios/Henge/EngineTuning.swift
+@@ -13,6 +13,10 @@ enum EngineTuning {
+         supportsM4Preset(model: Device.modelIdentifier, physicalBytes: ProcessInfo.processInfo.physicalMemory)
+     }
+ 
++    static let coolKey = "idream.duo.cool29"
++    static func coolDuo(_ d: UserDefaults = .standard) -> Bool {
++        isDuo && (d.object(forKey: coolKey) as? Bool ?? true)
++    }
+     static let duoKey = "idream.duo.light28"
+     static var isDuo: Bool { Device.modelIdentifier == "iPhone19,4" }
+     static let directKey = "idream.perf.directRAM"
+@@ -55,8 +59,9 @@ enum EngineTuning {
+     ]
+ 
+     // A saved machine must be checked against the same topology used to boot it.
+-    static func sessionCPUs(requested: Int, memoryGB: Int, safeLimit: Int, allowAll: Bool) -> Int {
+-        memoryGB <= 8 && !allowAll ? min(requested, safeLimit) : requested
++    static func sessionCPUs(requested: Int, memoryGB: Int, safeLimit: Int, allowAll: Bool, cool: Bool = false) -> Int {
++        let effective = memoryGB <= 8 && !allowAll ? min(requested, safeLimit) : requested
++        return cool && !allowAll ? min(3, effective) : effective
+     }
+ 
+     static func apply(defaults d: UserDefaults = .standard, documents: URL? = nil, eligible: Bool = m4Eligible) {
+@@ -131,7 +136,9 @@ enum EngineTuning {
+ #endif
+         if d.bool(forKey: pCoreQosKey) { env["HV_QOS"] = "ui" }
+         // Session-only overrides. Keep machine settings and explicit developer overrides intact.
+-        if isDuo && d.bool(forKey: duoKey) {
++        let cooling = coolDuo(d)
++        env["HV_DUO_COOL"] = cooling ? "1" : "0"
++        if cooling || (isDuo && d.bool(forKey: duoKey)) {
+             env.merge(["HV_HZ":"60", "HV_MOTION26":"0", "HV_ADAPTIVE_HEAT":"1",
+                        "HV_BROWSE25":"1", "HV_WFI_SPIN":"0", "HV_QUIET_CPU":"2",
+                        "HV_EVENT_BACKOFF":"1", "HV_EFFICIENCY27":"1", "HV_COMPACT25":"1",
+diff --git a/ios/Henge/Hardware.swift b/ios/Henge/Hardware.swift
+index e7db09f..500fb3b 100644
+--- a/ios/Henge/Hardware.swift
++++ b/ios/Henge/Hardware.swift
+@@ -14,6 +14,12 @@ enum Device {
+             .filter { $0.session.role == .windowApplication }
+         return (scenes.first { $0.activationState == .foregroundActive } ?? scenes.first)?.screen ?? UIScreen.main
+     }
++    static func coolGrid(_ id: UUID) -> Bool {
++        let prefs = UserDefaults.standard
++        return duoInner && EngineTuning.coolDuo(prefs) &&
++            (prefs.object(forKey: "idream.duo.grid29") as? Bool ?? true) &&
++            !prefs.bool(forKey: NativeIsland.key(id))
++    }
+     static var duoInner: Bool {
+         guard NativeIsland.isDuo(modelIdentifier) else { return false }
+         let bounds = appScreen.bounds
+diff --git a/ios/Henge/SessionView.swift b/ios/Henge/SessionView.swift
+index 6ddf84d..f81beda 100644
+--- a/ios/Henge/SessionView.swift
++++ b/ios/Henge/SessionView.swift
+@@ -1561,7 +1561,7 @@ struct SessionView: View {
+         // Use the same effective count for initial boot, save and restore on 8 GB iPads.
+         let activeCPUs = EngineTuning.sessionCPUs(requested: configuredMac.effectiveCPUs,
+             memoryGB: Device.physicalMemoryGB, safeLimit: Device.maxSafeCPUs,
+-            allowAll: ProcessInfo.processInfo.environment["HV_ALLOW_ALL_CPUS"] != nil)
++            allowAll: ProcessInfo.processInfo.environment["HV_ALLOW_ALL_CPUS"] != nil, cool: EngineTuning.coolDuo())
+         if activeCPUs != configuredMac.configuredCPUs {
+             HengeLog.log("session", "adaptive CPU count: \(activeCPUs) of configured \(configuredMac.configuredCPUs) for host")
+         }
+diff --git a/ios/Henge/SettingsView.swift b/ios/Henge/SettingsView.swift
+index 587028d..80b5bf2 100644
+--- a/ios/Henge/SettingsView.swift
++++ b/ios/Henge/SettingsView.swift
+@@ -335,6 +335,8 @@ struct SettingsView: View {
+ }
+ 
+ private struct LightWorkSettings: View {
++    @AppStorage("idream.duo.grid29") private var coolGrid = true
++    @AppStorage(EngineTuning.coolKey) private var duoCool = true
+     @AppStorage(EngineTuning.duoKey) private var duoLight = false
+     @AppStorage(EngineTuning.efficiencyKey) private var efficiency = true
+     @AppStorage(EngineTuning.browseKey) private var lightWork = EngineTuning.m4Eligible
+@@ -343,7 +345,13 @@ private struct LightWorkSettings: View {
+     @AppStorage(EngineTuning.compact25Key) private var compact = true
+     var body: some View {
+         if EngineTuning.isDuo {
+-            Toggle("Duo Light (experimental)", isOn: $duoLight)
++            Toggle("Duo Cool", isOn: $duoCool)
++            Text("Adds a three-core ceiling to Duo Light and slows presentation when idle or warm. Keeps the Island grid. Fully shut down the Mac before changing profiles.").font(.caption)
++            if duoCool {
++                Toggle("Reduce unfolded desktop to 1602 × 1128", isOn: $coolGrid)
++                Text("Uses fewer pixels on the inner display. A requested Dynamic Island keeps its original resolution. Smaller manual resolutions stay unchanged. Turn this off to use your saved resolution.").font(.caption)
++            }
++            Toggle("Duo Light only (experimental)", isOn: $duoLight).disabled(duoCool)
+             Text("Keeps your display size, CPU count and RAM. Uses 60 Hz, adaptive scheduling, compact code and metadata, and a 256 MB offset cache range per CPU. Overrides individual performance settings until switched off. Fully shut down and restart the Mac to apply.").font(.caption)
+         }
+         Toggle("Build 27 CPU efficiency", isOn: $efficiency)
+diff --git a/ios/Henge/VirtualMac.swift b/ios/Henge/VirtualMac.swift
+index d6f6e9d..a054561 100644
+--- a/ios/Henge/VirtualMac.swift
++++ b/ios/Henge/VirtualMac.swift
+@@ -311,8 +311,15 @@ struct VirtualMac: Identifiable, Codable, Hashable {
+     }
+     var isAvailable: Bool { Machines.isAvailable(self) }
+     var locationLabel: String { isExternal ? (externalDriveName ?? "External Drive") : "This \(Device.name)" }
+-    var isRetina: Bool { Device.isPad ? (retina ?? false) : Device.duoInner && (retina ?? (adaptsToHost && screenWidth == nil && screenHeight == nil)) }
++    private var usesCoolGrid: Bool {
++        guard Device.coolGrid(id) else { return false }
++        if adaptsToHost || retina == true { return true }
++        let w = screenWidth ?? 1920, h = screenHeight ?? 1080
++        return w >= 1602 && h >= 1128
++    }
++    var isRetina: Bool { usesCoolGrid ? false : Device.isPad ? (retina ?? false) : Device.duoInner && (retina ?? (adaptsToHost && screenWidth == nil && screenHeight == nil)) }
+     var screen: (width: Int, height: Int) {
++        if usesCoolGrid { return (1602,1128) }
+         if isRetina { return Device.retinaScreen }
+         if adaptsToHost { return Device.fittingScreen }
+         return (screenWidth ?? 1920, screenHeight ?? 1080)
+diff --git a/tests/test_engine_tuning.swift b/tests/test_engine_tuning.swift
+index 3b0c84c..8cca264 100644
+--- a/tests/test_engine_tuning.swift
++++ b/tests/test_engine_tuning.swift
+@@ -179,8 +179,15 @@ struct EngineTuningTests {
+         preferences.set(true, forKey: EngineTuning.duoKey)
+         EngineTuning.apply(defaults: preferences, documents: documents, eligible: false)
+         expect(environment("HV_DIRECT") == "0", "Duo preset cannot affect other hosts")
++        expect(environment("HV_DUO_COOL") == "0", "Other hosts unaffected")
+         Device.modelIdentifier = "iPhone19,4"
+         EngineTuning.apply(defaults: preferences, documents: documents, eligible: false)
++        expect(environment("HV_DUO_COOL") == "1", "Default on Duo")
++        for n in 1...8 {
++            expect(EngineTuning.sessionCPUs(requested: n, memoryGB: 12, safeLimit: 4, allowAll: false, cool: true) == min(n, 3), "Cool ceiling")
++        }
++        preferences.set(false, forKey: EngineTuning.coolKey)
++        EngineTuning.apply(defaults: preferences, documents: documents, eligible: false)
+         for (key, value) in ["HV_HZ":"60", "HV_MOTION26":"0","HV_DIRECT":"1","HV_DIRECT_POLICY":"offset",
+                              "HV_DIRECT_ORDER":"tlb","HV_DIRECT_MB":"256","HV_BROWSE25":"1",
+                              "HV_QUIET_CPU":"2","HV_WFI_SPIN":"0","HV_COMPACT_JIT_METADATA":"1"] {
+diff --git a/tests/test_frame26.c b/tests/test_frame26.c
+index e940974..b8b5800 100644
+--- a/tests/test_frame26.c
++++ b/tests/test_frame26.c
+@@ -3,6 +3,19 @@
+ #include <stdio.h>
+ 
+ int main(void) {
++    const int active[] = {60,30,24,15}, idle[] = {30,20,15,10};
++    for (int i=0;i<4;i++) {
++        assert(b29_rate(i, 24000000, 6000001) == active[i]);
++        assert(b29_rate(i, 24000000, 6000000) == idle[i]);
++        assert(b29_rate(i, 24000000, 0) == idle[i]);
++    }
++    const int busy[] = {100,99,88,45};
++    assert(!b29_workers(busy,3,0,40000000));
++    assert(!b29_workers(busy,3,2,11999999));
++    assert(b29_workers(busy,3,2,12000000)==4);
++    assert(b29_workers(busy,4,1,36000000)==4);
++    assert(b29_workers(busy,4,3,36000000)==12);
++    assert(!b29_workers(busy,2,3,36000000));
+     uint8_t src[4096], a[4096], b[4096];
+     for (size_t i=0;i<sizeof src;i++) src[i]=(uint8_t)(i*17);
+     for (unsigned from=3;from<=64;from++) for (unsigned to=3;to<=64;to++) {
+diff --git a/tests/test_session_identity.swift b/tests/test_session_identity.swift
+index 6edcc92..50597d9 100644
+--- a/tests/test_session_identity.swift
++++ b/tests/test_session_identity.swift
+@@ -2,6 +2,8 @@ import Foundation
+ 
+ // Minimal host dependencies for exercising the real manifest and VM codecs.
+ enum Device {
++    static var reduceGrid = false
++    static func coolGrid(_ id: UUID) -> Bool { reduceGrid && duoInner }
+     static var duoInner = false, isPad = true
+     static let maxCPUCount = 8, maxEngineCPUs = 8, maxSafeCPUs = 4
+     static let adaptiveGuestRAMMB = 8192, name = "fixture"
+@@ -32,6 +34,10 @@ enum Machines {
+         Device.isPad = false
+         Device.duoInner = true
+         precondition(panel.isRetina && panel.screen.width == 2670 && panel.screen.height == 1878)
++        Device.reduceGrid = true
++        precondition(!panel.isRetina && panel.screen.width == 1602 && panel.screen.height == 1128)
++        Device.reduceGrid = false
++        precondition(panel.isRetina && panel.screen.width == 2670)
+         Device.duoInner = false
+         precondition(!panel.isRetina && panel.screen.width == Device.fittingScreen.width)
+         Device.duoInner = true
+@@ -42,6 +48,10 @@ enum Machines {
+         panel.screenWidth = 1602
+         panel.screenHeight = 1128
+         precondition(!panel.isRetina && panel.screen.width == 1602 && panel.screen.height == 1128)
++        Device.reduceGrid = true
++        panel.screenWidth = 1336
++        panel.screenHeight = 940
++        precondition(panel.screen.width == 1336 && panel.screen.height == 940)
+         Device.duoInner = false
+         Device.isPad = true
+         panel.retina = true
+diff --git a/tests/test_virtual_mac_memory.swift b/tests/test_virtual_mac_memory.swift
+index 908e4c1..1b2b29d 100644
+--- a/tests/test_virtual_mac_memory.swift
++++ b/tests/test_virtual_mac_memory.swift
+@@ -1,7 +1,9 @@
++import Foundation
+ import Darwin
+ import Foundation
+ 
+ enum Device {
++    static func coolGrid(_ id: UUID) -> Bool { false }
+     static let duoInner = false
+     static var maxCPUCount = 8
+     static let maxEngineCPUs = 8
