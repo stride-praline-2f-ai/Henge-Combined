@@ -542,10 +542,18 @@ index 0000000000000000000000000000000000000000..ab8a30a0619a1c5377d27f9ee73af462
 +}
 +#endif
 diff --git a/host/share.c b/host/share.c
-index 9ff99e9e0bc4080cb57db2553792c0c4b15e8ba9..89d93d078ac2f89863d270f9885d44deedd6b60f 100644
+index 9ff99e9e0bc4080cb57db2553792c0c4b15e8ba9..89696596a08fc7a8ce70358f7e9d8c4590790ecf 100644
 --- a/host/share.c
 +++ b/host/share.c
-@@ -1390,6 +1390,21 @@ static int guest_cpu_put(Conn *c, Request *r) {
+@@ -13,6 +13,7 @@
+ 
+    Locks are accepted but not enforced: macOS only writes to a server that offers them, and there is one client. */
+ #include "share.h"
++#include <TargetConditionals.h>
+ 
+ #include <copyfile.h>
+ #include <dirent.h>
+@@ -1390,6 +1391,22 @@ static int guest_cpu_put(Conn *c, Request *r) {
  
  static int serve_henge(Conn *c, Request *r, size_t prefix_len) {
      const char *what = r->path + prefix_len;
@@ -559,9 +567,10 @@ index 9ff99e9e0bc4080cb57db2553792c0c4b15e8ba9..89d93d078ac2f89863d270f9885d44de
 +        if (count==9) memcpy(&key,body+1,8);
 +        free(body);
 +        if (kind<1 || kind>3 || !key) return respond_empty(c,r,400,"Bad Request");
-+        /* Standalone HTTP tests have no VM. */
-+        extern void hv_vm_launch37(unsigned,uint64_t) __attribute__((weak_import));
-+        if (hv_vm_launch37) hv_vm_launch37(kind,key);
++#if TARGET_OS_IOS || defined(HV_TEST_LAUNCH37)
++        extern void hv_vm_launch37(unsigned,uint64_t);
++        hv_vm_launch37(kind,key);
++#endif
 +        return respond_empty(c,r,204,"No Content");
 +    }
      if (prefix_len == 9 && !strcmp(what, "display-color") && !strcmp(r->method, "PUT")) {
@@ -852,16 +861,32 @@ index 32d7c25eb96d08dab088eaca5f0ddacd48cecd19..5e5f542fff19bdbaf688174b7472e909
          preferences.set(true, forKey: EngineTuning.pCoreQosKey)
          EngineTuning.apply(defaults: preferences, documents: documents)
 diff --git a/tests/test_touch_resume_http.c b/tests/test_touch_resume_http.c
-index b40736da4f42b2985c4b962c5d5d5caa51c924e9..617c397d824d5ea8bbfbe3b090f04bb3854abf1c 100644
+index b40736da4f42b2985c4b962c5d5d5caa51c924e9..1fbd86dc6269868af0ebb11e7c92b221458dc162 100644
 --- a/tests/test_touch_resume_http.c
 +++ b/tests/test_touch_resume_http.c
-@@ -52,6 +52,10 @@ int main(void) {
+@@ -3,6 +3,12 @@
+ #include "share.h"
+ #include <assert.h>
+ #include <signal.h>
++#include <stdatomic.h>
++static _Atomic unsigned hints37;
++void hv_vm_launch37(unsigned kind,uint64_t key) {
++    assert(kind==1 && key==0x6161616161616161ull);
++    atomic_fetch_add(&hints37,1);
++}
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
+@@ -52,6 +58,13 @@ int main(void) {
      assert(mkdtemp(dir));
      snprintf(addr.sun_path,sizeof addr.sun_path,"%s/s",dir);
      assert(!hv_share_start(dir,addr.sun_path,NULL));
 +    path="/.idream/launch37";
 +    exchange("\001aaaaaaaa",204);
 +    exchange("\004aaaaaaaa",400);
++#ifdef HV_TEST_LAUNCH37
++    assert(atomic_load(&hints37)==1);
++#endif
 +    path="/.henge/native-touch";
      const char *multiple="PUT /probe HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n\r\n"
          "3\r\nabc\r\n4\r\nDEFG\r\n0\r\n\r\nGET /probe HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";

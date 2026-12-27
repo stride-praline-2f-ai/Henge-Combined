@@ -191,7 +191,7 @@ jobs:
           git apply --whitespace=error ../overlay/duo35.patch
           echo "0adc775ee0d0b34e4eea1e89c47f8c90fd854341f3c45159ce9c86d6ad456059  ../overlay/silent36.patch" | shasum -a 256 -c -
           git apply --whitespace=error ../overlay/silent36.patch
-          echo "3c28d125b9531f21521018f96d3af733e5231641caeef130e7d2b5a764421c03  ../overlay/performance37.patch" | shasum -a 256 -c -
+          echo "f590b65e286ed77423f0895e52ac9fcdefe9b9a7645a741d2c6c63bee4c33fef  ../overlay/performance37.patch" | shasum -a 256 -c -
           git apply --whitespace=error ../overlay/performance37.patch
           cc -O2 -Wall -Wextra -Werror -std=c11 -pthread -Icore tests/performance37.c -o "$RUNNER_TEMP/performance37"
           "$RUNNER_TEMP/performance37"
@@ -289,7 +289,7 @@ jobs:
           clang -fobjc-arc -Idevices tests/test_oled_metal.m -framework Metal -framework Foundation -o "$RUNNER_TEMP/oled-metal"
           "$RUNNER_TEMP/oled-metal" | tee ../output/oled-metal.txt
           make -j3 build/test_usb_touchscreen build/henge-touch-agent.tar.gz build/henge-agent.gz build/idream-keyboard.tar.gz
-          clang -Ihost -pthread tests/test_touch_resume_http.c host/share.c host/native_touch.c -o build/resume-http
+          clang -DHV_TEST_LAUNCH37=1 -Ihost -pthread tests/test_touch_resume_http.c host/share.c host/native_touch.c -o build/resume-http
           build/resume-http
           build/test_usb_touchscreen
           clang -Ihost -DHV_TOUCH_READY_SECONDS=0.3 -c host/native_touch.c -o build/touch.o
@@ -726,7 +726,7 @@ jobs:
           git apply --whitespace=error ../overlay/duo35.patch
           echo "0adc775ee0d0b34e4eea1e89c47f8c90fd854341f3c45159ce9c86d6ad456059  ../overlay/silent36.patch" | shasum -a 256 -c -
           git apply --whitespace=error ../overlay/silent36.patch
-          echo "3c28d125b9531f21521018f96d3af733e5231641caeef130e7d2b5a764421c03  ../overlay/performance37.patch" | shasum -a 256 -c -
+          echo "f590b65e286ed77423f0895e52ac9fcdefe9b9a7645a741d2c6c63bee4c33fef  ../overlay/performance37.patch" | shasum -a 256 -c -
           git apply --whitespace=error ../overlay/performance37.patch
           cc -O2 -Wall -Wextra -Werror -std=c11 -pthread -Icore tests/performance37.c -o "$RUNNER_TEMP/performance37"
           "$RUNNER_TEMP/performance37"
