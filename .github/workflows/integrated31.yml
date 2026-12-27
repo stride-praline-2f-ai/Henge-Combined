@@ -1,0 +1,779 @@
+name: iDream Build 31 · Integrated M4
+on:
+  push:
+    branches: [codex/idream-integrated31]
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: Mac with a configured iOS device SDK
+        type: choice
+        options: [macos-26, macos-15, self-hosted, xcode-27]
+        default: xcode-27
+concurrency:
+  group: clean-idream-b20-lab-${{ inputs.runner || 'xcode-27' }}-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  arm64:
+    if: github.ref == 'refs/heads/codex/idream-integrated31'
+    runs-on: ${{ inputs.runner || 'xcode-27' }}
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+      HOMEBREW_NO_INSTALL_CLEANUP: '1'
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: build-${{ github.run_id }}-${{ github.run_attempt }}/engine
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: build-${{ github.run_id }}-${{ github.run_attempt }}/overlay
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          repository: JacobSalih/iDream
+          ref: ce54699322b49cb532c6ab3801e3179d02cc35b4
+          path: build-${{ github.run_id }}-${{ github.run_attempt }}/engine
+          persist-credentials: false
+      - name: Select the iOS 26 SDK on macOS 15
+        if: runner.environment == 'github-hosted' && (inputs.runner || 'xcode-27') == 'macos-15'
+        run: echo "DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer" >> "$GITHUB_ENV"
+      - name: Locate the iOS toolchain on this Mac
+        run: |
+          set -euo pipefail
+          test "$(uname -s)" = Darwin
+          test "$(uname -m)" = arm64
+          echo /opt/homebrew/bin >> "$GITHUB_PATH"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          if [[ "$RUNNER_ENVIRONMENT" == self-hosted ]]; then
+            if [[ -x /Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild ]]; then
+              export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+              echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+            fi
+            export PATH="/opt/homebrew/bin:$HOME/.cargo/bin:$PATH"
+            for tool in brew rustup; do
+              if ! command -v "$tool" >/dev/null; then
+                echo "::warning::Missing $tool for the library build"
+              fi
+            done
+          fi
+          xcode-select -p
+          xcodebuild -version -sdk iphoneos
+          sdk=$(xcrun --sdk iphoneos --show-sdk-version)
+          test "${sdk%%.*}" -ge 26
+          echo "IOS_SDK_MAJOR=${sdk%%.*}" >> "$GITHUB_ENV"
+          echo 'import UIKit' > "$RUNNER_TEMP/check.swift"
+          xcrun --sdk iphoneos swiftc -typecheck -target arm64-apple-ios18.0 -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" "$RUNNER_TEMP/check.swift"
+          mkdir ../output
+          if [[ "$RUNNER_ENVIRONMENT" == self-hosted ]]; then
+            for tool in brew rustup; do
+              if ! command -v "$tool" >/dev/null; then
+                echo "::error::The iOS library build needs Homebrew and rustup."
+                exit 1
+              fi
+            done
+          fi
+      - name: Verify pristine iDream and ARM64 runner
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "ce54699322b49cb532c6ab3801e3179d02cc35b4"
+          test -z "$(git status --porcelain)"
+          test "$(git -C ../overlay rev-parse HEAD)" = "$GITHUB_SHA"
+          uname -m
+          test "$(uname -m)" = arm64
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          sysctl hw.pagesize
+      - name: Stock engine baseline
+        run: |
+          set -euo pipefail
+          ulimit -s 65520
+          make -j3 build/test_mem build/test_mmu build/test_jit build/test_exc
+          for t in test_mmu test_mem test_jit test_exc; do build/$t > "$RUNNER_TEMP/$t.log" || { tail -80 "$RUNNER_TEMP/$t.log"; exit 1; }; tail -2 "$RUNNER_TEMP/$t.log"; done
+          git apply --include=tests/bench_direct.c ../overlay/direct.patch
+          printf '%s\n' 'stock-bench: $(ENGINE)' > "$RUNNER_TEMP/stock.mk"
+          printf '\t%s\n' '$(CC) $(CFLAGS) -Itests tests/bench_direct.c tests/mem_programs.S tests/harness.S $(ENGINE) -o "$(RUNNER_TEMP)/stock-bench"' >> "$RUNNER_TEMP/stock.mk"
+          make -f Makefile -f "$RUNNER_TEMP/stock.mk" stock-bench
+          rm tests/bench_direct.c
+          test -z "$(git status --porcelain)"
+      - name: Apply FastMem and Direct Touch to clean upstream
+        run: |
+          set -euo pipefail
+          shasum -a 256 -c <<'HASHES'
+          078e7265eef66f575c0a2045ad6a06e452f199d0a49f74e4ccd8e1b4117e614d  ../overlay/direct.patch
+          edba9d5a2fba3f15f7e401125ce868123eb400edcca9e9c5e4ecf7dc737e0ccb  ../overlay/selective.patch
+          326ee87ca0cc161fc8e8cd2b0ef7f46405ecf345fd778a8d1044d90d2166bb10  ../overlay/touch.patch
+          dd348ea31f33a4e02d2331d9b1737eb2f8d35a9aee833f8ee58a24052a2ea63c  ../overlay/hybrid.patch
+          16fe90ff4a4c787797ce99be4179df3c58b279bc0278b63e85a3b7c52a51d529  ../overlay/sustained.patch
+          8b5527cfc1ea9aa34e886e5e6bb3876a0d535f5a0ecfc78c1585fd2aecb45f8b  ../overlay/efficiency.patch
+          16a5ecbfa15e02383c366c0d2c0d2f353593aa9dbd053da5aa31f760f3129368  ../overlay/touch-display.patch
+          HASHES
+          git apply --check ../overlay/direct.patch
+          git apply ../overlay/direct.patch
+          make clean
+          make -j3 -f Makefile -f ../overlay/switch.mk build/bench_switch
+          cp build/bench_switch "$RUNNER_TEMP/previous-m4"
+          git apply --check ../overlay/selective.patch
+          git apply ../overlay/selective.patch
+          git apply --check ../overlay/touch.patch
+          git apply ../overlay/touch.patch
+          git apply --check ../overlay/hybrid.patch
+          git apply ../overlay/hybrid.patch
+          git apply --check ../overlay/sustained.patch
+          git apply ../overlay/sustained.patch
+          git diff --check
+          make clean
+      - name: Compare device behaviour and page boundaries against Sustained M4
+        run: |
+          set -euo pipefail
+          mkdir -p ../output
+          bash ../overlay/eff_arm.sh sustained | tee ../output/baseline.txt
+          git apply --check ../overlay/efficiency.patch
+          git apply ../overlay/efficiency.patch
+          git apply --whitespace=error ../overlay/touch-display.patch
+          git apply --whitespace=error ../overlay/touch-v2.patch
+          git apply --whitespace=error ../overlay/touch-reliability.patch
+          git apply --whitespace=error ../overlay/touch-restore.patch
+          git apply --whitespace=error ../overlay/touch-priority.patch
+          git apply --whitespace=error ../overlay/helper-recovery.patch
+          git apply --whitespace=error ../overlay/touch-idle.patch
+          git apply --whitespace=error ../overlay/session-start.patch
+          git apply --whitespace=error ../overlay/build10.patch
+          git apply --whitespace=error ../overlay/island12.patch
+          git apply --whitespace=error ../overlay/panel13.patch
+          git apply --whitespace=error ../overlay/power14.patch
+          git apply --whitespace=error ../overlay/duo15.patch
+          git apply --whitespace=error ../overlay/touch16.patch
+          git apply --whitespace=error ../overlay/keyboard17.patch
+          git apply --whitespace=error ../overlay/keyboard18.patch
+          git apply --whitespace=error ../overlay/keyboard19.patch
+          git apply --whitespace=error ../overlay/scroll20.patch
+          git apply --whitespace=error ../overlay/cpu21.patch
+          git apply --whitespace=error ../overlay/oled23.patch
+          git apply --whitespace=error ../overlay/oled24.patch
+          git apply --whitespace=error ../overlay/performance25.patch
+          git apply --whitespace=error ../overlay/motion26.patch
+          if [[ "$(uname -s)" == Darwin ]]; then
+            make clean
+            make -j3 -f Makefile -f ../overlay/compare27.mk build/compare27
+            cp build/compare27 "$RUNNER_TEMP/b26"
+          fi
+          git apply --whitespace=error ../overlay/efficiency27.patch
+          git apply --whitespace=error ../overlay/compact28.patch
+          git apply --whitespace=error ../overlay/ames-engine.patch
+          git apply --whitespace=error ../overlay/ames-devices.patch
+          git apply --whitespace=error ../overlay/ames-graphics.patch
+          git apply --whitespace=error ../overlay/ames-services.patch
+          git apply --whitespace=error ../overlay/adapt28.patch
+          git apply --whitespace=error ../overlay/receipts29.patch
+          cp host/snapshot.c "$RUNNER_TEMP/snapshot29.c"
+          git apply --whitespace=error ../overlay/startup30.patch
+          echo "833bb3ffc43f21be0eb57edf073f7db8465644022255a14d4c0c0059c0a4d1e2  ../overlay/integrated31.patch" | shasum -a 256 -c -
+          git apply --whitespace=error ../overlay/integrated31.patch
+          bash tests/boot30_test.sh
+          if [[ "$(uname -s)" == Darwin ]]; then python3 tests/ram30.py "$RUNNER_TEMP/snapshot29.c"; fi
+          cc -std=gnu11 -pthread -Ihost tests/test_mac_receipt.c -o "$RUNNER_TEMP/test-mac-receipt"
+          "$RUNNER_TEMP/test-mac-receipt"
+          cc -std=gnu11 -Wall -Wextra -Werror -Icore -Ihost tests/test_efficiency27.c -o "$RUNNER_TEMP/test27"
+          "$RUNNER_TEMP/test27"
+          swiftc -swift-version 5 ios/Henge/ProcessActivity.swift tests/test_task_cost27.swift -o "$RUNNER_TEMP/task27"
+          "$RUNNER_TEMP/task27"
+          cc -std=c11 -Wall -Wextra -Werror -Idevices tests/test_frame26.c -o "$RUNNER_TEMP/frame26"
+          "$RUNNER_TEMP/frame26"
+          packlibs=()
+          if [[ "$(uname -s)" == Darwin ]]; then packlibs+=(-lcompression); fi
+          cc -std=c11 -Wall -Wextra -Werror -Ihost tests/test_pack26.c "${packlibs[@]}" -o "$RUNNER_TEMP/pack26"
+          "$RUNNER_TEMP/pack26"
+          cc -std=c11 -Wall -Wextra -Werror -Idevices tests/test_oled.c -lm -o "$RUNNER_TEMP/oled-test"
+          "$RUNNER_TEMP/oled-test"
+          cc -std=c11 -Wall -Wextra -Werror -Icore ../overlay/cpu-policy.c -o "$RUNNER_TEMP/cpu-policy"
+          "$RUNNER_TEMP/cpu-policy"
+          python3 - <<'PYVER'
+          from pathlib import Path
+          import plistlib
+          for target in ('Henge','HengeJITHelper'):
+              p=Path('ios')/target/'Info.plist'
+              data=p.read_bytes()
+              assert plistlib.loads(data)['CFBundleVersion']=='20'
+              assert data.count(b'<string>20</string>')==1
+              data=data.replace(b'<string>20</string>',b'<string>31</string>')
+              assert plistlib.loads(data)['CFBundleVersion']=='31'
+              p.write_bytes(data)
+          PYVER
+          swiftc -swift-version 5 -parse-as-library ios/Henge/PowerReadings.swift tests/test_power_readings.swift -o "$RUNNER_TEMP/power-math"
+          "$RUNNER_TEMP/power-math"
+          cc -std=c11 -Wall -Wextra -Werror -Idevices tests/test_power_spans.c -o "$RUNNER_TEMP/power-spans"
+          "$RUNNER_TEMP/power-spans"
+          echo 'enum Device { static var modelIdentifier: String { "iPad16,5" } }' > "$RUNNER_TEMP/PowerDevice.swift"
+          xcrun --sdk iphoneos swiftc -swift-version 5 -typecheck -target arm64-apple-ios17.0 -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" -import-objc-header ios/Henge/Native/henge-vm.h "$RUNNER_TEMP/PowerDevice.swift" ios/Henge/{ProcessActivity,PowerReadings,SessionPower}.swift
+          python3 tests/test_island_page.py
+          cc -std=c11 -Wall -Wextra -Werror -Ihost tests/test_island_product.c -o "$RUNNER_TEMP/island-product"
+          "$RUNNER_TEMP/island-product"
+          cc -Ihost -Icore -Idevices -pthread tests/test_dt_fixup.c host/dt_fixup.c devices/platform.c devices/serial.c -o "$RUNNER_TEMP/dt"
+          "$RUNNER_TEMP/dt"
+          swiftc -parse-as-library ios/Henge/NativeIsland.swift tests/test_native_island.swift -o "$RUNNER_TEMP/island-config"
+          "$RUNNER_TEMP/island-config"
+          python3 tests/test_mapper_order.py
+          cc -std=c11 -Idevices -Wall -Wextra -Werror tests/test_surface_pages.c -o "$RUNNER_TEMP/surfaces"
+          "$RUNNER_TEMP/surfaces"
+          swiftc -parse-as-library ios/Henge/HardwareShortcutMapper.swift tests/test_hardware_shortcuts.swift -o "$RUNNER_TEMP/shortcuts"
+          "$RUNNER_TEMP/shortcuts"
+          swiftc -parse-as-library ios/Henge/ManualSessionAction.swift tests/test_manual_session.swift -o "$RUNNER_TEMP/manual"
+          "$RUNNER_TEMP/manual"
+          python3 tests/test_helper_install.py
+          swiftc -parse-as-library tests/test_session_identity.swift ios/Henge/{VirtualMac,PortableMachineManifest}.swift -o "$RUNNER_TEMP/identity"
+          "$RUNNER_TEMP/identity"
+          clang -Icore -Ihost -pthread -DHV_DNS_RETRY_MS=300 tests/test_dns_lifecycle.c host/dns_proxy.c -o "$RUNNER_TEMP/dns"
+          "$RUNNER_TEMP/dns"
+          if [[ "$IOS_SDK_MAJOR" -lt 27 ]]; then
+            git apply --whitespace=error ../overlay/sdk26.patch
+          fi
+          git diff --check
+          make clean
+          make build/test_classify
+          build/test_classify
+          bash ../overlay/eff_arm.sh efficiency | tee ../output/efficiency.txt
+          HV_COMPACT25=1 HV_BROWSE25=1 HV_ADAPTIVE_HEAT=1 bash ../overlay/eff_arm.sh efficiency | tee ../output/compact.txt
+          make build/bench_disk_scatter
+          build/bench_disk_scatter
+          build/bench_disk_scatter --write
+          python3 - <<'PYTEST'
+          from pathlib import Path
+          def rows(name):
+              return [dict(x.split('=') for x in line.split()[1:]) for line in Path('../output/'+name+'.txt').read_text().splitlines() if line.startswith('JIT ')]
+          a,b=rows('baseline'),rows('efficiency')
+          assert len(a)==len(b)==40
+          for before,after in zip(a,b):
+              old,new=int(before.pop('words')),int(after.pop('words'))
+              assert before==after and int(before['cases'])==400
+              assert new < old if before['recheck']=='1' else new == old
+          PYTEST
+          make clean
+      - name: Test the mapped digitizer and companion
+        run: |
+          set -euo pipefail
+          clang -fobjc-arc -Idevices tests/test_oled_metal.m -framework Metal -framework Foundation -o "$RUNNER_TEMP/oled-metal"
+          "$RUNNER_TEMP/oled-metal" | tee ../output/oled-metal.txt
+          make -j3 build/test_usb_touchscreen build/henge-touch-agent.tar.gz build/henge-agent.gz build/idream-keyboard.tar.gz
+          clang -Ihost -pthread tests/test_touch_resume_http.c host/share.c host/native_touch.c -o build/resume-http
+          build/resume-http
+          build/test_usb_touchscreen
+          clang -Ihost -DHV_TOUCH_READY_SECONDS=0.3 -c host/native_touch.c -o build/touch.o
+          swiftc -parse-as-library -import-objc-header host/native_touch.h tests/test_native_touch_session.swift tests/native_touch_session_stub.swift ios/Henge/NativeTouchSession.swift build/touch.o -o build/session
+          build/session
+      - name: Cross compile iPhoneOS engine
+        run: |
+          set -euo pipefail
+          python3 ../overlay/stamp_build.py "$GITHUB_SHA"
+          make -j3 build/ios/core/{machine,translate,mmu,direct,dispatch,sysreg,memop}.o build/ios/host/enter.o
+      - name: Compare ARM64 JIT to native execution
+        run: |
+          set -euo pipefail
+          ulimit -s 65520
+          make -j3 build/test_mem build/test_mmu build/test_jit build/test_exc
+          for t in test_mmu test_mem test_jit test_exc; do build/$t > "$RUNNER_TEMP/patched-$t.log" || { tail -80 "$RUNNER_TEMP/patched-$t.log"; exit 1; }; tail -2 "$RUNNER_TEMP/patched-$t.log"; done
+          make test-engine-tuning test-sill-controls test-jit-advice
+          swiftc -parse-as-library ios/HengeJITHelper/RemotePairingChoice.swift tests/test_remote_pairing_choice.swift -o build/local-pairing
+          build/local-pairing
+          make -j3 build/test_engine_bounds
+          HV_COMPACT=1 build/test_engine_bounds
+          clang -Idevices tests/test_metallib_bounds.c devices/metallib.c -o build/metalcheck
+          build/metalcheck
+          for t in test_mmu test_mem test_jit test_exc; do
+            HV_COMPACT=1 HV_TLBT=1 build/$t
+            HV_COMPACT=1 HV_TLBT=1 HV_K2=1 build/$t
+          done
+          export HV_COMPACT=1
+          make build/test_scene_manifest build/test_pvg_page_runs
+          build/test_scene_manifest
+          build/test_pvg_page_runs
+          export HV_DIRECT=1 HV_DIRECT_STATS=1 HV_DIRECT_ORDER=direct HV_DIRECT_MB=512
+          for layout in 0 1; do
+            for group in 0 1; do
+              HV_TLBT=$layout HV_GROUPS=$group build/test_mem
+              HV_TLBT=$layout HV_GROUPS=$group HV_DIRECT_ORDER=tlb HV_DIRECT_STATS=0 build/test_mem
+            done
+          done
+          for t in test_mem test_jit test_exc test_mmu; do
+            HV_EFFICIENCY27=1 HV_COMPACT25=1 HV_BROWSE25=1 HV_EVENT_BACKOFF=1 HV_QUIET_CPU=2 HV_ADAPTIVE_HEAT=1 HV_SHARE_PROBES=1 HV_DIRECT_POLICY=hybrid HV_DIRECT_ORDER=tlb HV_DIRECT_STATS=0 HV_TLBT=1 HV_GROUPS=0 build/$t
+          done
+          for policy in alias offset; do
+            HV_DIRECT_POLICY=$policy build/test_mem
+            HV_DIRECT_POLICY=$policy HV_DIRECT_ORDER=tlb HV_DIRECT_STATS=0 build/test_mem
+          done
+          build/test_jit
+          build/test_exc
+      - name: Test discontiguous aliases, privileges and remote invalidations
+        run: |
+          set -euo pipefail
+          ulimit -s 65520
+          make -j3 build/test_direct
+          for size in 64 256 512 1024; do
+            for layout in 0 1; do HV_DIRECT_MB=$size HV_TLBT=$layout build/test_direct; done
+          done
+      - name: Exercise concurrent owner invalidations, deadlines and thermal wait policy
+        run: |
+          set -euo pipefail
+          ulimit -s 65520
+          mkdir -p ../output
+          make -j3 build/test_sustained build/bench_sync_pressure
+          for policy in hybrid offset; do
+            HV_EFFICIENCY27=1 HV_COMPACT25=1 HV_BROWSE25=1 HV_ADAPTIVE_HEAT=1 HV_HEAT_TRACE=1 HV_DIRECT_POLICY=$policy HV_DIRECT_MB=512 build/test_sustained
+          done
+          build/bench_sync_pressure | tee ../output/sync.txt
+          python3 - <<'PYTEST'
+          from pathlib import Path
+          rows = [dict(item.split('=') for item in line.split()) for line in Path('../output/sync.txt').read_text().splitlines() if line.startswith('mode=')]
+          assert len(rows) == 9 and all(int(row['acks']) == 240 for row in rows)
+          assert [int(row['observed_parks']) > 0 for row in rows] == [False,False,True,True,True,False,True,True,False]
+          print('Fair with adaptation off/on, waiter CPU ms', rows[1]['waiter_cpu_ms'], rows[2]['waiter_cpu_ms'])
+          PYTEST
+      - name: Check offsets and contiguous mappings on Mach
+        run: |
+          set -euo pipefail
+          ulimit -s 65520
+          make -j3 build/test_hybrid
+          printf '%s\n' 'late-test: $(ENGINE)' > "$RUNNER_TEMP/late.mk"
+          printf '\t%s\n' '$(CC) $(CFLAGS) -I. ../overlay/late_stress.c $(ENGINE) -o build/late-test' >> "$RUNNER_TEMP/late.mk"
+          make -f Makefile -f "$RUNNER_TEMP/late.mk" late-test
+          mkdir -p ../output
+          export HV_DIRECT_MB=1024
+          csv=../output/remap.csv
+          echo case,policy,batch_or_sample,calls,pages_or_ns > "$csv"
+          for policy in alias hybrid offset; do
+            HV_DIRECT_POLICY=$policy build/test_hybrid >> "$csv"
+            HV_DIRECT_POLICY=$policy build/late-test | tee -a ../output/stress.txt
+          done
+          for n in 1 4 128; do HV_DIRECT_POLICY=hybrid HV_DIRECT_BATCH=$n build/test_hybrid | grep '^stable,' >> "$csv"; done
+          cat "$csv"
+          python3 - <<'PY'
+          import statistics, csv, re
+          rows=list(csv.DictReader(open('../output/remap.csv')))
+          for mode in ('0','1','2'):
+              group = [r for r in rows if r['case']=='churn' and r['policy']==mode]
+              assert len(group)==7
+              print(mode,statistics.median(int(r['pages_or_ns'])/2048 for r in group),'ns/refill')
+          trials=re.findall(r'hits=(\d+), maps=(\d+)',open('../output/stress.txt').read())
+          assert len(trials)==3 and len({r[0] for r in trials})==1
+          assert int(trials[0][1])>int(trials[1][1]) and int(trials[2][1])==0
+          PY
+      - name: Compare context switches with the previous M4 build
+        run: |
+          set -euo pipefail
+          ulimit -s 65520
+          make -f Makefile -f ../overlay/switch.mk build/bench_switch
+          mkdir -p ../output
+          export HV_DIRECT_MB=512 HV_DIRECT_STATS=0
+          csv=../output/switches.csv
+          echo mode,sample,iterations,kernel_retained,elapsed_ns > "$csv"
+          "$RUNNER_TEMP/previous-m4" previous >> "$csv"
+          build/bench_switch selective >> "$csv"
+          python3 - "$csv" <<'PY'
+          import csv, sys, statistics
+          rows = list(csv.DictReader(open(sys.argv[1])))
+          for mode in ['previous','selective']:
+              group = [r for r in rows if r['mode'] == mode]
+              assert len(group) == 7
+              for r in group:
+                  assert int(r['kernel_retained']) == (0 if mode == 'previous' else int(r['iterations']))
+              print(mode, statistics.median(int(r['elapsed_ns']) / int(r['iterations']) for r in group), 'ns/switch')
+          PY
+      - name: Exercise both lookup orders and compare with pristine ARM64
+        run: |
+          set -euo pipefail
+          ulimit -s 65520
+          make -j3 build/bench_direct
+          make -j3 -f Makefile -f ../overlay/compare27.mk build/compare27
+          echo build,workers,workload,sample,guest_adds,wall_ns,worker_cpu_ns > ../output/pairs27.csv
+          for v in 26 27 27 26 27 26 26 27; do
+            exe=build/compare27
+            if [[ $v == 26 ]]; then exe="$RUNNER_TEMP/b26"; fi
+            HV_SUPERBLOCKS=1 HV_COMPACT25=1 HV_EFFICIENCY27=1 "$exe" "$v" >> ../output/pairs27.csv
+          done
+          export HV_GROUPS=0
+          mkdir -p ../output
+          csv=../output/benchmarks.csv
+          echo mode,stride_bytes,sample,iterations,elapsed_ns > "$csv"
+          "$RUNNER_TEMP/stock-bench" stock >> "$csv"
+          echo mode,stride_bytes,sample,iterations,elapsed_ns > ../output/workers.csv
+          for c in 0 1 1 0 1 0 0 1; do
+            HV_COMPACT25=$c HV_ADAPTIVE_HEAT=1 HV_BROWSE25=$c HV_DIRECT=1 HV_DIRECT_POLICY=hybrid HV_DIRECT_MB=1024 HV_DIRECT_ORDER=tlb HV_SHARE_PROBES=1 build/bench_direct "compact-$c" >> ../output/workers.csv
+          done
+          HV_DIRECT=0 build/bench_direct disabled >> "$csv"
+          for policy in alias hybrid offset; do
+            export HV_DIRECT_POLICY=$policy
+          for order in tlb direct; do
+            export HV_DIRECT=1 HV_DIRECT_ORDER=$order
+            HV_DIRECT_MB=512 HV_DIRECT_STATS=1 build/bench_direct "check-$order" >/dev/null
+            for size in 64 256 512 1024; do
+              HV_DIRECT_MB=$size build/bench_direct "$policy-$order-$size" >> "$csv"
+            done
+          done
+          done
+          python3 - "$csv" <<'PY'
+          import csv, sys, statistics, collections
+          rows=collections.defaultdict(list)
+          for r in csv.DictReader(open(sys.argv[1])):
+              rows[r['mode'],r['stride_bytes']].append(int(r['elapsed_ns'])/int(r['iterations']))
+          assert len(rows)==78 and all(len(x)==5 for x in rows.values())
+          for key, values in rows.items():
+              print(*key, round(statistics.median(values),2), 'ns/iteration')
+          PY
+      - name: Check out pinned upstream build dependencies
+        uses: actions/checkout@v4
+        with:
+          repository: Leviidev/Husk
+          ref: a1c8039673101202e96566110d407ff9408cd3a1
+          path: build-${{ github.run_id }}-${{ github.run_attempt }}/Husk
+          persist-credentials: false
+      - name: Install build tools and build libraries for iOS
+        working-directory: build-${{ github.run_id }}-${{ github.run_attempt }}/Husk
+        run: |
+          set -euo pipefail
+          brew install xcodegen meson ninja pkg-config
+          rustup target add aarch64-apple-ios
+          bash scripts/fetch_sources.sh
+          bash scripts/build_ios.sh libffi glib libslirp
+          bash scripts/build_rppairing_ios.sh
+      - name: Build clean iDream with the verified patch
+        run: |
+          set -euo pipefail
+          export HUSK="$GITHUB_WORKSPACE/build-${{ github.run_id }}-${{ github.run_attempt }}/Husk"
+          export IOS_DEPS="$HUSK/build/ios-arm64/sysroot"
+          export HENGE_RELEASE_ROOT="$GITHUB_WORKSPACE/build-${{ github.run_id }}-${{ github.run_attempt }}/output"
+          export HENGE_IPA_OUT="$HENGE_RELEASE_ROOT/iDream-B31-Integrated.ipa"
+          mkdir -p "$HENGE_RELEASE_ROOT"
+          find . -name '*.sh' -exec chmod +x {} +
+          zsh ios/scripts/fetch_deps.sh
+          zsh tools/build_ios_restore.sh
+          make -j3 ios-lib
+          zsh ios/scripts/package_ipa.sh
+          test -s "$HENGE_IPA_OUT"
+      - name: Verify package, engine marker, architecture and signature
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE/build-${{ github.run_id }}-${{ github.run_attempt }}/output"
+          unzip -tq iDream-B31-Integrated.ipa
+          unzip -q iDream-B31-Integrated.ipa -d "$RUNNER_TEMP/verify"
+          app="$RUNNER_TEMP/verify/Payload/Henge.app"
+          exe=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")
+          mkdir "$RUNNER_TEMP/keyboard"
+          tar -xzf "$app/idream-keyboard.tar.gz" -C "$RUNNER_TEMP/keyboard"
+          keyapp="$RUNNER_TEMP/keyboard/iDream Keyboard.app"
+          codesign --verify --strict "$keyapp"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$keyapp/Contents/Info.plist")" = dev.idream.keyboard
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$keyapp/Contents/Info.plist")" = 19
+          test -x "$keyapp/Contents/MacOS/iDreamKeyboard"
+          xcrun lipo "$keyapp/Contents/MacOS/iDreamKeyboard" -verify_arch arm64
+          gzip -t "$app/henge-agent.gz"
+          gzip -dc "$app/henge-agent.gz" > "$RUNNER_TEMP/share-agent"
+          codesign --verify --strict "$RUNNER_TEMP/share-agent"
+          strings "$RUNNER_TEMP/share-agent" > "$RUNNER_TEMP/share-agent-strings"
+          grep -F 'iDream Touch V2 resume supervision' "$RUNNER_TEMP/share-agent-strings"
+          gzip -t "$app/henge-touch-agent.tar.gz"
+          tar -tzf "$app/henge-touch-agent.tar.gz" | grep -Fx 'Henge Touch Agent.app/Contents/MacOS/henge-touch-agent'
+          xcrun lipo "$app/$exe" -verify_arch arm64
+          codesign --verify --deep --strict "$app"
+          strings "$app/$exe" > "$RUNNER_TEMP/strings"
+          grep -F "henge: Efficiency M4 revision=$GITHUB_SHA" "$RUNNER_TEMP/strings"
+          grep -F 'iDream direct RAM requested' "$RUNNER_TEMP/strings"
+          grep -F 'Direct FastMem (Experimental)' "$RUNNER_TEMP/strings"
+          grep -F 'HV_DIRECT_MB' "$RUNNER_TEMP/strings"
+          grep -F 'HV_DIRECT_ORDER' "$RUNNER_TEMP/strings"
+          grep -F 'idream.directTouch.dragHoldMilliseconds' "$RUNNER_TEMP/strings"
+          grep -F 'FastMem costs CPU' "$RUNNER_TEMP/strings"
+          grep -F 'HV_DIRECT_POLICY' "$RUNNER_TEMP/strings"
+          grep -F 'FastMem routes CPU' "$RUNNER_TEMP/strings"
+          grep -F 'HV_ADAPTIVE_HEAT' "$RUNNER_TEMP/strings"
+          grep -F 'iDream OLED' "$RUNNER_TEMP/strings"
+          grep -F 'display-color' "$RUNNER_TEMP/share-agent-strings"
+          grep -F 'Sustained Metal' "$RUNNER_TEMP/strings"
+          grep -F 'Sustained JIT' "$RUNNER_TEMP/strings"
+          grep -F 'Sustained Load' "$RUNNER_TEMP/strings"
+          grep -F 'HV_MOTION26' "$RUNNER_TEMP/strings"
+          grep -F 'B27 work' "$RUNNER_TEMP/strings"
+          grep -F 'HV_EFFICIENCY27' "$RUNNER_TEMP/strings"
+          grep -F 'B26 motion' "$RUNNER_TEMP/strings"
+          grep -F 'HV_QUIET_CPU' "$RUNNER_TEMP/strings"
+          grep -F 'HV_GUEST_CPU' "$RUNNER_TEMP/strings"
+          grep -F 'Sustained Work' "$RUNNER_TEMP/strings"
+          grep -F 'HV_COMPACT' "$RUNNER_TEMP/strings"
+          grep -F "idream.jit.shared28" "$RUNNER_TEMP/strings"
+          grep -F "HV_PVG_ARCHIVE" "$RUNNER_TEMP/strings"
+          grep -F 'HV_SHARE_PROBES' "$RUNNER_TEMP/strings"
+          grep -F 'HV_BALANCED_BOOST' "$RUNNER_TEMP/strings"
+          grep -F 'Sustained CPU' "$RUNNER_TEMP/strings"
+          grep -F 'Reconnect touch helper' "$RUNNER_TEMP/strings"
+          grep -F 'nativeTouchEnhancedV2' "$RUNNER_TEMP/strings"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Info.plist")" = 0.0.2
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Info.plist")" = 31
+          grep -F 'retaining verified USB' "$RUNNER_TEMP/strings"
+          grep -F 'reader verified' "$RUNNER_TEMP/strings"
+          grep -F 'idle reader stopped' "$RUNNER_TEMP/strings"
+          grep -F 'feature wait limit reached' "$RUNNER_TEMP/strings"
+          grep -F 'iDream: built-in DisplayID 0xa06e' "$RUNNER_TEMP/strings"
+          grep -F 'iDream: panel tree K114sAP observed' "$RUNNER_TEMP/strings"
+          grep -F 'idream.power.monitor' "$RUNNER_TEMP/strings"
+          grep -F 'idream.power.overlay' "$RUNNER_TEMP/strings"
+          grep -F 'Reset power averages' "$RUNNER_TEMP/strings"
+          grep -F 'idream.keyboard.shiftO' "$RUNNER_TEMP/strings"
+          grep -F 'idream.keyboard.shiftL' "$RUNNER_TEMP/strings"
+          grep -F 'idream.touch.autoRecovery' "$RUNNER_TEMP/strings"
+          grep -F 'Native panel observations' "$RUNNER_TEMP/strings"
+          if grep -F 'iDream: Mac17,13 panel properties applied' "$RUNNER_TEMP/strings"; then exit 1; fi
+          grep -F 'GPU checkpoint complete=' "$RUNNER_TEMP/strings"
+          grep -F 'IDREAM_SNAPSHOT_BATCH' "$RUNNER_TEMP/strings"
+          grep -F 'batch31' "$RUNNER_TEMP/strings"
+          grep -F 'HV_RX_BATCH' "$RUNNER_TEMP/strings"
+          printf 'overlay=%s\nengine=%s\nrun=%s/%s/actions/runs/%s\n' "$GITHUB_SHA" "$(git -C ../engine rev-parse HEAD)" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" > build.txt
+          xcodebuild -version >> build.txt
+          shasum -a 256 build.txt iDream-B31-Integrated.ipa baseline.txt efficiency.txt compact.txt pairs27.csv workers.csv benchmarks.csv switches.csv remap.csv stress.txt sync.txt | tee SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: iDream-B31-Integrated-${{ inputs.runner || 'xcode-27' }}
+          path: |
+            build-${{ github.run_id }}-${{ github.run_attempt }}/output/iDream-B31-Integrated.ipa
+            build-${{ github.run_id }}-${{ github.run_attempt }}/output/SHA256SUMS
+            build-${{ github.run_id }}-${{ github.run_attempt }}/output/build.txt
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/stamp_build.py
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/late_stress.c
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/m4stress.c
+            build-${{ github.run_id }}-${{ github.run_attempt }}/output/benchmarks.csv
+            build-${{ github.run_id }}-${{ github.run_attempt }}/output/switches.csv
+            build-${{ github.run_id }}-${{ github.run_attempt }}/output/remap.csv
+            build-${{ github.run_id }}-${{ github.run_attempt }}/output/stress.txt
+            build-${{ github.run_id }}-${{ github.run_attempt }}/output/sync.txt
+            build-${{ github.run_id }}-${{ github.run_attempt }}/output/baseline.txt
+            build-${{ github.run_id }}-${{ github.run_attempt }}/output/efficiency.txt
+            build-${{ github.run_id }}-${{ github.run_attempt }}/output/compact.txt
+            build-${{ github.run_id }}-${{ github.run_attempt }}/output/workers.csv
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/efficiency.patch
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/eff*.c
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/eff*.sh
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/eff.mk
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/sustained.patch
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/hybrid.patch
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/selective.patch
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/switch.c
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/switch.mk
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/direct.patch
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/touch.patch
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/touch-display.patch
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/touch-v2.patch
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/touch-reliability.patch
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/touch-restore.patch
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/touch-priority.patch
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/helper-recovery.patch
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/touch-idle.patch
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/session-start.patch
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/build10.patch
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/island12.patch
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/panel13.patch
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/power14.patch
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/duo15.patch
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/touch16.patch
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/keyboard17.patch
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/keyboard18.patch
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/keyboard19.patch
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/scroll20.patch
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/cpu21.patch
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/oled23.patch
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/oled24.patch
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/performance25.patch
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/motion26.patch
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/efficiency27.patch
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/compact28.patch
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/ames-engine.patch
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/ames-devices.patch
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/ames-graphics.patch
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/ames-services.patch
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/adapt28.patch
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/receipts29.patch
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/startup30.patch
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/integrated31.patch
+            build-${{ github.run_id }}-${{ github.run_attempt }}/output/pairs27.csv
+            build-${{ github.run_id }}-${{ github.run_attempt }}/output/oled-metal.txt
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/cpu-policy.c
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/sdk26.patch
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/TOUCH-V2.md
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/TOUCH-DISPLAY.md
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/README.md
+          if-no-files-found: error
+          retention-days: 14
+  portable:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: overlay
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          repository: JacobSalih/iDream
+          ref: ce54699322b49cb532c6ab3801e3179d02cc35b4
+          path: engine
+          persist-credentials: false
+      - name: Compare GIC and RX on Sustained M4 and Efficiency M4 under ASan and UBSan
+        working-directory: engine
+        run: |
+          set -euo pipefail
+          for p in direct selective touch hybrid sustained; do git apply "../overlay/$p.patch"; done
+          bash ../overlay/eff_check.sh sustained
+          git apply ../overlay/efficiency.patch
+          git apply --whitespace=error ../overlay/touch-display.patch
+          git apply --whitespace=error ../overlay/touch-v2.patch
+          git apply --whitespace=error ../overlay/touch-reliability.patch
+          git apply --whitespace=error ../overlay/touch-restore.patch
+          git apply --whitespace=error ../overlay/touch-priority.patch
+          git apply --whitespace=error ../overlay/helper-recovery.patch
+          git apply --whitespace=error ../overlay/touch-idle.patch
+          git apply --whitespace=error ../overlay/session-start.patch
+          git apply --whitespace=error ../overlay/build10.patch
+          git apply --whitespace=error ../overlay/island12.patch
+          git apply --whitespace=error ../overlay/panel13.patch
+          git apply --whitespace=error ../overlay/power14.patch
+          git apply --whitespace=error ../overlay/duo15.patch
+          git apply --whitespace=error ../overlay/touch16.patch
+          git apply --whitespace=error ../overlay/keyboard17.patch
+          git apply --whitespace=error ../overlay/keyboard18.patch
+          git apply --whitespace=error ../overlay/keyboard19.patch
+          git apply --whitespace=error ../overlay/scroll20.patch
+          git apply --whitespace=error ../overlay/cpu21.patch
+          git apply --whitespace=error ../overlay/oled23.patch
+          git apply --whitespace=error ../overlay/oled24.patch
+          git apply --whitespace=error ../overlay/performance25.patch
+          git apply --whitespace=error ../overlay/motion26.patch
+          if [[ "$(uname -s)" == Darwin ]]; then
+            make clean
+            make -j3 -f Makefile -f ../overlay/compare27.mk build/compare27
+            cp build/compare27 "$RUNNER_TEMP/b26"
+          fi
+          git apply --whitespace=error ../overlay/efficiency27.patch
+          git apply --whitespace=error ../overlay/compact28.patch
+          git apply --whitespace=error ../overlay/ames-engine.patch
+          git apply --whitespace=error ../overlay/ames-devices.patch
+          git apply --whitespace=error ../overlay/ames-graphics.patch
+          git apply --whitespace=error ../overlay/ames-services.patch
+          git apply --whitespace=error ../overlay/adapt28.patch
+          git apply --whitespace=error ../overlay/receipts29.patch
+          cp host/snapshot.c "$RUNNER_TEMP/snapshot29.c"
+          git apply --whitespace=error ../overlay/startup30.patch
+          echo "833bb3ffc43f21be0eb57edf073f7db8465644022255a14d4c0c0059c0a4d1e2  ../overlay/integrated31.patch" | shasum -a 256 -c -
+          git apply --whitespace=error ../overlay/integrated31.patch
+          bash tests/boot30_test.sh
+          if [[ "$(uname -s)" == Darwin ]]; then python3 tests/ram30.py "$RUNNER_TEMP/snapshot29.c"; fi
+          cc -std=gnu11 -pthread -Ihost tests/test_mac_receipt.c -o "$RUNNER_TEMP/test-mac-receipt"
+          "$RUNNER_TEMP/test-mac-receipt"
+          cc -std=gnu11 -Wall -Wextra -Werror -Icore -Ihost tests/test_efficiency27.c -o "$RUNNER_TEMP/test27"
+          "$RUNNER_TEMP/test27"
+          swiftc -swift-version 5 ios/Henge/ProcessActivity.swift tests/test_task_cost27.swift -o "$RUNNER_TEMP/task27"
+          "$RUNNER_TEMP/task27"
+          cc -std=c11 -Wall -Wextra -Werror -Idevices tests/test_frame26.c -o "$RUNNER_TEMP/frame26"
+          "$RUNNER_TEMP/frame26"
+          packlibs=()
+          if [[ "$(uname -s)" == Darwin ]]; then packlibs+=(-lcompression); fi
+          cc -std=c11 -Wall -Wextra -Werror -Ihost tests/test_pack26.c "${packlibs[@]}" -o "$RUNNER_TEMP/pack26"
+          "$RUNNER_TEMP/pack26"
+          cc -std=c11 -Wall -Wextra -Werror -Idevices tests/test_oled.c -lm -o "$RUNNER_TEMP/oled-test"
+          "$RUNNER_TEMP/oled-test"
+          cc -std=c11 -Wall -Wextra -Werror -Icore ../overlay/cpu-policy.c -o "$RUNNER_TEMP/cpu-policy"
+          "$RUNNER_TEMP/cpu-policy"
+          python3 - <<'PYVER'
+          from pathlib import Path
+          import plistlib
+          for target in ('Henge','HengeJITHelper'):
+              p=Path('ios')/target/'Info.plist'
+              data=p.read_bytes()
+              assert plistlib.loads(data)['CFBundleVersion']=='20'
+              assert data.count(b'<string>20</string>')==1
+              data=data.replace(b'<string>20</string>',b'<string>31</string>')
+              assert plistlib.loads(data)['CFBundleVersion']=='31'
+              p.write_bytes(data)
+          PYVER
+          swiftc -swift-version 5 -parse-as-library ios/Henge/PowerReadings.swift tests/test_power_readings.swift -o "$RUNNER_TEMP/power-math"
+          "$RUNNER_TEMP/power-math"
+          cc -std=c11 -Wall -Wextra -Werror -Idevices tests/test_power_spans.c -o "$RUNNER_TEMP/power-spans"
+          "$RUNNER_TEMP/power-spans"
+          python3 tests/test_island_page.py
+          cc -std=c11 -Wall -Wextra -Werror -Ihost tests/test_island_product.c -o "$RUNNER_TEMP/island-product"
+          "$RUNNER_TEMP/island-product"
+          cc -Ihost -Icore -Idevices -pthread tests/test_dt_fixup.c host/dt_fixup.c devices/platform.c devices/serial.c -o "$RUNNER_TEMP/dt"
+          "$RUNNER_TEMP/dt"
+          swiftc -parse-as-library ios/Henge/NativeIsland.swift tests/test_native_island.swift -o "$RUNNER_TEMP/island-config"
+          "$RUNNER_TEMP/island-config"
+          python3 tests/test_mapper_order.py
+          cc -std=c11 -Idevices -Wall -Wextra -Werror tests/test_surface_pages.c -o "$RUNNER_TEMP/surfaces"
+          "$RUNNER_TEMP/surfaces"
+          swiftc -parse-as-library ios/Henge/HardwareShortcutMapper.swift tests/test_hardware_shortcuts.swift -o "$RUNNER_TEMP/shortcuts"
+          "$RUNNER_TEMP/shortcuts"
+          swiftc -parse-as-library ios/Henge/ManualSessionAction.swift tests/test_manual_session.swift -o "$RUNNER_TEMP/manual"
+          "$RUNNER_TEMP/manual"
+          python3 tests/test_helper_install.py
+          swiftc -parse-as-library tests/test_session_identity.swift ios/Henge/{VirtualMac,PortableMachineManifest}.swift -o "$RUNNER_TEMP/identity"
+          "$RUNNER_TEMP/identity"
+          git apply --whitespace=error ../overlay/sdk26.patch
+          gcc -std=gnu11 -Ihost -Icore -Idevices -O1 -ffunction-sections -fdata-sections -Wl,--gc-sections -fsanitize=address,undefined -fno-sanitize-recover=all -no-pie tests/test_dma_notice.c devices/virtio.c core/classify.c -o "$RUNNER_TEMP/dma"
+          "$RUNNER_TEMP/dma"
+          swiftc -swift-version 5 ios/Henge/EngineTuning.swift tests/test_engine_tuning.swift -o "$RUNNER_TEMP/tuning"
+          "$RUNNER_TEMP/tuning"
+          python3 tests/test_ios_jit_availability.py
+          python3 tests/test_phone_apfs_image.py
+          bash ../overlay/eff_check.sh efficiency
+          python3 ../overlay/stamp_build.py "$GITHUB_SHA"
+          grep -F "henge: Efficiency M4 revision=$GITHUB_SHA" ios/Henge/Native/henge-vm.c
+          gcc -std=gnu11 -Icore -Ihost -Idevices -Itests -DEFFICIENCY_BUILD -fsyntax-only ../overlay/eff_jit.c
+          git diff --check
+      - name: Check guest packaging and touch source syntax
+        working-directory: engine
+        run: |
+          set -euo pipefail
+          python3 tests/test_native_touch_packaging.py
+          swiftc -parse-as-library tools/native-touch/TouchBinding.swift tests/test_touch_binding.swift -o "$RUNNER_TEMP/binding"
+          "$RUNNER_TEMP/binding"
+          clang -Ihost -DHV_TOUCH_READY_SECONDS=0.3 -c host/native_touch.c -o "$RUNNER_TEMP/touch.o"
+          swiftc -parse-as-library -import-objc-header host/native_touch.h tests/test_native_touch_session.swift tests/native_touch_session_stub.swift ios/Henge/NativeTouchSession.swift "$RUNNER_TEMP/touch.o" -o "$RUNNER_TEMP/session"
+          "$RUNNER_TEMP/session"
+          swiftc -frontend -parse ios/Henge/{SessionView,NativeTouchSession,NativeTouchSurface,InstantResume,Hardware,Installer,MacSettingsView,Machines,SettingsView,Sharing}.swift tools/henge-touch-agent.swift tools/native-touch/*.swift
+          gcc -std=gnu11 -O1 -g -Ihost -Icore -Idevices -ffunction-sections -fdata-sections -Wl,--gc-sections -fsanitize=undefined,address -fno-sanitize-recover=all -no-pie -pthread tests/test_usb_touchscreen.c devices/{xhci,pcie}.c host/native_touch.c tests/usb_linux_bus.c -o "$RUNNER_TEMP/usb"
+          ASAN_OPTIONS=detect_leaks=0 "$RUNNER_TEMP/usb"
+      - name: Linux alias and permission regression tests
+        working-directory: engine
+        run: |
+          set -euo pipefail
+          for test in tests/test_direct.c tests/test_hybrid.c ../overlay/m4stress.c ../overlay/late_stress.c; do
+            gcc -std=gnu11 -O1 -g -I. -Icore -Ihost -Itests -ffunction-sections -fdata-sections -Wl,--gc-sections -fsanitize=address,undefined -fno-sanitize-recover=all -no-pie "$test" core/mmu.c -o "$RUNNER_TEMP/test"
+            for policy in alias hybrid offset; do
+              for size in 64 256 512 1024; do HV_DIRECT_POLICY=$policy HV_DIRECT_MB=$size "$RUNNER_TEMP/test"; done
+              if [ "$test" = tests/test_direct.c ]; then break; fi
+            done
+            if [ "$test" = tests/test_hybrid.c ]; then
+              for n in 1 4 128; do HV_DIRECT_POLICY=hybrid HV_DIRECT_BATCH=$n "$RUNNER_TEMP/test"; done
+            fi
+          done
+      - name: Test the 60 Hz floor, deadlines, handoffs and both lookup orders
+        working-directory: engine
+        run: |
+          set -euo pipefail
+          for test in test_remote_filter test_sustained; do
+            gcc -pthread -std=gnu11 -O1 -g -I. -Icore -Ihost -Itests -ffunction-sections -fdata-sections -Wl,--gc-sections -fsanitize=address,undefined -fno-sanitize-recover=all -no-pie tests/$test.c core/mmu.c -o "$RUNNER_TEMP/$test"
+            for policy in hybrid offset; do
+              for size in 512 1024; do
+                export HV_DIRECT_POLICY=$policy HV_DIRECT_MB=$size ASAN_OPTIONS=detect_leaks=0
+                if [ "$test" = test_sustained ]; then "$RUNNER_TEMP/$test"; else
+                  "$RUNNER_TEMP/$test" direct
+                  "$RUNNER_TEMP/$test" tlb
+                fi
+              done
+            done
+          done
+      - name: Swift gesture regression tests with Foundation geometry
+        working-directory: engine
+        run: |
+          set -euo pipefail
+          sed -i '/^import CoreGraphics$/d' ios/Henge/SillTouchEngine.swift tests/test_sill_controls.swift
+          swiftc -swift-version 5 -parse-as-library ios/Henge/{SillKeyboardModel,SillTouchEngine,SessionHUDPolicy}.swift tests/test_sill_controls.swift -o "$RUNNER_TEMP/gestures"
+          "$RUNNER_TEMP/gestures"
+
