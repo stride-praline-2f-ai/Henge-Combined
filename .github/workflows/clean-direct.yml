@@ -166,6 +166,7 @@ jobs:
           git apply --whitespace=error ../overlay/ames-devices.patch
           git apply --whitespace=error ../overlay/ames-graphics.patch
           git apply --whitespace=error ../overlay/ames-services.patch
+          git apply --whitespace=error ../overlay/adapt28.patch
           cc -std=gnu11 -Wall -Wextra -Werror -Icore -Ihost tests/test_efficiency27.c -o "$RUNNER_TEMP/test27"
           "$RUNNER_TEMP/test27"
           swiftc -swift-version 5 ios/Henge/ProcessActivity.swift tests/test_task_cost27.swift -o "$RUNNER_TEMP/task27"
@@ -574,6 +575,7 @@ jobs:
             build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/ames-devices.patch
             build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/ames-graphics.patch
             build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/ames-services.patch
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/adapt28.patch
             build-${{ github.run_id }}-${{ github.run_attempt }}/output/pairs27.csv
             build-${{ github.run_id }}-${{ github.run_attempt }}/output/oled-metal.txt
             build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/cpu-policy.c
@@ -638,6 +640,7 @@ jobs:
           git apply --whitespace=error ../overlay/ames-devices.patch
           git apply --whitespace=error ../overlay/ames-graphics.patch
           git apply --whitespace=error ../overlay/ames-services.patch
+          git apply --whitespace=error ../overlay/adapt28.patch
           cc -std=gnu11 -Wall -Wextra -Werror -Icore -Ihost tests/test_efficiency27.c -o "$RUNNER_TEMP/test27"
           "$RUNNER_TEMP/test27"
           swiftc -swift-version 5 ios/Henge/ProcessActivity.swift tests/test_task_cost27.swift -o "$RUNNER_TEMP/task27"
