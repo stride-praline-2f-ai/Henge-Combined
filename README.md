@@ -1,3 +1,15 @@
+# Build 37 · App launches, motion and CPU efficiency
+
+Derived from the Silent Background branch at d45c72c. Keep the original IPA and back up the disk and auxiliary storage. Resume a suspended Mac in its original build and shut it down normally before switching versions.
+
+- Open Performance & Engine Tuning and choose Adaptive on a 120 Hz panel. Smooth desktop motion follows incoming desktop swaps for up to six seconds from deliberate input. Pointer-only updates cannot sustain it. Adaptive falls back under Low Power Mode, serious heat or repeated late presentations. The presenter keeps the latest dirty image while two display commands are outstanding. Guest commands and input remain ordered. Duo Cool retains its lower limits.
+- Sleep during long CPU waits preserves the initial spin and existing thermal policy. With the default sync mode, an extended wait can park even at nominal temperature. An explicit sync mode of zero still opts out.
+- Update the guest helper once via Session Details → Clipboard & Folder Sharing → Type Setup or Repair in Terminal. The existing touch companion still works without new launch notifications. A temporary random token labels app launches and switches, with the identity mapping held only by the guest helper. The host can briefly suspend idle pacing around user-initiated launches at nominal temperature. It does not renice macOS processes or change the saved CPU boost setting.
+- Enable read-ahead for learning. After two matching launches the worker can advise up to 4 MiB of recurring root disk ranges on another early launch. The worker yields to demand I/O and stops on pressure, heat, background, pause or teardown. Profiles are rebuilt in memory for each VM instance. No extra save or disk index is written. File-backed guest RAM disables launch hints.
+- Use the four switches independently, then restart the virtual Mac. With diagnostics on, check launch and backpressure totals on shutdown. A read following a hint does not establish a cache hit.
+
+On the iPad, compare repeated launches after quitting, already-running app switches, a local page with trackpad momentum, mouse hover and native touch after idle, return and resume. Alternate settings with the same workload, VM RAM, display mode, brightness and initial temperature. Measure first usable window, actual presented intervals and energy per action separately. The automated tests check policy and integration only. They cannot guarantee a particular frame rate, power draw or speedup.
+
 # Build 36 · Silent background mode
 
 Based on the Build 35 Duo Cool development branch at `4d42f04`. This is a separate build series from the Build 276 release on main. Resume any saved Mac in its original build, shut it down normally and back up the disk and auxiliary storage before changing builds.

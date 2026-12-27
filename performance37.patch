@@ -1,0 +1,932 @@
+diff --git a/core/launch37.h b/core/launch37.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..e67757c15fde1a191312e5d6f66e58f93f59735e
+--- /dev/null
++++ b/core/launch37.h
+@@ -0,0 +1,107 @@
++#ifndef IDREAM_LAUNCH37_H
++#define IDREAM_LAUNCH37_H
++#include <stdint.h>
++#include <stdatomic.h>
++#include <pthread.h>
++#include "performance37.h"
++
++/* Session-local only. No app names, payloads or executable code. Learn
++   64 KiB chunks repeated in two launches, never serve guest reads. */
++enum { L37_UNIT=65536, L37_N=256, L37_HINTS=64, L37_APPS=16 };
++typedef struct { uint64_t off[L37_N]; unsigned n; } Set37;
++typedef struct { uint64_t key, used; Set37 last, repeated; } App37;
++typedef struct { uint64_t time,off; } Read37;
++typedef struct Launch37 {
++    pthread_mutex_t lock;
++    pthread_cond_t ready;
++    pthread_t worker;
++    const void *root;
++    uint64_t size, start, issued, lastEvent, active, lastFocus;
++    unsigned generation, head, stop, learn, focus, trace, queued, hints, hits, launches, activations;
++    _Atomic unsigned demand;
++    Read37 ring[L37_N];
++    App37 app[L37_APPS];
++    Set37 current, pending, advised;
++} Launch37;
++
++static inline int l37_has(const Set37 *s,uint64_t off) {
++    for (unsigned i=0;i<s->n;i++) if (s->off[i]==off) return 1;
++    return 0;
++}
++static inline void l37_add(Set37 *s,uint64_t off) {
++    if (s->n<L37_N && !l37_has(s,off)) s->off[s->n++]=off;
++}
++static inline App37 *l37_slot(Launch37 *p,uint64_t key) {
++    App37 *old=p->app;
++    for (unsigned i=0;i<L37_APPS;i++) {
++        App37 *a=p->app+i;
++        if (a->key==key) return a;
++        if (a->used<old->used) old=a;
++    }
++    old->key=key;
++    old->last.n=old->repeated.n=0;
++    return old;
++}
++static inline void l37_cancel(Launch37 *p) {
++    p->generation++;
++    p->queued=0;
++    p->active=p->start=0;
++    p->pending.n=p->current.n=p->advised.n=0;
++}
++/* Only the control path scans entire profiles. Device workers never wait. */
++static inline void l37_finish(Launch37 *p) {
++    if (p->active && p->current.n) {
++        App37 *a=l37_slot(p,p->active);
++        a->used=p->start;
++        a->repeated.n=0;
++        for (unsigned i=0;i<p->current.n;i++)
++            if (l37_has(&a->last,p->current.off[i])) l37_add(&a->repeated,p->current.off[i]);
++        a->last=p->current;
++    }
++    l37_cancel(p);
++}
++static inline void l37_begin(Launch37 *p,uint64_t key,uint64_t now,int early) {
++    if (!key || !p->learn || (p->active==key && b37_recent(now,p->start,48000000))) return;
++    l37_finish(p);
++    App37 *a=l37_slot(p,key);
++    a->used=now;
++    p->active=key;
++    p->start=now;
++    p->launches++;
++    for (unsigned i=0;i<L37_N;i++) {
++        Read37 r=p->ring[(p->head+i)%L37_N];
++        if (b37_recent(now,r.time,6000000)) l37_add(&p->current,r.off);
++    }
++    if (!early || b37_recent(now,p->issued,48000000)) return;
++    for (unsigned i=0;i<a->repeated.n && p->pending.n<L37_HINTS;i++) {
++        uint64_t off=a->repeated.off[i];
++        if (l37_has(&p->current,off)) continue;
++        int idle=0;
++        for (unsigned j=0;j<L37_N;j++) {
++            Read37 r=p->ring[j];
++            if (r.off==off && b37_recent(now,r.time,48000000)) { idle=1; break; }
++        }
++        if (!idle) l37_add(&p->pending,off);
++    }
++    if (p->pending.n) {
++        p->issued=now;
++        p->queued=1;
++        pthread_cond_signal(&p->ready);
++    }
++}
++static inline void l37_observe(Launch37 *p,uint64_t now,uint64_t off,uint64_t len) {
++    if (!len || off>=p->size || len>p->size-off || pthread_mutex_trylock(&p->lock)) return;
++    uint64_t end=off+len;
++    off-=off%L37_UNIT;
++    for (unsigned i=0;i<16 && off<end;i++) {
++        p->ring[p->head++ % L37_N]=(Read37){now,off};
++        if (p->active && p->current.n<L37_N && b37_recent(now,p->start,48000000)) {
++            if (l37_has(&p->advised,off) && !l37_has(&p->current,off)) p->hits++;
++            l37_add(&p->current,off);
++        }
++        if (UINT64_MAX-off<L37_UNIT) break;
++        off+=L37_UNIT;
++    }
++    pthread_mutex_unlock(&p->lock);
++}
++#endif
+diff --git a/core/machine.c b/core/machine.c
+index 98644b885a7c26feafbee0d672cfdf2807aee576..29c7258166635db63b39daf03f1dcb9cd78ce6f7 100644
+--- a/core/machine.c
++++ b/core/machine.c
+@@ -11,6 +11,7 @@
+ #include <string.h>
+ 
+ #include "mmu.h"
++#include "performance37.h"
+ #include "sysreg.h"
+ 
+ extern void hv_exit(void);
+@@ -99,6 +100,8 @@ static int init_rest(HvMachine *m) {
+     m->efficiency27 = efficiency && !strcmp(efficiency,"1");
+     if (efficiency) fprintf(stderr,"iDream 27: efficiency=%d\n",m->efficiency27);
+     if (browse || compact25) fprintf(stderr,"iDream 26: browsing=%d compact=%d\n",m->browse25,m->compact25);
++    const char *park37 = getenv("HV_PARK37");
++    m->park37 = park37 && !strcmp(park37,"1");
+     const char *backoff = getenv("HV_EVENT_BACKOFF");
+     m->event_backoff = m->adaptive_heat && backoff && !strcmp(backoff,"1") && !getenv("HV_WFE_SPIN");
+     if (quiet || backoff)
+@@ -314,6 +317,7 @@ void hv_cpu_sync(HvCpu *self, HvCpu *target, uint64_t seq) {
+     int mode = hv_knob[HV_K_SYNCWAIT];
+     int sleep = hv_thermal_wait(mode, mm->adaptive_heat, hv_heat_level());
+     uint64_t sampled = mm->heat_trace && s ? mach_absolute_time() : 0;
++    uint64_t delayed37 = 0;
+     int probed = !t0, probed_long = !t0;
+     if (s) __atomic_store_n(&s->phase, HV_PHASE_SYNC, __ATOMIC_RELAXED);
+     for (uint32_t spins = 0;; spins++) {
+@@ -337,6 +341,11 @@ void hv_cpu_sync(HvCpu *self, HvCpu *target, uint64_t seq) {
+         }
+         if (!__atomic_load_n(&t->tlb_live, __ATOMIC_SEQ_CST)) break; /* parked: it does the work before it runs again */
+         if (self) hv_cpu_process_requests(self);
++        if (!sleep && mm->park37 && mode==2 && spins>=128 && !(spins & 63)) {
++            uint64_t clock37=mach_absolute_time();
++            if (!delayed37) delayed37=clock37;
++            sleep=b37_park(mode,mm->park37,delayed37,clock37);
++        }
+         if (sleep && spins >= 64) {
+             __atomic_add_fetch(&t->ack_waiters, 1, __ATOMIC_SEQ_CST);
+             /* Asleep until ack_seq's low word moves or 100 us pass (a missed wake costs no more than that). */
+diff --git a/core/machine.h b/core/machine.h
+index b6c8901a8cb7584c005038514f8724e8c9182407..d0b71fa8760330fd35c94449a878a5f9035f959f 100644
+--- a/core/machine.h
++++ b/core/machine.h
+@@ -360,6 +360,8 @@ typedef struct HvMachine {
+     /* Host policy only. No guest register or snapshot dependency. */
+     int cursor_boost34;
+     uint64_t hover34;
++    int park37;
++    struct Launch37 *launch37;
+ } HvMachine;
+ 
+ static inline int hv_jit_metadata_compact_supported(const HvJitRegion *jit) {
+@@ -465,7 +467,7 @@ int hv_ic_ivau_drops(void);
+ enum { HV_K_NO_RAS, HV_K_SUPERBLOCKS, HV_K_GROUPS, HV_K_WFI_SPIN, HV_K_FLUSH, HV_K_TEST1, HV_K_TEST2, HV_K_TEST3, HV_K_TLBT, HV_K_JITCAP, HV_K_RECHECK, HV_K_SYNCWAIT, HV_K_SWITCHFLUSH, HV_K_RANGEDROP, HV_K_MOVIMM, HV_K_PREDSTAT, HV_K_WALKLOG, HV_K_HOIST, HV_K_IJCPAGES, HV_K_DNSPROXY, HV_K_COMPACT, HV_K_COUNT };
+ extern int hv_knob[HV_K_COUNT];
+ int hv_knob_set(HvMachine *m, const char *name, int value);
+-/* HV_SYNC_WAIT=2 parks long acknowledgement waits only under reported host heat pressure. */
++/* HV_SYNC_WAIT=2 uses thermal parking plus optional extended wait parking. */
+ void hv_set_host_thermal_pressure(int high);
+ void hv_set_host_heat_level(int level);
+ extern int hv_host_heat;
+diff --git a/core/performance37.h b/core/performance37.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..910c4d138be4f190c877eef2b57cb0c8d1c405a0
+--- /dev/null
++++ b/core/performance37.h
+@@ -0,0 +1,48 @@
++#ifndef IDREAM_PERFORMANCE37_H
++#define IDREAM_PERFORMANCE37_H
++#include <stdint.h>
++
++/* 24 MHz. Only probe a long wait after the normal fast path. */
++static inline int b37_park(int mode, int enabled, uint64_t start, uint64_t now) {
++    return enabled && mode == 2 && start && now >= start && now-start >= 576;
++}
++static inline int b37_recent(uint64_t now, uint64_t stamp, uint64_t duration) {
++    return stamp && now >= stamp && now-stamp < duration;
++}
++
++/* Measure desktop requests *before* pacing. A cursor update cannot add
++   evidence. Hysteresis keeps a single slow frame from ending a fling. */
++typedef struct {
++    uint64_t request, previousDisplay, backoff;
++    unsigned fast, misses;
++} Motion37;
++
++static inline void b37_request(Motion37 *p, uint64_t now) {
++    if (!p->request || now<=p->request || now-p->request>600000) p->fast=0;
++    else if (now-p->request>=96000 && now-p->request<=270000) {
++        if (p->fast<12) ++p->fast;
++    } else if (p->fast) --p->fast;
++    p->request=now;
++}
++static inline int b37_motion(const Motion37 *p, uint64_t now, uint64_t input) {
++    return p->fast>=7 && now>=p->backoff && b37_recent(now,p->request,600000) &&
++           b37_recent(now,input,144000000);
++}
++static inline void b37_display(Motion37 *p, uint64_t t, int high) {
++    if (!t || t<=p->previousDisplay) return;
++    uint64_t dt=t-p->previousDisplay;
++    if (!high || !p->previousDisplay || dt>1200000 || dt<330000) p->misses=0;
++    else if (++p->misses>=4) {
++        p->backoff=t+12000000;
++        p->misses=0;
++    }
++    p->previousDisplay=t;
++}
++/* Time to start encoding for the next slot. Never queue a second full
++   interval because an earlier timer fired a little late. */
++static inline double b37_delay(double last, double now, unsigned hz) {
++    if (!last || now<last || !hz) return 0;
++    double interval=1.0/hz, gap=interval-(now-last);
++    return gap>0.00035 ? gap-0.00025 : 0;
++}
++#endif
+diff --git a/devices/pvg_metal.m b/devices/pvg_metal.m
+index ec4daae5693e120ca9231b7f6d79f4a52a98a295..bf2c1b4ebde922a4c0faea9c145cf8d80c798f2e 100644
+--- a/devices/pvg_metal.m
++++ b/devices/pvg_metal.m
+@@ -10,6 +10,7 @@
+ #include "../core/sustained.h"
+ #include "frame26.h"
+ #include "../core/interaction33.h"
++#include "../core/performance37.h"
+ #include <mach/mach_time.h>
+ #import <QuartzCore/QuartzCore.h>
+ #include <stdatomic.h>
+@@ -53,6 +54,8 @@ int henge_display_configure(void *ptr, int source, int edr, float room, int comp
+ // reach the scheduler. Keep guest commands in order until the foreground.
+ static id<MTLCommandBuffer> latestSubmission;
+ void henge_display_background(int background) {
++    extern void hv_vm_background37(int);
++    hv_vm_background37(background);
+     pthread_mutex_lock(&gpu_lock);
+     gpu_set_deferred_locked(background);
+     id<MTLCommandBuffer> last = latestSubmission;
+@@ -343,6 +346,11 @@ static HvFrame *new_frame(uint32_t w, uint32_t h) {
+     BOOL archiveWriting33; /* worker only */
+     _Atomic int saving31;
+     double lastSubmit31;
++    BOOL frames37, lowPower37;
++    uint64_t powerCheck37;
++    Motion37 cadence37; /* guarded by screen_lock */
++    unsigned flight37;
++    uint64_t coalesced37;
+     uint64_t paced31;
+     _Atomic uint64_t presented31;
+     B26Motion motion;
+@@ -3815,6 +3823,10 @@ static NSString *const screen_shaders = @"#include <metal_stdlib>\n"
+     }
+     os_unfair_lock_lock(&screen_lock);
+     desktop33++;
++#if TARGET_OS_IOS
++    if (frames37 && adaptive_present && !gpu_deferred)
++        b37_request(&cadence37,mach_absolute_time());
++#endif
+     screen_tex = surface->scanout, screen_half = half, screen_w = surface->surface_w, screen_h = surface->surface_h;
+     screen_dirty = YES;
+     [self kickPresenter:YES];
+@@ -3904,9 +3916,40 @@ static NSString *const screen_shaders = @"#include <metal_stdlib>\n"
+         extern int hv_vm_lightwork_rate(void);
+         extern int hv_vm_duo_rate(void);
+         int targetHz35 = cool29 ? hv_vm_duo_rate() : 60;
+-        if ((cool29 || b33_present60(adaptive_present, fixed120_33, split33, desktop33 != submitted33,
+-                          adaptive_present ? hv_vm_lightwork_rate() : 60)) && !atomic_load(&stopping)) {
+-            double gap = lastSubmit31 + 1.0 / targetHz35 - now_seconds();
++        BOOL high37=NO;
++        if (frames37 && flight37>=2) {
++            // The completion restarts this serial presenter. Leave the last
++            // image dirty, including a final scroll or pointer position.
++            coalesced37++;
++            presenter_running=NO;
++            os_unfair_lock_unlock(&screen_lock);
++            return;
++        }
++        int rate37=adaptive_present ? hv_vm_lightwork_rate() : 60;
++        if (frames37 && adaptive_present && !cool29) {
++            extern uint64_t hv_vm_action37(void);
++            extern int hv_vm_nominal37(void);
++            uint64_t clock37=mach_absolute_time();
++            if (!powerCheck37 || clock37-powerCheck37>=12000000) {
++                lowPower37=[NSProcessInfo.processInfo isLowPowerModeEnabled];
++                powerCheck37=clock37;
++            }
++            if (desktop33!=submitted33 && hv_vm_nominal37() &&
++                b37_motion(&cadence37,clock37,hv_vm_action37())) rate37=120;
++            if (lowPower37 || clock37<cadence37.backoff) rate37=60;
++            high37=rate37==120;
++        }
++        BOOL limit37=cool29 || b33_present60(adaptive_present,fixed120_33,split33,
++                                              desktop33!=submitted33,rate37);
++        if (!limit37 && frames37 && (adaptive_present || fixed120_33)) {
++            // Bound redundant burst submissions without capping an ordinary
++            // frame arriving near its intended slot.
++            targetHz35=120;
++            limit37=YES;
++        }
++        if (limit37 && !atomic_load(&stopping)) {
++            double gap = frames37 ? b37_delay(lastSubmit31,now_seconds(),targetHz35)
++                                  : lastSubmit31 + 1.0 / targetHz35 - now_seconds();
+             if (gap > 0.00025 && gap <= 1.0 / targetHz35 + 0.0005) {
+                 paced31++;
+                 os_unfair_lock_unlock(&screen_lock);
+@@ -4077,6 +4120,7 @@ static NSString *const screen_shaders = @"#include <metal_stdlib>\n"
+                 stamp=hv_vm_input_stamp();
+                 uint64_t check=mach_absolute_time();
+                 if (check<stamp || check-stamp>12000000) stamp=0;
++                if (high37 && captured33!=submitted33) stamp=check;
+ #endif
+                 [drawable addPresentedHandler:^(id<MTLDrawable> item) {
+                     [owner recordPresentation:item.presentedTime generation:generation input:stamp wait:wait];
+@@ -4106,8 +4150,39 @@ static NSString *const screen_shaders = @"#include <metal_stdlib>\n"
+                         fprintf(stderr,"hengevm: first display presentation uptime %.3f s\n",item.presentedTime);
+                 }];
+             }
++#if TARGET_OS_IOS
++            if (frames37 && cb) {
++                __weak HvReplay *owner37=self;
++                flight37++;
++                [cb addCompletedHandler:^(id<MTLCommandBuffer> finished) {
++                    (void)finished;
++                    HvReplay *r=owner37;
++                    if (!r) return;
++                    dispatch_async(r->presenter,^{
++                        os_unfair_lock_lock(&r->screen_lock);
++                        if (r->flight37) r->flight37--;
++                        if (r->screen_dirty) [r kickPresenter:NO];
++                        os_unfair_lock_unlock(&r->screen_lock);
++                    });
++                }];
++                if (adaptive_present && captured33!=submitted33) {
++                    [drawable addPresentedHandler:^(id<MTLDrawable> item) {
++                        HvReplay *r=owner37;
++                        double t=item.presentedTime;
++                        if (!r || !(t>0) || !isfinite(t)) return;
++                        os_unfair_lock_lock(&r->screen_lock);
++                        if (r->layer_generation==generation)
++                            b37_display(&r->cadence37,(uint64_t)(t*24000000.0),high37);
++                        os_unfair_lock_unlock(&r->screen_lock);
++                    }];
++                }
++            }
++#endif
+             [cb presentDrawable:drawable];
+             if (!submitGPU(cb, NULL)) {
++#if TARGET_OS_IOS
++                if (frames37 && cb) flight37--;
++#endif
+                 screen_dirty = YES;
+                 presenter_running = NO;
+                 os_unfair_lock_unlock(&screen_lock);
+@@ -4232,6 +4307,7 @@ HvPvgMetal *hv_pvg_metal_create(HvPvgLite *lite) {
+         if (proto) class_addProtocol([HvContext class], proto);
+         HvReplay *r = [HvReplay new];
+         r->lite = lite;
++        r->frames37 = getenv("HV_FRAMES37") && !strcmp(getenv("HV_FRAMES37"),"1");
+         r->cool29 = getenv("HV_DUO_COOL") && !strcmp(getenv("HV_DUO_COOL"),"1");
+         r->adaptive_present = getenv("HV_HZ") && !strcmp(getenv("HV_HZ"),"120") &&
+             getenv("HV_MOTION26") && !strcmp(getenv("HV_MOTION26"),"1");
+@@ -4316,6 +4392,7 @@ void hv_pvg_metal_destroy(HvPvgMetal *m) {
+         /* GPU completions may have enqueued a final readback on the worker. */
+         dispatch_sync(r->worker, ^{
+             [r saveArchive];
++            if (r->heat_trace) fprintf(stderr,"iDream Metal backpressure=%llu\n",(unsigned long long)r->coalesced37);
+             if (r->heat_trace) fprintf(stderr, "hengevm: presentation paced=%llu presented=%llu\n",
+                 (unsigned long long)r->paced31, (unsigned long long)atomic_load(&r->presented31));
+             r->lite = NULL;
+@@ -4424,6 +4501,8 @@ void hv_pvg_metal_set_layer(HvPvgMetal *m, void *layer) {
+     os_unfair_lock_lock(&r->screen_lock);
+     r->layer_generation++; /* reattaching the same layer also wakes a stopped presenter */
+     r->lastSubmit31 = 0;
++    r->cadence37=(Motion37){0};
++    r->powerCheck37=0;
+     r->layer = l;
+     NSNumber *setting = l ? objc_getAssociatedObject(l, &oledKey) : nil;
+     r->requestedColor = setting.intValue;
+diff --git a/devices/virtio_blk.c b/devices/virtio_blk.c
+index 42deb11cf9ce4fda086417916d45f35639ab5bd0..e0cdd1fbb66725141c6d2eda02d49d729eb665b5 100644
+--- a/devices/virtio_blk.c
++++ b/devices/virtio_blk.c
+@@ -1,5 +1,9 @@
+ #include "virtio_blk.h"
+ #include "boot30.h"
++#include "launch37.h"
++#ifdef __APPLE__
++#include <mach/mach_time.h>
++#endif
+ 
+ #include <pthread/qos.h>
+ #include <stdio.h>
+@@ -51,6 +55,11 @@ static int seg_read(HvVirtioBlk *b, const HvVirtqElem *e, uint64_t disk_off, uin
+     if (watch) atomic_fetch_add(&boot->demand_io,1);
+     uint64_t done = hv_disk_readv(b->disk, disk_off, vec, count);
+     if (watch) atomic_fetch_sub(&boot->demand_io,1);
++#ifdef __APPLE__
++    Launch37 *learn=b->vio.m->launch37;
++    if (done==len && learn && learn->learn && learn->root==b->disk)
++        l37_observe(learn,mach_absolute_time(),disk_off,len);
++#endif
+     if (done == len) b30_observe(b->vio.m->boot30, b->disk, disk_off, len);
+     /* Even a read ending in an error may have overwritten guest code. */
+     left = (uint32_t)done;
+@@ -114,6 +123,9 @@ static int handle(HvVirtioBlk *b, HvVirtqElem *e, uint32_t type, uint32_t *writt
+     hdr.type = type; /* as notify read it, and counted the request by */
+     uint32_t data = wlen - 1; /* the status byte is the last writable one */
+     uint8_t status = S_OK;
++    Launch37 *profile=v->m->launch37;
++    int demand=profile && profile->learn && profile->root==b->disk;
++    if (demand) atomic_fetch_add(&profile->demand,1);
+     switch (hdr.type) {
+     case T_IN:
+         if (hdr.sector > b->disk->size / 512 || seg_read(b, e, hdr.sector * 512, data) != 0) status = S_IOERR;
+@@ -172,6 +184,7 @@ static int handle(HvVirtioBlk *b, HvVirtqElem *e, uint32_t type, uint32_t *writt
+         status = S_UNSUPP;
+         break;
+     }
++    if (demand) atomic_fetch_sub(&profile->demand,1);
+     if (status != S_OK) {
+         __atomic_fetch_add(&b->errors, 1, __ATOMIC_RELAXED);
+         static int reported;
+diff --git a/host/launch37_io.h b/host/launch37_io.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..ab8a30a0619a1c5377d27f9ee73af46263bbd582
+--- /dev/null
++++ b/host/launch37_io.h
+@@ -0,0 +1,102 @@
++#ifndef IDREAM_LAUNCH37_IO_H
++#define IDREAM_LAUNCH37_IO_H
++#include "launch37.h"
++
++/* The share server outlives individual machines. Detach the route before
++   destroying the board and join the hint worker before closing its disk. */
++static pthread_mutex_t route37=PTHREAD_MUTEX_INITIALIZER;
++static Launch37 *live37;
++static _Atomic int background37;
++static _Atomic uint64_t priority37;
++static int allowed37(void) {
++    if (atomic_load(&background37) || atomic_load(&input_stopping) || hv_heat_level()) return 0;
++#if TARGET_OS_IOS
++    if (os_proc_available_memory() < (768ull<<20)) return 0;
++#endif
++    return 1;
++}
++static void *worker37(void *arg) {
++    Launch37 *p=arg;
++    const HvDisk *disk37=p->root;
++    pthread_set_qos_class_self_np(QOS_CLASS_UTILITY,0);
++    pthread_mutex_lock(&p->lock);
++    while (!p->stop) {
++        while (!p->queued && !p->stop) pthread_cond_wait(&p->ready,&p->lock);
++        if (p->stop) break;
++        unsigned gen=p->generation;
++        p->queued=0;
++        for (unsigned i=0;gen==p->generation && !p->stop && i<p->pending.n;) {
++            if (!allowed37() || !b37_recent(mach_absolute_time(),p->start,12000000)) break;
++            uint64_t off=p->pending.off[i];
++            if (off>=disk37->size || l37_has(&p->current,off)) { i++; continue; }
++            if (atomic_load(&p->demand)) {
++                pthread_mutex_unlock(&p->lock);
++                usleep(2000);
++                pthread_mutex_lock(&p->lock);
++                continue;
++            }
++            uint64_t left=disk37->size-off;
++            struct radvisory adv={(off_t)(disk37->offset+off),(int)(left<L37_UNIT?left:L37_UNIT)};
++            pthread_mutex_unlock(&p->lock);
++            int rc=fcntl(disk37->fd,F_RDADVISE,&adv);
++            if (!(++i%4)) usleep(1000);
++            pthread_mutex_lock(&p->lock);
++            if (rc<0 || gen!=p->generation) break;
++            l37_add(&p->advised,off);
++            p->hints++;
++        }
++    }
++    pthread_mutex_unlock(&p->lock);
++    return NULL;
++}
++static int on37(const char *key) {
++    const char *value=getenv(key);
++    return value && !strcmp(value,"1");
++}
++static Launch37 *start37(const HvDisk *disk37,int fileBacked) {
++    int learn=on37("HV_LEARN37") && on37("IDREAM_READ_AHEAD") && !fileBacked;
++    int focus=on37("HV_FOCUS37") && !on37("HV_DUO_COOL");
++    if (!focus && !learn) return NULL;
++    Launch37 *p=calloc(1,sizeof *p);
++    if (!p) return NULL;
++    p->root=disk37;
++    p->size=disk37->size;
++    p->learn=learn;
++    p->focus=focus;
++    p->trace=on37("HV_HEAT_TRACE");
++    if (pthread_mutex_init(&p->lock,NULL)) { free(p); return NULL; }
++    if (pthread_cond_init(&p->ready,NULL)) { pthread_mutex_destroy(&p->lock); free(p); return NULL; }
++    if (learn && pthread_create(&p->worker,NULL,worker37,p)) p->learn=0;
++    pthread_mutex_lock(&route37);
++    live37=p;
++    pthread_mutex_unlock(&route37);
++    return p;
++}
++static void cancel37(int detach) {
++    pthread_mutex_lock(&route37);
++    Launch37 *p=live37;
++    if (detach) live37=NULL;
++    if (p) {
++        pthread_mutex_lock(&p->lock);
++        l37_cancel(p);
++        memset(p->ring,0,sizeof p->ring);
++        if (detach) { p->stop=1; pthread_cond_signal(&p->ready); }
++        pthread_mutex_unlock(&p->lock);
++    }
++    atomic_store(&priority37,0);
++    pthread_mutex_unlock(&route37);
++}
++static void finish37(Launch37 *p) {
++    if (!p) return;
++    if (p->learn) pthread_join(p->worker,NULL);
++    if (p->trace) fprintf(stderr,"iDream launch totals starts=%u switches=%u hints=%u requestedAfterHint=%u\n",
++                          p->launches,p->activations,p->hints,p->hits);
++    pthread_cond_destroy(&p->ready);
++    pthread_mutex_destroy(&p->lock);
++    free(p);
++}
++void hv_vm_background37(int value) {
++    atomic_store(&background37,value);
++    if (value) cancel37(0);
++}
++#endif
+diff --git a/host/share.c b/host/share.c
+index 9ff99e9e0bc4080cb57db2553792c0c4b15e8ba9..89d93d078ac2f89863d270f9885d44deedd6b60f 100644
+--- a/host/share.c
++++ b/host/share.c
+@@ -1390,6 +1390,21 @@ static int guest_cpu_put(Conn *c, Request *r) {
+ 
+ static int serve_henge(Conn *c, Request *r, size_t prefix_len) {
+     const char *what = r->path + prefix_len;
++    if (prefix_len==9 && !strcmp(what,"launch37") && !strcmp(r->method,"PUT")) {
++        if (r->chunked || r->length!=9) return -1;
++        size_t count=0;
++        unsigned char *body=(unsigned char *)body_small(c,r,&count);
++        if (!body) return -1;
++        unsigned kind=count==9 ? body[0] : 0;
++        uint64_t key=0;
++        if (count==9) memcpy(&key,body+1,8);
++        free(body);
++        if (kind<1 || kind>3 || !key) return respond_empty(c,r,400,"Bad Request");
++        /* Standalone HTTP tests have no VM. */
++        extern void hv_vm_launch37(unsigned,uint64_t) __attribute__((weak_import));
++        if (hv_vm_launch37) hv_vm_launch37(kind,key);
++        return respond_empty(c,r,204,"No Content");
++    }
+     if (prefix_len == 9 && !strcmp(what, "display-color") && !strcmp(r->method, "PUT")) {
+         if (r->chunked || r->length != 3) return -1;
+         size_t n = 0;
+diff --git a/host/vm.c b/host/vm.c
+index 7f41dd56e961ae401c44645addc05fbbd84bf350..503e04fe8564f4189072ee0d20fc906a169b58b5 100644
+--- a/host/vm.c
++++ b/host/vm.c
+@@ -40,6 +40,7 @@ static HvCpu cpus[HV_MAX_CPUS]; /* the board takes them as an array */
+ static int ncpus = 1;
+ static HvVmapple board = {.ram_fd = -1};
+ static _Atomic int input_stopping = 1;
++#include "launch37_io.h"
+ static void stop_pointer(void);
+ /* UI display changes may arrive before or during the background machine creation. */
+ static os_unfair_lock display_lock = OS_UNFAIR_LOCK_INIT;
+@@ -85,7 +86,7 @@ static void b27_earlier_timer(uint64_t due) {
+ static void b27_tick_wait(uint64_t sweep,unsigned *long_waits,int motion) {
+     uint64_t ticket33=atomic_load(&wake33);
+     uint64_t now=mach_absolute_time(), input=__atomic_load_n(&m.last_input,__ATOMIC_SEQ_CST);
+-    if (!input || input>now || now-input<48000000 || motion) { usleep(1000); return; }
++    if (!input || input>now || now-input<48000000 || motion || (now<atomic_load(&priority37) && !hv_heat_level())) { usleep(1000); return; }
+     pthread_mutex_lock(&b25_mu);
+     atomic_store(&b25_waiting,1);
+     atomic_store(&b27_armed,UINT64_MAX);
+@@ -119,7 +120,7 @@ static void b25_tick_wait(uint64_t sweep, unsigned *long_waits) {
+     uint64_t ticket33=atomic_load(&wake33);
+     uint64_t input=__atomic_load_n(&m.last_input,__ATOMIC_ACQUIRE);
+     uint64_t now=mach_absolute_time(), due=0;
+-    if (now<input || now-input<12000000) { usleep(1000); return; }
++    if (now<input || now-input<12000000 || (now<atomic_load(&priority37) && !hv_heat_level())) { usleep(1000); return; }
+     for (int i=0;i<m.ncpus;i++) {
+         if (!m.cpus[i]) continue;
+         if (__atomic_load_n(&m.percpu[i].active,__ATOMIC_ACQUIRE)) { usleep(1000); return; }
+@@ -243,6 +244,35 @@ static void wake_service33(void) {
+         pthread_mutex_unlock(&b25_mu);
+     }
+ }
++/* Notification hints are never synthetic USB input. Bound the scheduling
++   exemption to recent deliberate interaction at nominal temperature. */
++int hv_vm_nominal37(void) { return !hv_heat_level() && !atomic_load(&background37); }
++uint64_t hv_vm_action37(void) {
++    return __atomic_load_n(&m.last_input,__ATOMIC_ACQUIRE);
++}
++void hv_vm_launch37(unsigned kind,uint64_t key) {
++    pthread_mutex_lock(&route37);
++    Launch37 *p=live37;
++    uint64_t now=mach_absolute_time();
++    if (p && allowed37() && b37_recent(now,hv_vm_action37(),72000000)) {
++        pthread_mutex_lock(&p->lock);
++        if (kind==3) {
++            p->activations++;
++            if (p->active && p->active!=key) l37_finish(p);
++        } else if (!b37_recent(now,p->lastEvent,2400000)) {
++            p->lastEvent=now;
++            l37_begin(p,key,now,kind==1 || b37_recent(now,hv_vm_action37(),12000000));
++        }
++        if (p->focus && !b37_recent(now,p->lastFocus,12000000)) {
++            p->lastFocus=now;
++            atomic_store(&priority37,now+(kind==3 ? 12000000 : 36000000));
++            __atomic_store_n(&m.quiet_until,0,__ATOMIC_RELEASE);
++            wake_service33();
++        }
++        pthread_mutex_unlock(&p->lock);
++    }
++    pthread_mutex_unlock(&route37);
++}
+ static void note_input(void) {
+     __atomic_store_n(&m.last_input, mach_absolute_time(), __ATOMIC_SEQ_CST);
+     wake_service33();
+@@ -489,6 +519,7 @@ int hv_vm_create(const HvVmConfig *c, char *err, size_t errlen) {
+         HvNativeTouchUSB t = {board.usb, tu_c, tu_q, tu_r, tu_k, tu_m, tu_d, tu_profile, tu_v2, tu_quiesce, tu_withdraw};
+         hv_native_touch_set_usb(&t);
+     }
++    if (!c->installer) m.launch37=start37(&disk,board.ram_mode==2);
+     if (!c->installer) m.boot30 = b30_start_policy(&disk, c->restoring, board.ram_mode == 2);
+     if (board.vusb && getenv("HV_VUSB_PROBE")) hv_usb_probe_start(board.vusb);
+     // The setter and publication share this lock: an older preboot target can
+@@ -521,7 +552,10 @@ void hv_vm_destroy(void) {
+         dt_fixup_on = 0;
+     }
+     hv_native_touch_set_usb(NULL);
++    cancel37(1);
+     hv_vmapple_destroy(&board);
++    finish37(m.launch37);
++    m.launch37=NULL;
+     b30_finish(m.boot30);
+     m.boot30 = NULL;
+     hv_disk_close(&disk);
+@@ -627,7 +661,8 @@ static void *kicker_thread(void *unused) {
+                     next=mask!=0;
+                 }
+                 __atomic_store_n(&m.quiet_until, next ? clock + 18000000 : 0, __ATOMIC_RELEASE);
+-                if (__atomic_load_n(&m.last_input, __ATOMIC_ACQUIRE) != input) {
++                if (__atomic_load_n(&m.last_input, __ATOMIC_ACQUIRE) != input ||
++                    (!hv_heat_level() && clock<atomic_load(&priority37))) {
+                     __atomic_store_n(&m.quiet_until, 0, __ATOMIC_RELEASE);
+                     streak = policy.streak = 0;
+                     next = 0;
+@@ -862,6 +897,7 @@ int hv_vm_pause(void) {
+     pause_state = 1;
+     pthread_mutex_unlock(&pause_mu);
+     atomic_store(&input_stopping, 1);
++    cancel37(0);
+     hv_machine_halt(&m, HV_HALT_SAVE);
+     pthread_mutex_lock(&pause_mu);
+     while (pause_state == 1) pthread_cond_wait(&pause_cv, &pause_mu);
+diff --git a/ios/Henge/EngineTuning.swift b/ios/Henge/EngineTuning.swift
+index f8a3fa804ce29c49f0d37490ea8b8764783a8a04..39c03b32389a46f8892d3f3e6699a981d21456a8 100644
+--- a/ios/Henge/EngineTuning.swift
++++ b/ios/Henge/EngineTuning.swift
+@@ -62,6 +62,10 @@ enum EngineTuning {
+     static let heatTraceKey = "idream.perf.heatTrace"
+     static let shareProbesKey = "idream.perf.shareProbes"
+     static let balancedBoostKey = "idream.perf.balancedBoost"
++    static let parkKey37 = "idream.park37"
++    static let frameKey37 = "idream.frame37"
++    static let focusKey37 = "idream.focus37"
++    static let learnKey37 = "idream.learn37"
+     static let pointerKey33 = "idream.pointer33"
+     static let quietCPUKey = "idream.perf.quietCPU"
+     static let guestCPUKey = "idream.perf.guestCPU"
+@@ -154,6 +158,10 @@ enum EngineTuning {
+ #endif
+         env["HV_HZ"] = canRaise && (hz == 120 || interactive) ? "120" : "60"
+         env["HV_MOTION26"] = interactive ? "1" : "0"
++        for (key, name) in [(parkKey37,"HV_PARK37"), (frameKey37,"HV_FRAMES37"),
++                            (focusKey37,"HV_FOCUS37"), (learnKey37,"HV_LEARN37")] {
++            env[name] = (d.object(forKey: key) as? Bool ?? true) ? "1" : "0"
++        }
+         env["HV_POINTER33"] = (d.object(forKey: pointerKey33) as? Bool ?? true) ? "1" : "0"
+         if (d.object(forKey: superblocksKey) as? Bool) ?? true { env["HV_SUPERBLOCKS"] = "1" } else { unsetenv("HV_SUPERBLOCKS") }
+ #if os(iOS)
+diff --git a/ios/Henge/SessionView.swift b/ios/Henge/SessionView.swift
+index 0c65bd7c294700c4783b038a494f1b2f2f5b2c03..a0b9e066646432bdb85d230235edac08b93eeb44 100644
+--- a/ios/Henge/SessionView.swift
++++ b/ios/Henge/SessionView.swift
+@@ -2103,6 +2103,12 @@ private struct SessionPolicy31: View {
+             LabeledContent("Disk flush", value: value("HV_FLUSH") == "2" ? "Ordered barrier" : "Full sync")
+             LabeledContent("Panel ceiling", value: value("HV_HZ") + " Hz")
+             LabeledContent("Adaptive presentation", value: flag("HV_MOTION26"))
++            Group {
++                LabeledContent("Smooth desktop motion", value: flag("HV_FRAMES37"))
++                LabeledContent("Long CPU waits", value: flag("HV_PARK37"))
++                LabeledContent("App priority requested", value: flag("HV_FOCUS37"))
++                LabeledContent("Launch learning requested", value: flag("HV_LEARN37"))
++            }
+             LabeledContent("Efficient cursor movement", value: flag("HV_POINTER33"))
+             LabeledContent("CPU boost requested", value: value("HV_QOS") == "ui" ? "On" : "Off")
+             LabeledContent("Light workload", value: flag("HV_BROWSE25"))
+diff --git a/ios/Henge/SettingsView.swift b/ios/Henge/SettingsView.swift
+index a18373b2dc01c672d773c09644270eb0268e2b77..ca5abd8d73a6780876df3d90d60d7fb89518daf7 100644
+--- a/ios/Henge/SettingsView.swift
++++ b/ios/Henge/SettingsView.swift
+@@ -23,6 +23,10 @@ struct SettingsView: View {
+     @AppStorage(TrackpadTouchMode.storageKey) private var sillTouchMode = TrackpadTouchMode.directPointer.rawValue
+     @AppStorage(EngineTuning.adaptiveKey) private var adaptiveHeat = true
+     @AppStorage(EngineTuning.heatTraceKey) private var heatTrace = false
++    @AppStorage(EngineTuning.parkKey37) private var park37 = true
++    @AppStorage(EngineTuning.frameKey37) private var frames37 = true
++    @AppStorage(EngineTuning.focusKey37) private var focus37 = true
++    @AppStorage(EngineTuning.learnKey37) private var learn37 = true
+     @AppStorage(EngineTuning.pointerKey33) private var pointer33 = true
+     @AppStorage(EngineTuning.refreshKey) private var refreshRate = EngineTuning.initialHz
+     @AppStorage(EngineTuning.fastFlushKey) private var fastFlush = true
+@@ -160,6 +164,13 @@ struct SettingsView: View {
+                         if Device.maxDisplayRefreshHz >= 120 { Text("120 Hz").tag(120) }
+                     }
+                     .pickerStyle(.segmented)
++                    Group {
++                        Toggle("Smooth desktop motion", isOn: $frames37)
++                        Toggle("Sleep during long CPU waits", isOn: $park37)
++                        Toggle("Prioritize app launches and switches", isOn: $focus37)
++                        Toggle("Learn repeated app launches", isOn: $learn37)
++                        Text("The last two options use the updated Mac helper. Learning keeps anonymous disk ranges in memory for this session and needs read-ahead enabled. Restart the Mac to apply.").font(.caption)
++                    }
+                     Toggle("Efficient cursor movement", isOn: $pointer33)
+                     Text("With CPU boost enabled, keep the device service CPU boosted during pointer movement and relax secondary CPU priority. Clicks, drags, scrolling and touch end this limit. Thermal protection still applies. Restart the Mac to apply.").font(.caption)
+                     Toggle("Adaptive thermal scheduling", isOn: $adaptiveHeat)
+@@ -192,7 +203,7 @@ struct SettingsView: View {
+                     }
+                     .help(L10n.text("Preserves code cache capacity and active blocks; applies on next Mac boot."))
+                     .accessibilityIdentifier("jit-compact-metadata-toggle")
+-                    Text(L10n.text("Adaptive works independently of CPU scheduling. It starts the guest at up to 120 Hz and targets 60 presentations per second after two seconds without input or under serious heat. Low Power Mode or serious heat at startup selects 60 Hz. Fixed 120 Hz can increase heat. Restart the Mac to apply."))
++                    Text(L10n.text("Adaptive works independently of CPU scheduling. It starts the guest at up to 120 Hz and normally returns to 60 Hz after two seconds. Smooth desktop motion can extend high refresh for up to six seconds after input while new frames keep arriving. Serious heat limits Adaptive to 60 Hz. Low Power Mode or serious heat at startup selects 60 Hz. Fixed 120 Hz can increase heat. Restart the Mac to apply."))
+                         .font(.footnote).foregroundStyle(.secondary)
+                 }
+                 .listRowBackground(Desk.card)
+diff --git a/tests/bench_sync_pressure.c b/tests/bench_sync_pressure.c
+index 418d953332cbc3fa3e643b761b75e3af197f314f..143d034f0b40ebd32973717d3e015c2230688a9e 100644
+--- a/tests/bench_sync_pressure.c
++++ b/tests/bench_sync_pressure.c
+@@ -69,6 +69,9 @@ int main(void) {
+     sample(1, 0, 1);
+     sample(2, 2, 1);
+     sample(2, 0, 0);
++    machine.park37=1;
++    sample(2,0,1);
++    sample(0,0,0);
+     atomic_store(&done, 1);
+     pthread_join(worker, NULL);
+     hv_machine_free(&machine);
+diff --git a/tests/performance37.c b/tests/performance37.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..fedc5ead82d8d47bdb36da8fce98ef35a4addcf0
+--- /dev/null
++++ b/tests/performance37.c
+@@ -0,0 +1,60 @@
++#include <assert.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include "launch37.h"
++static void motion(void) {
++    Motion37 p={0};
++    uint64_t start=24000000;
++    unsigned eligible=0;
++    for (unsigned i=0;i<720;i++) {
++        uint64_t t=start+i*200000ull;
++        b37_request(&p,t);
++        eligible+=b37_recent(t,start,48000000) || b37_motion(&p,t,start);
++        assert(!b37_motion(&p,t,0));
++    }
++    assert(eligible==720);
++    assert(!b37_motion(&p,start+144000000,start));
++    assert(!b37_motion(&p,p.request+600000,p.request));
++    for (unsigned i=0;i<10;i++) b37_request(&p,p.request+400000);
++    assert(!b37_motion(&p,p.request,p.request));
++    for (unsigned i=0;i<12;i++) b37_request(&p,p.request+200000);
++    for (unsigned i=0;i<5;i++) b37_display(&p,p.request+i*400000,1);
++    assert(p.backoff && !b37_motion(&p,p.request,p.request));
++    assert(b37_delay(10,10.009,120)==0 && b37_delay(10,10.009,60)>0);
++    assert(!b37_park(0,1,1000,90000) && !b37_park(2,0,1000,90000));
++    assert(!b37_park(2,1,1000,1575) && b37_park(2,1,1000,1576));
++}
++int main(void) {
++    motion();
++    Launch37 *p=calloc(1,sizeof *p);
++    assert(p && !pthread_mutex_init(&p->lock,NULL) && !pthread_cond_init(&p->ready,NULL));
++    p->size=1ull<<33;
++    p->learn=1;
++    uint64_t t=120000000;
++    for (unsigned i=0;i<2;i++,t+=120000000) {
++        l37_begin(p,101,t,1);
++        assert(!p->pending.n);
++        l37_observe(p,t+1,UINT64_MAX,1);
++        assert(!p->current.n);
++        for (unsigned j=0;j<100;j++) l37_observe(p,t+2,j*L37_UNIT,512);
++        l37_observe(p,t+2,((uint64_t)i+101)*L37_UNIT,512);
++        assert(p->current.n==101);
++    }
++    l37_observe(p,t-20000000,0,512);
++    l37_observe(p,t-1,L37_UNIT,512);
++    l37_begin(p,101,t,1);
++    assert(p->pending.n==64 && p->queued && p->pending.off[0]==2*L37_UNIT);
++    assert(p->pending.n*L37_UNIT==4*1024*1024);
++    l37_begin(p,101,t+1,0);
++    assert(p->pending.n==64);
++    l37_begin(p,102,t+2,1);
++    assert(!p->queued && !p->pending.n);
++    l37_cancel(p);
++    assert(!p->active && !p->current.n);
++    for (unsigned i=1;i<80;i++) l37_begin(p,i,t+i,1);
++    assert(!p->queued);
++    pthread_cond_destroy(&p->ready);
++    pthread_mutex_destroy(&p->lock);
++    free(p);
++    puts("Build 37 motion, wait modes, repeated launches, bounds and expiry passed");
++}
+diff --git a/tests/test_engine_tuning.swift b/tests/test_engine_tuning.swift
+index 32d7c25eb96d08dab088eaca5f0ddacd48cecd19..5e5f542fff19bdbaf688174b7472e909ce05861b 100644
+--- a/tests/test_engine_tuning.swift
++++ b/tests/test_engine_tuning.swift
+@@ -141,7 +141,14 @@ struct EngineTuningTests {
+                "Metadata settings preserve unrelated environment entries")
+         expect(environment("HV_HZ") == "60", "Unchanged refresh defaults")
+         expect(environment("HV_STATS") == "0", "Interactive sessions do not profile hot CPU paths by default")
+-        expect(environment("HV_SYNC_WAIT") == "2", "Only hot sessions park long acknowledgements by default")
++        expect(environment("HV_SYNC_WAIT") == "2", "Adaptive acknowledgement policy")
++        for key in ["HV_FRAMES37", "HV_PARK37", "HV_FOCUS37", "HV_LEARN37"] {
++            expect(environment(key) == "1", "Build 37 defaults")
++        }
++        preferences.set(false, forKey: EngineTuning.frameKey37)
++        EngineTuning.apply(defaults: preferences, documents: documents)
++        expect(environment("HV_FRAMES37") == "0" && environment("HV_PARK37") == "1", "Independent overrides")
++        preferences.removeObject(forKey: EngineTuning.frameKey37)
+         expect(environment("HV_QOS") == "init", "Guest CPUs start below interactive priority by default")
+         preferences.set(true, forKey: EngineTuning.pCoreQosKey)
+         EngineTuning.apply(defaults: preferences, documents: documents)
+diff --git a/tests/test_touch_resume_http.c b/tests/test_touch_resume_http.c
+index b40736da4f42b2985c4b962c5d5d5caa51c924e9..617c397d824d5ea8bbfbe3b090f04bb3854abf1c 100644
+--- a/tests/test_touch_resume_http.c
++++ b/tests/test_touch_resume_http.c
+@@ -52,6 +52,10 @@ int main(void) {
+     assert(mkdtemp(dir));
+     snprintf(addr.sun_path,sizeof addr.sun_path,"%s/s",dir);
+     assert(!hv_share_start(dir,addr.sun_path,NULL));
++    path="/.idream/launch37";
++    exchange("\001aaaaaaaa",204);
++    exchange("\004aaaaaaaa",400);
++    path="/.henge/native-touch";
+     const char *multiple="PUT /probe HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n\r\n"
+         "3\r\nabc\r\n4\r\nDEFG\r\n0\r\n\r\nGET /probe HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
+     int sock=socket(AF_UNIX,SOCK_STREAM,0);
+diff --git a/tools/henge-agent.m b/tools/henge-agent.m
+index c0c2e87b0885e2f74645abd40147fca434121042..9101d29bf403a54e44724e6f31db74ec0107ba12 100644
+--- a/tools/henge-agent.m
++++ b/tools/henge-agent.m
+@@ -582,6 +582,51 @@ static void reportDisplay(void) {
+     }});
+ }
+ 
++/* App identity stays in the Mac. Tokens only survive this helper process.
++   The HTTP client and bundle lookup run independently of touch supervision. */
++static void monitorLaunch37(void) {
++    NSNotificationCenter *center=NSWorkspace.sharedWorkspace.notificationCenter;
++    dispatch_queue_t lane=dispatch_queue_create("idream.launch37",
++        dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL,QOS_CLASS_UTILITY,0));
++    NSMutableDictionary<NSString *,NSNumber *> *tokens=[NSMutableDictionary dictionary];
++    NSArray *names=@[NSWorkspaceWillLaunchApplicationNotification,
++                     NSWorkspaceDidLaunchApplicationNotification,
++                     NSWorkspaceDidActivateApplicationNotification];
++    static _Atomic unsigned queued;
++    for (NSUInteger index=0;index<names.count;index++) {
++        [center addObserverForName:names[index] object:nil queue:NSOperationQueue.mainQueue
++                        usingBlock:^(NSNotification *n) {
++            NSRunningApplication *app=n.userInfo[NSWorkspaceApplicationKey];
++            NSString *identifier=app.bundleIdentifier;
++            NSURL *url=app.bundleURL;
++            if (!identifier.length || !url || (index && app.activationPolicy!=NSApplicationActivationPolicyRegular)) return;
++            if (atomic_fetch_add(&queued,1)>=8) { atomic_fetch_sub(&queued,1); return; }
++            double at=NSProcessInfo.processInfo.systemUptime;
++            dispatch_async(lane, ^{ @autoreleasepool {
++                if (NSProcessInfo.processInfo.systemUptime-at<0.25) {
++                    NSDate *modified=nil;
++                    [url getResourceValue:&modified forKey:NSURLContentModificationDateKey error:NULL];
++                    NSString *label=[NSString stringWithFormat:@"%@|%@|%@",identifier,url.path,modified];
++                    NSNumber *token=tokens[label];
++                    if (!token) {
++                        if (tokens.count>=128) [tokens removeAllObjects];
++                        uint64_t randomKey;
++                        arc4random_buf(&randomKey,sizeof randomKey);
++                        tokens[label]=token=@(randomKey | 1ull);
++                    }
++                    unsigned char message[9]={(unsigned char)(index+1)};
++                    uint64_t key=token.unsignedLongLongValue;
++                    memcpy(message+1,&key,sizeof key);
++                    int status=0;
++                    if (NSProcessInfo.processInfo.systemUptime-at<0.25)
++                        request(@"PUT",@"/.idream/launch37",[NSData dataWithBytes:message length:9],&status,NULL);
++                }
++                atomic_fetch_sub(&queued,1);
++            }});
++        }];
++    }
++}
++
+ int main(void) {
+     @autoreleasepool {
+         signal(SIGPIPE, SIG_IGN);
+@@ -603,6 +648,7 @@ int main(void) {
+         keepMounted();
+         [NSTimer scheduledTimerWithTimeInterval:1 repeats:YES block:^(NSTimer *timer) { (void)timer; checkClipboard(); }];
+         [NSTimer scheduledTimerWithTimeInterval:3 repeats:YES block:^(NSTimer *timer) { (void)timer; keepMounted(); }];
++        monitorLaunch37();
+         reportDisplay();
+         [NSTimer scheduledTimerWithTimeInterval:5 repeats:YES block:^(NSTimer *timer) { (void)timer; reportDisplay(); }];
+         [NSRunLoop.mainRunLoop run];

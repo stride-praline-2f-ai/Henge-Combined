@@ -1,7 +1,7 @@
-name: iDream Build 36 · Silent Background
+name: iDream Build 37 · App launches, motion and CPU efficiency
 on:
   push:
-    branches: [codex/idream-silent36]
+    branches: [codex/idream-performance37]
   workflow_dispatch:
     inputs:
       runner:
@@ -10,14 +10,14 @@ on:
         options: [macos-26, macos-15, self-hosted, xcode-27]
         default: xcode-27
 concurrency:
-  group: clean-idream-b36-lab-${{ inputs.runner || 'macos-26' }}-${{ github.ref }}
+  group: clean-idream-b37-lab-${{ inputs.runner || 'xcode-27' }}-${{ github.ref }}
   cancel-in-progress: true
 permissions:
   contents: read
 jobs:
   arm64:
-    if: github.ref == 'refs/heads/codex/idream-silent36'
-    runs-on: ${{ inputs.runner || 'macos-26' }}
+    if: github.ref == 'refs/heads/codex/idream-performance37'
+    runs-on: ${{ inputs.runner || 'xcode-27' }}
     env:
       HOMEBREW_NO_AUTO_UPDATE: '1'
       HOMEBREW_NO_INSTALL_CLEANUP: '1'
@@ -38,10 +38,10 @@ jobs:
           path: build-${{ github.run_id }}-${{ github.run_attempt }}/engine
           persist-credentials: false
       - name: Select the iOS 26 SDK on macOS 15
-        if: runner.environment == 'github-hosted' && (inputs.runner || 'macos-26') == 'macos-15'
+        if: runner.environment == 'github-hosted' && (inputs.runner || 'xcode-27') == 'macos-15'
         run: echo "DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer" >> "$GITHUB_ENV"
       - name: Prefer installed Xcode 27 on the alternate Mac
-        if: runner.environment == 'github-hosted' && (inputs.runner || 'macos-26') == 'macos-26'
+        if: runner.environment == 'github-hosted' && (inputs.runner || 'xcode-27') == 'macos-26'
         run: |
           for app in /Applications/Xcode_27{.3,.2,.1,.0,}.app; do
             if [[ -x "$app/Contents/Developer/usr/bin/xcodebuild" ]]; then
@@ -191,6 +191,10 @@ jobs:
           git apply --whitespace=error ../overlay/duo35.patch
           echo "0adc775ee0d0b34e4eea1e89c47f8c90fd854341f3c45159ce9c86d6ad456059  ../overlay/silent36.patch" | shasum -a 256 -c -
           git apply --whitespace=error ../overlay/silent36.patch
+          echo "3c28d125b9531f21521018f96d3af733e5231641caeef130e7d2b5a764421c03  ../overlay/performance37.patch" | shasum -a 256 -c -
+          git apply --whitespace=error ../overlay/performance37.patch
+          cc -O2 -Wall -Wextra -Werror -std=c11 -pthread -Icore tests/performance37.c -o "$RUNNER_TEMP/performance37"
+          "$RUNNER_TEMP/performance37"
           python3 tests/test_silent36.py
           python3 tests/test_audio28.py
           cc -Wall -Wextra -Werror -std=c11 -Icore tests/boost34.c -o "$RUNNER_TEMP/boost34"
@@ -226,8 +230,8 @@ jobs:
               data=p.read_bytes()
               assert plistlib.loads(data)['CFBundleVersion']=='20'
               assert data.count(b'<string>20</string>')==1
-              data=data.replace(b'<string>20</string>',b'<string>36</string>')
-              assert plistlib.loads(data)['CFBundleVersion']=='36'
+              data=data.replace(b'<string>20</string>',b'<string>37</string>')
+              assert plistlib.loads(data)['CFBundleVersion']=='37'
               p.write_bytes(data)
           PYVER
           swiftc -swift-version 5 -parse-as-library ios/Henge/PowerReadings.swift tests/test_power_readings.swift -o "$RUNNER_TEMP/power-math"
@@ -359,8 +363,8 @@ jobs:
           python3 - <<'PYTEST'
           from pathlib import Path
           rows = [dict(item.split('=') for item in line.split()) for line in Path('../output/sync.txt').read_text().splitlines() if line.startswith('mode=')]
-          assert len(rows) == 9 and all(int(row['acks']) == 240 for row in rows)
-          assert [int(row['observed_parks']) > 0 for row in rows] == [False,False,True,True,True,False,True,True,False]
+          assert len(rows) == 11 and all(int(row['acks']) == 240 for row in rows)
+          assert [int(row['observed_parks']) > 0 for row in rows] == [False,False,True,True,True,False,True,True,False,True,False]
           print('Fair with adaptation off/on, waiter CPU ms', rows[1]['waiter_cpu_ms'], rows[2]['waiter_cpu_ms'])
           PYTEST
       - name: Check offsets and contiguous mappings on Mach
@@ -476,7 +480,7 @@ jobs:
           export HUSK="$GITHUB_WORKSPACE/build-${{ github.run_id }}-${{ github.run_attempt }}/Husk"
           export IOS_DEPS="$HUSK/build/ios-arm64/sysroot"
           export HENGE_RELEASE_ROOT="$GITHUB_WORKSPACE/build-${{ github.run_id }}-${{ github.run_attempt }}/output"
-          export HENGE_IPA_OUT="$HENGE_RELEASE_ROOT/iDream-B36-Silent.ipa"
+          export HENGE_IPA_OUT="$HENGE_RELEASE_ROOT/iDream-B37-Performance.ipa"
           mkdir -p "$HENGE_RELEASE_ROOT"
           find . -name '*.sh' -exec chmod +x {} +
           zsh ios/scripts/fetch_deps.sh
@@ -488,8 +492,8 @@ jobs:
         run: |
           set -euo pipefail
           cd "$GITHUB_WORKSPACE/build-${{ github.run_id }}-${{ github.run_attempt }}/output"
-          unzip -tq iDream-B36-Silent.ipa
-          unzip -q iDream-B36-Silent.ipa -d "$RUNNER_TEMP/verify"
+          unzip -tq iDream-B37-Performance.ipa
+          unzip -q iDream-B37-Performance.ipa -d "$RUNNER_TEMP/verify"
           app="$RUNNER_TEMP/verify/Payload/Henge.app"
           exe=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")
           mkdir "$RUNNER_TEMP/keyboard"
@@ -521,6 +525,10 @@ jobs:
           grep -F 'FastMem routes CPU' "$RUNNER_TEMP/strings"
           grep -F 'HV_ADAPTIVE_HEAT' "$RUNNER_TEMP/strings"
           grep -F 'iDream OLED' "$RUNNER_TEMP/strings"
+          grep -F '/.idream/launch37' "$RUNNER_TEMP/share-agent-strings"
+          grep -F 'iDream launch totals' "$RUNNER_TEMP/strings"
+          grep -F 'iDream Metal backpressure' "$RUNNER_TEMP/strings"
+          grep -F 'HV_PARK37' "$RUNNER_TEMP/strings"
           grep -F 'display-color' "$RUNNER_TEMP/share-agent-strings"
           grep -F 'Sustained Metal' "$RUNNER_TEMP/strings"
           grep -F 'Sustained JIT' "$RUNNER_TEMP/strings"
@@ -544,7 +552,7 @@ jobs:
           grep -F 'Reconnect touch helper' "$RUNNER_TEMP/strings"
           grep -F 'nativeTouchEnhancedV2' "$RUNNER_TEMP/strings"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Info.plist")" = 0.0.2
-          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Info.plist")" = 36
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Info.plist")" = 37
           grep -F 'retaining verified USB' "$RUNNER_TEMP/strings"
           grep -F 'reader verified' "$RUNNER_TEMP/strings"
           grep -F 'idle reader stopped' "$RUNNER_TEMP/strings"
@@ -567,12 +575,12 @@ jobs:
           grep -F 'HV_RX_BATCH' "$RUNNER_TEMP/strings"
           printf 'overlay=%s\nengine=%s\nrun=%s/%s/actions/runs/%s\n' "$GITHUB_SHA" "$(git -C ../engine rev-parse HEAD)" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" > build.txt
           xcodebuild -version >> build.txt
-          shasum -a 256 build.txt iDream-B36-Silent.ipa baseline.txt efficiency.txt compact.txt pairs27.csv workers.csv benchmarks.csv switches.csv remap.csv stress.txt sync.txt | tee SHA256SUMS
+          shasum -a 256 build.txt iDream-B37-Performance.ipa baseline.txt efficiency.txt compact.txt pairs27.csv workers.csv benchmarks.csv switches.csv remap.csv stress.txt sync.txt | tee SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
-          name: iDream-B36-Silent-${{ inputs.runner || 'macos-26' }}
+          name: iDream-B37-Performance-${{ inputs.runner || 'xcode-27' }}
           path: |
-            build-${{ github.run_id }}-${{ github.run_attempt }}/output/iDream-B36-Silent.ipa
+            build-${{ github.run_id }}-${{ github.run_attempt }}/output/iDream-B37-Performance.ipa
             build-${{ github.run_id }}-${{ github.run_attempt }}/output/SHA256SUMS
             build-${{ github.run_id }}-${{ github.run_attempt }}/output/build.txt
             build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/stamp_build.py
@@ -636,6 +644,7 @@ jobs:
             build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/boost34.patch
             build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/duo35.patch
             build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/silent36.patch
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/performance37.patch
             build-${{ github.run_id }}-${{ github.run_attempt }}/output/placement28.txt
             build-${{ github.run_id }}-${{ github.run_attempt }}/output/pairs27.csv
             build-${{ github.run_id }}-${{ github.run_attempt }}/output/oled-metal.txt
@@ -717,6 +726,10 @@ jobs:
           git apply --whitespace=error ../overlay/duo35.patch
           echo "0adc775ee0d0b34e4eea1e89c47f8c90fd854341f3c45159ce9c86d6ad456059  ../overlay/silent36.patch" | shasum -a 256 -c -
           git apply --whitespace=error ../overlay/silent36.patch
+          echo "3c28d125b9531f21521018f96d3af733e5231641caeef130e7d2b5a764421c03  ../overlay/performance37.patch" | shasum -a 256 -c -
+          git apply --whitespace=error ../overlay/performance37.patch
+          cc -O2 -Wall -Wextra -Werror -std=c11 -pthread -Icore tests/performance37.c -o "$RUNNER_TEMP/performance37"
+          "$RUNNER_TEMP/performance37"
           python3 tests/test_silent36.py
           python3 tests/test_audio28.py
           cc -Wall -Wextra -Werror -std=c11 -Icore tests/boost34.c -o "$RUNNER_TEMP/boost34"
@@ -752,8 +765,8 @@ jobs:
               data=p.read_bytes()
               assert plistlib.loads(data)['CFBundleVersion']=='20'
               assert data.count(b'<string>20</string>')==1
-              data=data.replace(b'<string>20</string>',b'<string>36</string>')
-              assert plistlib.loads(data)['CFBundleVersion']=='36'
+              data=data.replace(b'<string>20</string>',b'<string>37</string>')
+              assert plistlib.loads(data)['CFBundleVersion']=='37'
               p.write_bytes(data)
           PYVER
           swiftc -swift-version 5 -parse-as-library ios/Henge/PowerReadings.swift tests/test_power_readings.swift -o "$RUNNER_TEMP/power-math"
