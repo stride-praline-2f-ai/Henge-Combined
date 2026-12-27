@@ -14,11 +14,87 @@ index 300f3a1..49b6f84 100644
              d->skipped++;
              return;
          }
+diff --git a/devices/pvg_lite.c b/devices/pvg_lite.c
+index c01d8b5..fdd7e90 100644
+--- a/devices/pvg_lite.c
++++ b/devices/pvg_lite.c
+@@ -201,7 +201,8 @@ void hv_pvg_lite_set_mode(uint32_t width, uint32_t height) {
+ 
+ static void configure_refresh(HvPvgLite *p, uint8_t *page) {
+     const char *hz = getenv("HV_HZ");
+-    p->vblank_enabled = getenv("HV_PVG_VBLANK") && atoi(getenv("HV_PVG_VBLANK"));
++    /* Event 8 disconnects the panel on macOS 27. Advertise refresh only. */
++    p->vblank_enabled = 0;
+     p->vblank_period = hv_configure_refresh(page ? (uint32_t *)(page + 0x214) : NULL, hz ? atoi(hz) : 60);
+     p->next_vblank = 0;
+ }
+@@ -259,8 +260,8 @@ static void display_set_page(HvPvgLite *p, uint64_t pa) {
+     PUT32(0x20, 3);
+     PUTF(0x24, (float)width_mm);
+     PUTF(0x28, (float)height_mm);
++    if (!p->old_driver) PUT32(0x60, p->native_island || (display_mm_w && display_mm_h));
+     if (p->native_island && !p->old_driver) {
+-        PUT32(0x60, 1);
+         island_attributes(p);
+     }
+     PUT32(0x208, 1); /* one mode: */
+@@ -874,27 +875,10 @@ static void do_mapper(HvPvgLite *p) {
+     hv_gicv3_pend(p->gic, p->iosfc_irq);
+ }
+ 
+-/* Experiment (HV_PVG_VBLANK=1): the display's refresh event. The guest asks for event 8 in its mask (+104) while
+-   something waits on the display's timing (a display link); without it a video wallpaper stops when nothing else
+-   draws. Sent at the mode's rate while asked for. */
+-static void vblank(HvPvgLite *p) {
+-    if (!p->vblank_enabled || !p->display_pa || !p->vblank_period) return;
+-    uint8_t *d = hv_phys_ptr(p->m, p->display_pa, 0x4000);
+-    if (!d || !(__atomic_load_n((uint32_t *)(d + 0x104), __ATOMIC_ACQUIRE) & 8)) return;
+-    uint64_t now = mach_absolute_time();
+-    if (now < p->next_vblank) return;
+-    /* Keep phase after a late poll without sending a burst of stale vblanks. */
+-    p->next_vblank = hv_next_vblank(now, p->next_vblank, p->vblank_period);
+-    __atomic_fetch_or((uint32_t *)(d + 0x100), 8, __ATOMIC_RELEASE);
+-    p->vblanks++;
+-    hv_gicv3_pend(p->gic, p->gfx_irq);
+-}
+-
+ /* Device work no doorbell took care of: a channel that had to wait for another one's work, or for the Metal side. */
+ void hv_pvg_lite_poll(HvPvgLite *p) {
+     if (!p) return;
+     if (p->native_island) island_attributes(p); /* guest setup clears the list */
+-    vblank(p);
+     if (p->iosfc_pending) do_mapper(p);
+     uint32_t chans = p->chan_pending;
+     if (chans) {
 diff --git a/devices/pvg_metal.m b/devices/pvg_metal.m
-index ab8d228..3278ba3 100644
+index ab8d228..b34a3a0 100644
 --- a/devices/pvg_metal.m
 +++ b/devices/pvg_metal.m
-@@ -357,6 +357,7 @@ static HvFrame *new_frame(uint32_t w, uint32_t h) {
+@@ -1,3 +1,4 @@
++#include <sys/sysctl.h>
+ /* Runs the guest's GPU commands on the host's Metal, on any Apple platform.
+    The guest driver serializes Metal calls: an exec names command buffers in a
+    task's memory, each a segment holding {tag, size} records, one per call, in
+@@ -333,6 +334,18 @@ static HvFrame *new_frame(uint32_t w, uint32_t h) {
+     BOOL oledFailed;
+     int requestedColor, preparedColor;
+     _Atomic int snapshotColor;
++    /* Compiled pipelines kept across sessions (pipelineState:descriptor:). iOS clears its own shader cache between
++       launches, so without this every boot compiles each of macOS's pipelines again, about half a second apiece. */
++    id<MTLBinaryArchive> archive; /* being filled */
++    NSArray<id<MTLBinaryArchive>> *archives; /* saved: earlier boots' files, and this session's saves */
++    NSURL *archive_dir;
++    NSString *archive_prefix;
++    int archive_next; /* the next file's number */
++    unsigned long long archive_bytes;
++    BOOL archive_dirty, archive_full;
++    uint32_t archive_save_seq; /* the save scheduled last: earlier ones see a newer one and leave it to that */
++    uint64_t pipes_hit, pipes_compiled, pipes_unsaved, pipes_unsaveable;
++    double compile_ms, hit_ms;
+     id<MTLFunction> stand_in; /* computeStandIn */
+     id<MTLTexture> cursor_tex;
+     id<MTLSamplerState> screen_sampler, cursor_sampler;
+@@ -357,6 +370,7 @@ static HvFrame *new_frame(uint32_t w, uint32_t h) {
  - (HvObject *)object:(uint32_t)ref task:(uint32_t)task;
  - (id)get:(uint32_t)ref kind:(uint32_t)kind task:(uint32_t)task;
  - (void)drawCursor;
@@ -26,7 +102,215 @@ index ab8d228..3278ba3 100644
  - (BOOL)hasDisplayLayer;
  - (void)kickPresenter:(BOOL)fresh;
  - (void)present:(uint64_t)mapping;
-@@ -3278,16 +3279,17 @@ static const uint8_t *half_to_byte(void) {
+@@ -1060,6 +1074,188 @@ static BOOL tile_pipeline_ok(const Gpu *gpu, MTLTileRenderPipelineDescriptor *d)
+     return YES;
+ }
+ 
++/* Oliver Ames #188. Opt-in, purgeable cache. Each OS build and GPU uses its own archives.
++   Cache lookup follows the same descriptor checks as a cold compile. */
++static unsigned long long archive_cap(void) {
++    const char *mb = getenv("HV_PVG_ARCHIVE_MB");
++    return (mb && atoi(mb) > 0 && atoi(mb) <= 256 ? (unsigned long long)atoi(mb) : 256ull) << 20;
++}
++
++- (id<MTLBinaryArchive>)emptyArchive {
++    NSError *err = nil;
++    id<MTLBinaryArchive> a = [device newBinaryArchiveWithDescriptor:[MTLBinaryArchiveDescriptor new] error:&err];
++    if (!a) fprintf(stderr, "hengevm: pvg-metal: saved pipelines unavailable: %s\n", err.localizedDescription.UTF8String ?: "?");
++    return a;
++}
++
++- (void)openArchive {
++    const char *opt = getenv("HV_PVG_ARCHIVE");
++    if (!opt || !strcmp(opt, "0")) {
++        fprintf(stderr, "hengevm: pvg-metal: saved pipelines off (HV_PVG_ARCHIVE=0)\n");
++        return;
++    }
++    NSFileManager *fm = NSFileManager.defaultManager;
++    NSURL *dir = [[fm URLsForDirectory:NSCachesDirectory inDomains:NSUserDomainMask].firstObject
++        URLByAppendingPathComponent:@"iDream/Pipelines28" isDirectory:YES];
++    NSError *err = nil;
++    if (!dir || ![fm createDirectoryAtURL:dir withIntermediateDirectories:YES attributes:nil error:&err]) {
++        fprintf(stderr, "hengevm: pvg-metal: saved pipelines: no folder: %s\n", err.localizedDescription.UTF8String ?: "?");
++        return;
++    }
++    [dir setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:nil]; /* rebuilt by any boot: not worth a backup */
++    char build[64] = "unknown";
++    size_t len = sizeof build;
++    sysctlbyname("kern.osversion", build, &len, NULL, 0);
++    NSString *gpu = [[device.name componentsSeparatedByCharactersInSet:NSCharacterSet.alphanumericCharacterSet.invertedSet]
++        componentsJoinedByString:@"-"];
++    archive_dir = dir;
++    archive_prefix = [NSString stringWithFormat:@"pipelines-%s-%@-", build, gpu];
++    NSMutableArray<id<MTLBinaryArchive>> *loaded = [NSMutableArray new];
++    unsigned long long bytes = 0;
++    unsigned unreadable = 0;
++    NSArray<NSURL *> *files = [[fm contentsOfDirectoryAtURL:dir includingPropertiesForKeys:nil options:0 error:nil]
++        sortedArrayUsingComparator:^NSComparisonResult(NSURL *a, NSURL *b) { return [a.lastPathComponent compare:b.lastPathComponent options:NSNumericSearch]; }];
++    for (NSURL *u in files) {
++        NSString *name = u.lastPathComponent;
++        int n = 0;
++        BOOL ours = [name hasPrefix:archive_prefix] && [name hasSuffix:@".bin"] &&
++                    sscanf(name.UTF8String + archive_prefix.length, "%d.bin", &n) == 1 && !(opt && !strcmp(opt, "reset"));
++        if (![name hasPrefix:@"pipelines-"]) continue;
++        if (!ours) { /* another build, an unfinished save, or a reset */
++            [fm removeItemAtURL:u error:nil];
++            continue;
++        }
++        unsigned long long size = [[fm attributesOfItemAtPath:u.path error:nil] fileSize];
++        if (loaded.count >= 32 || size > archive_cap() - bytes) {
++            [fm removeItemAtURL:u error:nil];
++            continue;
++        }
++        MTLBinaryArchiveDescriptor *d = [MTLBinaryArchiveDescriptor new];
++        d.url = u;
++        err = nil;
++        id<MTLBinaryArchive> a = [device newBinaryArchiveWithDescriptor:d error:&err];
++        if (!a) {
++            fprintf(stderr, "hengevm: pvg-metal: saved pipelines: %s unreadable, removed: %s\n", name.UTF8String, err.localizedDescription.UTF8String ?: "?");
++            [fm removeItemAtURL:u error:nil];
++            unreadable++;
++            continue;
++        }
++        [loaded addObject:a];
++        bytes += size;
++        if (n >= archive_next) archive_next = n + 1;
++    }
++    archive = [self emptyArchive];
++    if (!archive) return;
++    archives = loaded;
++    archive_bytes = bytes;
++    archive_full = loaded.count >= 32 || bytes > archive_cap();
++    fprintf(stderr, "hengevm: pvg-metal: saved pipelines: %lu files, %.1f MB%s%s\n", (unsigned long)loaded.count, bytes / 1048576.0,
++            unreadable ? " (some unreadable, removed)" : "", archive_full ? " (full: nothing more is added)" : "");
++}
++
++- (id)newState:(uint32_t)tag descriptor:(id)descriptor options:(MTLPipelineOption)options error:(NSError **)err {
++    if (tag == 0xe) return [device newRenderPipelineStateWithDescriptor:descriptor options:options reflection:nil error:err];
++    if (tag == 0x33) return [device newRenderPipelineStateWithTileDescriptor:descriptor options:options reflection:nil error:err];
++    return [device newComputePipelineStateWithDescriptor:descriptor options:options reflection:nil error:err];
++}
++
++/* A render (0xe), tile (0x33) or compute (0xb) pipeline. Looked up in the saved archives first; on a miss it is
++   compiled into the archive being filled and then made from it, so the next boot finds it. A render pipeline with no
++   fragment function (depth only, or rasterization off) is made but not saved: Metal refuses to add one ("expecting
++   'fragment' stage"). */
++- (id)pipelineState:(uint32_t)tag descriptor:(id)descriptor error:(NSError **)err {
++    double t0 = now_seconds();
++    if (archive) {
++        [descriptor setBinaryArchives:[archives arrayByAddingObject:archive]];
++        id state = [self newState:tag descriptor:descriptor options:MTLPipelineOptionFailOnBinaryArchiveMiss error:nil];
++        if (state) {
++            pipes_hit++;
++            hit_ms += (now_seconds() - t0) * 1e3;
++            return state;
++        }
++        if (tag == 0xe && ![(MTLRenderPipelineDescriptor *)descriptor fragmentFunction]) {
++            pipes_unsaveable++;
++        } else if (!archive_full) {
++            NSError *e = nil;
++            BOOL added = tag == 0xe    ? [archive addRenderPipelineFunctionsWithDescriptor:descriptor error:&e]
++                         : tag == 0x33 ? [archive addTileRenderPipelineFunctionsWithDescriptor:descriptor error:&e]
++                                       : [archive addComputePipelineFunctionsWithDescriptor:descriptor error:&e];
++            if (added) {
++                archive_dirty = YES;
++                pipes_unsaved++;
++                [self scheduleArchiveSave];
++            } else {
++                pipes_unsaveable++;
++                [self complain:[NSString stringWithFormat:@"saved pipelines: pipeline %u not added: %@", tag, e.localizedDescription]];
++            }
++        }
++    }
++    id state = [self newState:tag descriptor:descriptor options:MTLPipelineOptionNone error:err];
++    if (!state && archive) {
++        [descriptor setBinaryArchives:@[]];
++        state = [self newState:tag descriptor:descriptor options:MTLPipelineOptionNone error:err];
++    }
++    if (state) {
++        pipes_compiled++;
++        compile_ms += (now_seconds() - t0) * 1e3;
++        if (pipes_compiled == 1 || pipes_compiled % 100 == 0)
++            fprintf(stderr, "hengevm: pvg-metal: pipelines: %llu compiled (%.0f ms each), %llu from the saved archives (%.1f ms each), %llu not saveable\n",
++                    pipes_compiled, compile_ms / pipes_compiled, pipes_hit, pipes_hit ? hit_ms / pipes_hit : 0.0, pipes_unsaveable);
++    }
++    return state;
++}
++
++/* Written once compiling has been quiet for a few seconds (a boot or an app launch compiles in bursts), or after 400
++   new ones in a long burst, and when the Mac stops or is suspended. On the worker queue, as the archive is added to
++   there. */
++- (void)scheduleArchiveSave {
++    if (pipes_unsaved >= 400) {
++        [self saveArchive];
++        return;
++    }
++    uint32_t seq = ++archive_save_seq;
++    HvReplay *__weak weak = self;
++    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 8 * (int64_t)NSEC_PER_SEC), worker, ^{
++        HvReplay *r = weak;
++        if (r && r->archive_save_seq == seq && !atomic_load(&r->stopping)) [r saveArchive];
++    });
++}
++
++/* The archive being filled goes to a new file of its own, then joins the saved ones and an empty one takes its place. */
++- (void)saveArchive {
++    if (!archive || !archive_dirty) return;
++    double t0 = now_seconds();
++    NSFileManager *fm = NSFileManager.defaultManager;
++    NSURL *to = [archive_dir URLByAppendingPathComponent:[NSString stringWithFormat:@"%@%d.bin", archive_prefix, archive_next]];
++    NSURL *tmp = [to URLByAppendingPathExtension:@"new"];
++    [fm removeItemAtURL:tmp error:nil];
++    NSError *err = nil;
++    if (![archive serializeToURL:tmp error:&err] ||
++        [[fm attributesOfItemAtPath:tmp.path error:nil] fileSize] > archive_cap() - archive_bytes ||
++        rename(tmp.fileSystemRepresentation, to.fileSystemRepresentation) != 0) {
++        [self complain:[NSString stringWithFormat:@"saved pipelines: not written: %@", err ? err.localizedDescription : @(strerror(errno))]];
++        [fm removeItemAtURL:tmp error:nil];
++        archive_full = YES;
++        archive_dirty = NO;
++        return;
++    }
++    id<MTLBinaryArchive> next = [self emptyArchive];
++    if (!next) return; /* keeps filling the same one, and a later save writes it again in full under a new number */
++    unsigned long long bytes = [[fm attributesOfItemAtPath:to.path error:nil] fileSize];
++    archive_next++;
++    archive_bytes += bytes;
++    archives = [archives arrayByAddingObject:archive];
++    archive = next;
++    archive_dirty = NO;
++    if (archives.count >= 32 || archive_bytes > archive_cap()) archive_full = YES;
++    fprintf(stderr, "hengevm: pvg-metal: saved pipelines: %llu added in file %d (%.1f MB, %.1f MB in %lu files) in %.0f ms%s; this session %llu from the "
++                    "archives (%.1f ms each), %llu compiled (%.0f ms each), %llu not saveable\n",
++            pipes_unsaved, archive_next - 1, bytes / 1048576.0, archive_bytes / 1048576.0, (unsigned long)archives.count,
++            (now_seconds() - t0) * 1e3, archive_full ? " (now full)" : "", pipes_hit, pipes_hit ? hit_ms / pipes_hit : 0.0,
++            pipes_compiled, pipes_compiled ? compile_ms / pipes_compiled : 0.0, pipes_unsaveable);
++    pipes_unsaved = 0;
++}
++
+ - (id)makeSerialized:(uint64_t)at length:(uint32_t)size task:(uint32_t)task {
+     if (size < 4) { [self complain:@"serialized object without a tag"]; return nil; }
+     NSMutableData *all = [NSMutableData dataWithLength:size];
+@@ -1089,8 +1285,7 @@ static BOOL tile_pipeline_ok(const Gpu *gpu, MTLTileRenderPipelineDescriptor *d)
+         }
+         if (![self pipelinePossible:tag descriptor:descriptor]) return nil;
+         NSError *err = nil;
+-        id state = tag == 0xe ? [device newRenderPipelineStateWithDescriptor:descriptor error:&err]
+-                              : [device newRenderPipelineStateWithTileDescriptor:descriptor options:MTLPipelineOptionNone reflection:nil error:&err];
++        id state = [self pipelineState:tag descriptor:descriptor error:&err];
+         if (!state) [self complain:[NSString stringWithFormat:@"pipeline %u: %@", tag, err.localizedDescription]];
+         else if (tag == 0x33) objc_setAssociatedObject(state, &kind_key, @(KIND_TILE), OBJC_ASSOCIATION_RETAIN);
+         else if ([(MTLRenderPipelineDescriptor *)descriptor vertexFunction].patchType != MTLPatchTypeNone)
+@@ -1126,7 +1321,7 @@ static BOOL tile_pipeline_ok(const Gpu *gpu, MTLTileRenderPipelineDescriptor *d)
+         }
+         if (![self pipelinePossible:tag descriptor:descriptor]) return nil;
+         NSError *err = nil;
+-        id state = [device newComputePipelineStateWithDescriptor:descriptor options:MTLPipelineOptionNone reflection:nil error:&err];
++        id state = [self pipelineState:tag descriptor:descriptor error:&err];
+         if (!state) [self complain:[NSString stringWithFormat:@"compute pipeline: %@", err.localizedDescription]];
+         else objc_setAssociatedObject(state, "hvname", [NSString stringWithFormat:@"compute %@", [[descriptor computeFunction] name]], OBJC_ASSOCIATION_RETAIN);
+         return state;
+@@ -3278,16 +3473,17 @@ static const uint8_t *half_to_byte(void) {
          [self complain:@"pointer image unreadable"];
          return;
      }
@@ -46,7 +330,7 @@ index ab8d228..3278ba3 100644
      [self drawCursor];
  }
  
-@@ -3304,6 +3306,12 @@ static const uint8_t *half_to_byte(void) {
+@@ -3304,6 +3500,12 @@ static const uint8_t *half_to_byte(void) {
          [self screenChanged];
          return;
      }
@@ -59,7 +343,7 @@ index ab8d228..3278ba3 100644
      if (!frame || !base) return;
      uint8_t *shown = frame->pixels;
      uint32_t w = frame->w, h = frame->h;
-@@ -3632,7 +3640,7 @@ static NSString *const screen_shaders = @"#include <metal_stdlib>\n"
+@@ -3632,7 +3834,7 @@ static NSString *const screen_shaders = @"#include <metal_stdlib>\n"
                      // A monitor can connect before its first drawable is available.
                      // Retry even if the guest is idle, but never poll a hidden target forever.
                      drawable_retry_pending = YES;
@@ -68,7 +352,23 @@ index ab8d228..3278ba3 100644
                          os_unfair_lock_lock(&self->screen_lock);
                          if (self->layer_generation == generation) {
                              self->drawable_retry_pending = NO;
-@@ -3963,8 +3971,8 @@ void hv_pvg_metal_destroy(HvPvgMetal *m) {
+@@ -3903,6 +4105,7 @@ HvPvgMetal *hv_pvg_metal_create(HvPvgLite *lite) {
+         r->complaints = [NSMutableSet new];
+         r->shot = getenv("HV_PVG_SHOT");
+         cp_start(r);
++        [r openArchive];
+ #if !TARGET_OS_IPHONE
+         if (getenv("HV_PVG_GPU_TEST")) r->layer = [CAMetalLayer layer];
+ #endif
+@@ -3945,6 +4148,7 @@ void hv_pvg_metal_destroy(HvPvgMetal *m) {
+         dispatch_group_wait(r->completions, DISPATCH_TIME_FOREVER);
+         /* GPU completions may have enqueued a final readback on the worker. */
+         dispatch_sync(r->worker, ^{
++            [r saveArchive];
+             r->lite = NULL;
+             for (int i = 0; i < 512; i++) {
+                 [r->task_tables[i] removeAllObjects];
+@@ -3963,8 +4167,8 @@ void hv_pvg_metal_destroy(HvPvgMetal *m) {
              free(r->base); r->base = NULL;
              os_unfair_lock_lock(&r->screen_lock);
              r->frame = nil;
@@ -78,7 +378,7 @@ index ab8d228..3278ba3 100644
              free(cp.pend_src); cp.pend_src = NULL;
              cp.on = 0;
          });
-@@ -4012,7 +4020,8 @@ void hv_pvg_metal_submit(HvPvgMetal *m, HvPvgLite *lite, uint32_t ch, uint32_t *
+@@ -4012,7 +4216,8 @@ void hv_pvg_metal_submit(HvPvgMetal *m, HvPvgLite *lite, uint32_t ch, uint32_t *
                      /* "May be thrown away": Apple's host only marks it purgeable, and the bytes stay
                         until the system needs the memory. Here they just stay. */
                  } else if (op == 0x20 && n >= 4) {
@@ -360,6 +660,59 @@ index 20aad5e..a42effa 100644
  int hv_disk_flush(HvDisk *d);
  /* A lifecycle boundary always requests a file sync, regardless of the guest's flush policy. */
  int hv_disk_sync(HvDisk *d);
+diff --git a/ios/Henge/EngineTuning.swift b/ios/Henge/EngineTuning.swift
+index a72c558..b881d62 100644
+--- a/ios/Henge/EngineTuning.swift
++++ b/ios/Henge/EngineTuning.swift
+@@ -64,6 +64,7 @@ enum EngineTuning {
+         let compact = (d.object(forKey: compact25Key) as? Bool) ?? true
+         env["HV_EFFICIENCY27"] = ((d.object(forKey: efficiencyKey) as? Bool) ?? true) ? "1" : "0"
+         env["HV_BROWSE25"] = adaptive && lightWork ? "1" : "0"
++        env["HV_PVG_ARCHIVE"] = d.bool(forKey: "idream.archive28") ? "1" : "0"
+         env["HV_COMPACT"] = (d.object(forKey: shared28Key) as? Bool ?? true) ? "1" : "0"
+         env["HV_COMPACT25"] = compact ? "1" : "0"
+         env["HV_ADAPTIVE_HEAT"] = adaptive ? "1" : "0"
+diff --git a/ios/Henge/Hardware.swift b/ios/Henge/Hardware.swift
+index 9a4296c..7934d25 100644
+--- a/ios/Henge/Hardware.swift
++++ b/ios/Henge/Hardware.swift
+@@ -7,11 +7,24 @@ enum Device {
+     static let isPad = UIDevice.current.userInterfaceIdiom == .pad
+     static let name = isPad ? "iPad" : "iPhone"
+ 
++    // Keep the guest tied to the app window, even when an external display is attached.
++    static var appScreen: UIScreen {
++        guard NativeIsland.isDuo(modelIdentifier), Thread.isMainThread else { return UIScreen.main }
++        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
++            .filter { $0.session.role == .windowApplication }
++        return (scenes.first { $0.activationState == .foregroundActive } ?? scenes.first)?.screen ?? UIScreen.main
++    }
++    static var duoInner: Bool {
++        guard NativeIsland.isDuo(modelIdentifier) else { return false }
++        let bounds = appScreen.bounds
++        return min(bounds.width, bounds.height) >= 600
++    }
++
+     /// A Mac's screen that fills this device on its side: 1920 wide, as tall as the shape asks. iPads and
+     /// squarer phones (iPhone Duo, about 1.46:1) would get bars above and below at 16:9. Phones wider
+     /// than 16:9 come out at 1920×1080, as before.
+     static var fittingScreen: (width: Int, height: Int) {
+-        let size = UIScreen.main.bounds.size
++        let size = appScreen.bounds.size
+         let shape = max(size.width, size.height) / max(min(size.width, size.height), 1)
+         return (1920, min(max(Int((1920 / shape / 8).rounded()) * 8, 1080), 1440))
+     }
+@@ -26,7 +39,9 @@ enum Device {
+     /// sees a Retina density and draws at 2x (looks like half the pixels, sharp as the iPad's own UI).
+     /// Every iPad with an M chip is 264 ppi.
+     static var retinaScreen: (width: Int, height: Int) {
+-        let n = UIScreen.main.nativeBounds.size
++        // Keep the exact panel grid that the Duo Island configuration requires.
++        if duoInner { return (2670, 1878) }
++        let n = appScreen.nativeBounds.size
+         return (Int(max(n.width, n.height)) / 8 * 8, Int(min(n.width, n.height)) / 8 * 8)
+     }
+     static var retinaMM: (width: Int, height: Int) {
 diff --git a/ios/Henge/HengeApp.swift b/ios/Henge/HengeApp.swift
 index c10fcfe..3a883b1 100644
 --- a/ios/Henge/HengeApp.swift
@@ -452,6 +805,53 @@ index c10fcfe..3a883b1 100644
 +        return outputs.isEmpty ? "none" : outputs.joined(separator: ", ")
 +    }
 +}
+diff --git a/ios/Henge/HengeLog.swift b/ios/Henge/HengeLog.swift
+index f2d1881..d89cc46 100644
+--- a/ios/Henge/HengeLog.swift
++++ b/ios/Henge/HengeLog.swift
+@@ -332,6 +332,8 @@ enum HengeLog {
+         log("boot", "log file    : \(logFileURL.path)")
+         // Every iOS 27 device except iPad8,11/8,12 enforces TXM, which is what makes
+         // the debugger-assisted JIT path mandatory rather than optional.
++        let detected = TXMDetection.fromDeviceTree.map { $0 ? "present" : "not listed" } ?? "unavailable"
++        log("boot", "TXM device tree: \(detected)")
+         log("boot", "TXM expected: \(Self.expectsTXM(model: model) ? "YES" : "no")")
+         log("boot", "===============================================")
+     }
+@@ -355,3 +357,33 @@ enum HengeLog {
+         henge_ios_jit_log_footprint(tag)
+     }
+ }
++
++// Oliver Ames #147. Treat absent or filtered registry data as inconclusive.
++enum TXMDetection {
++    /// true or false when the device tree answered; nil when it could not be read.
++    static let fromDeviceTree: Bool? = readDeviceTree()
++
++    private typealias EntryFromPath = @convention(c) (mach_port_t, UnsafePointer<CChar>) -> UInt32
++    private typealias CreateProperty = @convention(c) (UInt32, CFString, CFAllocator?, UInt32) -> Unmanaged<CFTypeRef>?
++    private typealias Release = @convention(c) (UInt32) -> Int32
++
++    private static func readDeviceTree() -> Bool? {
++        // IOKit has no Swift module on iOS; its C functions are public and always present.
++        guard let iokit = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_NOW),
++              let fromPath = dlsym(iokit, "IORegistryEntryFromPath"),
++              let property = dlsym(iokit, "IORegistryEntryCreateCFProperty"),
++              let release = dlsym(iokit, "IOObjectRelease") else { return nil }
++        let entryFromPath = unsafeBitCast(fromPath, to: EntryFromPath.self)
++        let createProperty = unsafeBitCast(property, to: CreateProperty.self)
++        let objectRelease = unsafeBitCast(release, to: Release.self)
++
++        // kIOMainPortDefault is MACH_PORT_NULL.
++        let entry = entryFromPath(0, "IODeviceTree:/chosen/memory-map")
++        guard entry != 0 else { return nil }
++        defer { _ = objectRelease(entry) }
++        // kIORegistryEntryPropertyKeysKey: the node's property names, without reading their values.
++        guard let keys = createProperty(entry, "IORegistryEntryPropertyKeys" as CFString, nil, 0)?
++                .takeRetainedValue() as? [String] else { return nil }
++        return keys.isEmpty ? nil : keys.contains("TXM")
++    }
++}
 diff --git a/ios/Henge/InstallView.swift b/ios/Henge/InstallView.swift
 index e746d30..bd12316 100644
 --- a/ios/Henge/InstallView.swift
@@ -465,6 +865,92 @@ index e746d30..bd12316 100644
              MemoryStatusView(ramMB: ramMB)
                  .padding(.horizontal, 17)
                  .padding(.bottom, 12)
+diff --git a/ios/Henge/JIT/JITBootstrap.swift b/ios/Henge/JIT/JITBootstrap.swift
+index ee7a88a..7ba2e9c 100644
+--- a/ios/Henge/JIT/JITBootstrap.swift
++++ b/ios/Henge/JIT/JITBootstrap.swift
+@@ -284,7 +284,7 @@ enum JITBootstrap {
+     /// Whether this device enforces TXM, so that only a trap servicer can grant
+     /// executable memory. Uses the same rule as the "TXM expected" line in the
+     /// log banner, so the two can never disagree.
+-    static let deviceEnforcesTXM: Bool = HengeLog.expectsTXM(model: HengeLog.deviceModel)
++    static let deviceEnforcesTXM: Bool = TXMDetection.fromDeviceTree == true || HengeLog.expectsTXM(model: HengeLog.deviceModel)
+ 
+     /// Why the last prewarm failed, for the UI to show.
+     ///
+diff --git a/ios/Henge/JIT/JITSetup.swift b/ios/Henge/JIT/JITSetup.swift
+index 77b3e26..34e5dba 100644
+--- a/ios/Henge/JIT/JITSetup.swift
++++ b/ios/Henge/JIT/JITSetup.swift
+@@ -505,23 +505,48 @@ enum LocalDevVPN {
+ 
+     static var isInstalled: Bool { UIApplication.shared.canOpenURL(URL(string: "localdevvpn://")!) }
+ 
+-    /// Whether its tunnel is up: a tunnel interface that is up with an address in 10.7.0.0/16 (LocalDevVPN's own is
+-    /// 10.7.1.1), the network it routes to reach this device at 10.7.0.1, StikJIT's default device address.
++    /// Whether connections to 10.7.0.1, StikJIT's default device address, go through LocalDevVPN's tunnel right now.
++    /// Asks the kernel's routing, not the interface list: a UDP socket connected to that address (which sends nothing)
++    /// gets the local address of the route's interface, and that interface must be a tunnel (utun). A tunnel that is up
++    /// while iOS routes the address elsewhere, over cellular say, counts as not connected.
+     static var isConnected: Bool {
++        guard let local = localAddressRouting(to: "10.7.0.1") else { return false }
+         var list: UnsafeMutablePointer<ifaddrs>?
+         guard getifaddrs(&list) == 0, let first = list else { return false }
+         defer { freeifaddrs(list) }
+         for p in sequence(first: first, next: { $0.pointee.ifa_next }) {
+             let ifa = p.pointee
+             guard (ifa.ifa_flags & UInt32(IFF_UP)) != 0, let sa = ifa.ifa_addr, sa.pointee.sa_family == UInt8(AF_INET) else { continue }
+-            let ip = sa.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { UInt32(bigEndian: $0.pointee.sin_addr.s_addr) }
+-            if ip >> 16 == 0x0a07, String(cString: ifa.ifa_name).hasPrefix("utun") {
+-                HengeLog.log("jit", "LocalDevVPN tunnel on \(String(cString: ifa.ifa_name))")
+-                return true
+-            }
++            let ip = sa.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee.sin_addr.s_addr }
++            guard ip == local else { continue }
++            let name = String(cString: ifa.ifa_name)
++            HengeLog.log("jit", "10.7.0.1 routes through \(name)")
++            return name.hasPrefix("utun")
+         }
+         return false
+     }
++    private static func localAddressRouting(to address: String) -> in_addr_t? {
++        let fd = socket(AF_INET, SOCK_DGRAM, 0)
++        guard fd >= 0 else { return nil }
++        defer { close(fd) }
++        var remote = sockaddr_in()
++        remote.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
++        remote.sin_family = sa_family_t(AF_INET)
++        remote.sin_port = UInt16(49152).bigEndian
++        guard inet_pton(AF_INET, address, &remote.sin_addr) == 1 else { return nil }
++        let connected = withUnsafePointer(to: &remote) {
++            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
++                Darwin.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
++            }
++        }
++        guard connected == 0 else { return nil }
++        var local = sockaddr_in()
++        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
++        let named = withUnsafeMutablePointer(to: &local) {
++            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(fd, $0, &length) }
++        }
++        return named == 0 ? local.sin_addr.s_addr : nil
++    }
+     static var actionTitle: String { isInstalled ? "Connect LocalDevVPN" : "Download LocalDevVPN" }
+ 
+     @MainActor static func open() {
+diff --git a/ios/Henge/MacSettingsView.swift b/ios/Henge/MacSettingsView.swift
+index 3bfd3d7..f655ccf 100644
+--- a/ios/Henge/MacSettingsView.swift
++++ b/ios/Henge/MacSettingsView.swift
+@@ -409,7 +409,7 @@ struct MacSettingsView: View {
+                     VStack(alignment: .leading, spacing: 14) {
+                         NativeIslandSettings(mac: mac, locked: hardwareLocked)
+                         if mac.adaptsToHost {
+-                            if Device.isPad {
++                            if Device.isPad || Device.duoInner {
+                                 Toggle(L10n.text("Retina High Resolution"), isOn: Binding(get: { mac.isRetina }, set: { mac.retina = $0; save() }))
+                                     .font(.system(size: 16))
+                                     .disabled(machines.deleting != nil || machines.moving != nil || machines.resizing != nil)
 diff --git a/ios/Henge/Native/henge-vm.h b/ios/Henge/Native/henge-vm.h
 index 1f62cad..f869969 100644
 --- a/ios/Henge/Native/henge-vm.h
@@ -477,6 +963,93 @@ index 1f62cad..f869969 100644
  void hv_power_gpu_enable(int on);
  uint64_t hv_power_gpu_ns(void);
  
+diff --git a/ios/Henge/SessionView.swift b/ios/Henge/SessionView.swift
+index 39ab72b..b4560e4 100644
+--- a/ios/Henge/SessionView.swift
++++ b/ios/Henge/SessionView.swift
+@@ -54,7 +54,7 @@ struct SessionView: View {
+     @AppStorage(CameraForwarder.qualityKey) private var cameraQuality = "1080p"
+     @State private var copiedTerminalTag: String? = nil
+     @AppStorage("henge.display.brightness") private var screenBrightness = 1.0
+-    @AppStorage("henge.cursor.scale") private var cursorScale = Device.isPad ? 1 : 3
++    @AppStorage("henge.cursor.scale") private var cursorScale = (Device.isPad || Device.duoInner) ? 1 : 3
+     @AppStorage("henge.cursor.sharp") private var sharpCursor = true
+     @AppStorage(HardwareMouse.speedKey) private var mouseSpeed = 1.0
+     @AppStorage(HardwareMouse.reverseKey) private var reverseScrolling = false
+@@ -559,7 +559,10 @@ struct SessionView: View {
+         .onChange(of: nativeTouch.autoRefreshes) { count in
+             if count > 0 && sessionKeysActive { reconnectNotice = UUID() }
+         }
+-        .onChange(of: display.isExternal) { if $0 { nativeTouch.stop() } }
++        .onChange(of: display.isExternal) { external in
++            if external { nativeTouch.stop() }
++            henge_vm_set_cursor_style(Int32(external ? 1 : cursorScale), sharpCursor ? 1 : 0)
++        }
+         .onChange(of: sessionEdges) { active in
+             HengeLog.log("input", active ? "Session requested all screen edges" : "Session yielded screen edges")
+         }
+@@ -615,12 +618,12 @@ struct SessionView: View {
+             if showing { HardwareKeys.releaseAll(); StickyKeys.shared.releaseAll(); sillKeyboard.releaseAll() }
+         }
+         .onChange(of: scrollSpeed) { value in HardwareMouse.shared.updateScrollSpeed(value) }
+-        .onChange(of: cursorScale) { value in henge_vm_set_cursor_style(Int32(value), sharpCursor ? 1 : 0) }
+-        .onChange(of: sharpCursor) { value in henge_vm_set_cursor_style(Int32(cursorScale), value ? 1 : 0) }
++        .onChange(of: cursorScale) { value in henge_vm_set_cursor_style(Int32(display.isExternal ? 1 : value), sharpCursor ? 1 : 0) }
++        .onChange(of: sharpCursor) { value in henge_vm_set_cursor_style(Int32(display.isExternal ? 1 : cursorScale), value ? 1 : 0) }
+         .onAppear {
+             inputSuspended = scenePhase != .active
+             UIApplication.shared.isIdleTimerDisabled = true
+-            henge_vm_set_cursor_style(Int32(cursorScale), sharpCursor ? 1 : 0)
++            henge_vm_set_cursor_style(Int32(display.isExternal ? 1 : cursorScale), sharpCursor ? 1 : 0)
+             HardwareMouse.shared.start(scrollSpeed: scrollSpeed)
+             VolumeClicks.shared.start()
+         }
+@@ -1654,7 +1657,7 @@ struct SessionView: View {
+         bootRAM = ram
+         if hasSnapshot && !wantRecovery { bootCPUs = activeCPUs }
+         ramMode = henge_vm_ram_mode()
+-        henge_vm_set_cursor_style(Int32(cursorScale), sharpCursor ? 1 : 0)
++        henge_vm_set_cursor_style(Int32(display.isExternal ? 1 : cursorScale), sharpCursor ? 1 : 0)
+         HengeLog.log("session", "active RAM \(ram) MB, CPUs \(bootCPUs), backing mode \(ramMode)")
+         started = Date()
+         var used = configuredMac
+diff --git a/ios/Henge/SettingsView.swift b/ios/Henge/SettingsView.swift
+index 2fd7fda..6d3e4b7 100644
+--- a/ios/Henge/SettingsView.swift
++++ b/ios/Henge/SettingsView.swift
+@@ -337,6 +337,7 @@ struct SettingsView: View {
+ private struct LightWorkSettings: View {
+     @AppStorage(EngineTuning.efficiencyKey) private var efficiency = true
+     @AppStorage(EngineTuning.browseKey) private var lightWork = EngineTuning.m4Eligible
++    @AppStorage("idream.archive28") private var archive28 = false
+     @AppStorage(EngineTuning.shared28Key) private var shared28 = true
+     @AppStorage(EngineTuning.compact25Key) private var compact = true
+     var body: some View {
+@@ -344,8 +345,10 @@ private struct LightWorkSettings: View {
+         Text("Reuse translated code, reduce shared counter writes and update timers separately from device polls. Turn off for comparison. Shut down and restart the Mac after changing this setting.").font(.caption)
+         Toggle("Light workload scheduling", isOn: $lightWork)
+         Text("Reduce polling during quiet periods. With adaptive scheduling, use worker demand to balance CPU priority. Sustained CPU pacing can slow background tasks.").font(.caption)
++        Toggle("Cache Metal pipelines (experimental)", isOn: $archive28)
++        Text("Keep up to 256 MB of compiled graphics pipelines on this device for later boots. Applies after a full shutdown.").font(.caption)
+         Toggle("Shared JIT routines", isOn: $shared28)
+-        Text("Reduce repeated code in the translation cache. Turn off to compare with Build 27. Fully shut down and restart the Mac after changing this setting.").font(.caption)
++        Text("Reduce repeated code in the translation cache. Turn off to use inline routines. Fully shut down and restart the Mac after changing this setting.").font(.caption)
+         Toggle("Compact translated code", isOn: $compact)
+         Text("Reuse constants and newly translated blocks. Shut down and start the Mac to apply these settings.").font(.caption)
+     }
+diff --git a/ios/Henge/VirtualMac.swift b/ios/Henge/VirtualMac.swift
+index d4a6a00..d6f6e9d 100644
+--- a/ios/Henge/VirtualMac.swift
++++ b/ios/Henge/VirtualMac.swift
+@@ -311,7 +311,7 @@ struct VirtualMac: Identifiable, Codable, Hashable {
+     }
+     var isAvailable: Bool { Machines.isAvailable(self) }
+     var locationLabel: String { isExternal ? (externalDriveName ?? "External Drive") : "This \(Device.name)" }
+-    var isRetina: Bool { Device.isPad && (retina ?? false) }
++    var isRetina: Bool { Device.isPad ? (retina ?? false) : Device.duoInner && (retina ?? (adaptsToHost && screenWidth == nil && screenHeight == nil)) }
+     var screen: (width: Int, height: Int) {
+         if isRetina { return Device.retinaScreen }
+         if adaptsToHost { return Device.fittingScreen }
 diff --git a/tests/test_devices.c b/tests/test_devices.c
 index dbbae19..4e1b112 100644
 --- a/tests/test_devices.c
@@ -514,6 +1087,33 @@ index dbbae19..4e1b112 100644
      rd8(bar + 0x1000);
  
      /* A split OUT request may put data after the header in the same descriptor. */
+diff --git a/tests/test_island_page.py b/tests/test_island_page.py
+index b9536b8..d3fb521 100644
+--- a/tests/test_island_page.py
++++ b/tests/test_island_page.py
+@@ -38,12 +38,13 @@ int main(void) {
+         memset(page,0,sizeof page);
+         display_set_page(&chip,0x4000);
+         assert(word(0x210)==(h<<16|w) && word(0x208)==1);
++        assert(!chip.vblank_enabled);
+         assert(word(0x214)==(unsigned)hz<<16);
+         assert(word(0x14)==(retina?(199u<<16|265):enable?(198u<<16|302):((400u*h/w)<<16|400)));
+         assert(word(0x14)==hv_pvg_lite_panel_mm());
+         assert(word(0xa10)==0x3f800000 && word(0xa24)==0x3f800000 && word(0xa38)==0x3f800000);
+         if (!enable || legacy) {
+-            assert(!word(0x60) && !word(0x7c));
++            assert(word(0x60)==(!legacy && retina) && !word(0x7c));
+             continue;
+         }
+         assert(word(0x60)==1 && word(0x7c)==2 && word(0x80)==0xc00);
+@@ -52,6 +53,7 @@ int main(void) {
+         memset(page+0x7c,0,4);
+         island_attributes(&chip);
+         assert(word(0x7c)==2 && word(0x210)==(h<<16|w));
++        assert(!chip.vblank_enabled);
+         assert(word(0x214)==(unsigned)hz<<16);
+         display_ack(&chip,1);
+         assert(hv_pvg_lite_panel_status()==7);
 diff --git a/tests/test_jit.c b/tests/test_jit.c
 index dafa8fb..7dec63f 100644
 --- a/tests/test_jit.c
@@ -536,18 +1136,9 @@ index dafa8fb..7dec63f 100644
      return failed != 0;
  }
 diff --git a/tests/test_mapper_order.py b/tests/test_mapper_order.py
-index 490a786..3347d7f 100644
+index 490a786..e68b8e3 100644
 --- a/tests/test_mapper_order.py
 +++ b/tests/test_mapper_order.py
-@@ -4,7 +4,7 @@ import subprocess
- import tempfile
- 
- c = Path("devices/pvg_lite.c").read_text()
--code = c[c.index("static void mapper_reset("):c.index("/* Device work no doorbell")]
-+code = c[c.index("static void mapper_reset("):c.index("/* Device work no doorbell")].split("/* Experiment (HV_PVG_VBLANK")[0]
- mock = """
- #include <stdint.h>
- #include <stdatomic.h>
 @@ -13,12 +13,16 @@ mock = """
  typedef int HvPvgMetal;
  typedef struct { int ncpus; } Machine;
@@ -577,3 +1168,27 @@ index 490a786..3347d7f 100644
      puts("PVG: pending unmap, ordered progress and stale completion after reset passed");
  }
  """
+diff --git a/tests/test_session_identity.swift b/tests/test_session_identity.swift
+index d54bd1d..1d80fce 100644
+--- a/tests/test_session_identity.swift
++++ b/tests/test_session_identity.swift
+@@ -2,6 +2,7 @@ import Foundation
+ 
+ // Minimal host dependencies for exercising the real manifest and VM codecs.
+ enum Device {
++    static let duoInner = false
+     static let maxCPUCount = 8, maxEngineCPUs = 8, maxSafeCPUs = 4
+     static let adaptiveGuestRAMMB = 8192, name = "fixture", isPad = true
+     static let marketingName = "Test host", chipName: String? = "test"
+diff --git a/tests/test_virtual_mac_memory.swift b/tests/test_virtual_mac_memory.swift
+index 7235a88..908e4c1 100644
+--- a/tests/test_virtual_mac_memory.swift
++++ b/tests/test_virtual_mac_memory.swift
+@@ -2,6 +2,7 @@ import Darwin
+ import Foundation
+ 
+ enum Device {
++    static let duoInner = false
+     static var maxCPUCount = 8
+     static let maxEngineCPUs = 8
+     static let maxSafeCPUs = 4

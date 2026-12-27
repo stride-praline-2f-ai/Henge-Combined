@@ -491,6 +491,8 @@ jobs:
           grep -F 'HV_GUEST_CPU' "$RUNNER_TEMP/strings"
           grep -F 'Sustained Work' "$RUNNER_TEMP/strings"
           grep -F 'HV_COMPACT' "$RUNNER_TEMP/strings"
+          grep -F "idream.jit.shared28" "$RUNNER_TEMP/strings"
+          grep -F "HV_PVG_ARCHIVE" "$RUNNER_TEMP/strings"
           grep -F 'HV_SHARE_PROBES' "$RUNNER_TEMP/strings"
           grep -F 'HV_BALANCED_BOOST' "$RUNNER_TEMP/strings"
           grep -F 'Sustained CPU' "$RUNNER_TEMP/strings"
