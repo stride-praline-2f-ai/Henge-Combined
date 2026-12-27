@@ -1,0 +1,255 @@
+diff --git a/host/snapshot.c b/host/snapshot.c
+index feaae32..69cfe04 100644
+--- a/host/snapshot.c
++++ b/host/snapshot.c
+@@ -252,6 +252,9 @@ typedef struct Slot {
+     ChunkHdr h;
+     uint8_t *stage; /* the chunk's stored pages, one after another */
+     uint8_t *out;   /* compressed */
++    const uint8_t *raw_source; /* borrowed until synchronous batch write completes */
++    uint8_t *span; /* validated single run on restore, otherwise NULL */
++    int gathered; /* save only */
+     void *scratch;
+ } Slot;
+ 
+@@ -300,15 +303,31 @@ static void chunk_pack(Slot *s, const uint8_t *base, uint64_t size, uint32_t ind
+     size_t raw = (size_t)s->h.stored * PAGE;
+     if (!raw) return;
+     const uint8_t *source=b26_gather(base+from,s->stage,s->h.bitmap,pages,PAGE,s->h.stored);
++    s->gathered = source == s->stage;
+     size_t got = compression_encode_buffer(s->out, CHUNK_BYTES, source, raw, s->scratch, COMPRESSION_LZ4);
+     if (got && got < raw) s->h.bytes = (uint32_t)got;
+     else {
+-        if (source!=s->stage) memcpy(s->stage,source,raw);
++        /* The VM is paused and neither this slot nor RAM can change until dispatch_apply returns. */
++        s->raw_source = source;
+         s->h.raw = 1;
+         s->h.bytes = (uint32_t)raw;
+     }
+ }
+ 
++/* Aggregate on the serial coordinator only. Count bytes that previously
++   crossed staging buffers, never guest content or identifiers. */
++typedef struct CopyStats {
++    uint64_t raw, bypass_raw, bypass_lz4, scattered, empty;
++} CopyStats;
++
++static void log_copies(const char *phase, CopyStats stats) {
++    fprintf(stderr, "hengevm: snapshot: %s raw=%llu MiB raw-copy-avoided=%llu MiB "
++                    "decode-copy-avoided=%llu MiB scattered=%llu MiB empty=%llu chunks\n",
++            phase, (unsigned long long)(stats.raw >> 20), (unsigned long long)(stats.bypass_raw >> 20),
++            (unsigned long long)(stats.bypass_lz4 >> 20), (unsigned long long)(stats.scattered >> 20),
++            (unsigned long long)stats.empty);
++}
++
+ static double pack_secs, write_secs, wait_secs; /* for the log: compressing, writing, and waiting for a batch to be compressed */
+ 
+ static double mono(void) {
+@@ -318,7 +337,7 @@ static double mono(void) {
+ }
+ 
+ /* Chunks are compressed a batch at a time on every core, the next batch while the last one is written. */
+-static int save_ram(W *w, HvRam *ram, uint64_t *stored_pages, int file_backed) {
++static int save_ram(W *w, HvRam *ram, uint64_t *stored_pages, int file_backed, CopyStats *stats) {
+     uint32_t nchunks = (uint32_t)((ram->size + CHUNK_BYTES - 1) / CHUNK_BYTES);
+     RamHdr rh = {ram->pa, ram->size, CHUNK_PAGES, nchunks};
+     w_raw(w, &(SecHdr){TAG('R', 'A', 'M', ' '), 0, sizeof rh}, sizeof(SecHdr));
+@@ -360,12 +379,18 @@ static int save_ram(W *w, HvRam *ram, uint64_t *stored_pages, int file_backed) {
+             at[k] = pos;
+             pos += sizeof sl[k].h + sl[k].h.bytes;
+             *stored_pages += sl[k].h.stored;
++            if (!sl[k].h.stored) stats->empty++;
++            if (sl[k].h.raw) {
++                stats->raw += sl[k].h.bytes;
++                if (sl[k].raw_source != sl[k].stage) stats->bypass_raw += sl[k].h.bytes;
++                else stats->scattered += sl[k].h.bytes;
++            } else if (sl[k].h.stored && sl[k].gathered) stats->scattered += sl[k].h.stored * PAGE;
+         }
+         __block _Atomic int failed = 0;
+         int fd = w->fd;
+         const uint64_t *atp = at;
+         dispatch_apply(n, q, ^(size_t k) {
+-            struct iovec v[2] = {{&sl[k].h, sizeof sl[k].h}, {sl[k].h.raw ? sl[k].stage : sl[k].out, sl[k].h.bytes}};
++            struct iovec v[2] = {{&sl[k].h, sizeof sl[k].h}, {sl[k].h.raw ? (void *)sl[k].raw_source : sl[k].out, sl[k].h.bytes}};
+             size_t want = v[0].iov_len + v[1].iov_len, done = 0;
+             while (done < want) {
+                 ssize_t got = pwritev(fd, v, v[1].iov_len ? 2 : 1, (off_t)(atp[k] + done));
+@@ -393,26 +418,88 @@ static int save_ram(W *w, HvRam *ram, uint64_t *stored_pages, int file_backed) {
+     return w->err ? -1 : 0;
+ }
+ 
+-static int chunk_unpack(Slot *s, uint8_t *base, uint64_t size) {
+-    uint64_t from = (uint64_t)s->h.index * CHUNK_BYTES;
+-    if (from >= size) return -1;
+-    uint32_t pages = (uint32_t)((size - from < CHUNK_BYTES ? size - from : CHUNK_BYTES) / PAGE);
+-    size_t raw = (size_t)s->h.stored * PAGE;
++/* Apple COMPRESSION_LZ4 framing. A full destination alone does not prove
++   the output fit. Check the declared expansion and exact end marker too.
++   This is a length check, not an integrity checksum. */
++static uint32_t frame_u32(const uint8_t *p) {
++    return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
++}
++
++static int frame_fits(const uint8_t *p, size_t len, size_t expected) {
++    while (len >= 4) {
++        if (!memcmp(p, "bv4$", 4)) return len == 4 && !expected;
++        if (len < 8) return 0;
++        size_t plain = frame_u32(p + 4), header, payload;
++        if (!memcmp(p, "bv4-", 4)) {
++            header = 8;
++            payload = plain;
++        } else if (len >= 12 && !memcmp(p, "bv41", 4)) {
++            header = 12;
++            payload = frame_u32(p + 8);
++        } else return 0;
++        if (!plain || !payload || plain > expected || payload > len - header) return 0;
++        expected -= plain;
++        p += header + payload;
++        len -= header + payload;
++    }
++    return 0;
++}
++
++static int present(const ChunkHdr *h, unsigned i) {
++    return (h->bitmap[i / 8] >> (i % 8)) & 1;
++}
++
++/* Read in monotonically increasing chunk order. Validate before directing
++   any input into the fresh VM. The previous batch owns disjoint RAM. */
++static int read_chunk(R *r, Slot *s, uint8_t *base, uint64_t size, uint32_t index) {
++    ChunkHdr *h = &s->h;
++    s->span = NULL;
++    uint64_t from = (uint64_t)index * CHUNK_BYTES;
++    if (from >= size || r_raw(r, h, sizeof *h) || h->index != index || h->raw > 1) return -1;
++    unsigned pages = (unsigned)((size - from < CHUNK_BYTES ? size - from : CHUNK_BYTES) / PAGE);
++    if (h->stored > pages) return -1;
++    unsigned first = CHUNK_PAGES, last = 0, n = 0;
++    for (unsigned i = 0; i < CHUNK_PAGES; ++i) {
++        if (!present(h, i)) continue;
++        if (!n++) first = i;
++        last = i;
++    }
++    if (n != h->stored || (n && last >= pages)) return -1;
++    if (!n) return h->bytes || h->raw ? -1 : 0;
++    size_t raw = n * PAGE;
++    if (!h->bytes || (h->raw ? h->bytes != raw : h->bytes >= raw)) return -1;
++    if (last - first + 1 == n) s->span = base + from + first * PAGE;
++    return r_raw(r, h->raw && s->span ? s->span : s->out, h->bytes);
++}
++
++static int chunk_unpack(Slot *s, uint8_t *base) {
++    const ChunkHdr *h = &s->h;
++    size_t raw = h->stored * PAGE;
++    if (!raw || (h->raw && s->span)) return 0;
+     const uint8_t *src = s->out;
+-    if (!s->h.raw) {
+-        if (compression_decode_buffer(s->stage, CHUNK_BYTES, s->out, s->h.bytes, s->scratch, COMPRESSION_LZ4) != raw) return -1;
++    if (!h->raw) {
++        uint8_t *dst = s->span ? s->span : s->stage;
++        if (!frame_fits(s->out, h->bytes, raw) ||
++            compression_decode_buffer(dst, raw, s->out, h->bytes, s->scratch, COMPRESSION_LZ4) != raw) return -1;
++        if (s->span) return 0;
+         src = s->stage;
+-    } else if (s->h.bytes != raw) return -1;
+-    uint32_t k = 0;
+-    for (uint32_t i = 0; i < pages && k < s->h.stored; i++)
+-        if (s->h.bitmap[i / 8] & (1u << (i % 8))) memcpy(base + from + (uint64_t)i * PAGE, src + (uint64_t)k++ * PAGE, PAGE);
+-    return k == s->h.stored ? 0 : -1;
++    }
++    uint8_t *dst = base + (uint64_t)h->index * CHUNK_BYTES;
++    for (unsigned i = 0; i < CHUNK_PAGES;) {
++        if (!present(h, i)) { ++i; continue; }
++        unsigned start = i++;
++        while (i < CHUNK_PAGES && present(h, i)) ++i;
++        size_t bytes = (i - start) * PAGE;
++        memcpy(dst + start * PAGE, src, bytes);
++        src += bytes;
++    }
++    return 0;
+ }
+ 
+ static double read_secs, unpack_secs; /* for the log: reading, and decompressing alongside */
+ 
+ /* A batch is read while the one before it is decompressed into RAM on the other cores. */
+-static int load_ram(R *r, HvRam *ram) {
++static int load_ram(R *r, HvRam *ram, CopyStats *stats) {
+     RamHdr rh;
+     if (r_section(r, TAG('R', 'A', 'M', ' '), &rh, sizeof rh)) return -1;
+     uint32_t nchunks = (uint32_t)((ram->size + CHUNK_BYTES - 1) / CHUNK_BYTES);
+@@ -435,11 +522,16 @@ static int load_ram(R *r, HvRam *ram) {
+         Slot *sl = set[cur];
+         double t0 = mono();
+         for (uint32_t k = 0; k < n; k++) {
+-            if (r_raw(r, &sl[k].h, sizeof sl[k].h) || sl[k].h.index != first + k || sl[k].h.bytes > CHUNK_BYTES ||
+-                sl[k].h.stored > CHUNK_PAGES || r_raw(r, sl[k].out, sl[k].h.bytes)) {
++            if (read_chunk(r, &sl[k], base, size, first + k)) {
+                 bad = 1;
+                 break;
+             }
++            uint64_t bytes = sl[k].h.stored * PAGE;
++            if (!bytes) stats->empty++;
++            if (sl[k].h.raw) stats->raw += bytes;
++            if (!sl[k].span) stats->scattered += bytes;
++            else if (sl[k].h.raw) stats->bypass_raw += bytes;
++            else stats->bypass_lz4 += bytes;
+         }
+         read_secs += mono() - t0;
+         dispatch_group_wait(unpacking, DISPATCH_TIME_FOREVER); /* the other set is free again */
+@@ -447,7 +539,7 @@ static int load_ram(R *r, HvRam *ram) {
+         dispatch_group_async(unpacking, q, ^{
+             double t1 = mono();
+             dispatch_apply(n, q, ^(size_t k) {
+-                if (sl[k].h.stored && chunk_unpack(&sl[k], base, size)) bad = 1;
++                if (chunk_unpack(&sl[k], base)) bad = 1;
+             });
+             unpacked += mono() - t1;
+         });
+@@ -651,13 +743,15 @@ int hv_snapshot_save(const char *path, const char *ident, char *err, size_t errl
+     }
+     save_devices(&w, b);
+     uint64_t stored = 0;
++    CopyStats stats = {0};
+     pack_secs = write_secs = wait_secs = 0;
+-    for (int i = 0; i < m->nram && !w.err; i++) save_ram(&w, &m->ram[i], &stored, m->ram[i].host == b->ram && b->ram_fd >= 0);
++    for (int i = 0; i < m->nram && !w.err; i++) save_ram(&w, &m->ram[i], &stored, m->ram[i].host == b->ram && b->ram_fd >= 0, &stats);
+     Trailer t = {TAG('E', 'N', 'D', ' '), 0, w.total + sizeof(Trailer)};
+     w_raw(&w, &t, sizeof t);
+     w_flush(&w);
+     free(w.buf);
+     int bad = w.err;
++    double commit_start = mono();
+     if (!bad && fsync(fd) != 0) bad = errno;
+     close(fd);
+     if (!bad && rename(tmp, path) != 0) bad = errno;
+@@ -667,6 +761,9 @@ int hv_snapshot_save(const char *path, const char *ident, char *err, size_t errl
+     }
+     clock_gettime(CLOCK_MONOTONIC, &t1);
+     double secs = (double)(t1.tv_sec - t0.tv_sec) + (double)(t1.tv_nsec - t0.tv_nsec) * 1e-9;
++    double commit_time = mono() - commit_start;
++    log_copies("save", stats);
++    fprintf(stderr, "hengevm: snapshot: final sync, close and rename %.3f s\n", commit_time);
+     fprintf(stderr, "hengevm: snapshot: saved %d CPUs and %llu MB of RAM (%llu pages with data) in %llu MB, %.2f s "
+                     "(compressing %.2f s alongside writing %.2f s; %.2f s waiting for compression)\n", ncpus, (unsigned long long)(b->ram_size >> 20),
+             (unsigned long long)stored, (unsigned long long)(t.total >> 20), secs, pack_secs, write_secs, wait_secs);
+@@ -744,8 +841,11 @@ int hv_snapshot_restore(const char *path, const char *ident, char *err, size_t e
+     void *display = NULL;
+     uint64_t display_len = 0;
+     if (!bad) bad = load_devices(&r, b, &display, &display_len);
++    CopyStats stats = {0};
+     read_secs = unpack_secs = 0;
+-    for (int i = 0; i < m->nram && !bad; i++) bad = load_ram(&r, &m->ram[i]);
++    double ram_start = mono();
++    for (int i = 0; i < m->nram && !bad; i++) bad = load_ram(&r, &m->ram[i], &stats);
++    double ram_time = mono() - ram_start;
+     Trailer t;
+     if (!bad) bad = r_raw(&r, &t, sizeof t) || t.tag != TAG('E', 'N', 'D', ' ');
+     free(r.buf);
+@@ -763,6 +863,8 @@ int hv_snapshot_restore(const char *path, const char *ident, char *err, size_t e
+     hv_gicv3_update(b->gic);
+     if (b->snd) hv_virtio_snd_resume(b->snd);
+     clock_gettime(CLOCK_MONOTONIC, &t1);
++    log_copies("restore", stats);
++    fprintf(stderr, "hengevm: snapshot: restore RAM wall %.3f s, outside reader %.3f s\n", ram_time, ram_time - read_secs);
+     fprintf(stderr, "hengevm: snapshot: restored a Mac saved %lld s ago, in %.2f s (reading RAM %.2f s, decompressing %.2f s alongside)\n",
+             (long long)(time(NULL) - h.saved_at), (double)(t1.tv_sec - t0.tv_sec) + (double)(t1.tv_nsec - t0.tv_nsec) * 1e-9,
+             read_secs, unpack_secs);

@@ -1,0 +1,30 @@
+name: Snapshot RAM synthetic comparison
+on:
+  push:
+    branches: [codex/idream-b28-ram-lab]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: overlay
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          repository: JacobSalih/iDream
+          ref: ce54699322b49cb532c6ab3801e3179d02cc35b4
+          path: engine
+          persist-credentials: false
+      - name: Compare synthetic saved RAM chunks with Apple Compression
+        working-directory: engine
+        run: |
+          set -euo pipefail
+          uname -m
+          git apply --include=host/pack26.h --include=host/snapshot.c ../overlay/motion26.patch
+          python3 ../overlay/ram-lab/run.py .
+          python3 ../overlay/ram-lab/run_pipeline.py .
