@@ -140,5 +140,23 @@ int main(void){
         for(int i=0;i<4;i++){qsort(results[i],41,sizeof(double),compare);printf(" %8.2f",results[i][20]);}puts("");
     }
     puts("PASS 107 byte comparisons and round trips, 7 small-buffer file reads, 10 invalid chunks and frame boundary checks");
+#if HV_SNAPSHOT_SAMPLE_RAW
+    /* Counterexample to the size assumption. Only sampled pages have noise. */
+    memset(src,9,CHUNK_BYTES);
+    for (unsigned i=0;i<8;i++) {
+        size_t page=i*32+((i*17)&31);
+        uint32_t *q=(uint32_t*)(src+page*PAGE);
+        for (unsigned j=0;j<PAGE/4;j++)q[j]=rnd();
+    }
+    original_pack(&a,src,CHUNK_BYTES,0,0);
+    chunk_pack(&b,src,CHUNK_BYTES,0,0);
+    printf("RAMLAB adversarial old %u new %u bytes\n",a.h.bytes,b.h.bytes);
+    assert(!a.h.raw && b.h.raw);
+    memcpy(wire,&b.h,sizeof b.h);memcpy(wire+sizeof b.h,b.raw_source,b.h.bytes);
+    size_t n=sizeof b.h+b.h.bytes;
+    R r={.fd=-1,.buf=wire,.len=n,.cap=n};
+    memset(dst,0,CHUNK_BYTES);
+    assert(!load(1,&r,&c,dst,CHUNK_BYTES,0)&&!memcmp(src,dst,CHUNK_BYTES));
+#endif
     free(src);free(dst);free(wire);release(a);release(b);release(c);
 }
