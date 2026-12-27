@@ -1,5 +1,7 @@
 # Henge Combined Ultimate
 
+**Build 277 development branch** · [Remote standby setup](release/REMOTE.md) · [Xcode build and tests](https://github.com/stride-praline-2f-ai/Henge-Combined/actions/runs/52176498675). The build 276 download below predates timed Remote standby.
+
 **[Download Build 276 · Henge-Combined-Ultimate.ipa](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/download/idream-0.0.3-session-276/Henge-Combined-Ultimate.ipa)** · [Prerelease, source and checksums](https://github.com/stride-praline-2f-ai/Henge-Combined/releases/tag/idream-0.0.3-session-276) · [Test results](DEVELOPMENT_STATUS.md)
 
 [Automatic diagnostics](release/DIAGNOSTICS.md) · [Upgrade guide and limits](release/IDREAM.md) · [Earlier changes in 231](release/BUILD-231.md) · [Original 28-item audit](review/combined230/remaining.md)
@@ -68,13 +70,13 @@ A Mac running on a phone uses the current viewport at startup. If the phone is a
 
 **Before updating**, resume an old save in its original build, shut down macOS normally and back up its disk and auxiliary storage. Install the same new IPA on both devices. Only the iPad needs the Mac and JIT. Create a fresh save in the new version.
 
-1. **On iPad** open **Settings → Henge Remote → Host**. Choose **Create Pairing Key**. Turn on **Reopen Saved Mac on Activation** and **Save & Close After Disconnect** for unattended use. The black screen and guest audio are separate options. Leave the network field empty on both devices for Wi-Fi.
+1. **On iPad** open **Settings → Henge Remote → Host**. Choose **Create Pairing Key**. For build 277 turn on **Save & Close After Disconnect** and **Stay Available After Saving**. Leave the iPad plugged in with Henge in the foreground. The black screen and guest audio are separate options. Leave the network field empty on both devices for Wi-Fi.
 2. **On the phone** choose **Settings → Henge Remote → Client**, enter the 32-character key, tap **Save Pairing Key** and turn on **Connect on Activation**. Anyone with that key can view and control any Mac run on this host. Keep it private. **Replace Key** on the iPad revokes it.
 3. **Test locally first.** Run the Mac on the iPad and tap **Remote** on the phone. Allow Local Network access. Use the same Wi-Fi network without client isolation. Tap to click, hold to drag, use two fingers to scroll or right-click. Tap the laptop icon for a trackpad below the picture. The keyboard button shows the software keyboard. Physical keyboard keys use HID codes.
-4. **Use your Focus automation.** Keep Share Across Devices enabled. On iPad, set the personal automation for turning on your chosen Focus to run immediately and open iDream. On the phone, use **Set Focus → On** followed by **Open App → iDream**. Start with the Focus off and switch it off before the next wake. The app does not change Focus. The iPad must have power, network, working JIT and permission to open the app. iPadOS controls whether an unlock is required.
-5. **Disconnect** with ×. With automatic saving enabled, the iPad allows 60 seconds to reconnect. A Mac reopened automatically also has a 150-second first-connection timeout. Tap **Keep Open** to cancel a countdown. After a successful save, iPadOS can use its normal Auto-Lock timer. Set a finite Auto-Lock interval. Keep the host app active through the save. A failure may require attention on the iPad.
+4. **Choose a timer.** Build 277 defaults to three minutes. Change it on the iPad or with the timer button on the connected phone. Closing the viewer or switching apps starts the countdown once the host detects the disconnect. Reconnecting before expiry cancels it.
+5. **Return to your Mac.** After a verified timed save the iPad frees the VM and waits for a paired device. Open Henge on the phone to restore that same Mac. A phone that returns during a save waits for it to finish. This mode needs no Focus automation.
 
-Local mode is the default. The host stays in the foreground during streaming. Double-tap a blacked-out iPad to reveal it. **Stop** ends hosting for this VM run until manually restarted in Details. Blackout provides no physical access protection. A switched-off iPad cannot receive Focus. This design needs no idle streaming server after Save & Close.
+Local mode is the default. Double-tap a blacked-out iPad to reveal it. **Stop Hosting** exits standby. The iPad is awake and unlocked even when blacked out. Keep it physically secure. A locked, backgrounded or powered-off iPad cannot be woken by this listener.
 
 For privacy, network limits, thermal policy and troubleshooting, see the [Remote notes](release/REMOTE.md).
 

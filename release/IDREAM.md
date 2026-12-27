@@ -68,10 +68,10 @@ A Mac running on a phone uses the current viewport at startup. If the phone is a
 
 ## Optional Henge Remote
 
-1. Install the same IPA on both devices. On iPad, open Settings → Henge Remote → Host. Create a private pairing key. Enable Reopen Saved Mac on Activation and Save & Close After Disconnect. Enable the black screen or guest audio if desired. Only the host needs JIT.
+1. Install the same IPA on both devices. On iPad, open Settings → Henge Remote → Host. Create a private pairing key. In build 277 enable Save & Close After Disconnect and Stay Available After Saving. Enable the black screen or guest audio if desired. Only the host needs JIT.
 2. On the phone, select Client, enter the key and enable Connect on Activation. Allow Local Network access. Use the same Wi-Fi with the network fields blank. Tap Remote while the Mac is running to test pairing.
-3. Save a fresh Mac with Details → Save & Close. Keep your existing iPad automation that opens iDream when your shared Focus turns on. On the phone, turn that Focus on and open iDream. Switch Focus off before triggering again.
-4. Disconnect with ×. With automatic saving enabled, the host allows 60 seconds for reconnection or 150 seconds after automatic reopen without a viewer. The iPad must stay active during streaming and saving. Normal Auto-Lock can resume after saving. A powered-off iPad cannot wake this way.
+3. Set the timer on the host or use the timer button on a connected phone. The default is 180 seconds. Leave the host plugged in and Henge active. Disconnect with × or switch away on the phone. Come back before expiry to cancel the countdown.
+4. After expiry, let the host save and close the Mac. Open Henge on the paired phone to restore it automatically. Double-tap a blacked-out host and tap Stop Hosting to exit standby. Manual saves and battery or heat shutdowns do not enter standby.
 
 Remote is experimental. The ARM64 checks cover authentication, encrypted loopback, input bounds, audio, HEVC packet handling and decoding, launch decisions and VM state transitions. Physical-device wake, JIT, end-to-end streaming, colour, Safari, battery and thermals on this build remain unverified. The optional private VPN mode needs a pre-existing network.
 
