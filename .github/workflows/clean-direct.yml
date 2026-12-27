@@ -207,6 +207,7 @@ jobs:
           swiftc -parse-as-library ios/Henge/NativeIsland.swift tests/test_native_island.swift -o "$RUNNER_TEMP/island-config"
           "$RUNNER_TEMP/island-config"
           python3 tests/test_mapper_order.py
+          python3 tests/test_audio28.py
           cc -std=c11 -Idevices -Wall -Wextra -Werror tests/test_surface_pages.c -o "$RUNNER_TEMP/surfaces"
           "$RUNNER_TEMP/surfaces"
           swiftc -parse-as-library ios/Henge/HardwareShortcutMapper.swift tests/test_hardware_shortcuts.swift -o "$RUNNER_TEMP/shortcuts"
@@ -265,7 +266,12 @@ jobs:
           ulimit -s 65520
           make -j3 build/test_mem build/test_mmu build/test_jit build/test_exc
           for t in test_mmu test_mem test_jit test_exc; do build/$t > "$RUNNER_TEMP/patched-$t.log" || { tail -80 "$RUNNER_TEMP/patched-$t.log"; exit 1; }; tail -2 "$RUNNER_TEMP/patched-$t.log"; done
-          make test-engine-tuning test-sill-controls test-jit-advice
+          make test-engine-tuning test-sill-controls test-jit-advice test-physical-mouse
+          for compact in 0 1; do
+            HV_COMPACT=$compact HV_TLBT=1 build/test_jit | tee "$RUNNER_TEMP/placement-$compact.log"
+            grep -E "^JIT28 shared=$compact placements=[1-9]" "$RUNNER_TEMP/placement-$compact.log"
+          done
+          grep '^JIT28 ' "$RUNNER_TEMP"/placement-{0,1}.log > ../output/placement28.txt
           swiftc -parse-as-library ios/HengeJITHelper/RemotePairingChoice.swift tests/test_remote_pairing_choice.swift -o build/local-pairing
           build/local-pairing
           make -j3 build/test_engine_bounds
@@ -578,6 +584,8 @@ jobs:
             build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/ames-graphics.patch
             build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/ames-services.patch
             build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/adapt28.patch
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/Oliver-Ames.md
+            build-${{ github.run_id }}-${{ github.run_attempt }}/output/placement28.txt
             build-${{ github.run_id }}-${{ github.run_attempt }}/output/pairs27.csv
             build-${{ github.run_id }}-${{ github.run_attempt }}/output/oled-metal.txt
             build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/cpu-policy.c
@@ -681,6 +689,7 @@ jobs:
           swiftc -parse-as-library ios/Henge/NativeIsland.swift tests/test_native_island.swift -o "$RUNNER_TEMP/island-config"
           "$RUNNER_TEMP/island-config"
           python3 tests/test_mapper_order.py
+          python3 tests/test_audio28.py
           cc -std=c11 -Idevices -Wall -Wextra -Werror tests/test_surface_pages.c -o "$RUNNER_TEMP/surfaces"
           "$RUNNER_TEMP/surfaces"
           swiftc -parse-as-library ios/Henge/HardwareShortcutMapper.swift tests/test_hardware_shortcuts.swift -o "$RUNNER_TEMP/shortcuts"

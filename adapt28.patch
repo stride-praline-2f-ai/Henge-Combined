@@ -14,6 +14,131 @@ index 300f3a1..49b6f84 100644
              d->skipped++;
              return;
          }
+diff --git a/core/machine.c b/core/machine.c
+index 1fbaf29..98644b8 100644
+--- a/core/machine.c
++++ b/core/machine.c
+@@ -65,6 +65,11 @@ int hv_knob_set(HvMachine *m, const char *name, int value) {
+ }
+ 
+ int hv_machine_init(HvMachine *m, size_t jit_bytes) {
++    /* The host tests open their own region, the app attaches one. Exercise
++       the same translator switches without resetting test-specific knobs. */
++    hv_knob[HV_K_COMPACT] = getenv("HV_COMPACT") ? atoi(getenv("HV_COMPACT")) : 0;
++    if (getenv("HV_K2")) hv_knob[HV_K_TEST2] = atoi(getenv("HV_K2"));
++    if (getenv("HV_GROUPS")) hv_knob[HV_K_GROUPS] = atoi(getenv("HV_GROUPS"));
+     memset(m, 0, sizeof *m);
+     if (hv_jit_region_open(&m->jit, jit_bytes) != 0) return -1;
+     return init_rest(m);
+diff --git a/core/sysreg.c b/core/sysreg.c
+index db5d616..35e657e 100644
+--- a/core/sysreg.c
++++ b/core/sysreg.c
+@@ -21,10 +21,10 @@
+ #define ID_AA64MMFR0 0x0000000000100025ull /* 48-bit PA, 16-bit ASID, 4K/16K/64K granules */
+ #define ID_AA64MMFR1 0x0000000000111000ull /* HPDS, LOR, PAN */
+ #define ID_AA64DFR0  0x0000000000000006ull /* Armv8 debug, no PMU */
+-#define MIDR         0x611f0220ull         /* Apple; a configuration constant for now */
+-#define CTR_EL0      0x9444c004ull         /* 64-byte lines, PIPT I-cache, IDC */
++#define MIDR         HV_MIDR28         /* Apple; a configuration constant for now */
++#define CTR_EL0      HV_CTR28         /* 64-byte lines, PIPT I-cache, IDC */
+ #define CLIDR        0x0a200023ull         /* L1 split, L2 unified */
+-#define CNTFRQ       24000000ull
++#define CNTFRQ       HV_CNTFRQ28
+ 
+ static uint64_t counter(void) {
+     return mach_absolute_time(); /* 24 MHz on Apple silicon */
+@@ -109,7 +109,7 @@ static int read_reg(HvCpu *cpu, uint32_t reg, uint64_t *v) {
+     case R(3, 3, 13, 0, 3): *v = cpu->tpidrro_el0; return 0;
+     case R(3, 0, 14, 1, 0): *v = cpu->cntkctl_el1; return 0;
+     case R(2, 0, 0, 2, 2): *v = cpu->mdscr_el1; return 0;
+-    case R(2, 0, 1, 1, 4): *v = 0x8; return 0;                           /* OSLSR_EL1: OS lock implemented, unlocked */
++    case R(2, 0, 1, 1, 4): *v = HV_OSLSR28; return 0;                    /* OSLSR_EL1: OS lock implemented, unlocked */
+     case R(3, 2, 0, 0, 0): *v = cpu->csselr_el1; return 0;
+ 
+     /* Identification */
+@@ -123,7 +123,7 @@ static int read_reg(HvCpu *cpu, uint32_t reg, uint64_t *v) {
+     case R(3, 0, 0, 7, 0): *v = ID_AA64MMFR0; return 0;
+     case R(3, 0, 0, 7, 1): *v = ID_AA64MMFR1; return 0;
+     case R(3, 3, 0, 0, 1): *v = CTR_EL0; return 0;
+-    case R(3, 3, 0, 0, 7): *v = 4; return 0;                             /* DCZID: 64-byte DC ZVA */
++    case R(3, 3, 0, 0, 7): *v = HV_DCZID28; return 0;                    /* DCZID: 64-byte DC ZVA */
+     case R(3, 1, 0, 0, 1): *v = CLIDR; return 0;
+     case R(3, 1, 0, 0, 7): *v = 0; return 0;                             /* AIDR */
+     case R(3, 1, 0, 0, 0):                                               /* CCSIDR for CSSELR's level */
+diff --git a/core/sysreg.h b/core/sysreg.h
+index aa7307f..766f5ea 100644
+--- a/core/sysreg.h
++++ b/core/sysreg.h
+@@ -5,6 +5,13 @@
+ 
+ #include "cpu.h"
+ 
++/* Single source of truth for the helper and translated constant reads. */
++#define HV_MIDR28 0x611f0220ull
++#define HV_CTR28 0x9444c004ull
++#define HV_CNTFRQ28 24000000ull
++#define HV_OSLSR28 8ull
++#define HV_DCZID28 4ull
++
+ /* MRS, MSR (register and immediate), and SYS (DC, IC, TLBI, AT).
+    Each returns 1 if the block must leave. */
+ int hv_sysreg_mrs(HvCpu *cpu, uint32_t insn, uint64_t pc);
+diff --git a/core/translate.c b/core/translate.c
+index c6a548f..e0f6650 100644
+--- a/core/translate.c
++++ b/core/translate.c
+@@ -8,6 +8,7 @@
+ #include "memop.h"
+ #include "mmu.h"
+ #include "operands.h"
++#include "sysreg.h"
+ 
+ /* A block has two parts. The hot part is the code that runs every time: the translated
+    instructions. The cold part is what hardly ever does: exits not chained yet, memory slow
+@@ -1663,6 +1664,21 @@ static int translate_sysreg_inline(Emit *e, uint32_t insn, uint64_t pc) {
+     int el1 = (e->flags & HV_BLOCK_EL1) != 0, spx = (e->flags & HV_BLOCK_SPX) != 0;
+     int fp_ok = !(e->flags & HV_BLOCK_FPOFF);
+     switch (reg) {
++    /* #175/#186. EL0 CTR and CNTFRQ depend on current access bits. Leave
++       those reads and every write to the checked helper. No HvCpu relocation. */
++    case SR(3, 3, 0, 0, 7):
++        if (!read) return 0;
++        put_const_to(e, rt, HV_DCZID28);
++        return 1;
++    case SR(3, 0, 0, 0, 0):
++    case SR(2, 0, 1, 1, 4):
++    case SR(3, 3, 0, 0, 1):
++    case SR(3, 3, 14, 0, 0):
++        if (!read || !el1) return 0;
++        put_const_to(e, rt, reg == SR(3, 0, 0, 0, 0) ? HV_MIDR28 :
++                            reg == SR(2, 0, 1, 1, 4) ? HV_OSLSR28 :
++                            reg == SR(3, 3, 0, 0, 1) ? HV_CTR28 : HV_CNTFRQ28);
++        return 1;
+     case SR(3, 3, 14, 0, 2): /* CNTVCT_EL0 */
+     case SR(3, 3, 14, 0, 6): /* CNTVCTSS_EL0 */
+     case SR(3, 3, 14, 0, 1): /* CNTPCT_EL0 */
+@@ -2349,7 +2365,10 @@ static int chunk_take(HvMachine *m, uint32_t hot, uint32_t cold, uint32_t **hot_
+         (size_t)(chunk.cold - chunk.hot) < (size_t)hot + cold) {
+         size_t want = JIT_CHUNK_WORDS;
+         if (want > m->jit.capacity) want = m->jit.capacity;
+-        size_t needed = (size_t)hot + cold + (m->share_probes ? PROBE_BANK : 0) + (E.nisl ? ISLAND_WORDS : 0);
++        /* A first block with no miss path can be followed by one that needs
++           the thunks. Reserve them up front instead of abandoning the chunk. */
++        int reserve_islands = E.nisl || compact(&E);
++        size_t needed = (size_t)hot + cold + (m->share_probes ? PROBE_BANK : 0) + (reserve_islands ? ISLAND_WORDS : 0);
+         if (needed > want) return -1;
+         uint32_t *p = hv_jit_reserve(&m->jit, want);
+         if (!p) {
+@@ -2359,7 +2378,7 @@ static int chunk_take(HvMachine *m, uint32_t hot, uint32_t cold, uint32_t **hot_
+         chunk.m = m, chunk.instance_id = m->instance_id, chunk.gen = gen;
+         chunk.hot = p, chunk.cold = p + ((want + 1) & ~(size_t)1);
+         chunk.islands = NULL;
+-        if (E.nisl) {
++        if (reserve_islands) {
+             chunk.islands = p;
+             hv_jit_write(&m->jit, p, islands, sizeof islands);
+             hv_jit_finish(&m->jit, p, ISLAND_WORDS);
 diff --git a/devices/pvg_lite.c b/devices/pvg_lite.c
 index c01d8b5..fdd7e90 100644
 --- a/devices/pvg_lite.c
@@ -660,6 +785,67 @@ index 20aad5e..a42effa 100644
  int hv_disk_flush(HvDisk *d);
  /* A lifecycle boundary always requests a file sync, regardless of the guest's flush policy. */
  int hv_disk_sync(HvDisk *d);
+diff --git a/host/dt_fixup.c b/host/dt_fixup.c
+index 079192b..5d3254e 100644
+--- a/host/dt_fixup.c
++++ b/host/dt_fixup.c
+@@ -294,6 +294,12 @@ static int apply_panel_field(const char *name, uint8_t *data, uint32_t size,
+             }
+             return 1;
+         }
++        int override = panel_override28(getenv("HV_ADT_PATCH"), name, data, size);
++        if (override >= 0) {
++            if (!strcmp(name,"partially-occluded-display")) panel_note(8);
++            *changed += override;
++            return 1;
++        }
+         uint32_t bits = 0;
+         int n = panel_product(name,data,size,&bits);
+         panel_note(bits);
+@@ -312,7 +318,8 @@ static uint64_t adt_walk(uint8_t *p, uint64_t avail, int depth, int *changed, in
+     uint64_t off = 8;
+     for (uint32_t i = 0; i < nprop; i++) {
+         if (off + 36 > avail) return 0;
+-        const char *name = (const char *)(p + off);
++        char name[32];
++        memcpy(name, p + off, sizeof name);
+         uint32_t size = le32(p + off + 32) & 0x7fffffff;
+         off += 36;
+         if (size > avail - off) return 0;
+diff --git a/host/native_island.h b/host/native_island.h
+index 79d53da..da514a9 100644
+--- a/host/native_island.h
++++ b/host/native_island.h
+@@ -35,6 +35,29 @@ static inline int panel_compatible(uint8_t *data, uint32_t size) {
+     return 1;
+ }
+ 
++/* Restricted form of #174 for existing 32-bit display properties in /product.
++   Do not grow the tree or touch firmware headers while the guest is using it. */
++static inline int panel_override28(const char *spec, const char *name, uint8_t *data, uint32_t len) {
++    if (!spec || len != 4 || strncmp(spec, "product/", 8)) return -1;
++    uint32_t limit = 1;
++    if (!strcmp(name,"display-corner-radius")) limit = 512;
++    else if (strcmp(name,"partially-occluded-display") && strcmp(name,"has-round-cornered-mac-display") &&
++             strcmp(name,"oled-display")) return -1;
++    size_t n = strlen(name);
++    if (strncmp(spec + 8, name, n) || spec[8+n] != '=') return -1;
++    const char *digits = spec + 9 + n;
++    if (!*digits) return -1;
++    uint32_t value = 0;
++    for (; *digits; ++digits) {
++        if (*digits < '0' || *digits > '9') return -1;
++        value = value * 10 + (uint32_t)(*digits - '0');
++        if (value > limit) return -1;
++    }
++    if (!memcmp(data, &value, 4)) return 0;
++    memcpy(data, &value, 4);
++    return 1;
++}
++
+ /* Mark the properties actually present, including those already correct. */
+ static inline int panel_product(const char *name, uint8_t *data, uint32_t len, uint32_t *seen) {
+     static const struct { const char *key; uint32_t flag, size, words[5]; } fields[] = {
 diff --git a/ios/Henge/EngineTuning.swift b/ios/Henge/EngineTuning.swift
 index a72c558..b881d62 100644
 --- a/ios/Henge/EngineTuning.swift
@@ -673,7 +859,7 @@ index a72c558..b881d62 100644
          env["HV_COMPACT25"] = compact ? "1" : "0"
          env["HV_ADAPTIVE_HEAT"] = adaptive ? "1" : "0"
 diff --git a/ios/Henge/Hardware.swift b/ios/Henge/Hardware.swift
-index 9a4296c..7934d25 100644
+index 9a4296c..e7db09f 100644
 --- a/ios/Henge/Hardware.swift
 +++ b/ios/Henge/Hardware.swift
 @@ -7,11 +7,24 @@ enum Device {
@@ -713,6 +899,82 @@ index 9a4296c..7934d25 100644
          return (Int(max(n.width, n.height)) / 8 * 8, Int(min(n.width, n.height)) / 8 * 8)
      }
      static var retinaMM: (width: Int, height: Int) {
+@@ -258,9 +273,50 @@ final class HardwareMouse {
+     private var suppressedDuplicateLeft = false
+     private var pendingReleaseTimers: [Int32: Timer] = [:]
+ 
++    private var vendorChannels = Set<UUID>()
++    private var vendorEnabled = false
++    func setVendorEnabled(_ on: Bool) {
++        if vendorEnabled == on { return }
++        vendorEnabled = on
++        if on { VendorMice.shared.start() }
++        else {
++            VendorMice.shared.stop()
++            vendorChannels.removeAll()
++            releaseButtons()
++        }
++    }
++    func vendorChannel(_ id: UUID, open: Bool) {
++        DispatchQueue.main.async { [weak self] in
++            guard let self, self.vendorEnabled else { return }
++            self.releaseButtons()
++            if open { self.vendorChannels.insert(id) } else { self.vendorChannels.remove(id) }
++        }
++    }
++    func vendorMoved(_ dx: Int32, _ dy: Int32) {
++        DispatchQueue.main.async { [weak self] in
++            guard let self, !self.vendorChannels.isEmpty else { return }
++            self.moved(Float(dx), -Float(dy))
++        }
++    }
++    func vendorButton(_ bit: UInt32, _ pressed: Bool) {
++        DispatchQueue.main.async { [weak self] in
++            guard let self, !self.vendorChannels.isEmpty, bit < 3 else { return }
++            self.button(Int32(bit), pressed)
++        }
++    }
++    func vendorScrolled(wheel: Int32, pan: Int32) {
++        DispatchQueue.main.async { [weak self] in
++            guard let self, !self.vendorChannels.isEmpty else { return }
++            self.lastScrollX = 0
++            self.lastScrollY = 0
++            self.scrolled(Float(pan), Float(wheel))
++        }
++    }
+     func start(scrollSpeed: Double) {
+         guard session.start(scrollSpeed: scrollSpeed) else { return }
+         let defaults = UserDefaults.standard
++        HengeLog.log("input", "GameController mice=\(GCMouse.mice().count), AssistiveTouch=\(UIAccessibility.isAssistiveTouchRunning)")
++        setVendorEnabled(defaults.bool(forKey: "idream.logitech28"))
+         speed = defaults.object(forKey: Self.speedKey) == nil ? 1 : Float(defaults.double(forKey: Self.speedKey))
+         releaseButtons()
+         let swapButtons = defaults.bool(forKey: PhysicalMouseButtons.swapKey)
+@@ -297,6 +353,7 @@ final class HardwareMouse {
+     }
+ 
+     func stop() {
++        setVendorEnabled(false)
+         guard session.stop() else { return }
+         PointerLock.set(false)
+         discardPendingMoves()
+@@ -337,11 +394,11 @@ final class HardwareMouse {
+         mice.append(mouse)
+         mouse.handlerQueue = .main
+         HengeLog.log("input", "mouse: \(mouse.vendorName ?? "?"), right button \(input.rightButton != nil), middle \(input.middleButton != nil)")
+-        input.mouseMovedHandler = { [weak self] _, dx, dy in self?.moved(dx, dy) }
+-        input.leftButton.pressedChangedHandler = { [weak self] _, _, pressed in self?.button(0, pressed) }
+-        input.rightButton?.pressedChangedHandler = { [weak self] _, _, pressed in self?.button(1, pressed) }
+-        input.middleButton?.pressedChangedHandler = { [weak self] _, _, pressed in self?.button(2, pressed) }
+-        input.scroll.valueChangedHandler = { [weak self] _, xValue, yValue in self?.scrolled(xValue, yValue) }
++        input.mouseMovedHandler = { [weak self] _, dx, dy in guard let self, self.vendorChannels.isEmpty else { return }; self.moved(dx, dy) }
++        input.leftButton.pressedChangedHandler = { [weak self] _, _, pressed in guard let self, self.vendorChannels.isEmpty else { return }; self.button(0, pressed) }
++        input.rightButton?.pressedChangedHandler = { [weak self] _, _, pressed in guard let self, self.vendorChannels.isEmpty else { return }; self.button(1, pressed) }
++        input.middleButton?.pressedChangedHandler = { [weak self] _, _, pressed in guard let self, self.vendorChannels.isEmpty else { return }; self.button(2, pressed) }
++        input.scroll.valueChangedHandler = { [weak self] _, xValue, yValue in guard let self, self.vendorChannels.isEmpty else { return }; self.scrolled(xValue, yValue) }
+     }
+ 
+     /// GameController's Y runs upward. Deliver deltas directly without buffering or smoothing lag.
 diff --git a/ios/Henge/HengeApp.swift b/ios/Henge/HengeApp.swift
 index c10fcfe..3a883b1 100644
 --- a/ios/Henge/HengeApp.swift
@@ -852,6 +1114,19 @@ index f2d1881..d89cc46 100644
 +        return keys.isEmpty ? nil : keys.contains("TXM")
 +    }
 +}
+diff --git a/ios/Henge/Info.plist b/ios/Henge/Info.plist
+index 7756988..ff12bcc 100644
+--- a/ios/Henge/Info.plist
++++ b/ios/Henge/Info.plist
+@@ -2,6 +2,8 @@
+ <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+ <plist version="1.0">
+ <dict>
++	<key>NSBluetoothAlwaysUsageDescription</key>
++	<string>Use your connected Logitech mouse to control the virtual Mac when you turn on mouse support.</string>
+ 	<key>BGTaskSchedulerPermittedIdentifiers</key>
+ 	<array>
+ 		<string>$(PRODUCT_BUNDLE_IDENTIFIER).pairing.*</string>
 diff --git a/ios/Henge/InstallView.swift b/ios/Henge/InstallView.swift
 index e746d30..bd12316 100644
 --- a/ios/Henge/InstallView.swift
@@ -951,6 +1226,457 @@ index 3bfd3d7..f655ccf 100644
                                  Toggle(L10n.text("Retina High Resolution"), isOn: Binding(get: { mac.isRetina }, set: { mac.retina = $0; save() }))
                                      .font(.system(size: 16))
                                      .disabled(machines.deleting != nil || machines.moving != nil || machines.resizing != nil)
+diff --git a/ios/Henge/MouseBluetooth.swift b/ios/Henge/MouseBluetooth.swift
+new file mode 100644
+index 0000000..09d111e
+--- /dev/null
++++ b/ios/Henge/MouseBluetooth.swift
+@@ -0,0 +1,445 @@
++import CoreBluetooth
++import Foundation
++import UIKit
++
++/// Oliver Ames #191. Limit discovery to the Logitech service on a connected mouse.
++final class VendorMice: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
++    static let shared = VendorMice()
++
++    static let logitechService = CBUUID(string: "00010000-0000-1000-8000-011F2000046D")
++    static let logitechReport = CBUUID(string: "00010001-0000-1000-8000-011F2000046D")
++    private static let lookups = [logitechService]
++
++    private let queue = DispatchQueue(label: "henge.mouse.bt", qos: .userInteractive)
++    private var central: CBCentralManager?
++    // The rest is the queue's.
++    private var wanted = false, suspended = false
++    private var onExternalDisplay = false
++    private var known: [UUID: CBPeripheral] = [:]
++    private var drivers: [UUID: HIDPPMouse] = [:]
++    private var observers: [NSObjectProtocol] = []
++
++    func start() {
++        queue.async { [self] in
++            wanted = true
++            suspended = false
++            if central == nil {
++                central = CBCentralManager(delegate: self, queue: queue)
++            } else {
++                scan()
++            }
++        }
++        // A diverted mouse does nothing for iOS, so hand it back whenever Henge leaves the screen.
++        DispatchQueue.main.async { [self] in
++            guard observers.isEmpty else { return }
++            let center = NotificationCenter.default
++            observers.append(center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: nil) { [weak self] _ in
++                self?.suspend()
++            })
++            observers.append(center.addObserver(forName: UIApplication.willTerminateNotification, object: nil, queue: nil) { [weak self] _ in
++                self?.suspend()
++            })
++            observers.append(center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: nil) { [weak self] _ in
++                self?.resume()
++            })
++        }
++    }
++
++    /// Hands every mouse back to iOS and lets go of it.
++    func stop() {
++        queue.sync {
++            wanted = false
++            releaseAll()
++        }
++        DispatchQueue.main.async { [self] in
++            observers.forEach(NotificationCenter.default.removeObserver)
++            observers.removeAll()
++        }
++    }
++
++    func setExternalDisplay(_ on: Bool) {
++        queue.async { [self] in onExternalDisplay = on }
++    }
++
++    private func suspend() {
++        // When presenting on an external display, locking the phone screen triggers didEnterBackground on the
++        // phone scene while the external monitor stays live; keep the BLE mouse connected for the Mac.
++        // Synchronous, so the writes are queued before the app is suspended. If iOS kills Henge before they go
++        // out, turning the mouse off and on hands it back, since none of the diversion is persistent.
++        queue.sync { if wanted && !onExternalDisplay { suspended = true; releaseAll() } }
++    }
++
++    private func resume() {
++        queue.async { [self] in if wanted { suspended = false; scan() } }
++    }
++
++    private func releaseAll() {
++        for driver in drivers.values { driver.restore() }
++        drivers.removeAll()
++        for p in known.values { central?.cancelPeripheralConnection(p) }
++        known.removeAll()
++        DispatchQueue.main.async { HardwareMouse.shared.releaseButtons() }
++    }
++
++    private func scan() {
++        guard let central, central.state == .poweredOn, wanted, !suspended, known.isEmpty else { return }
++        for service in Self.lookups {
++            for p in central.retrieveConnectedPeripherals(withServices: [service]) where known[p.identifier] == nil {
++                known[p.identifier] = p
++                p.delegate = self
++                central.connect(p)
++                return
++            }
++        }
++    }
++
++    func centralManagerDidUpdateState(_ central: CBCentralManager) {
++        if central.state == .poweredOn { scan() } else {
++            for driver in drivers.values { driver.cancelPending() }
++            for id in drivers.keys { HardwareMouse.shared.vendorChannel(id, open: false) }
++            drivers.removeAll()
++            known.removeAll()
++            DispatchQueue.main.async { HardwareMouse.shared.releaseButtons() }
++        }
++    }
++
++    func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
++        guard wanted, !suspended, known[peripheral.identifier] === peripheral else {
++            central.cancelPeripheralConnection(peripheral)
++            return
++        }
++        peripheral.discoverServices([Self.logitechService])
++    }
++
++    func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
++        known[peripheral.identifier] = nil
++    }
++
++    func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
++        guard known[peripheral.identifier] != nil else { return }
++        drivers[peripheral.identifier]?.cancelPending()
++        drivers[peripheral.identifier] = nil
++        HardwareMouse.shared.vendorChannel(peripheral.identifier, open: false)
++        DispatchQueue.main.async { HardwareMouse.shared.releaseButtons() }
++        // A mouse that slept: this request waits for it to come back, and diversion is set up again then.
++        if wanted { central.connect(peripheral) }
++    }
++
++    func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
++        guard wanted, !suspended, known[peripheral.identifier] === peripheral else { return }
++        let list = peripheral.services ?? []
++        for s in list where s.uuid == Self.logitechService { peripheral.discoverCharacteristics([Self.logitechReport], for: s) }
++    }
++
++    func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
++        guard wanted, !suspended, known[peripheral.identifier] === peripheral else { return }
++        let chars = service.characteristics ?? []
++        guard service.uuid == Self.logitechService, let report = chars.first(where: { $0.uuid == Self.logitechReport }) else { return }
++        let driver = HIDPPMouse(peripheral: peripheral, report: report, queue: queue)
++        drivers[peripheral.identifier] = driver
++        peripheral.setNotifyValue(true, for: report)
++    }
++
++    func peripheral(_ peripheral: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic, error: Error?) {
++        guard characteristic.isNotifying, let driver = drivers[peripheral.identifier] else { return }
++        driver.begin()
++    }
++
++    func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
++        guard let data = characteristic.value, let driver = drivers[peripheral.identifier] else { return }
++        driver.received(data)
++    }
++
++    func peripheral(_ peripheral: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) {
++    }
++}
++
++/// One Logitech mouse over HID++ 2.0 on its Bluetooth LE channel. Everything runs on the Bluetooth queue.
++///
++/// Set up: find REPROG_CONTROLS_V4 (0x1B04), HIRES_WHEEL (0x2121) and THUMBWHEEL (0x2150) in the root feature; list
++/// the controls; divert every divertable button; force raw motion onto one control that can carry it; ask for
++/// analytics on the buttons that can't be diverted (left and right on most mice); and send both wheels to HID++.
++/// A restore undoes all of it, and none of it is persistent, so turning the mouse off and on also undoes it.
++final class HIDPPMouse {
++    private enum Feature: UInt16 {
++        case reprogControls = 0x1B04
++        case hiresWheel = 0x2121
++        case thumbwheel = 0x2150
++        case wirelessStatus = 0x1D4B
++    }
++
++    private struct Control {
++        let cid: UInt16
++        let flags: UInt8   // 0x20 divertable
++        let flags2: UInt8  // 0x01 raw XY, 0x02 force raw XY, 0x04 analytics key events
++    }
++
++    /// The software id in each request. A notification carries 0, so a reply is told from an event by it.
++    private static let softwareID: UInt8 = 0x0A
++
++    private let peripheral: CBPeripheral
++    private let report: CBCharacteristic
++    private let queue: DispatchQueue
++    private var name: String { peripheral.name ?? "Logitech mouse" }
++
++    /// On Bluetooth LE a HID++ message is 18 bytes: feature index, function and software id, then 16 bytes of
++    /// parameters. It has no report id and no device index; the characteristic refuses a 19- or 20-byte write.
++    private static let frameLength = 18
++    private var pending: (feature: UInt8, function: UInt8, attempt: Int, done: (Data?) -> Void, payload: [UInt8])?
++    private var timeout: DispatchWorkItem?
++
++    private var reprogIndex: UInt8 = 0, wheelIndex: UInt8 = 0, thumbIndex: UInt8 = 0, statusIndex: UInt8 = 0
++    private var controls: [Control] = []
++    private var diverted: [UInt16] = []      // controls set to divert, raw XY or analytics, to undo
++    private var analytics: [UInt16] = []
++    private var heldDiverted: Set<UInt16> = []
++    private var thumbRest: Int = 0, thumbPerDetent: Int = 1
++    private var active = false
++
++    init(peripheral: CBPeripheral, report: CBCharacteristic, queue: DispatchQueue) {
++        self.peripheral = peripheral
++        self.report = report
++        self.queue = queue
++    }
++
++    // MARK: Set up
++
++    func begin() {
++        guard pending == nil else { return }
++        if active { restore() }
++        active = false
++        HardwareMouse.shared.vendorChannel(peripheral.identifier, open: false)
++        diverted.removeAll()
++        analytics.removeAll()
++        heldDiverted.removeAll()
++        feature(.wirelessStatus) { [self] index in
++            statusIndex = index
++            discover()
++        }
++    }
++
++    private func discover() {
++        feature(.reprogControls) { [self] index in
++            reprogIndex = index
++            feature(.hiresWheel) { [self] index in
++                wheelIndex = index
++                feature(.thumbwheel) { [self] index in
++                    thumbIndex = index
++                    listControls()
++                }
++            }
++        }
++    }
++
++    /// The root feature (index 0), function 0: a feature's index, 0 when the mouse lacks it.
++    private func feature(_ id: Feature, then: @escaping (UInt8) -> Void) {
++        request(0, 0, [UInt8(id.rawValue >> 8), UInt8(id.rawValue & 0xFF)]) { reply in
++            then(reply.map { $0[0] } ?? 0)
++        }
++    }
++
++    private func listControls() {
++        guard reprogIndex != 0 else { return }
++        request(reprogIndex, 0, []) { [self] reply in
++            let count = Int(reply?[0] ?? 0)
++            controls.removeAll()
++            readControl(0, of: count)
++        }
++    }
++
++    private func readControl(_ i: Int, of count: Int) {
++        guard i < count else { return divert() }
++        request(reprogIndex, 1, [UInt8(i)]) { [self] reply in
++            if let r = reply, r.count >= 9 {
++                let control = Control(cid: UInt16(r[0]) << 8 | UInt16(r[1]), flags: r[4], flags2: r[8])
++                controls.append(control)
++            }
++            readControl(i + 1, of: count)
++        }
++    }
++
++    private func divert() {
++        var steps: [(UInt16, UInt8, UInt8)] = [] // cid, flags, analytics
++        // Raw motion rides on one control. The gesture button (0xC3) carries it on an MX Master.
++        let motion = controls.first { $0.cid == 0xC3 && $0.flags2 & 0x02 != 0 } ?? controls.first { $0.flags2 & 0x02 != 0 }
++        for c in controls {
++            var flags: UInt8 = 0
++            // Only the buttons the Mac's mouse has. The rest keep doing what the mouse does with them on its own:
++            // an MX Master's wheel-mode button (0xC4) still switches its wheel between ratchet and free spin.
++            if c.flags & 0x20 != 0, Self.usbButton(c.cid) != nil || c.cid == motion?.cid { flags |= 0x03 } // divert, valid
++            if c.cid == motion?.cid { flags |= 0x30 | 0xC0 }        // raw XY and force raw XY, valid
++            let wantsAnalytics = c.flags & 0x20 == 0 && c.flags2 & 0x04 != 0 && Self.usbButton(c.cid) != nil
++            if flags != 0 || wantsAnalytics { steps.append((c.cid, flags, wantsAnalytics ? 0x03 : 0)) }
++        }
++        guard motion != nil, steps.contains(where: { $0.0 == 0x50 }) else { return }
++        apply(steps[...])
++    }
++
++    private func apply(_ steps: ArraySlice<(UInt16, UInt8, UInt8)>) {
++        guard let step = steps.first else { return setUpWheels() }
++        let (cid, flags, analyticsFlags) = step
++        request(reprogIndex, 3, [UInt8(cid >> 8), UInt8(cid & 0xFF), flags, 0, 0, analyticsFlags]) { [self] reply in
++            if reply == nil && (flags & 0x30 != 0 || cid == 0x50) {
++                diverted.append(cid)
++                restore()
++                return
++            }
++            if reply != nil {
++                diverted.append(cid)
++                if analyticsFlags != 0 { analytics.append(cid) }
++            }
++            apply(steps.dropFirst())
++        }
++    }
++
++    private func setUpWheels() {
++        let finish = { [self] in
++            active = true
++            HardwareMouse.shared.vendorChannel(peripheral.identifier, open: true)
++        }
++        let thumb = { [self] in
++            guard thumbIndex != 0 else { return finish() }
++            // Info: native resolution, diverted resolution (increments per turn).
++            request(thumbIndex, 0, []) { [self] info in
++                let diverted = info.map { Int($0[2]) << 8 | Int($0[3]) } ?? 0
++                thumbPerDetent = max(1, diverted / 24) // a wheel's detents per turn, so a turn scrolls about as far
++                request(thumbIndex, 2, [0x01, 0x00]) { _ in finish() }
++            }
++        }
++        guard wheelIndex != 0 else { return thumb() }
++        request(wheelIndex, 2, [0x01]) { _ in thumb() } // HID++ target, low resolution: one count per detent
++    }
++
++    /// Hands the mouse back to iOS. Writes without waiting for answers, so it works on the way out of the app.
++    func cancelPending() {
++        timeout?.cancel()
++        pending = nil
++    }
++
++    func restore() {
++        cancelPending()
++        HardwareMouse.shared.vendorChannel(peripheral.identifier, open: false)
++        guard !diverted.isEmpty || active else { return }
++        active = false
++        for cid in diverted {
++            let analyticsFlags: UInt8 = analytics.contains(cid) ? 0x02 : 0
++            send(reprogIndex, 3, [UInt8(cid >> 8), UInt8(cid & 0xFF), 0xA2, 0, 0, analyticsFlags])
++        }
++        if wheelIndex != 0 { send(wheelIndex, 2, [0x00]) }
++        if thumbIndex != 0 { send(thumbIndex, 2, [0x00, 0x00]) }
++        diverted.removeAll()
++        analytics.removeAll()
++        heldDiverted.removeAll()
++    }
++
++    // MARK: Requests
++
++    private func request(_ feature: UInt8, _ function: UInt8, _ params: [UInt8], attempt: Int = 0, done: @escaping (Data?) -> Void) {
++        pending = (feature, function, attempt, done, params)
++        send(feature, function, params)
++        let item = DispatchWorkItem { [weak self] in self?.timedOut() }
++        timeout = item
++        queue.asyncAfter(deadline: .now() + 1.0, execute: item)
++    }
++
++    private func timedOut() {
++        guard let p = pending else { return }
++        pending = nil
++        if p.attempt == 0 {
++            request(p.feature, p.function, p.payload, attempt: 1, done: p.done)
++        } else {
++            p.done(nil)
++        }
++    }
++
++    private func send(_ feature: UInt8, _ function: UInt8, _ params: [UInt8]) {
++        var frame: [UInt8] = [feature, function << 4 | Self.softwareID] + params
++        frame += [UInt8](repeating: 0, count: max(0, Self.frameLength - frame.count))
++        peripheral.writeValue(Data(frame), for: report, type: .withResponse)
++    }
++
++    func received(_ data: Data) {
++        let bytes = [UInt8](data)
++        guard bytes.count == Self.frameLength else { return }
++        let feature = bytes[0], fnsw = bytes[1]
++        let params = Data(bytes.dropFirst(2))
++
++        // An error: 0xFF, then the request's feature index and function byte, then the error code.
++        if feature == 0xFF, let p = pending, bytes.count >= 4, bytes[1] == p.feature, bytes[2] >> 4 == p.function {
++            finish(nil)
++            return
++        }
++        if fnsw & 0x0F == Self.softwareID, let p = pending, feature == p.feature, fnsw >> 4 == p.function {
++            finish(params)
++            return
++        }
++        // The mouse asks to be set up again after it reconnects or wakes (wireless status: reconfiguration needed).
++        if fnsw & 0x0F == 0, feature == statusIndex, statusIndex != 0, params.count >= 2, params[1] == 1 {
++            begin()
++            return
++        }
++        if fnsw & 0x0F == 0, feature != 0, active { event(feature, fnsw >> 4, [UInt8](params)) }
++    }
++
++    private func finish(_ reply: Data?) {
++        timeout?.cancel()
++        guard let p = pending else { return }
++        pending = nil
++        p.done(reply)
++    }
++
++    // MARK: Events
++
++    private func event(_ feature: UInt8, _ kind: UInt8, _ p: [UInt8]) {
++        let mouse = HardwareMouse.shared
++        switch (feature, kind) {
++        case (reprogIndex, 1) where p.count >= 4: // raw motion: dx, dy, signed, big-endian, Y down
++            let dx = Int16(bitPattern: UInt16(p[0]) << 8 | UInt16(p[1]))
++            let dy = Int16(bitPattern: UInt16(p[2]) << 8 | UInt16(p[3]))
++            mouse.vendorMoved(Int32(dx), Int32(dy))
++        case (reprogIndex, 0): // diverted buttons: up to four controls held now
++            var now: Set<UInt16> = []
++            for i in stride(from: 0, to: min(8, p.count - 1), by: 2) {
++                let cid = UInt16(p[i]) << 8 | UInt16(p[i + 1])
++                if cid != 0 { now.insert(cid) }
++            }
++            for cid in now.subtracting(heldDiverted) { press(cid, true) }
++            for cid in heldDiverted.subtracting(now) { press(cid, false) }
++            heldDiverted = now
++        case (reprogIndex, 2): // analytics: control and event pairs, 1 pressed and 0 released
++            for i in stride(from: 0, to: p.count - 2, by: 3) {
++                let cid = UInt16(p[i]) << 8 | UInt16(p[i + 1])
++                guard cid != 0 else { break }
++                press(cid, p[i + 2] & 0x01 != 0)
++            }
++        case (wheelIndex, 0) where p.count >= 3: // flags, then a signed big-endian delta; positive is away from the user
++            let delta = Int16(bitPattern: UInt16(p[1]) << 8 | UInt16(p[2]))
++            mouse.vendorScrolled(wheel: Int32(delta), pan: 0)
++        case (thumbIndex, 0) where p.count >= 2: // rotation, signed big-endian
++            thumbRest += Int(Int16(bitPattern: UInt16(p[0]) << 8 | UInt16(p[1])))
++            let detents = thumbRest / thumbPerDetent
++            thumbRest -= detents * thumbPerDetent
++            if detents != 0 { mouse.vendorScrolled(wheel: 0, pan: Int32(detents)) }
++        default:
++            break
++        }
++    }
++
++    /// A control id as the Mac's mouse button: left, right, middle. The virtio mouse has no back or forward,
++    /// so those stay the mouse's own.
++    private static func usbButton(_ cid: UInt16) -> UInt32? {
++        switch cid {
++        case 0x50: return 0
++        case 0x51: return 1
++        case 0x52: return 2
++        default: return nil
++        }
++    }
++
++
++    private func press(_ cid: UInt16, _ pressed: Bool) {
++        let bit = Self.usbButton(cid)
++        guard let bit else { return }
++        HardwareMouse.shared.vendorButton(bit, pressed)
++    }
++}
 diff --git a/ios/Henge/Native/henge-vm.h b/ios/Henge/Native/henge-vm.h
 index 1f62cad..f869969 100644
 --- a/ios/Henge/Native/henge-vm.h
@@ -964,31 +1690,62 @@ index 1f62cad..f869969 100644
  uint64_t hv_power_gpu_ns(void);
  
 diff --git a/ios/Henge/SessionView.swift b/ios/Henge/SessionView.swift
-index 39ab72b..b4560e4 100644
+index 39ab72b..6ddf84d 100644
 --- a/ios/Henge/SessionView.swift
 +++ b/ios/Henge/SessionView.swift
-@@ -54,7 +54,7 @@ struct SessionView: View {
+@@ -54,7 +54,8 @@ struct SessionView: View {
      @AppStorage(CameraForwarder.qualityKey) private var cameraQuality = "1080p"
      @State private var copiedTerminalTag: String? = nil
      @AppStorage("henge.display.brightness") private var screenBrightness = 1.0
 -    @AppStorage("henge.cursor.scale") private var cursorScale = Device.isPad ? 1 : 3
++    @AppStorage("idream.logitech28") private var logitechMouse = false
 +    @AppStorage("henge.cursor.scale") private var cursorScale = (Device.isPad || Device.duoInner) ? 1 : 3
      @AppStorage("henge.cursor.sharp") private var sharpCursor = true
      @AppStorage(HardwareMouse.speedKey) private var mouseSpeed = 1.0
      @AppStorage(HardwareMouse.reverseKey) private var reverseScrolling = false
-@@ -559,7 +559,10 @@ struct SessionView: View {
+@@ -65,6 +66,8 @@ struct SessionView: View {
+     @StateObject private var sillKeyboard = SillKeyboardController()
+     @State private var zoomed = false
+     @State private var showDetails = false
++    @AppStorage("idream.tuck28") private var tuckPill = false
++    @State private var lastPillAction = 0
+     @State private var controlsHidden = SessionHUDPolicy.initiallyHidden
+     @State private var reconnectNotice: UUID?
+ 
+@@ -82,6 +85,7 @@ struct SessionView: View {
+ 
+     private func revealToolbar() {
+         guard sessionKeysActive else { return }
++        lastPillAction &+= 1
+         controlsHidden = false
+     }
+     @State private var pointerRefused = false
+@@ -432,7 +436,10 @@ struct SessionView: View {
+                     // Keep an accessible, unpainted target away from the guest menu bar.
+                     if controlsHidden && !pointerNeeded {
+                         Button(action: toggleControlsFromGesture) {
+-                            Color.clear.frame(width: 44, height: 44).contentShape(Rectangle())
++                            ZStack {
++                                Color.clear
++                                if tuckPill { Capsule().fill(.secondary).frame(width: 5, height: 28) }
++                            }.frame(width: 44, height: 44).contentShape(Rectangle())
+                         }
+                         .buttonStyle(.plain)
+                         .accessibilityLabel("Show iDream controls")
+@@ -559,7 +566,11 @@ struct SessionView: View {
          .onChange(of: nativeTouch.autoRefreshes) { count in
              if count > 0 && sessionKeysActive { reconnectNotice = UUID() }
          }
 -        .onChange(of: display.isExternal) { if $0 { nativeTouch.stop() } }
 +        .onChange(of: display.isExternal) { external in
++            VendorMice.shared.setExternalDisplay(external)
 +            if external { nativeTouch.stop() }
 +            henge_vm_set_cursor_style(Int32(external ? 1 : cursorScale), sharpCursor ? 1 : 0)
 +        }
          .onChange(of: sessionEdges) { active in
              HengeLog.log("input", active ? "Session requested all screen edges" : "Session yielded screen edges")
          }
-@@ -615,12 +618,12 @@ struct SessionView: View {
+@@ -615,12 +626,13 @@ struct SessionView: View {
              if showing { HardwareKeys.releaseAll(); StickyKeys.shared.releaseAll(); sillKeyboard.releaseAll() }
          }
          .onChange(of: scrollSpeed) { value in HardwareMouse.shared.updateScrollSpeed(value) }
@@ -1001,10 +1758,46 @@ index 39ab72b..b4560e4 100644
              UIApplication.shared.isIdleTimerDisabled = true
 -            henge_vm_set_cursor_style(Int32(cursorScale), sharpCursor ? 1 : 0)
 +            henge_vm_set_cursor_style(Int32(display.isExternal ? 1 : cursorScale), sharpCursor ? 1 : 0)
++            VendorMice.shared.setExternalDisplay(display.isExternal)
              HardwareMouse.shared.start(scrollSpeed: scrollSpeed)
              VolumeClicks.shared.start()
          }
-@@ -1654,7 +1657,7 @@ struct SessionView: View {
+@@ -963,7 +975,7 @@ struct SessionView: View {
+     }
+ 
+     private func tool(_ symbol: String, _ label: String, tint: Color = Desk.text, highlighted: Bool = false, action: @escaping () -> Void) -> some View {
+-        Button(action: action) {
++        Button { lastPillAction &+= 1; action() } label: {
+             Image(systemName: symbol)
+                 .font(.system(size: 18, weight: .medium))
+                 .foregroundStyle(tint)
+@@ -996,6 +1008,12 @@ struct SessionView: View {
+         .padding(.horizontal, 8)
+         .frame(height: 50)
+         .deskGlass(in: Capsule())
++        .task(id: lastPillAction) {
++            guard tuckPill, !UIAccessibility.isVoiceOverRunning else { return }
++            do { try await Task.sleep(nanoseconds: 5_000_000_000) } catch { return }
++            guard !Task.isCancelled, tuckPill, !pointerNeeded, !UIAccessibility.isVoiceOverRunning else { return }
++            hideControls()
++        }
+         .simultaneousGesture(spotlightGesture, including: spotlightPull && v2Requested ? .all : .subviews)
+         if !controlsHidden {
+             if let barY = layout.barY {
+@@ -1264,6 +1282,12 @@ struct SessionView: View {
+                     }
+                 }
+                 Section(L10n.text("Pointer")) {
++                    Toggle("Tuck floating toolbar after 5 seconds", isOn: $tuckPill)
++                        .onChange(of: tuckPill) { _ in lastPillAction &+= 1 }
++                    Toggle("Logitech Bluetooth mouse (experimental)", isOn: $logitechMouse)
++                        .onChange(of: logitechMouse) { HardwareMouse.shared.setVendorEnabled($0) }
++                    Text("Temporarily route one connected HID++ mouse to the Mac. Turn off to return control to iOS. If disconnected unexpectedly, power-cycle the mouse.")
++                        .font(.footnote).foregroundStyle(.secondary)
+                     DirectTouchDelayControl()
+                     Picker(L10n.text("Cursor Scale"), selection: $cursorScale) {
+                         Text("1×").tag(1)
+@@ -1654,7 +1678,7 @@ struct SessionView: View {
          bootRAM = ram
          if hasSnapshot && !wantRecovery { bootCPUs = activeCPUs }
          ramMode = henge_vm_ram_mode()
@@ -1050,6 +1843,86 @@ index d4a6a00..d6f6e9d 100644
      var screen: (width: Int, height: Int) {
          if isRetina { return Device.retinaScreen }
          if adaptsToHost { return Device.fittingScreen }
+diff --git a/tests/exc_programs.S b/tests/exc_programs.S
+index e164bea..eb8e1ef 100644
+--- a/tests/exc_programs.S
++++ b/tests/exc_programs.S
+@@ -164,6 +164,9 @@ PROGRAM p_sysregs
+     mov x22, #1
+     msr cntv_ctl_el0, x22
+     mrs x23, cntv_ctl_el0      // enabled and already expired: ISTATUS set
++    mrs x24, dczid_el0
++    mrs x25, oslsr_el1
++    mrs x26, ctr_el0
+ END p_sysregs
+ 
+ // The test raises the IRQ line before running; it is masked until DAIFClr.
+diff --git a/tests/test_audio28.py b/tests/test_audio28.py
+new file mode 100644
+index 0000000..34b1ede
+--- /dev/null
++++ b/tests/test_audio28.py
+@@ -0,0 +1,60 @@
++"""Drive the actual output recovery code with a controlled clock and backend."""
++import subprocess
++import tempfile
++from pathlib import Path
++
++source = Path('devices/virtio_snd.c').read_text()
++helpers = source[source.index('static _Atomic unsigned audio_route'):source.index('static unsigned format_bytes')]
++poll = source[source.index('    if (d->running && d->seen_route'):source.index('    /* Output pacing fallback')]
++code = """
++#include "virtio_snd.h"
++#include <stdio.h>
++#include <assert.h>
++static uint64_t now;
++static uint64_t now_ns(void) { return now; }
++static unsigned attempts, stops;
++static int fail = 1;
++static int start(void *p, unsigned ch, unsigned format, unsigned rate) {
++    assert(ch == 2 && rate == 48000);
++    ++attempts;
++    return fail;
++}
++static void stop(void *p) { ++stops; }
++""" + helpers + "static void poll_output(HvVirtioSnd *d) {\n" + poll + """
++}
++int main(void) {
++    static HvVirtioSnd s;
++    s.running = 1;
++    s.rate_hz = 48000;
++    s.channels = 2;
++    s.backend = (HvVirtioSndBackend){start, stop, NULL};
++    restart_player(&s);
++    for (int i=1;i<=10;i++) {
++        assert(!s.host_on && attempts == i && s.backend.start);
++        assert(s.host_retry_ns - now == (i<4 ? 1 : i<10 ? 4 : 15)*1000000000ull);
++        now = s.host_retry_ns-1;
++        poll_output(&s);
++        assert(attempts == i);
++        now++;
++        if (i==10) fail = 0;
++        poll_output(&s);
++    }
++    assert(s.host_on && !s.host_failures && !stops);
++    henge_vm_audio_kick();
++    henge_vm_audio_kick();
++    poll_output(&s);
++    poll_output(&s);
++    assert(stops == 1 && attempts == 12 && s.host_on);
++    host_stop(&s);
++    s.running = 0;
++    henge_vm_audio_kick();
++    poll_output(&s);
++    assert(stops == 2 && attempts == 12 && !s.host_on);
++    puts("Audio retry, backoff, route coalescing and shutdown passed");
++}
++"""
++with tempfile.TemporaryDirectory() as tmp:
++    exe = Path(tmp) / 'audio'
++    subprocess.run(['cc','-std=gnu11','-Idevices','-Icore','-Ihost','-x','c','-','-o',str(exe)],
++                   input=code,text=True,check=True)
++    subprocess.run([exe],check=True)
 diff --git a/tests/test_devices.c b/tests/test_devices.c
 index dbbae19..4e1b112 100644
 --- a/tests/test_devices.c
@@ -1087,6 +1960,20 @@ index dbbae19..4e1b112 100644
      rd8(bar + 0x1000);
  
      /* A split OUT request may put data after the header in the same descriptor. */
+diff --git a/tests/test_exc.c b/tests/test_exc.c
+index 52bf4de..a1714fd 100644
+--- a/tests/test_exc.c
++++ b/tests/test_exc.c
+@@ -110,6 +110,9 @@ int main(void) {
+         check("sysregs", "DAIF after clr", c.x[5], 0x300);
+         check("sysregs", "NZCV", c.x[7], 0x60000000);
+         check("sysregs", "CNTVCT advances", c.x[9] > c.x[8], 1);
++        check("sysregs", "DCZID", c.x[24], 4);
++        check("sysregs", "OSLSR", c.x[25], 8);
++        check("sysregs", "CTR", c.x[26], 0x9444c004);
+         check("sysregs", "CNTFRQ", c.x[10], 24000000);
+         check("sysregs", "16K granule advertised", (c.x[11] >> 20) & 0xf, 1);
+         check("sysregs", "SP_EL0 via SPSel", c.x[12], 0);
 diff --git a/tests/test_island_page.py b/tests/test_island_page.py
 index b9536b8..d3fb521 100644
 --- a/tests/test_island_page.py
@@ -1114,24 +2001,52 @@ index b9536b8..d3fb521 100644
          assert(word(0x214)==(unsigned)hz<<16);
          display_ack(&chip,1);
          assert(hv_pvg_lite_panel_status()==7);
+diff --git a/tests/test_island_product.c b/tests/test_island_product.c
+index 7a94a2e..2699c8a 100644
+--- a/tests/test_island_product.c
++++ b/tests/test_island_product.c
+@@ -4,6 +4,16 @@
+ 
+ int main(void) {
+     uint8_t dst[64] = {0};
++    assert(panel_override28("product/display-corner-radius=59","display-corner-radius",dst+1,4)==1);
++    assert(dst[1]==59 && dst[0]==0 && dst[5]==0);
++    assert(panel_override28("product/display-corner-radius=59","display-corner-radius",dst+1,4)==0);
++    assert(panel_override28("product/display-corner-radius=999","display-corner-radius",dst+1,4)<0);
++    assert(panel_override28("product/display-corner-radius=5","display-corner-radius",dst+1,3)<0);
++    assert(panel_override28("product/model=1","model",dst+1,4)<0);
++    assert(panel_override28("product/oled-display=2","oled-display",dst+1,4)<0);
++    assert(panel_override28("product/oled-display=1,","oled-display",dst+1,4)<0);
++    assert(dst[1]==59);
++    memset(dst,0,sizeof dst);
+     uint32_t fields=0;
+     assert(panel_product("partially-occluded-display",dst,4,&fields)==1 && fields==8);
+     assert(panel_product("partially-occluded-display",dst,4,&fields)==0);
 diff --git a/tests/test_jit.c b/tests/test_jit.c
-index dafa8fb..7dec63f 100644
+index dafa8fb..30c9c6c 100644
 --- a/tests/test_jit.c
 +++ b/tests/test_jit.c
-@@ -37,6 +37,7 @@ int main(void) {
+@@ -37,6 +37,8 @@ int main(void) {
          printf("machine init failed\n");
          return 1;
      }
++    if (getenv("HV_COMPACT") && hv_knob[HV_K_COMPACT] != atoi(getenv("HV_COMPACT"))) return 2;
 +    m.heat_trace = 1;
      /* The programs' own text is guest RAM at PA = host address, so ADR and
         pointer values agree with the native run. */
      hv_machine_add_ram(&m, (uint64_t)(uintptr_t)jit_programs_begin, jit_programs_finish - jit_programs_begin,
-@@ -134,6 +135,8 @@ int main(void) {
+@@ -134,6 +136,14 @@ int main(void) {
          }
          printf("with a 1 KB JIT region: %llu flushes\n", (unsigned long long)small.stats.block_flushes);
      }
-+    printf("JIT28 block placements=%llu emitted=%llu bytes hotRegionBytes=%zu\n",
-+           (unsigned long long)m.placed_count28, (unsigned long long)m.placed_bytes28, (size_t)m.jit.used * 4);
++    unsigned exitPages = 0;
++    if (m.slot_info) for (size_t k=0; k<m.max_slots; k+=1024) exitPages += (m.slot_info[k >> 10] != NULL);
++    if (hv_knob[HV_K_COMPACT] && HV_TLB_BITS == 14 && hv_tlb_tmajor && m.chain && !exitPages) {
++        fprintf(stderr, "No shared exits exercised\n");
++        return 3;
++    }
++    printf("JIT28 shared=%d placements=%llu emitted=%llu bytes regionReserved=%zu exitPages=%u\n",
++           hv_knob[HV_K_COMPACT], (unsigned long long)m.placed_count28, (unsigned long long)m.placed_bytes28, (size_t)m.jit.used * 4, exitPages);
      printf("%zu programs x 2 seeds, %d failures, %d blocks translated\n", count, failed, m.nblocks);
      return failed != 0;
  }
@@ -1169,17 +2084,53 @@ index 490a786..e68b8e3 100644
  }
  """
 diff --git a/tests/test_session_identity.swift b/tests/test_session_identity.swift
-index d54bd1d..1d80fce 100644
+index d54bd1d..6edcc92 100644
 --- a/tests/test_session_identity.swift
 +++ b/tests/test_session_identity.swift
-@@ -2,6 +2,7 @@ import Foundation
+@@ -2,11 +2,12 @@ import Foundation
  
  // Minimal host dependencies for exercising the real manifest and VM codecs.
  enum Device {
-+    static let duoInner = false
++    static var duoInner = false, isPad = true
      static let maxCPUCount = 8, maxEngineCPUs = 8, maxSafeCPUs = 4
-     static let adaptiveGuestRAMMB = 8192, name = "fixture", isPad = true
+-    static let adaptiveGuestRAMMB = 8192, name = "fixture", isPad = true
++    static let adaptiveGuestRAMMB = 8192, name = "fixture"
      static let marketingName = "Test host", chipName: String? = "test"
+     static let fittingScreen = (width: 1920, height: 1080)
+-    static let retinaScreen = fittingScreen
++    static var retinaScreen: (width: Int, height: Int) { duoInner ? (2670,1878) : (2752,2064) }
+     static func snappedModelIdentifier(forOS: String?) -> String { "test" }
+ }
+ enum GuestRAMBudget {
+@@ -23,6 +24,28 @@ enum Machines {
+         precondition(old.reportHostModelID == nil)
+         var mac = VirtualMac(name: "Test", ecid: old.ecid, seed: 77, ramMB: 4096, diskBytes: 64 << 30,
+                              reportHostIdentity: true, reportHostModelID: false)
++        var panel = mac
++        panel.autoAdaptToHost = true
++        panel.screenWidth = nil
++        panel.screenHeight = nil
++        panel.retina = nil
++        Device.isPad = false
++        Device.duoInner = true
++        precondition(panel.isRetina && panel.screen.width == 2670 && panel.screen.height == 1878)
++        Device.duoInner = false
++        precondition(!panel.isRetina && panel.screen.width == Device.fittingScreen.width)
++        Device.duoInner = true
++        panel.retina = false
++        precondition(!panel.isRetina)
++        panel.retina = nil
++        panel.autoAdaptToHost = false
++        panel.screenWidth = 1602
++        panel.screenHeight = 1128
++        precondition(!panel.isRetina && panel.screen.width == 1602 && panel.screen.height == 1128)
++        Device.duoInner = false
++        Device.isPad = true
++        panel.retina = true
++        precondition(panel.screen.width == 2752 && panel.screen.height == 2064)
+         precondition(mac.ensureHardwareIdentity())
+         let record = try read.decode(PortableMachineManifest.self, from: write.encode(mac.portableManifest))
+         precondition(record.reportHostModelID == false && record.reportHostIdentity == true)
 diff --git a/tests/test_virtual_mac_memory.swift b/tests/test_virtual_mac_memory.swift
 index 7235a88..908e4c1 100644
 --- a/tests/test_virtual_mac_memory.swift
