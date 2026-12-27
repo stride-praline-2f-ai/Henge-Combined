@@ -24,10 +24,11 @@ with tempfile.TemporaryDirectory() as folder:
     code+=section(new,'static int page_zero','static int slots_alloc')
     code+=section(old,'static void chunk_pack','static double pack_secs').replace('chunk_pack(', 'original_pack(')
     code+=section(old,'static int chunk_unpack','static double read_secs').replace('chunk_unpack(', 'original_unpack(')
-    code+=section(new,'static void chunk_pack','/* Aggregate on the serial')
+    code+=section(new,'/* Lab flag only.','/* Aggregate on the serial')
     code+=section(new,'/* Apple COMPRESSION_LZ4','static double read_secs')
     (tmp/'extract.h').write_text(code)
     flags=['-lcompression'] if platform.system()=='Darwin' else ['-l:liblz4.so.1']
+    if '--sample' in sys.argv: flags+=['-DHV_SNAPSHOT_SAMPLE_RAW=1']
     if '--sanitize' in sys.argv: flags+=['-fsanitize=address,undefined','-fno-omit-frame-pointer']
     sp.run(['cc','-std=gnu11','-O2','-Wall','-Wextra','-I'+folder,'-I'+folder+'/host',str(lab/'check.c'),'-o','check',*flags],cwd=tmp,check=True)
     sp.run(['./check'],cwd=tmp,check=True)

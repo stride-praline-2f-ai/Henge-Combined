@@ -1,5 +1,5 @@
 diff --git a/host/snapshot.c b/host/snapshot.c
-index feaae32..69cfe04 100644
+index feaae32..36dc347 100644
 --- a/host/snapshot.c
 +++ b/host/snapshot.c
 @@ -252,6 +252,9 @@ typedef struct Slot {
@@ -12,12 +12,37 @@ index feaae32..69cfe04 100644
      void *scratch;
  } Slot;
  
-@@ -300,15 +303,31 @@ static void chunk_pack(Slot *s, const uint8_t *base, uint64_t size, uint32_t ind
+@@ -273,6 +276,22 @@ static void slots_free(Slot *s, int n) {
+ }
+ 
+ /* One chunk into a slot: which pages have something, and those pages compressed. */
++/* Lab flag only. Probe eight separated 16 KiB slices of a full
++   chunk. May expand an archive on poorly sampled content. The raw
++   representation is lossless and needs no new decoder. */
++#ifndef HV_SNAPSHOT_SAMPLE_RAW
++#define HV_SNAPSHOT_SAMPLE_RAW 0
++#endif
++static int sample_raw(Slot *s, const uint8_t *src, size_t raw) {
++    if (!HV_SNAPSHOT_SAMPLE_RAW || raw != CHUNK_BYTES) return 0;
++    for (unsigned i = 0; i < 8; i++) {
++        unsigned at = i * 32 + ((s->h.index * 13u + i * 17u) & 31u);
++        size_t n = compression_encode_buffer(s->out, PAGE, src + at * PAGE, PAGE, s->scratch, COMPRESSION_LZ4);
++        if (n && n < PAGE) return 0;
++    }
++    return 1;
++}
++
+ static void chunk_pack(Slot *s, const uint8_t *base, uint64_t size, uint32_t index, int use_mincore) {
+     uint64_t from = (uint64_t)index * CHUNK_BYTES;
+     uint32_t pages = (uint32_t)((size - from < CHUNK_BYTES ? size - from : CHUNK_BYTES) / PAGE);
+@@ -300,15 +319,32 @@ static void chunk_pack(Slot *s, const uint8_t *base, uint64_t size, uint32_t ind
      size_t raw = (size_t)s->h.stored * PAGE;
      if (!raw) return;
      const uint8_t *source=b26_gather(base+from,s->stage,s->h.bitmap,pages,PAGE,s->h.stored);
+-    size_t got = compression_encode_buffer(s->out, CHUNK_BYTES, source, raw, s->scratch, COMPRESSION_LZ4);
 +    s->gathered = source == s->stage;
-     size_t got = compression_encode_buffer(s->out, CHUNK_BYTES, source, raw, s->scratch, COMPRESSION_LZ4);
++    size_t got = sample_raw(s, source, raw) ? 0 :
++        compression_encode_buffer(s->out, CHUNK_BYTES, source, raw, s->scratch, COMPRESSION_LZ4);
      if (got && got < raw) s->h.bytes = (uint32_t)got;
      else {
 -        if (source!=s->stage) memcpy(s->stage,source,raw);
@@ -45,7 +70,7 @@ index feaae32..69cfe04 100644
  static double pack_secs, write_secs, wait_secs; /* for the log: compressing, writing, and waiting for a batch to be compressed */
  
  static double mono(void) {
-@@ -318,7 +337,7 @@ static double mono(void) {
+@@ -318,7 +354,7 @@ static double mono(void) {
  }
  
  /* Chunks are compressed a batch at a time on every core, the next batch while the last one is written. */
@@ -54,7 +79,7 @@ index feaae32..69cfe04 100644
      uint32_t nchunks = (uint32_t)((ram->size + CHUNK_BYTES - 1) / CHUNK_BYTES);
      RamHdr rh = {ram->pa, ram->size, CHUNK_PAGES, nchunks};
      w_raw(w, &(SecHdr){TAG('R', 'A', 'M', ' '), 0, sizeof rh}, sizeof(SecHdr));
-@@ -360,12 +379,18 @@ static int save_ram(W *w, HvRam *ram, uint64_t *stored_pages, int file_backed) {
+@@ -360,12 +396,18 @@ static int save_ram(W *w, HvRam *ram, uint64_t *stored_pages, int file_backed) {
              at[k] = pos;
              pos += sizeof sl[k].h + sl[k].h.bytes;
              *stored_pages += sl[k].h.stored;
@@ -74,7 +99,7 @@ index feaae32..69cfe04 100644
              size_t want = v[0].iov_len + v[1].iov_len, done = 0;
              while (done < want) {
                  ssize_t got = pwritev(fd, v, v[1].iov_len ? 2 : 1, (off_t)(atp[k] + done));
-@@ -393,26 +418,88 @@ static int save_ram(W *w, HvRam *ram, uint64_t *stored_pages, int file_backed) {
+@@ -393,26 +435,93 @@ static int save_ram(W *w, HvRam *ram, uint64_t *stored_pages, int file_backed) {
      return w->err ? -1 : 0;
  }
  
@@ -134,13 +159,18 @@ index feaae32..69cfe04 100644
 +    size_t raw = n * PAGE;
 +    if (!h->bytes || (h->raw ? h->bytes != raw : h->bytes >= raw)) return -1;
 +    if (last - first + 1 == n) s->span = base + from + first * PAGE;
-+    return r_raw(r, h->raw && s->span ? s->span : s->out, h->bytes);
++    /* Leave first-touch page faults to the parallel workers, even for raw data. */
++    return r_raw(r, s->out, h->bytes);
 +}
 +
 +static int chunk_unpack(Slot *s, uint8_t *base) {
 +    const ChunkHdr *h = &s->h;
 +    size_t raw = h->stored * PAGE;
-+    if (!raw || (h->raw && s->span)) return 0;
++    if (!raw) return 0;
++    if (h->raw && s->span) {
++        memcpy(s->span, s->out, raw);
++        return 0;
++    }
      const uint8_t *src = s->out;
 -    if (!s->h.raw) {
 -        if (compression_decode_buffer(s->stage, CHUNK_BYTES, s->out, s->h.bytes, s->scratch, COMPRESSION_LZ4) != raw) return -1;
@@ -176,7 +206,7 @@ index feaae32..69cfe04 100644
      RamHdr rh;
      if (r_section(r, TAG('R', 'A', 'M', ' '), &rh, sizeof rh)) return -1;
      uint32_t nchunks = (uint32_t)((ram->size + CHUNK_BYTES - 1) / CHUNK_BYTES);
-@@ -435,11 +522,16 @@ static int load_ram(R *r, HvRam *ram) {
+@@ -435,11 +544,15 @@ static int load_ram(R *r, HvRam *ram) {
          Slot *sl = set[cur];
          double t0 = mono();
          for (uint32_t k = 0; k < n; k++) {
@@ -190,12 +220,11 @@ index feaae32..69cfe04 100644
 +            if (!bytes) stats->empty++;
 +            if (sl[k].h.raw) stats->raw += bytes;
 +            if (!sl[k].span) stats->scattered += bytes;
-+            else if (sl[k].h.raw) stats->bypass_raw += bytes;
-+            else stats->bypass_lz4 += bytes;
++            else if (!sl[k].h.raw) stats->bypass_lz4 += bytes;
          }
          read_secs += mono() - t0;
          dispatch_group_wait(unpacking, DISPATCH_TIME_FOREVER); /* the other set is free again */
-@@ -447,7 +539,7 @@ static int load_ram(R *r, HvRam *ram) {
+@@ -447,7 +560,7 @@ static int load_ram(R *r, HvRam *ram) {
          dispatch_group_async(unpacking, q, ^{
              double t1 = mono();
              dispatch_apply(n, q, ^(size_t k) {
@@ -204,7 +233,7 @@ index feaae32..69cfe04 100644
              });
              unpacked += mono() - t1;
          });
-@@ -651,13 +743,15 @@ int hv_snapshot_save(const char *path, const char *ident, char *err, size_t errl
+@@ -651,13 +764,15 @@ int hv_snapshot_save(const char *path, const char *ident, char *err, size_t errl
      }
      save_devices(&w, b);
      uint64_t stored = 0;
@@ -221,7 +250,7 @@ index feaae32..69cfe04 100644
      if (!bad && fsync(fd) != 0) bad = errno;
      close(fd);
      if (!bad && rename(tmp, path) != 0) bad = errno;
-@@ -667,6 +761,9 @@ int hv_snapshot_save(const char *path, const char *ident, char *err, size_t errl
+@@ -667,6 +782,9 @@ int hv_snapshot_save(const char *path, const char *ident, char *err, size_t errl
      }
      clock_gettime(CLOCK_MONOTONIC, &t1);
      double secs = (double)(t1.tv_sec - t0.tv_sec) + (double)(t1.tv_nsec - t0.tv_nsec) * 1e-9;
@@ -231,7 +260,7 @@ index feaae32..69cfe04 100644
      fprintf(stderr, "hengevm: snapshot: saved %d CPUs and %llu MB of RAM (%llu pages with data) in %llu MB, %.2f s "
                      "(compressing %.2f s alongside writing %.2f s; %.2f s waiting for compression)\n", ncpus, (unsigned long long)(b->ram_size >> 20),
              (unsigned long long)stored, (unsigned long long)(t.total >> 20), secs, pack_secs, write_secs, wait_secs);
-@@ -744,8 +841,11 @@ int hv_snapshot_restore(const char *path, const char *ident, char *err, size_t e
+@@ -744,8 +862,11 @@ int hv_snapshot_restore(const char *path, const char *ident, char *err, size_t e
      void *display = NULL;
      uint64_t display_len = 0;
      if (!bad) bad = load_devices(&r, b, &display, &display_len);
@@ -244,7 +273,7 @@ index feaae32..69cfe04 100644
      Trailer t;
      if (!bad) bad = r_raw(&r, &t, sizeof t) || t.tag != TAG('E', 'N', 'D', ' ');
      free(r.buf);
-@@ -763,6 +863,8 @@ int hv_snapshot_restore(const char *path, const char *ident, char *err, size_t e
+@@ -763,6 +884,8 @@ int hv_snapshot_restore(const char *path, const char *ident, char *err, size_t e
      hv_gicv3_update(b->gic);
      if (b->snd) hv_virtio_snd_resume(b->snd);
      clock_gettime(CLOCK_MONOTONIC, &t1);

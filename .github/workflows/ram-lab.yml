@@ -28,3 +28,5 @@ jobs:
           git apply --include=host/pack26.h --include=host/snapshot.c ../overlay/motion26.patch
           python3 ../overlay/ram-lab/run.py .
           python3 ../overlay/ram-lab/run_pipeline.py .
+          python3 ../overlay/ram-lab/run.py . --sample
+          python3 ../overlay/ram-lab/run_pipeline.py . --sample

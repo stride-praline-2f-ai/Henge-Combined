@@ -26,5 +26,6 @@ with tempfile.TemporaryDirectory() as folder:
         code+=take(src,'static int page_zero','/* ---- devices')
         code+=(lab/'pipeline.c').read_text().replace('VERSION',str(v))
         (tmp/f'v{v}.c').write_text(code)
-    sp.run(['clang','-std=gnu11','-fblocks','-O2','-Ihost','v0.c','v1.c','-lcompression','-o','pipeline'],cwd=tmp,check=True)
+    flags=['-DHV_SNAPSHOT_SAMPLE_RAW=1'] if '--sample' in sys.argv else []
+    sp.run(['clang',*flags,'-std=gnu11','-fblocks','-O2','-Ihost','v0.c','v1.c','-lcompression','-o','pipeline'],cwd=tmp,check=True)
     sp.run(['./pipeline'],cwd=tmp,check=True)
