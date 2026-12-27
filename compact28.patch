@@ -1,0 +1,1542 @@
+diff --git a/Makefile b/Makefile
+index 3bde1f3..e39c8b9 100644
+--- a/Makefile
++++ b/Makefile
+@@ -1,6 +1,7 @@
++ENGINE_DEFS ?=
+ # Light build: one clang call per file, no parallel jobs needed.
+ CC = clang
+-CFLAGS = -std=c11 -Wall -Wextra -O2 -g -Icore -Ihost -Idevices
++CFLAGS = -std=c11 -Wall -Wextra -O2 -g -Icore -Ihost -Idevices $(ENGINE_DEFS)
+ B = build
+ 
+ CORE = $(B)/direct.o $(B)/classify.o $(B)/operands.o $(B)/translate.o $(B)/dispatch.o $(B)/mmu.o $(B)/memop.o \
+@@ -187,7 +188,7 @@ IOS_CC = xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=17.0 -isy
+ # ios/deps/include/slirp first when it holds libslirp's headers (they are all the engine takes from there).
+ HUSK ?= $(if $(wildcard ../Husk/build/ios-arm64/sysroot/include/slirp/libslirp.h),../Husk,$(HOME)/Documents/Coding/Husk)
+ IOS_DEPS ?= $(if $(wildcard ios/deps/include/slirp/libslirp.h),ios/deps,$(HUSK)/build/ios-arm64/sysroot)
+-IOS_CFLAGS = -std=c11 -Wall -Wextra -O2 -mcpu=apple-m1 -g -Icore -Ihost -Idevices -I"$(IOS_DEPS)/include/slirp"
++IOS_CFLAGS = -std=c11 -Wall -Wextra -O2 -mcpu=apple-m1 -g -Icore -Ihost -Idevices -I"$(IOS_DEPS)/include/slirp" $(ENGINE_DEFS)
+ IB = build/ios
+ IOS_SRC = $(wildcard core/*.c) host/prof_ios.c host/jit_region.c host/disk.c host/vm.c host/legacy_vmm.c host/legacy_vmm_policy.c host/snapshot.c host/dt_fixup.c host/net_slirp.c host/dns_proxy.c host/share.c host/native_touch.c host/audio_mac.c host/hvsparse.c host/usb_host.c \
+           $(filter-out devices/pvg_mac.m,$(wildcard devices/*.c))
+diff --git a/core/cpu.h b/core/cpu.h
+index b0663d0..09f9047 100644
+--- a/core/cpu.h
++++ b/core/cpu.h
+@@ -11,6 +11,12 @@ enum HvHaltReason {
+     HV_HALT_SAVE /* stopped to be saved (instant resume): it can run on, or be saved and resumed later */
+ };
+ 
++/* An exit's target, as hv_xjump_thunk reads it. */
++typedef struct HvExitInfo {
++    uint32_t flags, zero;
++    uint64_t target;
++} HvExitInfo;
++
+ /* One software TLB entry. host = guest VA + addend. The exec tag is the guest
+    VA of the 16 KB page. The read and write tags are that minus HV_TLB_ADJ, so
+    translated code checks "same page, and the access ends in it" for any access
+@@ -33,7 +39,12 @@ static inline uint64_t hv_exec_key(uint64_t page_va, int64_t addend) {
+ #define HV_TLB_PAGE_BITS 14
+ #define HV_TLB_ADJ 15
+ #define HV_TLB_INVALID 0x8080808080808080ull /* what memset(0x80) leaves */
+-#define HV_TLB_BITS 14 /* 16384 entries per EL: 256 MB of 16 KB pages (xnu's working set overflowed 64 MB) */
++/* 16384 entries per EL: 256 MB of 16 KB pages (xnu's working set overflowed 64 MB). A build can pick another size
++   (-DHV_TLB_BITS=12) to weigh the table's cache footprint against more refills: each table is 32 << bits bytes. */
++#ifndef HV_TLB_BITS
++#define HV_TLB_BITS 14
++#endif
++_Static_assert(HV_TLB_BITS >= 7 && HV_TLB_BITS <= 14, "a table's offset is added as a multiple of 4 KB (put_tlb_slot), and the HvCpu has room for 14 bits");
+ #define HV_TLB_SIZE (1u << HV_TLB_BITS)
+ #define HV_IJC_TABLES 16
+ #define HV_RET_BITS 13 /* entries in a return table */
+@@ -103,6 +114,9 @@ typedef struct HvCpu {
+     uint64_t dm_hits[2];
+     uint64_t dm_mask, dm_probes;
+     struct HvDirectSlot *dm_slots;
++    /* Keep direct memory at 0x518..0x54f and TLB at 0x580. Only
++       transient scratch and host pointers live in this padding. */
++    uint64_t helper_info[2], helper_join, slot_info, slots, thunk_table;
+     /* 0x580: [0] EL0 and unprivileged accesses, [1] EL1, [2] EL1 with PSTATE.PAN set,
+        so toggling PAN (the kernel does it around every user copy) flushes nothing.
+        [slot][EL0, EL1, EL1 with PAN, unused]: a slot's three in one 128-byte cache line. */
+@@ -246,6 +260,9 @@ _Static_assert(offsetof(HvCpu, fpsr) == HV_CPU_FPSR, "HvCpu layout");
+ _Static_assert(offsetof(HvCpu, helper_routine) == HV_CPU_HELPER, "HvCpu layout");
+ _Static_assert(offsetof(HvCpu, helper_ret) == HV_CPU_HELPER_RET, "HvCpu layout");
+ _Static_assert(offsetof(HvCpu, tlb) == HV_CPU_TLB, "HvCpu layout");
++_Static_assert(offsetof(HvCpu, helper_info) == 0x550 && offsetof(HvCpu, helper_join) == 0x560 &&
++               offsetof(HvCpu, slot_info) == 0x568 && offsetof(HvCpu, slots) == 0x570 &&
++               offsetof(HvCpu, thunk_table) == 0x578, "compact translation ABI");
+ _Static_assert(offsetof(HvCpu, ret_salt) == HV_CPU_RET_SALT, "HvCpu layout");
+ _Static_assert(offsetof(HvCpu, tcr_el1) == HV_CPU_TCR_EL1, "HvCpu layout");
+ _Static_assert(offsetof(HvCpu, cntvoff) == HV_CPU_CNTVOFF, "HvCpu layout");
+diff --git a/core/dispatch.c b/core/dispatch.c
+index 29fdbb2..ce4cd09 100644
+--- a/core/dispatch.c
++++ b/core/dispatch.c
+@@ -868,6 +868,9 @@ static void print_stats(HvCpu *cpu, int force) {
+                 RATE(kick_src[0]), RATE(kick_src[1]), RATE(kick_src[3]), RATE(kick_src[2]), RATE(kick_src[4]));
+         fprintf(stderr, "  light refills %.0fK/s, light branch-cache fills %.0fK/s, chained to other pages %.0f/s\n", RATE(refills) / 1e3,
+                 RATE(ijc_light) / 1e3, RATE(xchained));
++        fprintf(stderr, "  light refills K/s by mapping: el0 page %.0f block %.0f big block %.0f, el1 page %.0f block %.0f big block %.0f\n",
++                RATE(refill_map[0][0]) / 1e3, RATE(refill_map[0][1]) / 1e3, RATE(refill_map[0][2]) / 1e3,
++                RATE(refill_map[1][0]) / 1e3, RATE(refill_map[1][1]) / 1e3, RATE(refill_map[1][2]) / 1e3);
+         fprintf(stderr, "  process switches: %.0f/s saved, %.0f/s restored, %.0f/s dropped by a TLBI (%.0f entries each)\n", RATE(stash_saves), RATE(stash_hits), RATE(stash_stale),
+                 s->stash_hits - last.stash_hits ? (double)(s->stash_entries - last.stash_entries) / (s->stash_hits - last.stash_hits) : 0.0);
+         fprintf(stderr, "  tlb misses K/s: el0 empty %.0f el0 conflict %.0f el1 empty %.0f el1 conflict %.0f\n",
+@@ -1119,6 +1122,11 @@ static void report_sustained(HvCpu *cpu, uint64_t now) {
+         size_t cap = m->jit.capacity;
+         if (m->jit.limit && m->jit.limit < cap) cap = m->jit.limit;
+         pthread_mutex_unlock(&m->tr_mu);
++        uint64_t placements = __atomic_load_n(&m->placed_count28, __ATOMIC_RELAXED);
++        uint64_t emitted = __atomic_load_n(&m->placed_bytes28, __ATOMIC_RELAXED);
++        fprintf(stderr, "JIT28 shared=%d placements=%llu emittedBytes=%llu bytesPerPlacement=%.1f\n",
++                hv_knob[HV_K_COMPACT], (unsigned long long)placements, (unsigned long long)emitted,
++                placements ? (double)emitted / placements : 0.);
+         fprintf(stderr, "Sustained JIT endTicks=%llu held=%d recordBytes=%zu slotBytes=%zu reservedWords=%zu capacityWords=%zu published=%llu resets=%llu overflows=%llu\n",
+                 now, held, sizeof(HvBlock), hv_jit_metadata_entry_bytes(m), words, cap, published, resets, overflows);
+     }
+diff --git a/core/machine.c b/core/machine.c
+index 632c924..772619a 100644
+--- a/core/machine.c
++++ b/core/machine.c
+@@ -19,6 +19,12 @@ extern void hv_helper_thunk(void);
+ extern void hv_chain_thunk(void);
+ extern void hv_ijc_thunk(void);
+ extern void hv_xjump_thunk(void);
++extern void hv_slow_thunk(void), hv_exit_thunk(void), hv_chain_slot_thunk(void);
++extern void hv_xjump_slot_thunk(void), hv_ijc_miss_thunk(void), hv_ret_miss_thunk(void);
++/* Matches ISLAND_* in translate.c. Indirection keeps the existing CPU layout. */
++static void (*const compact_thunks[])(void) = {
++    hv_slow_thunk, hv_exit_thunk, hv_chain_slot_thunk, hv_xjump_slot_thunk, hv_ijc_miss_thunk, hv_ret_miss_thunk
++};
+ 
+ static int init_rest(HvMachine *m);
+ static uint64_t next_instance_id;
+@@ -31,7 +37,7 @@ void hv_set_host_heat_level(int level) {
+ void hv_set_host_thermal_pressure(int high) {
+     hv_set_host_heat_level(high ? 2 : 0);
+ }
+-static const char *const hv_knob_names[HV_K_COUNT] = {"HV_NO_RAS", "HV_SUPERBLOCKS", "HV_GROUPS", "HV_WFI_SPIN", "HV_FLUSH", "HV_K1", "HV_K2", "HV_K3", "HV_TLBT", "HV_JIT_CAP", "HV_RECHECK", "HV_SYNC_WAIT", "HV_SWITCH_FLUSH", "HV_RANGE_DROP", "HV_MOVIMM", "HV_PREDSTAT", "HV_WALK_LOG", "HV_HOIST_CHECK", "HV_IJC_PAGES", "HV_DNS_PROXY"};
++static const char *const hv_knob_names[HV_K_COUNT] = {"HV_NO_RAS", "HV_SUPERBLOCKS", "HV_GROUPS", "HV_WFI_SPIN", "HV_FLUSH", "HV_K1", "HV_K2", "HV_K3", "HV_TLBT", "HV_JIT_CAP", "HV_RECHECK", "HV_SYNC_WAIT", "HV_SWITCH_FLUSH", "HV_RANGE_DROP", "HV_MOVIMM", "HV_PREDSTAT", "HV_WALK_LOG", "HV_HOIST_CHECK", "HV_IJC_PAGES", "HV_DNS_PROXY", "HV_COMPACT"};
+ 
+ static void knobs_init(void) {
+     for (int i = 0; i < HV_K_COUNT; i++)
+@@ -155,6 +161,9 @@ static int init_rest(HvMachine *m) {
+     size_t bytes = m->jit.capacity * sizeof(uint32_t);
+     m->max_blocks = (uint32_t)(bytes / 160 < 4096 ? 4096 : bytes / 160);
+     m->max_slots = m->max_blocks * 2;
++    /* Keep the B27 block budget. Lazily back exits one 16 KiB page
++       at a time. Allocation failure falls back to conventional exits. */
++    m->slot_info = calloc(((size_t)m->max_slots + 1023) >> 10, sizeof *m->slot_info);
+     m->blocks = calloc(m->max_blocks, sizeof(HvBlock));
+     if (!m->blocks) return -1;
+     m->stop_pc = ~0ull;
+@@ -472,6 +481,10 @@ void hv_machine_free(HvMachine *m) {
+     free(m->slot_xa);
+     free(m->slot_xpa);
+     free(m->slot_xnext);
++    if (m->slot_info) {
++        for (size_t i = 0; i < m->max_slots; i += 1024) free(m->slot_info[i >> 10]);
++        free(m->slot_info);
++    }
+     if (m->locks_initialized) {
+         pthread_mutex_destroy(&m->big_mu);
+         pthread_cond_destroy(&m->big_cv);
+@@ -713,6 +726,9 @@ void hv_cpu_reset_index(HvCpu *cpu, HvMachine *m, uint32_t index) {
+     cpu->chain_thunk = (uint64_t)hv_chain_thunk;
+     cpu->ijc_thunk = (uint64_t)hv_ijc_thunk;
+     cpu->xjump_thunk = (uint64_t)hv_xjump_thunk;
++    cpu->thunk_table = (uintptr_t)compact_thunks;
++    cpu->slot_info = (uint64_t)(uintptr_t)m->slot_info;
++    cpu->slots = (uint64_t)(uintptr_t)m->slots;
+     cpu->el = 1;
+     cpu->spsel = 1;
+     cpu->daif = HV_PSTATE_DAIF;
+diff --git a/core/machine.h b/core/machine.h
+index 22a1d03..4728726 100644
+--- a/core/machine.h
++++ b/core/machine.h
+@@ -94,6 +94,7 @@ typedef struct HvStats {
+     uint64_t tr_waits, tr_wait_ticks;   /* translation lock likewise */
+     uint64_t words_inline, words_ool, words_pool; /* translated code size by part */
+     uint64_t refills;
++    uint64_t refill_map[2][3]; /* light refills by EL (0, 1) and the guest mapping they found: a 16 KB page, a block up to 32 MB, a bigger block */
+     uint64_t ijc_light;       /* branch-cache misses resolved without the dispatcher (hv_ijc_resolve) */         /* TLB misses filled by the light path (hv_tlb_refill) */
+     uint64_t stash_saves, stash_hits, stash_entries; /* user TLB entries kept across process switches */
+     uint64_t code_protects;   /* pages that became code (every CPU's TLB scanned for writable entries) */
+@@ -323,6 +324,8 @@ typedef struct HvMachine {
+        HvRam.xhead through slot_xnext (slot + 1, 0 at the end); a slot is on one at a time, until the page's code changes. */
+     uint64_t *slot_xa, *slot_xpa;
+     uint32_t *slot_xnext, nxchained;
++    uint64_t placed_bytes28, placed_count28;
++    HvExitInfo **slot_info;   /* where each exit goes, for its stub's thunk */
+     uint32_t nslots;
+     HvCpu *cpu;              /* CPU 0: the one that polls devices */
+     HvCpu *cpus[HV_MAX_CPUS]; /* every CPU, so device and invalidation code can ask them to leave */
+@@ -454,7 +457,7 @@ int hv_ic_ivau_drops(void);
+ /* Settings that say how to translate or wait, to compare ways of doing it in one running guest
+    ("knob NAME VALUE" in HV_INPUT_FILE; a new way starts from an empty code cache). Each starts
+    from the environment variable named in hv_knob_names. */
+-enum { HV_K_NO_RAS, HV_K_SUPERBLOCKS, HV_K_GROUPS, HV_K_WFI_SPIN, HV_K_FLUSH, HV_K_TEST1, HV_K_TEST2, HV_K_TEST3, HV_K_TLBT, HV_K_JITCAP, HV_K_RECHECK, HV_K_SYNCWAIT, HV_K_SWITCHFLUSH, HV_K_RANGEDROP, HV_K_MOVIMM, HV_K_PREDSTAT, HV_K_WALKLOG, HV_K_HOIST, HV_K_IJCPAGES, HV_K_DNSPROXY, HV_K_COUNT };
++enum { HV_K_NO_RAS, HV_K_SUPERBLOCKS, HV_K_GROUPS, HV_K_WFI_SPIN, HV_K_FLUSH, HV_K_TEST1, HV_K_TEST2, HV_K_TEST3, HV_K_TLBT, HV_K_JITCAP, HV_K_RECHECK, HV_K_SYNCWAIT, HV_K_SWITCHFLUSH, HV_K_RANGEDROP, HV_K_MOVIMM, HV_K_PREDSTAT, HV_K_WALKLOG, HV_K_HOIST, HV_K_IJCPAGES, HV_K_DNSPROXY, HV_K_COMPACT, HV_K_COUNT };
+ extern int hv_knob[HV_K_COUNT];
+ int hv_knob_set(HvMachine *m, const char *name, int value);
+ /* HV_SYNC_WAIT=2 parks long acknowledgement waits only under reported host heat pressure. */
+diff --git a/core/mmu.c b/core/mmu.c
+index 0c64644..7711876 100644
+--- a/core/mmu.c
++++ b/core/mmu.c
+@@ -906,7 +906,10 @@ int hv_tlb_refill(HvCpu *cpu, uint64_t va, uint32_t flags) {
+     if (w.fsc) return 1;
+     HvTlbEntry *e = hv_tlb_ent(cpu, (va >> HV_TLB_PAGE_BITS) & (HV_TLB_SIZE - 1), table);
+     uint64_t tag = write ? e->write_tag : e->read_tag;
+-    if (cpu->m->stats_interval) cpu->m->stats.refills++;
++    if (cpu->m->stats_interval) {
++        cpu->m->stats.refills++;
++        cpu->m->stats.refill_map[el][w.block_size <= (1ull << HV_TLB_PAGE_BITS) ? 0 : w.block_size <= (32ull << 20) ? 1 : 2]++;
++    }
+     return tag != HV_TLB_INVALID && tag + HV_TLB_ADJ == (va & ~(uint64_t)PAGE_MASK) ? 0 : 1;
+ }
+ 
+diff --git a/core/translate.c b/core/translate.c
+index 6c3d5d9..edf3dd4 100644
+--- a/core/translate.c
++++ b/core/translate.c
+@@ -25,6 +25,7 @@
+ #define MAX_OOL 1024
+ #define WORDS_PER_INSN_MAX 128 /* stop the block before the buffer could overflow */
+ #define MAX_RELS 8192
++#define MAX_ISLS (3 * MAX_OOL)
+ #define JIT_CHUNK_WORDS (256u * 1024) /* 1 MB: CBZ, B.cond and LDR (literal) reach both ways from anywhere in it */
+ 
+ /* Both parts are in one chunk. Even the last word can reach the first
+@@ -57,6 +58,7 @@ typedef struct {
+     uint64_t site;      /* guest PC of the instruction that branches out of line */
+     uint32_t retry;     /* loads and stores: where their translation starts, to run again after a refill */
+     uint32_t rflags;    /* hv_tlb_refill's flags for it (0: no refill, straight to the helper) */
++    uint32_t flags;     /* the same for every load or store, with bit 9 only if a refill may do */
+     uint8_t plain;      /* exits: an ordinary branch (see put_branch_exit); 2: one whose exit_req check is done already */
+ } Ool;
+ 
+@@ -86,6 +88,10 @@ typedef struct {
+     int flat;           /* HV_K2: all in one, in the order written */
+     struct { uint32_t at, target; uint8_t from_cold; } rel[MAX_RELS]; /* a branch in one part to a word in the other */
+     uint32_t nrel;
++    struct { uint32_t at; uint8_t island, cold; } isl[MAX_ISLS];
++    uint32_t nisl;
++    struct { uint32_t at, join; } back[MAX_OOL];
++    uint32_t nback;
+     struct { uint32_t at, key; } probes[MAX_OOL];
+     uint32_t nprobes;
+     uint32_t nhot, ncold; /* the finished block's parts in words, ncold with the pool */
+@@ -166,6 +172,52 @@ static void put(Emit *e, uint32_t w) {
+     e->n++;
+ }
+ 
++/* Code shared by all blocks, for what they seldom do. It is in the program, out of a B's reach, so each piece of
++   the JIT region starts with a branch to each (chunk_take): a block's side of it is a B and a few words of data. */
++enum { ISLAND_SLOW, ISLAND_EXIT, ISLAND_CHAIN, ISLAND_XJUMP, ISLAND_IJC, ISLAND_RET, ISLANDS };
++enum { ISLAND_WORDS = 3 * ISLANDS };
++#define ENTRY(i, r) [3 * (i)] = LDR_X(r, 28, 0x578), LDR_X(r, r, 8 * (i)), BR_X(r)
++static const uint32_t islands[ISLAND_WORDS] = {
++    ENTRY(ISLAND_SLOW, 7), ENTRY(ISLAND_EXIT, 6), ENTRY(ISLAND_CHAIN, 15),
++    ENTRY(ISLAND_XJUMP, 15), ENTRY(ISLAND_IJC, 6), ENTRY(ISLAND_RET, 6)
++};
++#undef ENTRY
++
++static int compact_slot(HvMachine *m, uint32_t index, uint32_t flags, uint64_t target) {
++    if (!m->slot_info || index >= m->max_slots) return 0;
++    HvExitInfo **entry = &m->slot_info[index >> 10];
++    HvExitInfo *page = __atomic_load_n(entry, __ATOMIC_ACQUIRE);
++    if (!page) {
++        HvExitInfo *fresh = calloc(1024, sizeof *fresh);
++        if (!fresh) return 0;
++        if (__atomic_compare_exchange_n(entry, &page, fresh, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
++            page = fresh;
++        else free(fresh);
++    }
++    page[index & 1023] = (HvExitInfo){.flags = flags & 0x7fffffffu, .target = target};
++    return 1;
++}
++
++static int compact(const Emit *e) {
++    return HV_TLB_BITS == 14 && hv_knob[HV_K_COMPACT] && hv_tlb_tmajor && !e->no_ijc;
++}
++
++static void put_island(Emit *e, int island) {
++    if (e->nisl < MAX_ISLS) {
++        e->isl[e->nisl].at = e->n, e->isl[e->nisl].island = (uint8_t)island, e->isl[e->nisl].cold = (uint8_t)(e->in_cold && !e->flat);
++        e->nisl++;
++    } else {
++        e->overflow = 1;
++    }
++    put(e, B_OP);
++}
++
++/* xR = value < 2^32 */
++static void put_small(Emit *e, int reg, uint32_t value) {
++    put(e, 0xd2800000u | (value & 0xffff) << 5 | (uint32_t)reg);
++    if (value >> 16) put(e, 0xf2a00000u | (value >> 16) << 5 | (uint32_t)reg);
++}
++
+ /* Write the cold part for a while. */
+ static void cold_on(Emit *e) {
+     e->in_cold = 1;
+@@ -314,6 +366,16 @@ static void put_ijc_jump(Emit *e, int check) {
+     put(e, LDR_X(6, 6, 24));
+     put(e, BR_X(6));
+     patch_branch(&e->w[to_miss], (int64_t)e->n - to_miss);  /* miss: x15 is the tag, so the VA is x15 ^ salt */
++    if (compact(e)) {
++        put_small(e, 7, e->flags);
++        put_island(e, ISLAND_IJC);
++        if (check) {
++            link_here(e, to_exit, p0);
++            put_island(e, ISLAND_EXIT);
++        }
++        if (!p0) cold_off(e);
++        return;
++    }
+     put(e, LDR_X(7, 28, salt));
+     put(e, 0xca000000u | 15 << 16 | 7 << 5 | 7);            /* eor x7, x7, x15: the VA */
+     put(e, STR_X(30, 28, HV_CPU_X(30)));
+@@ -359,6 +421,11 @@ static void put_xjump(Emit *e, uint64_t target, int check) {
+ 
+ /* Leave the block with pc = target. */
+ static void put_exit(Emit *e, uint64_t target) {
++    if (compact(e)) {
++        put_lit(e, 15, target);
++        put_island(e, ISLAND_EXIT);
++        return;
++    }
+     put(e, STP_X(0, 1, 28, 0));
+     put_lit(e, 0, target);
+     put(e, STR_X(0, 28, HV_CPU_PC));
+@@ -483,6 +550,17 @@ static void put_branch_exit(Emit *e, uint64_t target, int plain) {
+         e->site_direct = !check && !xa;
+     }
+     if (check) link_here(e, to_exit, p0);
++    if (compact(e) && compact_slot(e->m, slot_index, e->flags, target)) {
++        put_small(e, 7, slot_index);
++        put_island(e, ISLAND_CHAIN);
++        if (xa) {
++            link_here(e, to_miss, p0);
++            put_small(e, 7, slot_index);
++            put_island(e, ISLAND_XJUMP); /* exit_req was checked above if it had to be */
++        }
++        if (!p0) cold_off(e);
++        return;
++    }
+     put(e, STR_X(30, 28, HV_CPU_X(30)));
+     put(e, LDR_X(15, 28, HV_CPU_CHAIN_THUNK));
+     if ((e->n & 1) == 0) put(e, 0xd503201f);                         /* nop: the data starts 8-byte aligned */
+@@ -803,7 +881,12 @@ static void put_return(Emit *e) {
+     if (!p0) cold_on(e);
+     link_here(e, to_miss, p0);
+     put(e, MOV_X(15, 30));
+-    put_ijc_jump(e, 1);
++    if (compact(e)) {
++        put_small(e, 7, e->flags);
++        put_island(e, ISLAND_RET);
++    } else {
++        put_ijc_jump(e, 1);
++    }
+     if (!p0) cold_off(e);
+ }
+ 
+@@ -817,6 +900,10 @@ static int hoist_check(Emit *e, uint64_t target, uint64_t pc) {
+ }
+ 
+ static void put_exit_to(Emit *e, uint64_t va) { /* to the dispatcher at va, guest x0/x1 kept */
++    if (compact(e)) {
++        put_exit(e, va);
++        return;
++    }
+     put(e, STP_X(0, 1, 28, 0));
+     put_lit(e, 0, va);
+     put(e, STR_X(0, 28, HV_CPU_PC));
+@@ -1180,7 +1267,8 @@ static void translate_mem(Emit *e, uint32_t insn, uint64_t pc) {
+                      .recheck = hv_knob[HV_K_RECHECK] && !(op.align && op.bytes > 1) && op.bytes <= HV_TLB_ADJ, .addr = (uint8_t)addr,
+                      .t = (uint8_t)T, .u = (uint8_t)U, .bytes = (uint8_t)op.bytes,
+                      .dm_late = eligible && e->m->direct_late, .dm_store = op.store, .dm_table = el_idx,
+-                     .tag_off = tlb + (op.store ? 8 : 0), .retry = retry, .rflags = rflags});
++                     .tag_off = tlb + (op.store ? 8 : 0), .retry = retry, .rflags = rflags,
++                     .flags = (can_refill ? 1u << 9 : 0) | (uint32_t)op.store | (uint32_t)el_idx << 1 | (op.bytes - 1) << 3});
+     slow = e->nool - 1;
+     put(e, LDR_X(U, T, tlb + 24));
+     if (hit != ~0u) patch_branch(&e->w[hit], (int64_t)e->n - hit);
+@@ -1862,7 +1950,7 @@ static uint32_t link_site(Emit *e, uint32_t at) {
+    itself the address. Never change NZCV, SP or a guest register on return.
+    Keep the original inline path for all other configurations. */
+ enum { PROBE_WORDS = 32, PROBE_COUNT = 3 * 2 * 5, PROBE_BANK = PROBE_COUNT * PROBE_WORDS };
+-_Static_assert(2 * MAX_WORDS + PROBE_BANK <= JIT_CHUNK_WORDS, "shared probe bank fits");
++_Static_assert(2 * MAX_WORDS + PROBE_BANK + ISLAND_WORDS <= JIT_CHUNK_WORDS, "shared probe bank fits");
+ 
+ static int shared_probe_call(Emit *e, const Ool *o) {
+     if (!e->m->share_probes || !o->dm_late || e->flat || !hv_tlb_tmajor ||
+@@ -1885,10 +1973,33 @@ static int shared_probe_call(Emit *e, const Ool *o) {
+     return 1;
+ }
+ 
++/* A load's or store's slow path as data for hv_slow_thunk, which checks exactly, refills the TLB or calls the helper:
++     [mov x6, address]; adr x15, data; b island
++     data: .word insn; .word op | flags << 8 | recheck << 19 | (join - after the check) << 20 | (join - retry) << 25
++           .quad pc >> 2 | (data - join, in words) << 46                                                             */
++static int slow_stub(Emit *e, const Ool *o) {
++    uint8_t r[4];
++    uint32_t after = o->join - (o->at + 1), retry = o->join - o->retry;
++    if (!compact(e) || o->t != 7 || o->u != 15 || o->addr == 7 || o->addr == 15 || need_spill(o->restore, o->nrestore, r) ||
++        after >= 32 || retry >= 128 || o->flags >= 1u << 10 || e->nback >= MAX_OOL) return 0;
++    link_site(e, o->at);
++    if (o->addr != 6) put(e, MOV_X(6, o->addr));
++    put(e, 0x10000000u | 2u << 5 | 15); /* adr x15, .+8 */
++    put_island(e, ISLAND_SLOW);
++    put(e, o->insn);
++    put(e, HV_OP_MEM | o->flags << 8 | (o->recheck ? 1u << 19 : 0) | after << 20 | retry << 25);
++    put(e, (uint32_t)(o->pc >> 2));
++    e->back[e->nback].at = e->n, e->back[e->nback++].join = o->join;
++    put(e, (uint32_t)(o->pc >> 34) & 0x3fff); /* and the distance, when it is known (hv_translate_place) */
++    return 1;
++}
++
+ /* Written in the cold part; everything it branches back to is in the hot one. */
+ static void emit_ool(Emit *e) {
+     for (uint32_t i = 0; i < e->nool; i++) {
+         Ool *o = &e->ool[i];
++        // A late direct lookup must run before handing a miss to the helper.
++        if (o->kind == OOL_SLOW && !o->dm_late && slow_stub(e, o)) continue;
+         int refill = o->kind == OOL_SLOW && o->rflags;
+         uint32_t retry = o->retry;
+         if (refill && !e->flat) { /* the refill's way back counts words, so a word near it to go on from */
+@@ -2083,7 +2194,7 @@ int hv_translate_emit(HvMachine *m, HvBlock *b, const uint32_t *code, uint32_t a
+ 
+ static int translate_emit(HvMachine *m, HvBlock *b, const uint32_t *code, uint32_t avail, int nogroup) {
+     Emit *e = &E;
+-    e->n = e->other_n = e->npool = e->nfix = e->nool = e->nsite = e->nrel = 0;
++    e->n = e->other_n = e->npool = e->nfix = e->nool = e->nsite = e->nrel = e->nisl = e->nback = 0;
+     e->w = e->hot;
+     e->in_cold = 0;
+     e->flat = hv_knob[HV_K_TEST2];
+@@ -2174,7 +2285,7 @@ static __thread struct {
+     HvMachine *m;
+     uint64_t instance_id, gen;
+     uint32_t *hot, *cold;
+-    uint32_t *bank;
++    uint32_t *islands, *bank;
+     uint32_t ready;
+ } chunk;
+ 
+@@ -2219,11 +2330,12 @@ static int prepare_probe(Emit *e, uint32_t key) {
+ 
+ static int chunk_take(HvMachine *m, uint32_t hot, uint32_t cold, uint32_t **hot_at, uint32_t **cold_at) {
+     uint64_t gen = __atomic_load_n(&m->jit_gen, __ATOMIC_SEQ_CST);
+-    if (chunk.m != m || chunk.instance_id != m->instance_id || chunk.gen != gen || !chunk.hot ||
++    if (chunk.m != m || chunk.instance_id != m->instance_id || chunk.gen != gen || !chunk.hot || (E.nisl && !chunk.islands) ||
+         (size_t)(chunk.cold - chunk.hot) < (size_t)hot + cold) {
+         size_t want = JIT_CHUNK_WORDS;
+         if (want > m->jit.capacity) want = m->jit.capacity;
+-        if (want < (size_t)hot + cold) want = (size_t)hot + cold;
++        size_t needed = (size_t)hot + cold + (m->share_probes ? PROBE_BANK : 0) + (E.nisl ? ISLAND_WORDS : 0);
++        if (needed > want) return -1;
+         uint32_t *p = hv_jit_reserve(&m->jit, want);
+         if (!p) {
+             chunk.hot = NULL;
+@@ -2231,11 +2343,18 @@ static int chunk_take(HvMachine *m, uint32_t hot, uint32_t cold, uint32_t **hot_
+         }
+         chunk.m = m, chunk.instance_id = m->instance_id, chunk.gen = gen;
+         chunk.hot = p, chunk.cold = p + ((want + 1) & ~(size_t)1);
++        chunk.islands = NULL;
++        if (E.nisl) {
++            chunk.islands = p;
++            hv_jit_write(&m->jit, p, islands, sizeof islands);
++            hv_jit_finish(&m->jit, p, ISLAND_WORDS);
++            chunk.hot += ISLAND_WORDS;
++        }
+         chunk.bank = NULL;
+         chunk.ready = 0;
+         if (m->share_probes) {
+             if (want < (size_t)hot + cold + PROBE_BANK) { chunk.hot = NULL; return -1; }
+-            chunk.bank = p;
++            chunk.bank = chunk.hot;
+             chunk.hot += PROBE_BANK;
+         }
+     }
+@@ -2250,7 +2369,7 @@ int hv_translate_place(HvMachine *m, HvBlock *b) {
+     Emit *e = &E;
+     uint32_t pad = hv_knob[HV_K_TEST1] & ~1u; /* HV_K1: words of nothing after each block's hot part, to see what density is worth */
+     /* A very large HV_K1 could otherwise force an oversize chunk and wrap imm19. */
+-    if (pad > JIT_CHUNK_WORDS - e->nhot - e->ncold - (m->share_probes ? PROBE_BANK : 0)) pad = 0;
++    if (pad > JIT_CHUNK_WORDS - e->nhot - e->ncold - (m->share_probes ? PROBE_BANK : 0) - ISLAND_WORDS) pad = 0;
+     uint32_t *dst, *cold;
+     if (chunk_take(m, e->nhot + pad, e->ncold, &dst, &cold) != 0) return -1;
+     for (uint32_t k = 0; k < e->nprobes; ++k) {
+@@ -2264,6 +2383,14 @@ int hv_translate_place(HvMachine *m, HvBlock *b) {
+         if (e->rel[k].from_cold) patch_branch(&e->cold[at], (dst + target) - (cold + at));
+         else patch_branch(&e->hot[at], (cold + target) - (dst + at));
+     }
++    for (uint32_t k = 0; k < e->nisl; k++) {
++        uint32_t at = e->isl[k].at, *from = (e->isl[k].cold ? cold : dst) + at;
++        patch_branch(&(e->isl[k].cold ? e->cold : e->hot)[at], chunk.islands + 3 * e->isl[k].island - from);
++    }
++    for (uint32_t k = 0; k < e->nback; k++) { /* from the slow path's first word of data (it is the last) */
++        uint32_t at = e->back[k].at, *w = &(e->flat ? e->hot : e->cold)[at];
++        *w = (*w & 0x3fff) | (uint32_t)((e->flat ? dst : cold) + at - 3 - (dst + e->back[k].join)) << 14;
++    }
+     /* Exits in the page to blocks that exist already (or back to this one's
+        start) are chained now, in the copy about to be written: no trip through
+        the dispatcher to do it. As chain() does for the rest. */
+@@ -2296,6 +2423,10 @@ int hv_translate_place(HvMachine *m, HvBlock *b) {
+         hv_jit_write(&m->jit, cold, e->cold, e->pool_at * 4);
+         hv_jit_write(&m->jit, cold + e->pool_at, e->pool, e->npool * 8);
+     }
++    if (m->heat_trace || m->stats_interval) {
++        __atomic_fetch_add(&m->placed_bytes28, (uint64_t)(e->nhot + e->ncold) * 4, __ATOMIC_RELAXED);
++        __atomic_fetch_add(&m->placed_count28, 1, __ATOMIC_RELAXED);
++    }
+     hv_jit_finish2(&m->jit, dst, e->nhot, e->flat ? NULL : cold, e->flat ? 0 : e->ncold); /* one wait for both parts */
+     b->code = dst;
+     for (uint32_t k = 0; k < e->nsite; k++) {
+diff --git a/host/enter.S b/host/enter.S
+index 13a8966..1016b33 100644
+--- a/host/enter.S
++++ b/host/enter.S
+@@ -33,6 +33,11 @@
+ #define CPU_IJC_TAB 0x440
+ #define CPU_MISS_SITE 0x3e8
+ #define IJC_BITS 18
++#define CPU_INFO 0x550
++#define CPU_JOIN 0x560
++#define CPU_SLOT_INFO 0x568
++#define CPU_SLOTS 0x570
++#define CPU_TLB 0x580
+ 
+     .text
+     .p2align 2
+@@ -43,6 +48,12 @@
+     .globl _hv_chain_thunk
+     .globl _hv_ijc_thunk
+     .globl _hv_xjump_thunk
++    .globl _hv_slow_thunk
++    .globl _hv_exit_thunk
++    .globl _hv_chain_slot_thunk
++    .globl _hv_xjump_slot_thunk
++    .globl _hv_ijc_miss_thunk
++    .globl _hv_ret_miss_thunk
+     .globl _hv_fp_enter
+     .globl _hv_fp_leave
+ 
+@@ -417,6 +428,187 @@ _hv_xjump_thunk:
+     ldr x1, [x28, #CPU_EXIT]
+     br x1
+ 
++// ---- what blocks reach through an island (see put_island in core/translate.c) ----
++
++// Around a call to C from translated code that keeps every guest register live: only what C may
++// clobber (it uses no SIMD: see read_desc in core/mmu.c). x6, x7 and x15 are free.
++.macro BEFORE_C
++    stp x0, x1, [x28, #0]
++    stp x2, x3, [x28, #16]
++    stp x4, x5, [x28, #32]
++    stp x8, x9, [x28, #64]
++    stp x10, x11, [x28, #80]
++    stp x12, x13, [x28, #96]
++    str x14, [x28, #112]
++    stp x16, x17, [x28, #128]
++    str x30, [x28, #240]
++    mrs x0, nzcv
++    str x0, [x28, #CPU_NZCV]
++    mov x0, sp
++    str x0, [x28, #CPU_SP]
++    ldr x0, [x28, #CPU_HOST_SP]
++    mov sp, x0
++    mov x0, x28
++.endm
++.macro AFTER_C                    // C's answer is in x0; it is in x6 after this
++    mov x6, x0
++    ldr x0, [x28, #CPU_SP]
++    mov sp, x0
++    ldr x0, [x28, #CPU_NZCV]
++    msr nzcv, x0
++    ldp x0, x1, [x28, #0]
++    ldp x2, x3, [x28, #16]
++    ldp x4, x5, [x28, #32]
++    ldp x8, x9, [x28, #64]
++    ldp x10, x11, [x28, #80]
++    ldp x12, x13, [x28, #96]
++    ldr x14, [x28, #112]
++    ldp x16, x17, [x28, #128]
++    ldr x30, [x28, #240]
++.endm
++
++// hv_slow_thunk: a load or store whose TLB check failed. x6 = the address, x15 = what the site says
++// (slow_stub): .word insn, .word op, .quad pc >> 2 | distance << 46. op: bits 7..0 the helper's, 8 a
++// store, 10..9 the TLB table, 16..11 bytes - 1, 17 a refill may do, 19 check exactly first, 24..20 and
++// 31..25 how far before the site's end the access and the whole translation begin.
++_hv_slow_thunk:
++    ldr w7, [x15, #4]
++    stp x0, x1, [x28]
++    tbz w7, #19, 3f
++    // The fast check refuses a page's last 15 bytes. Exactly: is the last byte in the page too?
++    ubfx x0, x6, #14, #14
++    add x0, x28, x0, lsl #5
++    ubfx w1, w7, #9, #2
++    add x0, x0, x1, lsl #19       // the table; x0 is as the site had x7
++    ldr x1, [x0, #CPU_TLB]
++    tbz w7, #8, 1f
++    ldr x1, [x0, #CPU_TLB + 8]
++1:  sub x1, x6, x1
++    ubfx x7, x7, #11, #6
++    add x1, x1, x7
++    sub x1, x1, #15
++    lsr x1, x1, #14
++    cbnz x1, 2f
++    mov x7, x0                    // it is: go on after the check
++    ldr w0, [x15, #12]
++    lsr w0, w0, #14
++    sub x0, x15, x0, lsl #2
++    ldr w1, [x15, #4]
++    ubfx x1, x1, #20, #5
++    sub x15, x0, x1, lsl #2
++    ldp x0, x1, [x28]
++    br x15
++2:  ldr w7, [x15, #4]
++3:  // Not there. What the helper needs, where it can keep it while the block's own place may go.
++    ldr w0, [x15]
++    str w0, [x28, #CPU_INFO + 8]
++    str w7, [x28, #CPU_INFO + 12]
++    ldur x0, [x15, #8]
++    sbfiz x1, x0, #2, #46
++    str x1, [x28, #CPU_INFO]
++    lsr x0, x0, #46
++    sub x0, x15, x0, lsl #2
++    str x0, [x28, #CPU_JOIN]
++    ldp x0, x1, [x28]
++    tbz w7, #17, 4f
++    BEFORE_C
++    mov x1, x6
++    ubfx w2, w7, #8, #11
++    bl _hv_tlb_refill
++    AFTER_C
++    cbnz x6, 5f
++    ldr w7, [x28, #CPU_INFO + 12] // filled: the access again, from the start of its translation
++    ldr x15, [x28, #CPU_JOIN]
++    lsr w7, w7, #25
++    sub x15, x15, x7, lsl #2
++    br x15
++4:  str x30, [x28, #240]
++    stp x0, x1, [x28]
++5:  add x0, x28, #CPU_INFO        // x0, x1 and x30 are in the HvCpu
++    bl _hv_helper_entry
++    ldr x0, [x28]
++    ldr x15, [x28, #CPU_JOIN]
++    br x15
++
++// hv_exit_thunk: leave for the dispatcher with pc = x15.
++_hv_exit_thunk:
++    stp x0, x1, [x28]
++    str x15, [x28, #CPU_PC]
++    ldr x1, [x28, #CPU_EXIT]
++    br x1
++
++// hv_chain_slot_thunk: exit x7 is not chained, or to a block out of a B's reach (as hv_chain_thunk).
++_hv_chain_slot_thunk:
++    ldr w15, [x28, #CPU_EXIT_REQ]
++    ldr x6, [x28, #CPU_SLOTS]
++    add x6, x6, x7, lsl #3
++    cbnz w15, 1f
++    ldr x15, [x6]
++    cbz x15, 2f
++    br x15
++2:  str x6, [x28, #CPU_LAST_STUB]
++1:  ldr x15, [x28, #CPU_SLOT_INFO]
++    lsr x6, x7, #10
++    ldr x15, [x15, x6, lsl #3]
++    and x7, x7, #1023
++    add x15, x15, x7, lsl #4
++    ldr x15, [x15, #8]
++    b _hv_exit_thunk
++
++// hv_xjump_slot_thunk: exit x7 goes to a page that is not mapped as it was.
++_hv_xjump_slot_thunk:
++    ldr x15, [x28, #CPU_SLOT_INFO]
++    lsr x6, x7, #10
++    ldr x15, [x15, x6, lsl #3]
++    and x7, x7, #1023
++    add x7, x15, x7, lsl #4
++    b _hv_xjump_thunk
++
++// hv_ret_miss_thunk: to the guest VA in x15 through the branch cache of a block with flags x7.
++_hv_ret_miss_thunk:
++    ldr w6, [x28, #CPU_EXIT_REQ]
++    cbnz w6, _hv_exit_thunk
++    and x6, x7, #1
++    add x6, x28, x6, lsl #3
++    ldr x6, [x6, #CPU_IJC_SALT]
++    eor x15, x15, x6              // the tag
++    str x7, [x28, #0x128]         // spill[2]: free at a block's end
++    add x7, x28, x7, lsl #3
++    ldr x7, [x7, #CPU_IJC_TAB]
++    eor x6, x15, x15, lsr #16
++    eor x6, x6, x15, lsr #46
++    ubfx x6, x6, #2, #(IJC_BITS - 1)
++    add x6, x7, x6, lsl #5        // the set: two entries
++    ldr x7, [x6]
++    eor x7, x7, x15
++    cbnz x7, 1f
++    ldr x6, [x6, #8]
++    br x6
++1:  ldr x7, [x6, #16]
++    eor x7, x7, x15
++    cbnz x7, 2f
++    ldr x6, [x6, #24]
++    br x6
++2:  ldr x7, [x28, #0x128]
++// hv_ijc_miss_thunk: tag x15 is not in the branch cache of a block with flags x7.
++_hv_ijc_miss_thunk:
++    and x6, x7, #1
++    add x6, x28, x6, lsl #3
++    ldr x6, [x6, #CPU_IJC_SALT]
++    eor x15, x15, x6              // the VA
++    str x15, [x28, #0x130]
++    BEFORE_C
++    mov x1, x15
++    mov w2, w7
++    bl _hv_ijc_resolve
++    AFTER_C
++    cbz x6, 1f
++    isb                           // a block found in the hash may be one another CPU just wrote
++    br x6
++1:  ldr x15, [x28, #0x130]
++    str xzr, [x28, #CPU_MISS_SITE]
++    b _hv_exit_thunk
++
+ // hv_fp_enter(cpu): the guest's FPCR and FPSR into the host registers.
+ _hv_fp_enter:
+     ldr x1, [x0, #CPU_FPCR]
+diff --git a/host/prof_ios.c b/host/prof_ios.c
+index aa046e0..ab9be03 100644
+--- a/host/prof_ios.c
++++ b/host/prof_ios.c
+@@ -28,6 +28,7 @@ static thread_act_t threads[MAX_THREADS];
+ static _Atomic int nthreads;
+ static struct { uintptr_t off; uint32_t n; } slots[SLOTS];
+ static uint64_t total, idle, jit, other_image, unknown;
++static uint64_t jit_el[2]; /* translated-code samples by the guest EL running (x28 is the HvCpu there) */
+ static uintptr_t image_base;
+ static int words_on;
+ 
+@@ -106,8 +107,9 @@ static void dump(void) {
+     memcpy(sorted, slots, sizeof slots);
+     qsort(sorted, SLOTS, sizeof sorted[0], by_count);
+     uint64_t busy = total - idle;
+-    fprintf(stderr, "hvprof: %llu samples, idle %.1f%%, of busy: jit %.1f%%, other images %.1f%%, base %#lx\n",
++    fprintf(stderr, "hvprof: %llu samples, idle %.1f%%, of busy: jit %.1f%% (el0 %.1f%%, el1 %.1f%%), other images %.1f%%, base %#lx\n",
+             (unsigned long long)total, total ? 100.0 * idle / total : 0, busy ? 100.0 * jit / busy : 0,
++            busy ? 100.0 * jit_el[0] / busy : 0, busy ? 100.0 * jit_el[1] / busy : 0,
+             busy ? 100.0 * other_image / busy : 0, (unsigned long)image_base);
+     for (int i = 0; i < 40 && sorted[i].n; i++)
+         fprintf(stderr, "hvprof: %5.2f%% +%#lx\n", busy ? 100.0 * sorted[i].n / busy : 0, (unsigned long)sorted[i].off);
+@@ -120,6 +122,7 @@ static void dump(void) {
+     memset(other, 0, sizeof other);
+     memset(slots, 0, sizeof slots);
+     total = idle = jit = other_image = unknown = 0;
++    jit_el[0] = jit_el[1] = 0;
+ }
+ 
+ static void *sampler(void *unused) {
+@@ -143,6 +146,10 @@ static void *sampler(void *unused) {
+             uintptr_t pc = (uintptr_t)arm_thread_state64_get_pc(st);
+             if (pc >= lo && pc < hi) {
+                 jit++;
++                /* Translated code keeps the HvCpu in x28; count it only if it is one of the machine's. */
++                uintptr_t x28 = (uintptr_t)st.__x[28];
++                for (int c = 0; c < m->ncpus && c < HV_MAX_CPUS; c++)
++                    if ((uintptr_t)m->cpus[c] == x28) { jit_el[m->cpus[c]->el ? 1 : 0]++; break; }
+                 if (words_on) count_word(*(const volatile uint32_t *)(pc + (uintptr_t)m->jit.rw_diff)); /* the writable alias: always readable */
+             } else count_host(pc);
+         }
+diff --git a/ios/Henge/EngineTuning.swift b/ios/Henge/EngineTuning.swift
+index 68294ff..a72c558 100644
+--- a/ios/Henge/EngineTuning.swift
++++ b/ios/Henge/EngineTuning.swift
+@@ -21,6 +21,7 @@ enum EngineTuning {
+     static let countersKey = "idream.perf.directStats"
+     static let efficiencyKey = "idream.perf.efficiency27"
+     static let browseKey = "idream.perf.lightWork"
++    static let shared28Key = "idream.jit.shared28"
+     static let compact25Key = "idream.perf.literalFolding"
+     static let adaptiveKey = "idream.perf.adaptiveHeat"
+     static let heatTraceKey = "idream.perf.heatTrace"
+@@ -63,6 +64,7 @@ enum EngineTuning {
+         let compact = (d.object(forKey: compact25Key) as? Bool) ?? true
+         env["HV_EFFICIENCY27"] = ((d.object(forKey: efficiencyKey) as? Bool) ?? true) ? "1" : "0"
+         env["HV_BROWSE25"] = adaptive && lightWork ? "1" : "0"
++        env["HV_COMPACT"] = (d.object(forKey: shared28Key) as? Bool ?? true) ? "1" : "0"
+         env["HV_COMPACT25"] = compact ? "1" : "0"
+         env["HV_ADAPTIVE_HEAT"] = adaptive ? "1" : "0"
+         env["HV_HEAT_TRACE"] = d.bool(forKey: heatTraceKey) ? "1" : "0"
+diff --git a/ios/Henge/JIT/JITNetworkAdvice.swift b/ios/Henge/JIT/JITNetworkAdvice.swift
+index 38de53e..b66e63a 100644
+--- a/ios/Henge/JIT/JITNetworkAdvice.swift
++++ b/ios/Henge/JIT/JITNetworkAdvice.swift
+@@ -63,8 +63,78 @@ enum JITConnectionProblem: Equatable {
+     }
+ }
+ 
++/// A helper failure that is about this device's state, not the network: StikJIT passes the device's own error names
++/// (DeveloperModeNotEnabled, InvalidHostID, ...) or its own sentences through, which mean nothing to most people.
++enum JITDeviceProblem: Equatable {
++    case developerModeOff
++    case locked
++    case trustPending
++    /// The device does not accept this pairing (made for another device, replaced by a newer one, or refused).
++    case pairingRejected
++    /// The pairing file itself could not be read.
++    case pairingFileUnreadable
++    case diskImage
++    /// The connection dropped because the device slept or the screen locked.
++    case slept
++    case debugserver
++
++    init?(helperMessage: String) {
++        let text = helperMessage.lowercased()
++        let has = { (needles: [String]) in needles.contains(where: text.contains) }
++        if has(["developer mode is not enabled", "developermodenotenabled"]) {
++            self = .developerModeOff
++        } else if has(["passwordprotected", "device locked", "devicelocked"]) {
++            self = .locked
++        } else if has(["pairing trust dialog pending", "pairingdialogresponsepending"]) {
++            self = .trustPending
++        } else if has(["invalidhostid", "user denied pairing", "userdeniedpairing", "device does not have pairing file"]) {
++            self = .pairingRejected
++        } else if has(["failed to read pairing file", "pairing file error", "not a remote pairing file"]) {
++            self = .pairingFileUnreadable
++        } else if has(["heartbeat timeout", "device went to sleep"]) {
++            self = .slept
++        } else if has(["disk image", "image not mounted", "imagenotmounted", "ddinotmounted", "ddidownload", "ddifilesmissing"]) {
++            self = .diskImage
++        } else if has(["debugserver connection"]) {
++            self = .debugserver
++        } else {
++            return nil
++        }
++    }
++
++    var advice: JITAdvice {
++        switch self {
++        case .developerModeOff:
++            return JITAdvice(message: "Developer Mode is off. Turn it on in Settings › Privacy & Security › Developer Mode, "
++                                    + "let the device restart and confirm, then try again.", actions: [])
++        case .locked:
++            return JITAdvice(message: "This device was locked. Unlock it, keep Henge open, then try again.", actions: [])
++        case .trustPending:
++            return JITAdvice(message: "This device is waiting for you to trust the pairing. Answer the prompt, "
++                                    + "then try again.", actions: [])
++        case .pairingRejected:
++            return JITAdvice(message: "This device no longer accepts Henge's pairing. That happens after pairing "
++                                    + "another tool, erasing the device, or using a pairing file made for a different device. "
++                                    + "Pair again.", actions: [.pairAgain])
++        case .pairingFileUnreadable:
++            return JITAdvice(message: "Henge's pairing file could not be read. Pair again, or import a fresh pairing file.",
++                             actions: [.pairAgain])
++        case .diskImage:
++            return JITAdvice(message: "The Developer Disk Image could not be downloaded or mounted. Check that this device "
++                                    + "is online, tap Reset Developer Disk Image, then Check setup again.", actions: [])
++        case .slept:
++            return JITAdvice(message: "The connection dropped when this device slept or locked. Keep the screen on with "
++                                    + "Henge open, then try again.", actions: [.connectLocalDevVPN])
++        case .debugserver:
++            return JITAdvice(message: "This device's debugging service did not accept the helper. This usually means the "
++                                    + "Developer Disk Image is not mounted: tap Check setup, then Enable JIT.", actions: [])
++        }
++    }
++}
++
+ enum JITNetworkAdvice {
+     static func advice(forHelperMessage helperMessage: String, situation: NetworkSituation) -> JITAdvice? {
++        if let device = JITDeviceProblem(helperMessage: helperMessage) { return device.advice }
+         guard let problem = JITConnectionProblem(helperMessage: helperMessage) else { return nil }
+         if problem == .pairing {
+             return JITAdvice(
+diff --git a/ios/Henge/Resources/henge-jit.js b/ios/Henge/Resources/henge-jit.js
+index b52ee7e..705ffdf 100644
+--- a/ios/Henge/Resources/henge-jit.js
++++ b/ios/Henge/Resources/henge-jit.js
+@@ -15,18 +15,51 @@ const legacyCommands = {
+ let tid, x0, x1, x16, pc;
+ 
+ let detached = false;
++// Set when the script stops without detaching. It is thrown at the end so StikJIT
++// reports an error to the caller instead of a clean detach.
++let failure = null;
+ let pid = get_pid();
+ log(`pid = ${pid}`);
+-let attachResponse = send_command(`vAttach;${pid.toString(16)}`);
++let attachResponse;
++try {
++    attachResponse = send_command(`vAttach;${pid.toString(16)}`);
++} catch (error) {
++    failure = `JIT_ATTACH_FAILED: debugserver connection closed while attaching: ${error}`;
++    log(failure);
++    detached = true;
++}
+ log(`attach_response = ${attachResponse}`);
+-    
++// vAttach must return a GDB stop packet. E96 (or any E.. reply) is
++// an attach refusal, not permission to send 'c'. Continuing after E96
++// caused "Socket(Custom { kind: NotConnected })" and a misleading success screen.
++if (!detached && (typeof attachResponse !== "string" || !/^T[0-9a-f]{2}/i.test(attachResponse))) {
++    failure = `JIT_ATTACH_FAILED: vAttach returned ${attachResponse}; JIT was NOT enabled. Check device pairing, Developer Disk Image, LocalDevVPN and debugger permissions, then retry.`;
++    log(failure);
++    detached = true;
++}
++
+ let totalBreakpoints = 0;
++let nextStop = null;
+ while (!detached) {
+     totalBreakpoints++;
+     log(`Handling breakpoint ${totalBreakpoints}`);
+     
+-    let brkResponse = send_command(`c`);
++    let brkResponse;
++    try {
++        // a signal passed on below is answered with the next stop, so use that instead of resuming again
++        brkResponse = nextStop !== null ? nextStop : send_command(`c`);
++    } catch (error) {
++        failure = `JIT_CONNECTION_LOST: debugserver disconnected: ${error}. JIT was NOT confirmed.`;
++        log(failure);
++        break;
++    }
++    nextStop = null;
+     log(`brkResponse = ${brkResponse}`);
++    if (typeof brkResponse !== "string" || !/^T[0-9a-f]{2}/i.test(brkResponse)) {
++        failure = `JIT_CONNECTION_LOST: expected a stop packet but received ${brkResponse}; stopping instead of sending more commands.`;
++        log(failure);
++        break;
++    }
+     
+     let tmpMatch = /T[0-9a-f]+thread:(?<tid>[0-9a-f]+);/.exec(brkResponse);
+     tid = tmpMatch ? tmpMatch.groups['tid'] : null;
+@@ -35,8 +68,9 @@ while (!detached) {
+     tmpMatch = /10:(?<reg>[0-9a-f]{16});/.exec(brkResponse);
+     x16 = tmpMatch ? tmpMatch.groups['reg'] : null;
+     if (!tid || !pc || !x16) {
+-        log(`Failed to extract registers: tid=${tid}, pc=${pc}, x16=${x16}`);
+-        continue;
++        failure = `Failed to extract registers: tid=${tid}, pc=${pc}, x16=${x16}; stopping to avoid an invalid debugger command.`;
++        log(failure);
++        break;
+     }
+     pc = littleEndianHexStringToNumber(pc);
+     x16 = littleEndianHexStringToNumber(x16);
+@@ -44,6 +78,23 @@ while (!detached) {
+     let instructionResponse = send_command(`m${pc.toString(16)},4`);
+     log(`instruction at pc: ${instructionResponse}`);
+     let instrU32 = littleEndianHexToU32(instructionResponse);
++    if (!isBrk(instrU32)) {
++        // a real signal or exception, not one of our traps: give it back to the thread and let it run
++        tmpMatch = /^T(?<sig>[0-9a-f]{2})/i.exec(brkResponse);
++        if (!tmpMatch) {
++            log(`Stopped on something that is not a brk and has no signal: ${brkResponse}`);
++            continue;
++        }
++        log(`Not a brk (instruction 0x${instrU32.toString(16)}); resuming with signal ${tmpMatch.groups['sig']}`);
++        try {
++            nextStop = send_command(`vCont;S${tmpMatch.groups['sig']}:${tid}`);
++        } catch (error) {
++            failure = `JIT_CONNECTION_LOST: debugserver disconnected: ${error}. JIT was NOT confirmed.`;
++            log(failure);
++            break;
++        }
++        continue;
++    }
+     let brkImmediate = extractBrkImmediate(instrU32);
+     log(`BRK immediate: 0x${brkImmediate.toString(16)} (${brkImmediate})`);
+     if (legacyCommands[brkImmediate] != undefined) {
+@@ -53,8 +104,9 @@ while (!detached) {
+         tmpMatch = /01:(?<reg>[0-9a-f]{16});/.exec(brkResponse);
+         x1 = tmpMatch ? tmpMatch.groups['reg'] : null;
+         if (!x0 || !x1) {
+-            log(`Failed to extract registers: x0=${x0}, x1=${x1}`);
+-            continue;
++            failure = `Failed to extract registers: x0=${x0}, x1=${x1}; stopping to avoid an invalid debugger command.`;
++            log(failure);
++            break;
+         }
+         x0 = littleEndianHexStringToNumber(x0);
+         x1 = littleEndianHexStringToNumber(x1);
+@@ -73,6 +125,10 @@ while (!detached) {
+     }
+ }
+ 
++if (failure) {
++    throw new Error(failure);
++}
++
+ function JIT26Detach() {
+     let detachResponse = send_command(`D`);
+     log(`detachResponse = ${detachResponse}`);
+@@ -102,7 +158,7 @@ function JIT26NewBreakpoints(brkResponse) {
+ 
+ // brk 0x69
+ function JIT26HandleBrk0x69(brkResponse) {
+-    let putX0Response = send_command(`P0=E0000069;thread:${tid};`);
++    let putX0Response = send_command(`P0=${numberToLittleEndianHexString(0x690000E0n)};thread:${tid};`);
+     log(`putX0Response = ${putX0Response}`);
+ }
+ 
+@@ -151,26 +207,27 @@ function JIT26PrepareRegion(brkResponse) {
+ 
+ // utilities
+ function littleEndianHexStringToNumber(hexStr) {
++    if (!/^[0-9a-f]{16}$/i.test(hexStr)) {
++        throw new Error(`Invalid 64-bit register: ${hexStr}`);
++    }
+     const bytes = [];
+     for (let i = 0; i < hexStr.length; i += 2) {
+-        bytes.push(parseInt(hexStr.substr(i, 2), 16));
++        bytes.push(parseInt(hexStr.slice(i, i + 2), 16));
+     }
+     let num = 0n;
+-    for (let i = 4; i >= 0; i--) {
++    for (let i = 7; i >= 0; i--) {
+         num = (num << 8n) | BigInt(bytes[i]);
+     }
+     return num;
+ }
+ 
+ function numberToLittleEndianHexString(num) {
++    num = BigInt.asUintN(64, num);
+     const bytes = [];
+-    for (let i = 0; i < 5; i++) {
++    for (let i = 0; i < 8; i++) {
+         bytes.push(Number(num & 0xFFn));
+         num >>= 8n;
+     }
+-    while (bytes.length < 8) {
+-        bytes.push(0);
+-    }
+     return bytes.map(b => b.toString(16).padStart(2, '0')).join('');
+ }
+ 
+@@ -178,6 +235,10 @@ function littleEndianHexToU32(hexStr) {
+     return parseInt(hexStr.match(/../g).reverse().join(''), 16);
+ }
+ 
++function isBrk(u32) {
++    return ((u32 & 0xFFE0001F) >>> 0) === 0xD4200000;
++}
++
+ function extractBrkImmediate(u32) {
+     return (u32 >> 5) & 0xFFFF;
+ }
+diff --git a/ios/Henge/SettingsView.swift b/ios/Henge/SettingsView.swift
+index 13d243f..2fd7fda 100644
+--- a/ios/Henge/SettingsView.swift
++++ b/ios/Henge/SettingsView.swift
+@@ -337,12 +337,15 @@ struct SettingsView: View {
+ private struct LightWorkSettings: View {
+     @AppStorage(EngineTuning.efficiencyKey) private var efficiency = true
+     @AppStorage(EngineTuning.browseKey) private var lightWork = EngineTuning.m4Eligible
++    @AppStorage(EngineTuning.shared28Key) private var shared28 = true
+     @AppStorage(EngineTuning.compact25Key) private var compact = true
+     var body: some View {
+         Toggle("Build 27 CPU efficiency", isOn: $efficiency)
+         Text("Reuse translated code, reduce shared counter writes and update timers separately from device polls. Turn off for comparison. Shut down and restart the Mac after changing this setting.").font(.caption)
+         Toggle("Light workload scheduling", isOn: $lightWork)
+         Text("Reduce polling during quiet periods. With adaptive scheduling, use worker demand to balance CPU priority. Sustained CPU pacing can slow background tasks.").font(.caption)
++        Toggle("Shared JIT routines", isOn: $shared28)
++        Text("Reduce repeated code in the translation cache. Turn off to compare with Build 27. Fully shut down and restart the Mac after changing this setting.").font(.caption)
+         Toggle("Compact translated code", isOn: $compact)
+         Text("Reuse constants and newly translated blocks. Shut down and start the Mac to apply these settings.").font(.caption)
+     }
+diff --git a/tests/jit_programs.S b/tests/jit_programs.S
+index b149c3a..6a5b992 100644
+--- a/tests/jit_programs.S
++++ b/tests/jit_programs.S
+@@ -241,6 +241,40 @@ PROGRAM long_block
+     .endr
+ END long_block
+ 
++// Returns to where no call left a record: the return table misses, and the branch cache answers
++// (or does not know the place yet).
++PROGRAM ret_elsewhere
++    mov x0, #0
++    mov x1, #6
++1:  adr x30, 2f
++    tbz x1, #0, 3f
++    adr x30, 4f
++3:  ret
++2:  add x0, x0, #1
++    b 5f
++4:  add x0, x0, #100
++5:  subs x1, x1, #1
++    b.ne 1b
++END ret_elsewhere
++
++// Branches and calls to other pages, each many times: chained with a check of the target page's mapping.
++PROGRAM far_pages
++    mov x0, #0
++    mov x1, #5
++1:  b 2f
++    .p2align 14
++2:  add x0, x0, x1
++    bl 4f
++    subs x1, x1, #1
++    b.ne 1b
++    b 3f
++    .p2align 14
++4:  eor x0, x0, x0, lsl #3
++    ret
++    .p2align 14
++3:  mov x2, x0
++END far_pages
++
+ // JIT only (the host would really sign): with unsigned pointers every PAC
+ // instruction must leave the registers as they were; PACGA gives 0.
+ PROGRAM pac
+diff --git a/tests/test_devices.c b/tests/test_devices.c
+index 9f845ac..dbbae19 100644
+--- a/tests/test_devices.c
++++ b/tests/test_devices.c
+@@ -200,6 +200,21 @@ static void test_bdif(HvDisk *root, HvDisk *aux) {
+         check(which ? "bdif aux data" : "bdif root data", memcmp(ram(data), want, 1024), 0);
+     }
+ 
++    /* macOS 27.2's restore iBSS writes the vPMU SRAM header to aux sector 32768 and panics
++       (70b7ca7d373f8bb:144) if the write fails. The write lands past the aux file's 16 KB header. */
++    static const uint8_t vpmu[10] = {0x55, 0x4d, 0x50, 0x76, 1, 0, 0, 0, 4, 0};
++    memset(ram(data), 0, 512);
++    memcpy(ram(data), vpmu, sizeof vpmu);
++    a = data; l = 512; f = 0x00010001; memcpy(r + 16, &a, 8); memcpy(r + 24, &l, 4); memcpy(r + 28, &f, 4);
++    memcpy(ram(req), r, 48);
++    ram(ret)[0] = 0xee;
++    wr64(VMAPPLE_BDOOR + 0x10000 + 0x408, req);
++    uint8_t got[sizeof vpmu] = {0};
++    check("bdif aux write ok", ram(ret)[0], 0);
++    check("bdif aux write lands after the file header", pread(aux->fd, got, sizeof got, 16384 + 3 * 512), (ssize_t)sizeof got);
++    check("bdif aux write data", memcmp(got, vpmu, sizeof vpmu), 0);
++    f = 0x00030001; memcpy(r + 28, &f, 4);
++
+     /* The 27.3 upgrade firmware reads this asset in one request. */
+     const uint32_t large_length = 285216768;
+     const uint64_t disk_offset = 4ull << 20;
+diff --git a/tests/test_engine_tuning.swift b/tests/test_engine_tuning.swift
+index 0afe062..0e64575 100644
+--- a/tests/test_engine_tuning.swift
++++ b/tests/test_engine_tuning.swift
+@@ -49,6 +49,8 @@ struct EngineTuningTests {
+         preferences.removeObject(forKey: EngineTuning.refreshKey)
+         Device.maxDisplayRefreshHz=60
+         expect(environment("HV_EFFICIENCY27") == "1", "Efficiency enabled")
++        expect(environment("HV_COMPACT") == "1", "Shared routines default")
++        preferences.set(false, forKey: EngineTuning.shared28Key)
+         expect(environment("HV_COMPACT25") == "1", "Compact code default")
+         EngineTuning.apply(defaults: preferences, documents: documents, eligible: true)
+         expect(environment("HV_BROWSE25") == "1", "Eligible tablet")
+@@ -65,6 +67,7 @@ struct EngineTuningTests {
+         preferences.set(false, forKey: EngineTuning.adaptiveKey)
+         preferences.set(true, forKey: EngineTuning.heatTraceKey)
+         EngineTuning.apply(defaults: preferences, documents: documents)
++        expect(environment("HV_COMPACT") == "0", "Can disable shared routines")
+         expect(environment("HV_BROWSE25") == "0" && environment("HV_COMPACT25") == "0", "Independent off switches")
+         expect(environment("HV_HZ") == "60", "Retire saved 30 Hz")
+         expect(environment("HV_ADAPTIVE_HEAT") == "0" && environment("HV_HEAT_TRACE") == "1", "Independent controls")
+diff --git a/tests/test_henge_jit_script.js b/tests/test_henge_jit_script.js
+new file mode 100644
+index 0000000..ec8fad9
+--- /dev/null
++++ b/tests/test_henge_jit_script.js
+@@ -0,0 +1,80 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++// Offline protocol regressions for the script sent to StikDebug and StikJIT.
++// Run: node tests/test_henge_jit_script.js
++const assert = require("node:assert/strict");
++const fs = require("node:fs");
++const path = require("node:path");
++const vm = require("node:vm");
++
++const script = fs.readFileSync(
++  path.join(__dirname, "../ios/Henge/Resources/henge-jit.js"), "utf8"
++);
++
++function run(send) {
++  const commands = [];
++  const messages = [];
++  let thrown = null;
++  try {
++  vm.runInNewContext(script, {
++    get_pid: () => 1599,
++    send_command: command => {
++      commands.push(command);
++      return send(command, commands);
++    },
++    log: (...parts) => messages.push(parts.map(String).join(" ")),
++    prepare_memory_region: () => true
++  }, { timeout: 1000 });
++  } catch (error) {
++    thrown = error;
++  }
++  return { commands, messages, thrown };
++}
++
++{
++  const { commands, messages, thrown } = run(() => "E96");
++  assert.deepEqual(commands, ["vAttach;63f"],
++    "Must not continue a socket after vAttach refused the PID");
++  assert(messages.some(line => line.includes("JIT_ATTACH_FAILED") && line.includes("E96")));
++  assert(thrown && /JIT_ATTACH_FAILED/.test(thrown.message),
++    "A refused attach must throw so the helper reports a failure, not a clean detach");
++}
++{
++  const { commands, messages, thrown } = run(command => {
++    if (command.startsWith("vAttach")) return "T05thread:1;";
++    throw new Error("Socket NotConnected");
++  });
++  assert(thrown && /JIT_CONNECTION_LOST/.test(thrown.message), "A lost debugserver must throw");
++  assert.deepEqual(commands, ["vAttach;63f", "c"]);
++  assert(messages.some(line => line.includes("JIT_CONNECTION_LOST")));
++}
++{
++  const stop = "T05thread:1;20:bc9a785634120000;10:0000000000000000;" +
++    "00:0000000000000000;01:0000000000000000;";
++  const { commands, messages, thrown } = run((command, calls) => {
++    if (command.startsWith("vAttach")) return "T05thread:1;";
++    if (command === "c") return calls.filter(x => x === "c").length === 1 ? stop : "E96";
++    if (command.startsWith("m")) return "200d20d4"; // brk #0x69
++    return "OK";
++  });
++  assert(commands.includes("m123456789abc,4"), "PC cannot be truncated to 40 bits");
++  assert(commands.includes("P20=c09a785634120000;thread:1;"), "PC+4 must be 64-bit");
++  assert(commands.includes("P0=e000006900000000;thread:1;"), "x0 must be 64-bit");
++  assert(messages.some(line => line.includes("expected a stop packet")));
++  assert(thrown && /expected a stop packet/.test(thrown.message));
++}
++
++{
++  // A clean run (attach, one brk #0xf00d detach) must not throw.
++  const stop = "T05thread:1;20:bc9a785634120000;10:0000000000000000;" +
++    "00:0000000000000000;01:0000000000000000;";
++  const { commands, thrown } = run(command => {
++    if (command.startsWith("vAttach")) return "T05thread:1;";
++    if (command === "c") return stop;
++    if (command.startsWith("m")) return "a0013ed4"; // brk #0xf00d, x16 = 0: detach
++    return "OK";
++  });
++  assert.equal(thrown, null, "A clean detach must not throw");
++  assert(commands.includes("D"));
++}
++
++console.log("PASS: refused attach, lost socket, 64-bit registers, clean detach");
+diff --git a/tests/test_jit.c b/tests/test_jit.c
+index 3208a93..dafa8fb 100644
+--- a/tests/test_jit.c
++++ b/tests/test_jit.c
+@@ -13,14 +13,23 @@ DECLARE_PROGRAM(pcrel);
+ DECLARE_PROGRAM(long_block);
+ DECLARE_PROGRAM(pstate_bits);
+ DECLARE_PROGRAM(pac);
++DECLARE_PROGRAM(ret_elsewhere);
++DECLARE_PROGRAM(far_pages);
+ extern const char jit_programs_begin[], jit_programs_finish[];
+ 
+ static const TestProgram programs[] = {
+     TEST_PROGRAM(arith),   TEST_PROGRAM(loop),   TEST_PROGRAM(condbr),
+     TEST_PROGRAM(csel_ops), TEST_PROGRAM(bl_sub), TEST_PROGRAM(simd_fp),
+     TEST_PROGRAM(stolen),  TEST_PROGRAM(pcrel),  TEST_PROGRAM(long_block), TEST_PROGRAM(pstate_bits),
++    TEST_PROGRAM(ret_elsewhere), TEST_PROGRAM(far_pages),
+ };
+ 
++/* EL0, so the indirect-branch cache takes these low (user) addresses. */
++static void at_el0(HvCpu *cpu) {
++    cpu->el = 0;
++    cpu->spsel = 0;
++}
++
+ int main(void) {
+     setvbuf(stdout, NULL, _IONBF, 0);
+     static HvMachine m;
+@@ -54,6 +63,41 @@ int main(void) {
+             failed += bad != 0;
+         }
+     }
++    /* Again at EL0, twice each: the second run finds the blocks chained, but a new CPU's empty TLB. */
++    for (size_t i = 0; i < count; i++) {
++        if (programs[i].native == (const void *)pstate_bits_native) continue; /* EL1 only */
++        for (int run = 0; run < 2; run++) {
++            static HvCpu init, native, jit;
++            memset(&init, 0, sizeof init);
++            seed_cpu(&init, i * 2 + 1, sp);
++            run_native(&programs[i], &init, &native, NULL);
++            int bad = run_jit(&m, &programs[i], &init, &jit, at_el0);
++            if (!bad) bad = compare_cpus(programs[i].name, &native, &jit);
++            printf("%-12s EL0 run %d: %s\n", programs[i].name, run, bad ? "FAIL" : "ok");
++            failed += bad != 0;
++        }
++    }
++    /* And from an address that is not the host's, where a branch to another page is chained with a check of that
++       page's mapping. On the second run the check fails (a new CPU's TLB is empty) and the exit looks the page up. */
++    {
++        static HvCpu init, native, jit;
++        static const TestProgram far = TEST_PROGRAM(far_pages);
++        const uint64_t at = 0x40000000, moved = at - (uint64_t)(uintptr_t)jit_programs_begin;
++        hv_machine_add_ram(&m, at, jit_programs_finish - jit_programs_begin, (void *)jit_programs_begin, 1);
++        TestProgram there = far;
++        there.start = (const void *)(uintptr_t)((uint64_t)(uintptr_t)far.start + moved);
++        there.end = (const void *)(uintptr_t)((uint64_t)(uintptr_t)far.end + moved);
++        memset(&init, 0, sizeof init);
++        seed_cpu(&init, 7, sp);
++        run_native(&far, &init, &native, NULL);
++        native.x[30] += moved; /* it still says where the last call came from */
++        for (int run = 0; run < 2; run++) {
++            int bad = run_jit(&m, &there, &init, &jit, at_el0);
++            if (!bad) bad = compare_cpus("far_pages", &native, &jit);
++            printf("%-12s moved run %d: %s\n", "far_pages", run, bad ? "FAIL" : "ok");
++            failed += bad != 0;
++        }
++    }
+     /* PAC: compare against the inputs, with canonical pointers in the registers. */
+     {
+         static HvCpu init, jit;
+diff --git a/tests/test_jit_advice.swift b/tests/test_jit_advice.swift
+index ba71e84..af22d40 100644
+--- a/tests/test_jit_advice.swift
++++ b/tests/test_jit_advice.swift
+@@ -48,10 +48,37 @@ struct JITAdviceTests {
+             precondition(pairing?.actions == [.pairAgain, .connectLocalDevVPN])
+         }
+ 
+-        // Advice: an error that is not about reaching the device gets no network advice.
+-        for situation in [NetworkSituation.wifi, .cellularOnly] {
+-            precondition(JITNetworkAdvice.advice(forHelperMessage: "Developer Disk Image is not mounted", situation: situation) == nil)
++        // Advice: an error about the device's state gets its own plain explanation, on any network, and never the
++        // cellular advice.
++        let deviceErrors: [(String, JITDeviceProblem, String)] = [
++            ("idevice error: DeveloperModeNotEnabled", .developerModeOff, "Developer Mode"),
++            ("Developer mode is not enabled", .developerModeOff, "Settings"),
++            ("lockdownd: PasswordProtected", .locked, "Unlock"),
++            ("device locked", .locked, "Unlock"),
++            ("PairingDialogResponsePending", .trustPending, "trust"),
++            ("lockdownd error: InvalidHostID", .pairingRejected, "Pair again"),
++            ("UserDeniedPairing", .pairingRejected, "Pair again"),
++            ("Pairing file error: failed to read pairing file", .pairingFileUnreadable, "Pair again"),
++            ("heartbeat timeout", .slept, "screen on"),
++            ("The Developer Disk Image was not mounted after the mount operation completed.", .diskImage, "Reset Developer Disk Image"),
++            ("Developer Disk Image is not mounted", .diskImage, "Check setup"),
++            ("Failed to establish a debugserver connection to the target process.", .debugserver, "Check setup"),
++        ]
++        for (message, problem, phrase) in deviceErrors {
++            precondition(JITDeviceProblem(helperMessage: message) == problem, "\(message) should read as \(problem)")
++            for situation in [NetworkSituation.wifi, .cellularOnly] {
++                let advice = JITNetworkAdvice.advice(forHelperMessage: message, situation: situation)
++                precondition(advice?.message.contains(phrase) == true, "\(message) advice should mention \(phrase)")
++                precondition(advice?.message.contains("Cellular Data") == false)
++                precondition(advice?.message.contains("!") == false)
++            }
+         }
++        precondition(JITNetworkAdvice.advice(forHelperMessage: "InvalidHostID", situation: .wifi)?.actions == [.pairAgain])
++
++        // Advice: an error that is about neither the network nor the device is shown as it came.
++        precondition(JITNetworkAdvice.advice(forHelperMessage: "The JIT script threw an exception", situation: .wifi) == nil)
++        // A timeout is still a connection problem, not a device one.
++        precondition(JITDeviceProblem(helperMessage: "Timed out connecting to 10.7.0.1:49152") == nil)
+ 
+         // Retry: the first connection over cellular is the one iOS misroutes, so try again shortly.
+         guard case .retry(let wait) = JITRetryPolicy.decision(situation: .cellularOnly, problem: .unreachable, attempt: 1) else {
+diff --git a/tests/test_jit_script.js b/tests/test_jit_script.js
+new file mode 100644
+index 0000000..019b82b
+--- /dev/null
++++ b/tests/test_jit_script.js
+@@ -0,0 +1,37 @@
++// henge-jit.js against a scripted debugserver: a stop that is not a brk goes back to the thread as a signal, a brk still runs its command.
++// Run with jsc from the repo root.
++function le32(v) { return [0, 8, 16, 24].map(s => ((v >>> s) & 0xff).toString(16).padStart(2, '0')).join(''); }
++function le64(v) { return Array.from({ length: 8 }, (_, i) => Number((BigInt(v) >> BigInt(8 * i)) & 0xffn).toString(16).padStart(2, '0')).join(''); }
++function stop(sig, pc) {
++    return `T${sig}thread:1f03;00:${le64(0)};01:${le64(0)};10:${le64(0)};20:${le64(pc)};`;
++}
++
++const BRK_F00D = 0xD4200000 | (0xf00d << 5);
++const NOT_BRK_F00D = 0x01000000 | (0xf00d << 5);   // bits 20:5 look like brk 0xf00d, the opcode is not brk
++const instructions = { 0x100001000: NOT_BRK_F00D, 0x100002000: BRK_F00D };
++const stops = [stop('0b', 0x100001000), stop('05', 0x100002000)];
++
++const sent = [];
++function send_command(c) {
++    sent.push(c);
++    if (c === 'c' || c.startsWith('vCont;')) return stops.shift();
++    if (c.startsWith('vAttach')) return 'T05thread:1f03;';   // the script requires a stop packet from vAttach; 'OK' is an attach failure
++    if (c.startsWith('m')) return le32(instructions[parseInt(c.slice(1), 16)]);
++    return 'OK';
++}
++function get_pid() { return 1234; }
++function log() {}
++function prepare_memory_region() { return 'OK'; }
++
++load('ios/Henge/Resources/henge-jit.js');
++
++function check(cond, what) {
++    if (!cond) { print(`FAIL: ${what}\n  sent: ${JSON.stringify(sent)}`); quit(1); }
++}
++check(sent.includes('vCont;S0b:1f03'), 'a stop that is not a brk resumes with its signal');
++check(sent.indexOf('vCont;S0b:1f03') < sent.findIndex(c => c.startsWith('P20=')), 'the signal goes back before any other write');
++check(sent.filter(c => c.startsWith('P20=')).length === 1, 'only the brk moves the pc');
++check(sent.includes(`P20=${le64(0x100002004)};thread:1f03;`), 'the brk path writes pc + 4');
++check(sent.includes('D'), 'the brk command still runs (detach)');
++check(sent.filter(c => c === 'c').length === 1, 'the stop after the signal is used without another continue');
++print('test_jit_script: ok');
+diff --git a/tests/test_mmu.c b/tests/test_mmu.c
+index 5a9c583..07bc8d3 100644
+--- a/tests/test_mmu.c
++++ b/tests/test_mmu.c
+@@ -248,10 +248,14 @@ int main(void) {
+     {
+         static const struct { uint32_t scale, num, pages; } ranges[2] = {{1, 7, 512}, {2, 2, 6144}};
+         const uint64_t base = 0xfffffe0040000000ull;
+-        for (int r = 0; r < 2; r++) {
++        /* Pages inside the range and pages past it go in separate passes: with a smaller TLB (HV_TLB_BITS) some of them
++           share a slot, and a page past the range written last would stand in for a dropped one. */
++        for (int rp = 0; rp < 4; rp++) {
++            const int r = rp / 2, inside = !(rp & 1);
+             hv_tlb_flush(&cpu);
+             const int32_t ks[6] = {0, 1, (int32_t)ranges[r].pages / 2, (int32_t)ranges[r].pages - 1, (int32_t)ranges[r].pages, (int32_t)ranges[r].pages + 300};
+             for (int k = 0; k < 6; k++) {
++                if ((ks[k] < (int32_t)ranges[r].pages) != inside) continue;
+                 uint64_t va = base + ((uint64_t)ks[k] << 14);
+                 HvTlbEntry *t = hv_tlb_ent(&cpu, (va >> 14) & (HV_TLB_SIZE - 1), 1);
+                 t->read_tag = va - HV_TLB_ADJ;
+@@ -265,10 +269,11 @@ int main(void) {
+             cpu.x[1] = 0ull << 48 | 2ull << 46 | (uint64_t)ranges[r].scale << 44 | (uint64_t)ranges[r].num << 39 | ((base >> 14) & 0x1fffffffffull);
+             hv_sysreg_sys(&cpu, 0xd5088221u, 0); /* tlbi rvae1is, x1 */
+             for (int k = 0; k < 6; k++) {
++                if ((ks[k] < (int32_t)ranges[r].pages) != inside) continue;
+                 uint64_t va = base + ((uint64_t)ks[k] << 14);
+                 int dropped = hv_tlb_ent(&cpu, (va >> 14) & (HV_TLB_SIZE - 1), 1)->read_tag == HV_TLB_INVALID;
+                 checks++;
+-                if (dropped != (ks[k] < (int32_t)ranges[r].pages)) {
++                if (dropped != inside) {
+                     printf("  FAIL big kernel range %u pages, page %d: %s\n", ranges[r].pages, ks[k], dropped ? "dropped" : "kept");
+                     failures++;
+                 }
+diff --git a/tl/Makefile b/tl/Makefile
+index 4b8b875..3e6a18a 100644
+--- a/tl/Makefile
++++ b/tl/Makefile
+@@ -91,8 +91,8 @@ test-apps: all apps
+ 	  if echo "$$out" | grep -q '^PASS HelloAppKit' && echo "$$out" | grep -q 'was never loaded'; then echo "ok   HelloAppKit on the toy AppKit, no real AppKit: $$(echo "$$out" | grep '^window')"; \
+ 	  else echo "FAIL HelloAppKit on the toy AppKit"; echo "$$out" | sed 's/^/  /'; fi
+ 
+-$(B)/map_names: tests/map_names.c loader/tl_loader.c loader/tl_tlv.S loader/tl_stubs.m loader/tl_loader.h | $(B)
+-	$(CC) $(CFLAGS) -fobjc-arc tests/map_names.c loader/tl_loader.c loader/tl_tlv.S loader/tl_stubs.m -framework Foundation -o $@
++$(B)/map_names: tests/map_names.c loader/tl_loader.c loader/tl_tlv.S loader/tl_bundle.m loader/tl_stubs.m loader/tl_loader.h | $(B)
++	$(CC) $(CFLAGS) -fobjc-arc tests/map_names.c loader/tl_loader.c loader/tl_tlv.S loader/tl_bundle.m loader/tl_stubs.m -framework Foundation -o $@
+ 
+ test: all $(B)/map_names
+ 	@$(B)/map_names | sed 's/^PASS/ok  /'
+diff --git a/tl/loader/tl_bundle.m b/tl/loader/tl_bundle.m
+index c39e813..e3e8250 100644
+--- a/tl/loader/tl_bundle.m
++++ b/tl/loader/tl_bundle.m
+@@ -42,12 +42,14 @@ void *tl_main_bundle(void) { return (__bridge void *)g_bundle; }
+ static CFBundleRef g_cf_main, g_cf_ns[64];
+ void *tl_cf_main_bundle(int ns) {
+     @autoreleasepool {
+-        int own = ns > 0 && ns < 64 && g_ns_bundles[ns];
+-        NSBundle *b = own ? g_ns_bundles[ns] : g_bundle;
+-        if (!b) return NULL;
+-        CFBundleRef *slot = own ? &g_cf_ns[ns] : &g_cf_main;
+-        if (!*slot) *slot = CFBundleCreate(NULL, (__bridge CFURLRef)b.bundleURL);
+-        return *slot;
++        @synchronized([NSBundle class]) {
++            int own = ns > 0 && ns < 64 && g_ns_bundles[ns];
++            NSBundle *b = own ? g_ns_bundles[ns] : g_bundle;
++            if (!b) return NULL;
++            CFBundleRef *slot = own ? &g_cf_ns[ns] : &g_cf_main;
++            if (!*slot) *slot = CFBundleCreate(NULL, (__bridge CFURLRef)b.bundleURL);
++            return *slot;
++        }
+     }
+ }
+ 
+diff --git a/tl/tests/fwapp.m b/tl/tests/fwapp.m
+index 1c39c34..14e60c8 100644
+--- a/tl/tests/fwapp.m
++++ b/tl/tests/fwapp.m
+@@ -18,6 +18,7 @@ int main(void) {
+         TLFWThing *t = [TLFWThing new];
+         printf("%s | %s | counter %d | add %d %d | loads %d\n", t.what.UTF8String, t.shouted.UTF8String, tlfw_counter,
+                tlfw_add(1, 2), tlfw_add(1, 2), [TLFWThing loads]);
++        printf("main bundle %s\n", [(__bridge NSString *)CFBundleGetIdentifier(CFBundleGetMainBundle()) UTF8String]);
+         printf("PASS fwapp\n");
+     }
+     return 0;
+diff --git a/tools/prof_words.py b/tools/prof_words.py
+new file mode 100755
+index 0000000..b3c5cd4
+--- /dev/null
++++ b/tools/prof_words.py
+@@ -0,0 +1,62 @@
++#!/usr/bin/env python3
++"""Sort HV_PROF_IOS=2 samples (Documents/hvprof-words.txt, "p COUNT 0 WORD" lines) into what the
++translator emitted them for: the software TLB check, guest context in the HvCpu (x28), the access
++itself, branches, and guest instructions copied as they were. Usage: prof_words.py hvprof-words.txt"""
++import sys
++from collections import Counter
++
++def kind(w):
++    rn, rd = (w >> 5) & 31, w & 31
++    # ubfx T, va, #14, #14: the TLB slot index (put_tlb_slot)
++    if w & 0xffc00000 == 0xd3400000 and (w >> 16) & 63 == 14 and (w >> 10) & 63 == 27:
++        return "tlb: slot index"
++    # lsr U, U, #14 (ubfm immr 14, imms 63): the tag check
++    if w & 0xffc00000 == 0xd3400000 and (w >> 16) & 63 == 14 and (w >> 10) & 63 == 63:
++        return "tlb: tag check"
++    # add T, x28, T, lsl #5/#7: the slot's address
++    if w & 0xff200000 == 0x8b000000 and rn == 28 and (w >> 22) & 3 == 0 and (w >> 10) & 63 in (5, 7):
++        return "tlb: slot address"
++    # ldr x, [T, #tlb field]: tag or addend (offsets HV_CPU_TLB 0x580 .. +4 tables * 32)
++    if w & 0xffc00000 == 0xf9400000 and rn != 28:
++        off = ((w >> 10) & 0xfff) * 8
++        if 0x580 <= off < 0x600:
++            return "tlb: tag/addend load"
++    # sub U, addr, U (shifted register, no shift)
++    if w & 0xffe0fc00 == 0xcb000000 and rd == (w >> 16) & 31:
++        return "tlb: tag subtract (likely)"
++    # load/store (register offset, lsl #0, option 011): the access through [addr, addend]
++    if w & 0x3b200c00 == 0x38200800 and (w >> 13) & 7 == 3 and not (w >> 12) & 1:
++        return "access [addr, addend]"
++    # anything on x28: guest registers and state kept in the HvCpu, spills, tables
++    if w & 0x3b000000 == 0x39000000 and rn == 28:  # ldr/str (unsigned imm)
++        return "x28: context load/store"
++    if w & 0x3a000000 == 0x28000000 and rn == 28:  # ldp/stp
++        return "x28: context pair"
++    if w & 0x7f000000 in (0x34000000, 0x35000000, 0xb4000000, 0xb5000000):
++        return "cbz/cbnz"
++    if w & 0xfc000000 in (0x14000000, 0x94000000) or w & 0xff000010 == 0x54000000:
++        return "branch"
++    if w & 0xfffffc1f in (0xd61f0000, 0xd63f0000, 0xd65f0000):
++        return "branch (register)"
++    if w & 0x0a000000 == 0x08000000:
++        return "other load/store"
++    return "other (copied guest code mostly)"
++
++def main():
++    total, by_kind, by_word = 0, Counter(), Counter()
++    for line in open(sys.argv[1]):
++        p = line.split()
++        if len(p) != 4 or p[0] != "p":
++            continue
++        n, w = int(p[1]), int(p[3], 16)
++        total += n
++        by_kind[kind(w)] += n
++        by_word[w] += n
++    print(f"{total} translated-code samples")
++    for k, n in by_kind.most_common():
++        print(f"{100.0 * n / total:6.2f}%  {k}")
++    print("\ntop words:")
++    for w, n in by_word.most_common(40):
++        print(f"{100.0 * n / total:6.2f}%  {w:08x}  {kind(w)}")
++
++main()
