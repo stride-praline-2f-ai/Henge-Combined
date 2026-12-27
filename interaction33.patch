@@ -1,0 +1,655 @@
+diff --git a/core/interaction33.h b/core/interaction33.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..b9a59d1598a47589656e797efa1b1a56a1b2e3c7
+--- /dev/null
++++ b/core/interaction33.h
+@@ -0,0 +1,25 @@
++#ifndef IDREAM_INTERACTION33_H
++#define IDREAM_INTERACTION33_H
++#include <stdint.h>
++
++/* Moving an unpressed physical pointer must still wake device service.
++   A real input keeps its existing priority and deadline. */
++static inline int b33_strong(int split, unsigned buttons, int scroll, int touch) {
++    return !split || buttons || scroll || touch;
++}
++static inline int b33_present60(int adaptive, int fixed120, int split,
++                                int new_content, int target) {
++    if (adaptive) return target <= 60;
++    return split && !fixed120 && !new_content;
++}
++/* Only combine an uninterrupted burst of consecutive, aligned ranges.
++   Keep the 512 KiB yield boundary and do not cross a known demand read. */
++static inline unsigned b33_span(const uint64_t *off, unsigned left, unsigned issued,
++                                unsigned unit) {
++    if (!left || !unit) return 0;
++    unsigned n=1;
++    while (n < left && n < 8-(issued%8) && off[n-1] <= UINT64_MAX-unit &&
++           off[n] == off[n-1]+unit) n++;
++    return n;
++}
++#endif
+diff --git a/devices/pvg_metal.m b/devices/pvg_metal.m
+index a7e310e510959641dea6cf3f56ad0be9e19e63bc..0fcaa7078058175444354b26c1b0fd9250669c54 100644
+--- a/devices/pvg_metal.m
++++ b/devices/pvg_metal.m
+@@ -9,6 +9,7 @@
+ #import <Metal/Metal.h>
+ #include "../core/sustained.h"
+ #include "frame26.h"
++#include "../core/interaction33.h"
+ #include <mach/mach_time.h>
+ #import <QuartzCore/QuartzCore.h>
+ #include <stdatomic.h>
+@@ -304,7 +305,10 @@ static HvFrame *new_frame(uint32_t w, uint32_t h) {
+     uint32_t cursor_w, cursor_h, cursor_stride;
+     int cursor_hot_x, cursor_hot_y;
+     BOOL cursor_shown;
+-    BOOL heat_trace, adaptive_present;
++    BOOL heat_trace, adaptive_present, fixed120_33, split33;
++    uint64_t desktop33, submitted33; /* screen_lock */
++    dispatch_group_t archiveIO33;
++    BOOL archiveWriting33; /* worker only */
+     _Atomic int saving31;
+     double lastSubmit31;
+     uint64_t paced31;
+@@ -376,6 +380,7 @@ static HvFrame *new_frame(uint32_t w, uint32_t h) {
+ - (void)drawCursor;
+ - (void)drawCursorLocked;
+ - (BOOL)hasDisplayLayer;
++- (void)freezeArchive33;
+ - (void)kickPresenter:(BOOL)fresh;
+ - (void)present:(uint64_t)mapping;
+ - (void)screenChanged;
+@@ -1224,7 +1229,57 @@ static unsigned long long archive_cap(void) {
+             return;
+         }
+ #endif
+-        [r saveArchive];
++        [r freezeArchive33];
++    });
++}
++
++/* Detach the completed archive on the serial graphics worker. Only
++   utility work may touch it until serialization finishes. Never queue
++   more than one write. The live compiler uses a different archive. */
++- (void)freezeArchive33 {
++    if (!archive || !archive_dirty || archive_full || archiveWriting33 ||
++        atomic_load(&stopping) || archives.count >= 32 || archive_bytes >= archive_cap()) return;
++    id<MTLBinaryArchive> replacement = [self emptyArchive];
++    if (!replacement) return;
++    id<MTLBinaryArchive> frozen = archive;
++    archive = replacement;
++    archiveWriting33 = YES;
++    archive_dirty = NO;
++    unsigned long long count = pipes_unsaved, room = archive_cap() - archive_bytes;
++    pipes_unsaved = 0;
++    NSURL *to = [archive_dir URLByAppendingPathComponent:
++        [NSString stringWithFormat:@"%@%d.bin", archive_prefix, archive_next]];
++    NSURL *tmp = [to URLByAppendingPathExtension:@"new"];
++    dispatch_group_async(archiveIO33,dispatch_get_global_queue(QOS_CLASS_UTILITY,0), ^{
++        @autoreleasepool {
++            double begin = now_seconds();
++            NSFileManager *fm = NSFileManager.defaultManager;
++            [fm removeItemAtURL:tmp error:nil];
++            NSError *err = nil;
++            BOOL ok = [frozen serializeToURL:tmp error:&err];
++            unsigned long long bytes = ok ? [[fm attributesOfItemAtPath:tmp.path error:nil] fileSize] : 0;
++            ok = bytes && bytes <= room && rename(tmp.fileSystemRepresentation,to.fileSystemRepresentation)==0;
++            if (!ok) [fm removeItemAtURL:tmp error:nil];
++            double elapsed = (now_seconds()-begin)*1000;
++            dispatch_async(self->worker, ^{
++                self->archiveWriting33 = NO;
++                if (ok) {
++                    self->archives = [self->archives arrayByAddingObject:frozen];
++                    self->archive_bytes += bytes;
++                    self->archive_next++;
++                    fprintf(stderr,"hengevm: pipeline cache background saved=%llu bytes=%llu elapsed=%.1f ms\n",
++                            count,bytes,elapsed);
++                } else {
++                    [self complain:@"background pipeline cache write failed, keeping existing files"];
++                }
++                if (!ok || self->archives.count >= 32 || self->archive_bytes >= archive_cap()) {
++                    self->archive_full = YES;
++                    self->archive_dirty = NO;
++                } else if (self->archive_dirty && !atomic_load(&self->stopping)) {
++                    [self scheduleArchiveSave];
++                }
++            });
++        }
+     });
+ }
+ 
+@@ -3723,6 +3778,7 @@ static NSString *const screen_shaders = @"#include <metal_stdlib>\n"
+         if (!surface->scanout) { [self complain:[NSString stringWithFormat:@"no scanout for surface %llu, row %llu", mapping, surface->row]]; return; }
+     }
+     os_unfair_lock_lock(&screen_lock);
++    desktop33++;
+     screen_tex = surface->scanout, screen_half = half, screen_w = surface->surface_w, screen_h = surface->surface_h;
+     screen_dirty = YES;
+     [self kickPresenter:YES];
+@@ -3810,7 +3866,8 @@ static NSString *const screen_shaders = @"#include <metal_stdlib>\n"
+         /* Only pace the final presentation. Guest commands, completion
+            fences and the latest cursor position remain live. */
+         extern int hv_vm_lightwork_rate(void);
+-        if (adaptive_present && hv_vm_lightwork_rate() == 60 && !atomic_load(&stopping)) {
++        if (b33_present60(adaptive_present, fixed120_33, split33, desktop33 != submitted33,
++                          adaptive_present ? hv_vm_lightwork_rate() : 60) && !atomic_load(&stopping)) {
+             double gap = lastSubmit31 + 1.0 / 60.0 - now_seconds();
+             if (gap > 0.00025 && gap <= 0.017) {
+                 paced31++;
+@@ -3887,6 +3944,9 @@ static NSString *const screen_shaders = @"#include <metal_stdlib>\n"
+         cw0 = cursor_w, ch0 = cursor_h, hx = cursor_hot_x, hy = cursor_hot_y;
+         BOOL same_target = layer_generation == generation && layer == target;
+         BOOL same_size = screen_w == W && screen_h == H;
++#if TARGET_OS_IOS
++        uint64_t captured33 = desktop33;
++#endif
+         if (same_target && same_size) {
+             screen_dirty = NO;
+             drawable_retry_deadline = 0;
+@@ -4011,6 +4071,15 @@ static NSString *const screen_shaders = @"#include <metal_stdlib>\n"
+             [cb presentDrawable:drawable];
+             [cb commit];
+             gpu_frames++;
++#if TARGET_OS_IOS
++            /* Cursor commits remain in public diagnostics, but do not
++               perpetually disqualify the VM from low-motion scheduling. */
++            if (captured33 != submitted33) {
++                extern void hv_vm_desktop_commit33(void);
++                submitted33 = captured33;
++                hv_vm_desktop_commit33();
++            }
++#endif
+         } else {
+             screen_dirty = YES;
+         }
+@@ -4124,6 +4193,9 @@ HvPvgMetal *hv_pvg_metal_create(HvPvgLite *lite) {
+             getenv("HV_MOTION26") && !strcmp(getenv("HV_MOTION26"),"1");
+         r->heat_trace = getenv("HV_HEAT_TRACE") && !strcmp(getenv("HV_HEAT_TRACE"), "1");
+         r->timing_lock = OS_UNFAIR_LOCK_INIT;
++        r->fixed120_33 = getenv("HV_HZ") && !strcmp(getenv("HV_HZ"),"120") && !r->adaptive_present;
++        r->split33 = !getenv("HV_POINTER33") || strcmp(getenv("HV_POINTER33"),"0")!=0;
++        r->archiveIO33 = dispatch_group_create();
+         r->completions = dispatch_group_create();
+         r->device = dev;
+         r->max_bytes = MIN((uint64_t)dev.maxBufferLength, 8ull << 30);
+@@ -4181,6 +4253,9 @@ void hv_pvg_metal_destroy(HvPvgMetal *m) {
+         [fence commit];
+         [fence waitUntilCompleted];
+         dispatch_group_wait(r->completions, DISPATCH_TIME_FOREVER);
++        /* The first worker barrier excluded further freezes. Join only
++           during teardown, outside the worker, before its final cache flush. */
++        dispatch_group_wait(r->archiveIO33, DISPATCH_TIME_FOREVER);
+         /* GPU completions may have enqueued a final readback on the worker. */
+         dispatch_sync(r->worker, ^{
+             [r saveArchive];
+diff --git a/host/boot30_io.h b/host/boot30_io.h
+index 8963dcd586f8f1837d23e7d12eab9a1779cad00b..9870503ee58c119964dc04dc7ad2e42f696694ea 100644
+--- a/host/boot30_io.h
++++ b/host/boot30_io.h
+@@ -1,6 +1,7 @@
+ #ifndef IDREAM_BOOT30_IO_H
+ #define IDREAM_BOOT30_IO_H
+ #include "boot30.h"
++#include "interaction33.h"
+ #include "disk.h"
+ #include <fcntl.h>
+ #include <sys/stat.h>
+@@ -90,9 +91,17 @@ static void *b30_worker(void *ctx) {
+             unsigned h = (uint32_t)((old->offsets[i]/B30_UNIT)*2654435761u) >> 16;
+             if (atomic_load(&b->seen[h/64]) & (1ull<<(h%64))) continue;
+             uint64_t off = old->offsets[i], left = p->size - off;
+-            struct radvisory a = { (off_t)(disk30->offset + off), (int)(left < B30_UNIT ? left : B30_UNIT) };
++            unsigned span = b33_span(old->offsets+i,old->nranges-i,hints,B30_UNIT);
++            for (unsigned j=1;j<span;j++) {
++                unsigned hash=(uint32_t)((old->offsets[i+j]/B30_UNIT)*2654435761u)>>16;
++                if (atomic_load(&b->seen[hash/64]) & (1ull<<(hash%64))) { span=j; break; }
++            }
++            if (atomic_load(&b->demand_io)) break;
++            uint64_t want = (uint64_t)span*B30_UNIT;
++            struct radvisory a = { (off_t)(disk30->offset + off), (int)(left < want ? left : want) };
+             if (fcntl(disk30->fd, F_RDADVISE, &a) < 0) break;
+-            hints++;
++            i += span-1;
++            hints += span;
+             if (!(hints % 8)) usleep(4000);
+         }
+ #endif
+diff --git a/host/vm.c b/host/vm.c
+index 5e166bd4e175cd888b953349f53cffdc8fcc920a..dc355944a1bd46ba63e780c93e6b31074ad67a19 100644
+--- a/host/vm.c
++++ b/host/vm.c
+@@ -32,6 +32,7 @@
+ #include "net_slirp.h"
+ #include "sysreg.h"
+ #include "boot30_io.h"
++#include "interaction33.h"
+ 
+ static HvMachine m;
+ static HvCpu cpus[HV_MAX_CPUS]; /* the board takes them as an array */
+@@ -59,6 +60,16 @@ static pthread_mutex_t b25_mu=PTHREAD_MUTEX_INITIALIZER;
+ static pthread_cond_t b25_cv=PTHREAD_COND_INITIALIZER;
+ static _Atomic int b25_waiting;
+ static _Atomic uint64_t b27_armed;
++static _Atomic uint64_t wake33, content33, pointer33, last_pointer33;
++static _Atomic unsigned buttons33;
++static _Atomic int split33;
++
++void hv_vm_desktop_commit33(void) {
++    atomic_fetch_add_explicit(&content33,1,memory_order_relaxed);
++}
++static uint64_t policy_frames33(void) {
++    return atomic_load(&split33) ? atomic_load(&content33) : hv_vm_gpu_frames();
++}
+ 
+ static void b27_earlier_timer(uint64_t due) {
+     if (due>=atomic_load(&b27_armed)) return;
+@@ -71,6 +82,7 @@ static void b27_earlier_timer(uint64_t due) {
+    sleeper arms before re-reading timer_due. Sequential consistency and
+    the condition mutex close both races. A signal just rechecks work. */
+ static void b27_tick_wait(uint64_t sweep,unsigned *long_waits,int motion) {
++    uint64_t ticket33=atomic_load(&wake33);
+     uint64_t now=mach_absolute_time(), input=__atomic_load_n(&m.last_input,__ATOMIC_SEQ_CST);
+     if (!input || input>now || now-input<48000000 || motion) { usleep(1000); return; }
+     pthread_mutex_lock(&b25_mu);
+@@ -90,7 +102,7 @@ static void b27_tick_wait(uint64_t sweep,unsigned *long_waits,int motion) {
+     uint64_t end=b27_deadline(now,due,sweep,input,active,motion);
+     atomic_store(&b27_armed,end);
+     uint64_t left=hv_remaining(end,mach_absolute_time());
+-    if (left && input==__atomic_load_n(&m.last_input,__ATOMIC_SEQ_CST) && !atomic_load(&kicker_stopped)) {
++    if (left && ticket33==atomic_load(&wake33) && input==__atomic_load_n(&m.last_input,__ATOMIC_SEQ_CST) && !atomic_load(&kicker_stopped)) {
+         struct timespec ts={0,(long)(left*1000/24)};
+         if (left>24000) ++*long_waits;
+         pthread_cond_timedwait_relative_np(&b25_cv,&b25_mu,&ts);
+@@ -103,6 +115,7 @@ static void b27_tick_wait(uint64_t sweep,unsigned *long_waits,int motion) {
+ /* A new input cancels an extended idle wait. Recheck the input timestamp
+    after arming under the mutex to close the signal-before-wait race. */
+ static void b25_tick_wait(uint64_t sweep, unsigned *long_waits) {
++    uint64_t ticket33=atomic_load(&wake33);
+     uint64_t input=__atomic_load_n(&m.last_input,__ATOMIC_ACQUIRE);
+     uint64_t now=mach_absolute_time(), due=0;
+     if (now<input || now-input<12000000) { usleep(1000); return; }
+@@ -116,7 +129,7 @@ static void b25_tick_wait(uint64_t sweep, unsigned *long_waits) {
+     if (us<=1000) { usleep(us); return; }
+     pthread_mutex_lock(&b25_mu);
+     atomic_store(&b25_waiting,1);
+-    if (input==__atomic_load_n(&m.last_input,__ATOMIC_SEQ_CST) && !atomic_load(&kicker_stopped)) {
++    if (ticket33==atomic_load(&wake33) && input==__atomic_load_n(&m.last_input,__ATOMIC_SEQ_CST) && !atomic_load(&kicker_stopped)) {
+         uint64_t left=hv_remaining(now+us*24ull,mach_absolute_time());
+         if (left) {
+             struct timespec ts={0,(long)(left*1000/24)};
+@@ -205,7 +218,8 @@ const char *hv_vm_reason_name(int r) {
+ 
+ /* Host-side device work on CPU 0's thread each tick. */
+ uint64_t hv_vm_input_stamp(void) {
+-    return __atomic_load_n(&m.last_input,__ATOMIC_ACQUIRE);
++    uint64_t hard=__atomic_load_n(&m.last_input,__ATOMIC_ACQUIRE), ptr=atomic_load(&last_pointer33);
++    return hard>ptr ? hard : ptr;
+ }
+ int hv_vm_lightwork_rate(void) {
+     uint64_t last=__atomic_load_n(&m.last_input,__ATOMIC_ACQUIRE);
+@@ -214,17 +228,28 @@ int hv_vm_lightwork_rate(void) {
+ }
+ 
+ int hv_vm_maintenance_busy31(void) {
+-    return hv_heat_level() >= 2 || hv_vm_lightwork_rate() > 60 || hv_vm_paused();
++    uint64_t stamp=hv_vm_input_stamp(), now=mach_absolute_time();
++    return hv_heat_level() >= 2 || (stamp && (stamp>now || now-stamp<48000000)) || hv_vm_paused();
+ }
+-static void note_input(void) {
+-    __atomic_store_n(&m.last_input, mach_absolute_time(), __ATOMIC_SEQ_CST);
++static void wake_service33(void) {
++    atomic_fetch_add(&wake33,1);
+     if (atomic_load(&b25_waiting)) {
+         pthread_mutex_lock(&b25_mu);
+         pthread_cond_signal(&b25_cv);
+         pthread_mutex_unlock(&b25_mu);
+     }
++}
++static void note_input(void) {
++    __atomic_store_n(&m.last_input, mach_absolute_time(), __ATOMIC_SEQ_CST);
++    wake_service33();
+     __atomic_store_n(&m.quiet_until, 0, __ATOMIC_RELEASE);
+ }
++static void note_move33(void) {
++    if (b33_strong(atomic_load(&split33),atomic_load(&buttons33),0,0)) { note_input(); return; }
++    atomic_store(&last_pointer33,mach_absolute_time());
++    if (m.heat_trace) atomic_fetch_add(&pointer33,1);
++    wake_service33();
++}
+ static int tu_c(void *c,int v){return hv_xhci_touchscreen_connect(c,v);}
+ static int tu_q(void *c){return hv_xhci_touchscreen_connected(c);}
+ static int tu_r(void *c,const uint8_t r[32]){if(r[31]) note_input(); return hv_xhci_touchscreen_report(c,r);}
+@@ -421,6 +446,15 @@ int hv_vm_create(const HvVmConfig *c, char *err, size_t errlen) {
+     if (hv_vmapple_create(&board, &m, cpus, (c->ram_mb ? c->ram_mb : 2048) << 20, &disk, &aux, &cfg, mac) != 0)
+         return fail(err, errlen, "Cannot build the machine (not enough memory for the guest's RAM?).");
+     if (hv_vmapple_load_rom(&board, c->rom) != 0) return fail(err, errlen, "Cannot read the ROM (AVPBooter.vmapple2.bin).");
++    atomic_store(&split33,0);
++#if TARGET_OS_IOS
++    const char *pointer_mode33=getenv("HV_POINTER33");
++    atomic_store(&split33, !pointer_mode33 || strcmp(pointer_mode33,"0")!=0);
++#endif
++    atomic_store(&content33,0);
++    atomic_store(&last_pointer33,0);
++    atomic_store(&pointer33,0);
++    fprintf(stderr,"iDream pointer scheduling split=%d\n",atomic_load(&split33));
+     if (m.efficiency27 && m.browse25) m.earlier_timer=b27_earlier_timer;
+     hv_vmapple_reset_cpu(&board);
+     hv_legacy_vmm_configure(&m);
+@@ -524,7 +558,7 @@ static void *kicker_thread(void *unused) {
+         if (m.efficiency27 && m.browse25 && !m.big_lock_on) {
+             uint64_t t=mach_absolute_time();
+             if (t-frames_at>=6000000) {
+-                uint64_t frames=hv_vm_gpu_frames();
++                uint64_t frames=policy_frames33();
+                 motion=frames!=frame_count;
+                 frames_at=t;
+                 frame_count=frames;
+@@ -550,6 +584,9 @@ static void *kicker_thread(void *unused) {
+                         stamp,phases[0],phases[1],phases[2],phases[3],phases[4],phases[5],phases[6],phases[7]);
+                 memset(phases,0,sizeof phases);
+                 fprintf(stderr,"B25 tick count=%u extended=%u spanTicks=%llu\n",ticks,long_waits,stamp-report_at);
++                fprintf(stderr,"B33 input moves=%llu contentTotal=%llu allCommits=%llu\n",
++                    (unsigned long long)atomic_exchange(&pointer33,0),
++                    (unsigned long long)atomic_load(&content33),(unsigned long long)hv_vm_gpu_frames());
+                 ticks=long_waits=0;
+                 report_at=stamp;
+             }
+@@ -561,7 +598,7 @@ static void *kicker_thread(void *unused) {
+                 for (int i = 0; i < m.ncpus; i++)
+                     busy += hv_balance_recent(clock, __atomic_load_n(&m.busy_at[i], __ATOMIC_RELAXED));
+                 uint64_t input = __atomic_load_n(&m.last_input, __ATOMIC_ACQUIRE);
+-                uint64_t frames = hv_vm_gpu_frames(), changes = frames - policy.frames;
++                uint64_t frames = policy_frames33(), changes = frames - policy.frames;
+                 uint64_t span=clock-policy.last;
+                 int next = hv_quiet_update(&policy, clock, start, input, frames, busy, m.ncpus,
+                                            m.quiet_mode, hv_heat_level(), pacing);
+@@ -963,6 +1000,7 @@ static dispatch_queue_t pointer_queue(void) {
+ 
+ static void stop_pointer(void) {
+     atomic_store(&input_stopping, 1);
++    atomic_store(&buttons33,0);
+     atomic_store(&pending_move_dx, 0);
+     atomic_store(&pending_move_dy, 0);
+     atomic_store(&move_scheduled, 0);
+@@ -1015,8 +1053,8 @@ static void move_now(void *ctx) {
+ }
+ 
+ void hv_vm_mouse_move(int dx, int dy) {
+-    note_input();
+-    if (!dx && !dy) return;
++    if ((!dx && !dy) || atomic_load(&input_stopping)) return;
++    note_move33();
+     atomic_fetch_add(&pending_move_dx, dx);
+     atomic_fetch_add(&pending_move_dy, dy);
+     if (!atomic_exchange(&move_scheduled, 1)) {
+@@ -1066,8 +1104,10 @@ static void button_now(void *ctx) {
+ }
+ 
+ void hv_vm_mouse_button(int button, int down) {
++    if (button < 0 || button > 2 || atomic_load(&input_stopping)) return;
++    if (down) atomic_fetch_or(&buttons33,1u<<button);
++    else atomic_fetch_and(&buttons33,~(1u<<button));
+     note_input();
+-    if (button < 0 || button > 2) return;
+     dispatch_async_f(pointer_queue(), (void *)(intptr_t)(button << 1 | !!down), button_now);
+ }
+ 
+@@ -1077,8 +1117,8 @@ void hv_vm_mouse_wheel(int dy) { hv_vm_mouse_scroll(0, dy); }
+ void hv_vm_mouse_hwheel(int dx) { hv_vm_mouse_scroll(dx, 0); }
+ 
+ void hv_vm_mouse_scroll(int dx, int dy) {
+-    note_input();
+     if (atomic_load(&input_stopping) || (!dx && !dy)) return;
++    note_input();
+     hv_xhci_scroll(board.usb, dx, dy);
+ }
+ 
+diff --git a/ios/Henge/EngineTuning.swift b/ios/Henge/EngineTuning.swift
+index 7f67b82e405e581155c8ef0aca425f883c1f0ff0..0d1ed3584eca3c674a77d88e2b0bf634dbe9da61 100644
+--- a/ios/Henge/EngineTuning.swift
++++ b/ios/Henge/EngineTuning.swift
+@@ -56,6 +56,7 @@ enum EngineTuning {
+     static let heatTraceKey = "idream.perf.heatTrace"
+     static let shareProbesKey = "idream.perf.shareProbes"
+     static let balancedBoostKey = "idream.perf.balancedBoost"
++    static let pointerKey33 = "idream.pointer33"
+     static let quietCPUKey = "idream.perf.quietCPU"
+     static let guestCPUKey = "idream.perf.guestCPU"
+     // -1 chooses interactive presentation. A saved fixed mode always wins.
+@@ -146,6 +147,7 @@ enum EngineTuning {
+ #endif
+         env["HV_HZ"] = canRaise && (hz == 120 || interactive) ? "120" : "60"
+         env["HV_MOTION26"] = interactive ? "1" : "0"
++        env["HV_POINTER33"] = (d.object(forKey: pointerKey33) as? Bool ?? true) ? "1" : "0"
+         if (d.object(forKey: superblocksKey) as? Bool) ?? true { env["HV_SUPERBLOCKS"] = "1" } else { unsetenv("HV_SUPERBLOCKS") }
+ #if os(iOS)
+         if d.bool(forKey: wfiSpinKey) {
+diff --git a/ios/Henge/Hardware.swift b/ios/Henge/Hardware.swift
+index 6167db4c9b0dc053f501a835c9b06e6559719f65..124ab5a3597c55e80e69082c1358fc432c51be9e 100644
+--- a/ios/Henge/Hardware.swift
++++ b/ios/Henge/Hardware.swift
+@@ -248,6 +248,31 @@ enum PointerLock {
+     }
+ }
+ 
++// Wheel33 begin
++struct Wheel33 {
++    private var residue: Float = 0
++    private var direction: Float = 0
++    mutating func step(_ delta: Float) -> Int32 {
++        guard delta.isFinite, delta != 0 else { return 0 }
++        // A rounding residual can oppose the direction of travel. Only
++        // discard it when the user's actual input reverses direction.
++        if direction * delta < 0 { residue = 0 }
++        direction = delta
++        let sum = residue + max(-8, min(8, delta))
++        let whole = max(-8, min(8, sum.rounded()))
++        residue = sum - whole
++        return Int32(whole)
++    }
++    static func sample(_ x: Float, _ y: Float, lastX: Float, lastY: Float) -> (Float, Float) {
++        // A repeated single-axis callback is another delta. On a mixed
++        // callback do not double count the unchanged orthogonal value.
++        let horizontal = (x != lastX || y == 0) && abs(y) <= 2*abs(x)
++        let vertical = (y != lastY || x == 0) && abs(x) <= 2*abs(y)
++        return (horizontal ? x : 0, vertical ? y : 0)
++    }
++}
++// Wheel33 end
++
+ /// A Magic Keyboard's trackpad or a mouse, while a Mac is running. GameController gives the raw motion,
+ /// which macOS then accelerates as it would for its own mouse.
+ final class HardwareMouse {
+@@ -267,7 +292,7 @@ final class HardwareMouse {
+     private var speed: Float = 1
+     private var scrollsLogged = 0
+     private var lastScrollX: Float = 0, lastScrollY: Float = 0
+-    private var scrollRestX: Float = 0, scrollRestY: Float = 0
++    private var scrollRestX = Wheel33(), scrollRestY = Wheel33()
+     private var lastScrollTime: CFTimeInterval = 0
+     private var lastMoveTime: CFTimeInterval = 0
+     private var lastButtonDownTime: CFTimeInterval = 0
+@@ -288,8 +313,8 @@ final class HardwareMouse {
+         HengeLog.log("input", "physical mouse: swap right/middle \(swapButtons ? "on" : "off")")
+         lastScrollX = 0
+         lastScrollY = 0
+-        scrollRestX = 0
+-        scrollRestY = 0
++        scrollRestX = Wheel33()
++        scrollRestY = Wheel33()
+         lastScrollTime = 0
+         lastMoveTime = 0
+         lastButtonDownTime = 0
+@@ -334,8 +359,8 @@ final class HardwareMouse {
+ 
+     func updateScrollSpeed(_ value: Double) {
+         session.updateScrollSpeed(value)
+-        scrollRestX = 0
+-        scrollRestY = 0
++        scrollRestX = Wheel33()
++        scrollRestY = Wheel33()
+     }
+ 
+     func releaseButtons() {
+@@ -440,30 +465,25 @@ final class HardwareMouse {
+     private func scrolled(_ xValue: Float, _ yValue: Float) {
+         guard xValue.isFinite, yValue.isFinite else { return }
+ 
+-        let xChanged = xValue != lastScrollX
+-        let yChanged = yValue != lastScrollY
+-        lastScrollX = xValue
+-        lastScrollY = yValue
+-
+         let now = CACurrentMediaTime()
+         if now - lastScrollTime > 0.15 {
+-            scrollRestX = 0
+-            scrollRestY = 0
++            scrollRestX = Wheel33()
++            scrollRestY = Wheel33()
++            lastScrollX = 0
++            lastScrollY = 0
+         }
++        let (rawX,rawY) = Wheel33.sample(xValue,yValue,lastX:lastScrollX,lastY:lastScrollY)
++        lastScrollX = xValue
++        lastScrollY = yValue
+         lastScrollTime = now
+-
+-        let mostlyVertical = abs(yValue) > 2.0 * abs(xValue)
+-        let mostlyHorizontal = abs(xValue) > 2.0 * abs(yValue)
+-
+-        let rawX = xChanged && !mostlyVertical ? xValue : 0
+-        let rawY = yChanged && !mostlyHorizontal ? yValue : 0
++        guard rawX != 0 || rawY != 0 else { return }
+ 
+         let natural = UserDefaults.standard.bool(forKey: Self.reverseKey)
+         let way: Float = natural ? -1 : 1
+         let gain = 1.2 * session.scrollScale
+ 
+-        let horizontal = accumulateWheel(raw: rawX * way * gain, remainder: &scrollRestX)
+-        let vertical = accumulateWheel(raw: rawY * way * gain, remainder: &scrollRestY)
++        let horizontal = scrollRestX.step(rawX * way * gain)
++        let vertical = scrollRestY.step(rawY * way * gain)
+ 
+         if Self.traceInput && scrollsLogged < 24 {
+             scrollsLogged += 1
+@@ -474,15 +494,5 @@ final class HardwareMouse {
+         }
+     }
+ 
+-    private func accumulateWheel(raw: Float, remainder: inout Float) -> Int32 {
+-        guard raw != 0 else { return 0 }
+-        if remainder * raw < 0 {
+-            remainder = 0
+-        }
+-        remainder += raw
+-        let whole = remainder.rounded(.towardZero)
+-        guard whole != 0 else { return 0 }
+-        remainder -= whole
+-        return max(-8, min(8, Int32(whole)))
+-    }
++
+ }
+diff --git a/ios/Henge/SessionView.swift b/ios/Henge/SessionView.swift
+index acc66ad756516dd1b21e58adbe5cb333afb75ab4..138dd3a1138e54d7742ec3ac397632ebbbba1be7 100644
+--- a/ios/Henge/SessionView.swift
++++ b/ios/Henge/SessionView.swift
+@@ -2054,6 +2054,7 @@ private struct SessionPolicy31: View {
+             LabeledContent("Disk flush", value: value("HV_FLUSH") == "2" ? "Ordered barrier" : "Full sync")
+             LabeledContent("Panel ceiling", value: value("HV_HZ") + " Hz")
+             LabeledContent("Adaptive presentation", value: flag("HV_MOTION26"))
++            LabeledContent("Efficient cursor movement", value: flag("HV_POINTER33"))
+             LabeledContent("Light workload", value: flag("HV_BROWSE25"))
+             LabeledContent("Thermal scheduling", value: flag("HV_ADAPTIVE_HEAT"))
+             LabeledContent("CPU efficiency", value: flag("HV_EFFICIENCY27"))
+diff --git a/ios/Henge/SettingsView.swift b/ios/Henge/SettingsView.swift
+index e5c758038b3a61a661ceece26daa0f71b9c3873f..cc377ba2bf4094ce1a6fd70f68d11906d9369a6b 100644
+--- a/ios/Henge/SettingsView.swift
++++ b/ios/Henge/SettingsView.swift
+@@ -23,6 +23,7 @@ struct SettingsView: View {
+     @AppStorage(TrackpadTouchMode.storageKey) private var sillTouchMode = TrackpadTouchMode.directPointer.rawValue
+     @AppStorage(EngineTuning.adaptiveKey) private var adaptiveHeat = true
+     @AppStorage(EngineTuning.heatTraceKey) private var heatTrace = false
++    @AppStorage(EngineTuning.pointerKey33) private var pointer33 = true
+     @AppStorage(EngineTuning.refreshKey) private var refreshRate = EngineTuning.initialHz
+     @AppStorage(EngineTuning.fastFlushKey) private var fastFlush = true
+     @AppStorage(EngineTuning.pCoreQosKey) private var pCoreQos = false
+@@ -159,6 +160,8 @@ struct SettingsView: View {
+                         if Device.maxDisplayRefreshHz >= 120 { Text("120 Hz").tag(120) }
+                     }
+                     .pickerStyle(.segmented)
++                    Toggle("Efficient cursor movement", isOn: $pointer33)
++                    Text("Keep plain pointer motion separate from CPU boost and desktop animation. Clicks, drags, scrolling and touch keep their normal priority. Restart the Mac to apply.").font(.caption)
+                     Toggle("Adaptive thermal scheduling", isOn: $adaptiveHeat)
+                     Text("At Fair or higher, pause CPU boost and idle polling and park long waits. The display setting stays unchanged. Restart the virtual Mac to apply.").font(.caption)
+                     PowerControls()
+diff --git a/tests/pointer33.c b/tests/pointer33.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..1c49d175ef8d2256f8ccd51f35decb8bf3887152
+--- /dev/null
++++ b/tests/pointer33.c
+@@ -0,0 +1,38 @@
++#include "interaction33.h"
++#include "browse25.h"
++#include "efficiency27.h"
++#include <assert.h>
++#include <stdio.h>
++int main(void) {
++    assert(!b33_strong(1,0,0,0));
++    assert(b33_strong(0,0,0,0) && b33_strong(1,0,1,0) && b33_strong(1,0,0,1));
++    for (unsigned i=1;i<8;i++) assert(b33_strong(1,i,0,0));
++    int p[8]={90,85,74,70};
++    for (unsigned split=0;split<2;split++) {
++        unsigned streak=0, mask=0;
++        uint64_t now=24000000ull*100;
++        int strong=b33_strong(split,0,0,0);
++        uint64_t age=strong?240000:96000000;
++        for (unsigned i=0;i<6;i++) mask=b25_pace(&streak,p,8,now,age,12000000,split?0:30,0);
++        assert(mask==(split ? 12u : 0u));
++        assert(b27_pressure(p,8,2,age<24000000)==(split?4u:0u));
++        assert(b27_deadline(now,now+500,now+384000,now-age,1,0)==now+500);
++        assert(b27_deadline(now,0,now+384000,now-age,1,1)==now+24000);
++        assert(b33_present60(1,0,split,0,b25_fps(120,0,age<48000000))==(int)split);
++        assert(b33_present60(1,0,split,1,b25_fps(120,2,1)));
++    }
++    assert(!b33_present60(0,1,1,0,60));
++    assert(b33_present60(0,0,1,0,60) && !b33_present60(0,0,1,1,60));
++    uint64_t off[512];
++    for (unsigned i=0;i<512;i++) off[i]=(uint64_t)i*65536;
++    unsigned calls=0;
++    for (unsigned i=0;i<512;) {
++        unsigned n=b33_span(off+i,512-i,i,65536);
++        assert(n==8); calls++; i+=n;
++    }
++    assert(calls==64 && b33_span(off,512,7,65536)==1);
++    off[3]++;
++    assert(b33_span(off,512,0,65536)==3);
++    assert(b33_span(off,2,0,65536)==2);
++    puts("Pointer33 PASS hover, buttons, motion, timer due, thermal cap, fixed modes, read hints 512 to 64 contiguous");
++}
+diff --git a/tests/wheel33.swift b/tests/wheel33.swift
+new file mode 100644
+index 0000000000000000000000000000000000000000..4e554e7ddf804e6434fdf07a6aa9407414514fee
+--- /dev/null
++++ b/tests/wheel33.swift
+@@ -0,0 +1,19 @@
++@main struct CheckWheel33 {
++    static func main() {
++        var wheel = Wheel33()
++        var sum: Int32 = 0
++        for i in 1...1000 {
++            let d = Wheel33.sample(0,0.125,lastX:0,lastY:0.125)
++            precondition(d.0 == 0 && d.1 == 0.125)
++            sum += wheel.step(d.1)
++            precondition(abs(Float(sum)-Float(i)*0.125) <= 0.5)
++        }
++        precondition(sum == 125)
++        precondition(wheel.step(-0.6) == -1 && wheel.step(0.6) == 1)
++        precondition(wheel.step(.nan) == 0 && wheel.step(.infinity) == 0)
++        precondition(wheel.step(1e20) == 8)
++        precondition(Wheel33.sample(4,1,lastX:0,lastY:0).1 == 0)
++        precondition(Wheel33.sample(1,1.2,lastX:1,lastY:0).0 == 0)
++        print("Wheel33 PASS repeated samples, fine travel, reversal, diagonal, finite bounds")
++    }
++}

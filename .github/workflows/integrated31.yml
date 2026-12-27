@@ -1,4 +1,4 @@
-name: iDream Build 32 · Integrated M4 and touch recovery
+name: iDream Build 33 · Cursor efficiency, scrolling and graphics
 on:
   push:
     branches: [codex/idream-integrated31]
@@ -10,7 +10,7 @@ on:
         options: [macos-26, macos-15, self-hosted, xcode-27]
         default: xcode-27
 concurrency:
-  group: clean-idream-b20-lab-${{ inputs.runner || 'xcode-27' }}-${{ github.ref }}
+  group: clean-idream-b33-lab-${{ inputs.runner || 'xcode-27' }}-${{ github.ref }}
   cancel-in-progress: true
 permissions:
   contents: read
@@ -174,6 +174,13 @@ jobs:
           git apply --whitespace=error ../overlay/integrated31.patch
           echo "8acb57ee89abef6689d73147e3e8f6a39e515ecb1cadb9fdc5249d20f7e0e76c  ../overlay/recovery32.patch" | shasum -a 256 -c -
           git apply --whitespace=error ../overlay/recovery32.patch
+          echo "cd253695dc24f293fa84cc4400cef419fc0b75fcb6a5fca1e15f5729a551942b  ../overlay/interaction33.patch" | shasum -a 256 -c -
+          git apply --whitespace=error ../overlay/interaction33.patch
+          cc -Wall -Wextra -Werror -std=c11 -Icore tests/pointer33.c -o "$RUNNER_TEMP/pointer33"
+          "$RUNNER_TEMP/pointer33"
+          sed -n '/^\/\/ Wheel33 begin/,/^\/\/ Wheel33 end/p' ios/Henge/Hardware.swift > "$RUNNER_TEMP/Axis33.swift"
+          swiftc -swift-version 5 -parse-as-library "$RUNNER_TEMP/Axis33.swift" tests/wheel33.swift -o "$RUNNER_TEMP/wheel33"
+          "$RUNNER_TEMP/wheel33"
           bash tests/boot30_test.sh
           if [[ "$(uname -s)" == Darwin ]]; then python3 tests/ram30.py "$RUNNER_TEMP/snapshot29.c"; fi
           cc -std=gnu11 -pthread -Ihost tests/test_mac_receipt.c -o "$RUNNER_TEMP/test-mac-receipt"
@@ -200,8 +207,8 @@ jobs:
               data=p.read_bytes()
               assert plistlib.loads(data)['CFBundleVersion']=='20'
               assert data.count(b'<string>20</string>')==1
-              data=data.replace(b'<string>20</string>',b'<string>32</string>')
-              assert plistlib.loads(data)['CFBundleVersion']=='32'
+              data=data.replace(b'<string>20</string>',b'<string>33</string>')
+              assert plistlib.loads(data)['CFBundleVersion']=='33'
               p.write_bytes(data)
           PYVER
           swiftc -swift-version 5 -parse-as-library ios/Henge/PowerReadings.swift tests/test_power_readings.swift -o "$RUNNER_TEMP/power-math"
@@ -445,7 +452,7 @@ jobs:
           export HUSK="$GITHUB_WORKSPACE/build-${{ github.run_id }}-${{ github.run_attempt }}/Husk"
           export IOS_DEPS="$HUSK/build/ios-arm64/sysroot"
           export HENGE_RELEASE_ROOT="$GITHUB_WORKSPACE/build-${{ github.run_id }}-${{ github.run_attempt }}/output"
-          export HENGE_IPA_OUT="$HENGE_RELEASE_ROOT/iDream-B32-Integrated.ipa"
+          export HENGE_IPA_OUT="$HENGE_RELEASE_ROOT/iDream-B33-Integrated.ipa"
           mkdir -p "$HENGE_RELEASE_ROOT"
           find . -name '*.sh' -exec chmod +x {} +
           zsh ios/scripts/fetch_deps.sh
@@ -457,8 +464,8 @@ jobs:
         run: |
           set -euo pipefail
           cd "$GITHUB_WORKSPACE/build-${{ github.run_id }}-${{ github.run_attempt }}/output"
-          unzip -tq iDream-B32-Integrated.ipa
-          unzip -q iDream-B32-Integrated.ipa -d "$RUNNER_TEMP/verify"
+          unzip -tq iDream-B33-Integrated.ipa
+          unzip -q iDream-B33-Integrated.ipa -d "$RUNNER_TEMP/verify"
           app="$RUNNER_TEMP/verify/Payload/Henge.app"
           exe=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")
           mkdir "$RUNNER_TEMP/keyboard"
@@ -510,7 +517,7 @@ jobs:
           grep -F 'Reconnect touch helper' "$RUNNER_TEMP/strings"
           grep -F 'nativeTouchEnhancedV2' "$RUNNER_TEMP/strings"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Info.plist")" = 0.0.2
-          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Info.plist")" = 32
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Info.plist")" = 33
           grep -F 'retaining verified USB' "$RUNNER_TEMP/strings"
           grep -F 'reader verified' "$RUNNER_TEMP/strings"
           grep -F 'idle reader stopped' "$RUNNER_TEMP/strings"
@@ -525,18 +532,19 @@ jobs:
           grep -F 'idream.touch.autoRecovery' "$RUNNER_TEMP/strings"
           grep -F 'Native panel observations' "$RUNNER_TEMP/strings"
           if grep -F 'iDream: Mac17,13 panel properties applied' "$RUNNER_TEMP/strings"; then exit 1; fi
+          grep -F 'HV_POINTER33' "$RUNNER_TEMP/strings"
           grep -F 'GPU checkpoint complete=' "$RUNNER_TEMP/strings"
           grep -F 'IDREAM_SNAPSHOT_BATCH' "$RUNNER_TEMP/strings"
           grep -F 'batch31' "$RUNNER_TEMP/strings"
           grep -F 'HV_RX_BATCH' "$RUNNER_TEMP/strings"
           printf 'overlay=%s\nengine=%s\nrun=%s/%s/actions/runs/%s\n' "$GITHUB_SHA" "$(git -C ../engine rev-parse HEAD)" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" > build.txt
           xcodebuild -version >> build.txt
-          shasum -a 256 build.txt iDream-B32-Integrated.ipa baseline.txt efficiency.txt compact.txt pairs27.csv workers.csv benchmarks.csv switches.csv remap.csv stress.txt sync.txt | tee SHA256SUMS
+          shasum -a 256 build.txt iDream-B33-Integrated.ipa baseline.txt efficiency.txt compact.txt pairs27.csv workers.csv benchmarks.csv switches.csv remap.csv stress.txt sync.txt | tee SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
-          name: iDream-B32-Integrated-${{ inputs.runner || 'xcode-27' }}
+          name: iDream-B33-Integrated-${{ inputs.runner || 'xcode-27' }}
           path: |
-            build-${{ github.run_id }}-${{ github.run_attempt }}/output/iDream-B32-Integrated.ipa
+            build-${{ github.run_id }}-${{ github.run_attempt }}/output/iDream-B33-Integrated.ipa
             build-${{ github.run_id }}-${{ github.run_attempt }}/output/SHA256SUMS
             build-${{ github.run_id }}-${{ github.run_attempt }}/output/build.txt
             build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/stamp_build.py
@@ -596,6 +604,7 @@ jobs:
             build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/startup30.patch
             build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/integrated31.patch
             build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/recovery32.patch
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/interaction33.patch
             build-${{ github.run_id }}-${{ github.run_attempt }}/output/pairs27.csv
             build-${{ github.run_id }}-${{ github.run_attempt }}/output/oled-metal.txt
             build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/cpu-policy.c
@@ -668,6 +677,13 @@ jobs:
           git apply --whitespace=error ../overlay/integrated31.patch
           echo "8acb57ee89abef6689d73147e3e8f6a39e515ecb1cadb9fdc5249d20f7e0e76c  ../overlay/recovery32.patch" | shasum -a 256 -c -
           git apply --whitespace=error ../overlay/recovery32.patch
+          echo "cd253695dc24f293fa84cc4400cef419fc0b75fcb6a5fca1e15f5729a551942b  ../overlay/interaction33.patch" | shasum -a 256 -c -
+          git apply --whitespace=error ../overlay/interaction33.patch
+          cc -Wall -Wextra -Werror -std=c11 -Icore tests/pointer33.c -o "$RUNNER_TEMP/pointer33"
+          "$RUNNER_TEMP/pointer33"
+          sed -n '/^\/\/ Wheel33 begin/,/^\/\/ Wheel33 end/p' ios/Henge/Hardware.swift > "$RUNNER_TEMP/Axis33.swift"
+          swiftc -swift-version 5 -parse-as-library "$RUNNER_TEMP/Axis33.swift" tests/wheel33.swift -o "$RUNNER_TEMP/wheel33"
+          "$RUNNER_TEMP/wheel33"
           bash tests/boot30_test.sh
           if [[ "$(uname -s)" == Darwin ]]; then python3 tests/ram30.py "$RUNNER_TEMP/snapshot29.c"; fi
           cc -std=gnu11 -pthread -Ihost tests/test_mac_receipt.c -o "$RUNNER_TEMP/test-mac-receipt"
@@ -694,8 +710,8 @@ jobs:
               data=p.read_bytes()
               assert plistlib.loads(data)['CFBundleVersion']=='20'
               assert data.count(b'<string>20</string>')==1
-              data=data.replace(b'<string>20</string>',b'<string>32</string>')
-              assert plistlib.loads(data)['CFBundleVersion']=='32'
+              data=data.replace(b'<string>20</string>',b'<string>33</string>')
+              assert plistlib.loads(data)['CFBundleVersion']=='33'
               p.write_bytes(data)
           PYVER
           swiftc -swift-version 5 -parse-as-library ios/Henge/PowerReadings.swift tests/test_power_readings.swift -o "$RUNNER_TEMP/power-math"
