@@ -1,0 +1,1014 @@
+diff --git a/devices/pvg_metal.m b/devices/pvg_metal.m
+index 780e97f..88f6d5b 100644
+--- a/devices/pvg_metal.m
++++ b/devices/pvg_metal.m
+@@ -53,11 +53,14 @@ int henge_display_configure(void *ptr, int source, int edr, float room, int comp
+ // All submissions share one Metal queue. On entry let already committed work
+ // reach the scheduler. Keep guest commands in order until the foreground.
+ static id<MTLCommandBuffer> latestSubmission;
++static _Atomic int offscreen40;
+ void henge_display_background(int background) {
+     extern void hv_vm_background37(int);
+     hv_vm_background37(background);
+     pthread_mutex_lock(&gpu_lock);
+-    gpu_set_deferred_locked(background);
++    // Mode 2 is entered only during a system-granted continued GPU task.
++    atomic_store(&offscreen40, background == 2);
++    gpu_set_deferred_locked(background != 0 && background != 2);
+     id<MTLCommandBuffer> last = latestSubmission;
+     pthread_mutex_unlock(&gpu_lock);
+     if (background) [last waitUntilScheduled];
+@@ -75,6 +78,7 @@ static BOOL submitGPU(id<MTLCommandBuffer> cb, _Atomic int *stopping) {
+ }
+ #else
+ #define gpu_deferred 0
++#define offscreen40 0
+ static BOOL submitGPU(id<MTLCommandBuffer> cb, _Atomic int *stopping) {
+     (void)stopping;
+     [cb commit];
+@@ -3969,7 +3973,14 @@ static NSString *const screen_shaders = @"#include <metal_stdlib>\n"
+         uint32_t W = screen_w, H = screen_h, cw0 = cursor_w, ch0 = cursor_h;
+         int hx = cursor_hot_x, hy = cursor_hot_y;
+         os_unfair_lock_unlock(&screen_lock);
+-        if (![self prepareScreenForLayer:target color:color]) {
++        BOOL remoteOnly40 = offscreen40;
++        if (remoteOnly40 && (!screen_pipe || !linear_pipe || !cursor_pipe)) {
++            os_unfair_lock_lock(&screen_lock);
++            presenter_running = NO;
++            os_unfair_lock_unlock(&screen_lock);
++            return;
++        }
++        if (!remoteOnly40 && ![self prepareScreenForLayer:target color:color]) {
+             os_unfair_lock_lock(&screen_lock);
+             BOOL changed = layer_generation != generation;
+             if (!changed) presenter_running = NO;
+@@ -3978,16 +3989,16 @@ static NSString *const screen_shaders = @"#include <metal_stdlib>\n"
+             return;
+         }
+         CGSize want = CGSizeMake(W, H);
+-        if (!CGSizeEqualToSize(target.drawableSize, want)) {
++        if (!remoteOnly40 && !CGSizeEqualToSize(target.drawableSize, want)) {
+             [CATransaction begin];
+             [CATransaction setDisableActions:YES];
+             target.drawableSize = want;
+             [CATransaction commit];
+         }
+         double startWait=heat_trace?now_seconds():0;
+-        id<CAMetalDrawable> drawable = [target nextDrawable];
++        id<CAMetalDrawable> drawable = remoteOnly40 ? nil : [target nextDrawable];
+         double wait=heat_trace?now_seconds()-startWait:0;
+-        if (!drawable) {
++        if (!remoteOnly40 && !drawable) {
+             os_unfair_lock_lock(&screen_lock);
+             screen_dirty = YES;
+             BOOL changed = layer_generation != generation;
+@@ -4056,7 +4067,8 @@ static NSString *const screen_shaders = @"#include <metal_stdlib>\n"
+         extern id<MTLTexture> hr_target(id<MTLCommandBuffer>, unsigned, unsigned);
+         remote = hr_target(cb, W, H);
+ #endif
+-        for (int output = 0; output < (remote ? 2 : 1); ++output) {
++        if (remoteOnly40 && !remote) continue;
++        for (int output = remoteOnly40 ? 1 : 0; output < (remote ? 2 : 1); ++output) {
+             BOOL useCompact = !output && compact;
+             BOOL useWide = !output && wide;
+             MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+@@ -4092,7 +4104,7 @@ static NSString *const screen_shaders = @"#include <metal_stdlib>\n"
+             }
+             [e endEncoding];
+         }
+-        if (cp.on) cp_capture_post(self, drawable.texture, W, H, cb, mode, room);
++        if (!remoteOnly40 && cp.on) cp_capture_post(self, drawable.texture, W, H, cb, mode, room);
+ #if !TARGET_OS_IPHONE
+         if (!wide && getenv("HV_PVG_GPU_TEST")) { /* the same pixels for a screenshot: this is the path a phone runs */
+             NSUInteger bytes = (NSUInteger)W * H * 4;
+@@ -4122,7 +4134,7 @@ static NSString *const screen_shaders = @"#include <metal_stdlib>\n"
+         // Serialize the final check and commit with set_layer: a switch that has
+         // returned must not be followed by a commit to its old target.
+         os_unfair_lock_lock(&screen_lock);
+-        if (layer_generation == generation && layer == target) {
++        if (layer_generation == generation && layer == target && remoteOnly40 == offscreen40) {
+             if (heat_trace) {
+                 __weak HvReplay *owner = self;
+                 uint64_t stamp=0;
+@@ -4189,7 +4201,7 @@ static NSString *const screen_shaders = @"#include <metal_stdlib>\n"
+                 }
+             }
+ #endif
+-            [cb presentDrawable:drawable];
++            if (!remoteOnly40) [cb presentDrawable:drawable];
+             if (!submitGPU(cb, NULL)) {
+ #if TARGET_OS_IOS
+                 if (frames37 && cb) flight37--;
+diff --git a/ios/Henge/BackgroundSession40.swift b/ios/Henge/BackgroundSession40.swift
+new file mode 100644
+index 0000000..8bdedd3
+--- /dev/null
++++ b/ios/Henge/BackgroundSession40.swift
+@@ -0,0 +1,181 @@
++import SwiftUI
++import BackgroundTasks
++import UIKit
++
++// One explicit, finite run. Never resubmit on expiration. No audio required.
++@MainActor final class BackgroundSession40: ObservableObject {
++    static let shared = BackgroundSession40()
++    @Published private(set) var note = "Start while the Mac is running. Wait for confirmation before switching apps."
++    @Published private(set) var pending = false
++    @Published private(set) var granted = false
++    @Published private(set) var graphics = false
++    private var current: AnyObject?
++    private var ticket: UInt64 = 0
++    private var generation: UInt64 = 0
++    private var monitor: Task<Void,Never>?
++    private var registered = false
++    private var away = false
++    private var since = 0.0
++    private var initial: UInt64 = 0
++    private let limit = 900
++    private let identifier = (Bundle.main.bundleIdentifier ?? "com.henge.app") + ".mac40.run"
++    var valid: Bool { granted && generation == henge_vm_generation() && henge_vm_state() == 1 }
++    var gpuAvailable: Bool {
++        if #available(iOS 26.0, *) {
++            return Entitlements.has("com.apple.developer.background-tasks.continued-processing.gpu") &&
++                BGTaskScheduler.supportedResources.contains(.gpu)
++        }
++        return false
++    }
++
++    func register() {
++        guard #available(iOS 26.0, *), !registered else { return }
++        let allowed = Bundle.main.object(forInfoDictionaryKey:"BGTaskSchedulerPermittedIdentifiers") as? [String] ?? []
++        guard allowed.contains(where: { $0.hasSuffix(".*") && identifier.hasPrefix(String($0.dropLast())) }) else {
++            note = "The installed bundle ID does not match the background task identifiers."
++            return
++        }
++        registered = BGTaskScheduler.shared.register(forTaskWithIdentifier:identifier, using:.main) { task in
++            MainActor.assumeIsolated {
++                guard let run = task as? BGContinuedProcessingTask else { task.setTaskCompleted(success:false); return }
++                BackgroundSession40.shared.attach(run)
++            }
++        }
++    }
++    func start() {
++        guard !pending && !granted else { return }
++        guard #available(iOS 26.0, *), registered else {
++            note = "Background processing unavailable for this installation. Keep iDream open for Remote."
++            return
++        }
++        guard UIApplication.shared.applicationState == .active, henge_vm_state() == 1 else { return }
++        ticket &+= 1
++        generation = henge_vm_generation()
++        let request = BGContinuedProcessingTaskRequest(identifier:identifier, title:"Run virtual Mac for 15 minutes",
++            subtitle:"Completes early on return, pause or cancellation")
++        request.strategy = .fail
++        graphics = gpuAvailable
++        if graphics { request.requiredResources = .gpu }
++        pending = true
++        note = "Requesting background time…"
++        do { try BGTaskScheduler.shared.submit(request) }
++        catch { finish("Request declined by iPadOS: " + error.localizedDescription); return }
++        let id = ticket
++        Task { [weak self] in
++            try? await Task.sleep(for:.seconds(8))
++            guard let self, self.ticket == id, self.pending else { return }
++            self.finish("No background time granted. Keep iDream open.")
++        }
++    }
++    @available(iOS 26.0, *)
++    private func attach(_ task: BGContinuedProcessingTask) {
++        guard pending, UIApplication.shared.applicationState == .active,
++              generation == henge_vm_generation(), henge_vm_state() == 1 else {
++            task.setTaskCompleted(success:false)
++            if pending { finish("Request expired before launch.") }
++            return
++        }
++        let id = ticket
++        current = task
++        pending = false
++        granted = true
++        HRHost.shared.permitBackground40(graphics)
++        note = graphics ? "Granted • GPU and Remote enabled" : "Granted • CPU only. Graphics and Remote wait for your return."
++        HengeLog.log("background",note)
++        task.progress.totalUnitCount = Int64(limit)
++        task.expirationHandler = { [weak self] in
++            Task { @MainActor in
++                guard let self, self.ticket == id else { return }
++                self.finish("Background time ended or cancelled by the system.")
++            }
++        }
++        let begin = ProcessInfo.processInfo.systemUptime
++        monitor = Task { [weak self, weak task] in
++            var previous = henge_vm_blocks()
++            var lastMove = begin
++            while !Task.isCancelled {
++                do { try await Task.sleep(for:.seconds(1)) } catch { return }
++                guard let self, let task, self.ticket == id else { return }
++                guard self.valid, !task.progress.isCancelled else { self.finish("Mac stopped or task cancelled."); return }
++                let now = ProcessInfo.processInfo.systemUptime
++                let blocks = henge_vm_blocks()
++                if previous != blocks {
++                    previous = blocks
++                    lastMove = now
++                    task.progress.completedUnitCount = min(Int64(now-begin),Int64(self.limit))
++                }
++                if now-lastMove > 25 { self.finish("No guest CPU progress for 25 seconds. Return to the Mac."); return }
++                if ProcessInfo.processInfo.thermalState == .critical { self.finish("Stopped for critical heat."); return }
++                if now-begin >= Double(self.limit) { self.finish("Timed run completed.",success:true); return }
++            }
++        }
++    }
++
++    func leave(_ phase: ScenePhase) -> Bool {
++        if pending { finish("Left before the system granted access.") }
++        if away { return true }
++        guard valid else { return false }
++        if phase == .background && !away {
++            away = true
++            initial = henge_vm_blocks()
++            since = ProcessInfo.processInfo.systemUptime
++            MicForwarder.shared.setSuspended(true)
++            henge_audio_silent(1)
++            henge_display_background(graphics ? 2 : 1)
++            HengeLog.log("background","Timed run entered, GPU granted=\(graphics)")
++        }
++        return true
++    }
++
++    func foreground() {
++        guard away else { return }
++        away = false
++        henge_display_background(0)
++        henge_audio_silent(0)
++        MicForwarder.shared.setSuspended(false)
++        let count = henge_vm_blocks()
++        let elapsed = Int(ProcessInfo.processInfo.systemUptime-since)
++        let report = "Away \(elapsed)s • \(count >= initial ? count-initial : 0) guest blocks"
++        if granted { finish(report,success:true) }
++        else { note += " " + report; HengeLog.log("background", report) }
++    }
++
++    func finish(_ reason: String, success: Bool = false) {
++        guard pending || granted else { return }
++        ticket &+= 1
++        monitor?.cancel(); monitor = nil
++        if away { henge_display_background(1) }
++        HRHost.shared.permitBackground40(false)
++        if #available(iOS 26.0, *) {
++            if pending { BGTaskScheduler.shared.cancel(taskRequestWithIdentifier:identifier) }
++            if let task = current as? BGContinuedProcessingTask {
++                task.expirationHandler = nil
++                task.setTaskCompleted(success:success)
++            }
++        }
++        current = nil
++        pending = false
++        graphics = false
++        granted = false
++        note = reason
++        HengeLog.log("background",reason)
++    }
++}
++
++struct BackgroundDetails40: View {
++    @ObservedObject private var run = BackgroundSession40.shared
++    var body: some View {
++        Section("Timed background run") {
++            Text(run.note).font(.footnote)
++            if run.granted || run.pending {
++                Button("End timed run") { run.finish("Stopped by user.") }
++            } else {
++                Button("Run for up to 15 minutes") { run.start() }
++                Text(run.gpuAvailable ? "GPU available. A paired phone may control this Mac while you switch apps." :
++                    "No background GPU access on this installation. CPU work may stall on graphics. Keep iDream visible for Remote and use Black Out Host.")
++                    .font(.caption)
++            }
++            Text("Save your work first. iPadOS can end the run early. Returning ends the timed run. It takes priority over silent playback and automatic saves.").font(.caption)
++        }
++    }
++}
+diff --git a/ios/Henge/Henge.entitlements b/ios/Henge/Henge.entitlements
+index 582e7b7..b2e43f0 100644
+--- a/ios/Henge/Henge.entitlements
++++ b/ios/Henge/Henge.entitlements
+@@ -2,6 +2,8 @@
+ <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+ <plist version="1.0">
+ <dict>
++    <key>com.apple.developer.background-tasks.continued-processing.gpu</key>
++    <true/>
+ 	<!-- Lets StikDebug (or Henge's built-in StikJIT helper) attach. On iOS 26 and
+ 	     later only an attached debugger can give an app executable memory. -->
+ 	<key>get-task-allow</key>
+diff --git a/ios/Henge/HengeApp.swift b/ios/Henge/HengeApp.swift
+index 91ed007..0841e10 100644
+--- a/ios/Henge/HengeApp.swift
++++ b/ios/Henge/HengeApp.swift
+@@ -11,6 +11,7 @@ struct HengeApp: App {
+         // Order matters: HengeLog takes over stderr, so the engine's and the JIT
+         // allocator's first lines land in Documents/idream.log too.
+         HengeLog.start()
++        BackgroundSession40.shared.register()
+         HengeLog.log("boot", "address space: \(henge_largest_reservation_gb()) GB can be reserved in one piece")
+         EngineTuning.apply()
+         HengeLog.logFootprint("app-launch")
+diff --git a/ios/Henge/Info.plist b/ios/Henge/Info.plist
+index 85181e2..f9cef0e 100644
+--- a/ios/Henge/Info.plist
++++ b/ios/Henge/Info.plist
+@@ -7,6 +7,8 @@
+ 	<key>BGTaskSchedulerPermittedIdentifiers</key>
+ 	<array>
+ 		<string>$(PRODUCT_BUNDLE_IDENTIFIER).pairing.*</string>
++        <string>$(PRODUCT_BUNDLE_IDENTIFIER).mac40.*</string>
++        <string>com.henge.app.8MZ6F2ML28.mac40.*</string>
+ 		<string>$(PRODUCT_BUNDLE_IDENTIFIER).*</string>
+ 	</array>
+ 	<key>CADisableMinimumFrameDurationOnPhone</key>
+@@ -100,6 +102,7 @@
+ 	<key>UIBackgroundModes</key>
+ 	<array>
+ 		<string>audio</string>
++        <string>processing</string>
+ 	</array>
+ 	<key>UIFileSharingEnabled</key>
+ 	<true/>
+diff --git a/ios/Henge/InstantResume.swift b/ios/Henge/InstantResume.swift
+index 27ac120..7291826 100644
+--- a/ios/Henge/InstantResume.swift
++++ b/ios/Henge/InstantResume.swift
+@@ -62,10 +62,11 @@ enum InstantResume {
+         let path = file(for: mac).path
+         var at: Int64 = 0
+         let result = henge_vm_saved_ok(path, identity, nil, &at)
+-        if result == -2, let prior = ResumeCompatibility39.previous(identity),
+-           henge_vm_saved_ok(path, prior, nil, &at) == 0 {
+-            HengeLog.log("resume", "Matched Build 38 snapshot with unchanged engine and machine settings")
+-            return (Date(timeIntervalSince1970: TimeInterval(at)), 0, prior)
++        if result == -2 {
++            for prior in ResumeCompatibility40.candidates(identity) where henge_vm_saved_ok(path, prior, nil, &at) == 0 {
++                HengeLog.log("resume", "Matched compatible saved session with unchanged machine settings")
++                return (Date(timeIntervalSince1970: TimeInterval(at)), 0, prior)
++            }
+         }
+         return (result == 0 ? Date(timeIntervalSince1970: TimeInterval(at)) : nil, result, identity)
+     }
+diff --git a/ios/Henge/ManualSessionAction.swift b/ios/Henge/ManualSessionAction.swift
+index e84adcd..c050304 100644
+--- a/ios/Henge/ManualSessionAction.swift
++++ b/ios/Henge/ManualSessionAction.swift
+@@ -40,3 +40,16 @@ enum ResumeCompatibility39 {
+         return "Henge 0.0.2 (38) ce54699322b4 2026-12-27T22:26:47Z" + String(tail)
+     }
+ }
++
++// No machine or snapshot layout change in Build 40. Never rewrite a file.
++// Only try the exact two published packages, then check the native fingerprint.
++enum ResumeCompatibility40 {
++    static func candidates(_ identity: String) -> [String] {
++        let prefix = "Henge 0.0.2 (40) ce54699322b4 "
++        guard identity.hasPrefix(prefix) else { return [] }
++        let tail = identity.dropFirst(prefix.count).drop(while: { $0 != " " })
++        guard tail.hasPrefix(" mac ") else { return [] }
++        let prior = "Henge 0.0.2 (39) ce54699322b4 2026-12-27T22:56:35Z" + String(tail)
++        return [prior, ResumeCompatibility39.previous(prior)].compactMap { $0 }
++    }
++}
+diff --git a/ios/Henge/Remote/RemoteHost.swift b/ios/Henge/Remote/RemoteHost.swift
+index bd5339c..d115eb8 100644
+--- a/ios/Henge/Remote/RemoteHost.swift
++++ b/ios/Henge/Remote/RemoteHost.swift
+@@ -58,7 +58,20 @@ enum HRSettings {
+     @Published private(set) var authenticated = false
+     private var macID: UUID?
+     var transitioning: Bool { handoff != .idle }
+-    private var active: Bool { UIApplication.shared.applicationState == .active && HRSettings.isHost }
++    @Published private(set) var GPUAccess40 = false
++    private var active: Bool {
++        guard HRSettings.isHost, UIApplication.shared.isProtectedDataAvailable else { return false }
++        return UIApplication.shared.applicationState == .active || (GPUAccess40 && alive)
++    }
++    func permitBackground40(_ enabled: Bool) {
++        GPUAccess40 = enabled
++        if !enabled && UIApplication.shared.applicationState == .background { stop() }
++    }
++    func refreshAfterReturn40() {
++        guard connected, alive else { return }
++        hr_keyframe()
++        refresh()
++    }
+     var wakeTarget: UUID? { handoff.wakeTarget(authenticated: authenticated, active: active) }
+     let requestSave = PassthroughSubject<UInt64,Never>()
+     private var listener: NWListener?
+@@ -73,6 +86,8 @@ enum HRSettings {
+     private(set) var inputsReceived: Int64 = 0
+     private(set) var frameLimit = 0
+     private var reserveAttempt: UInt64?
++    @Published private(set) var network40 = ""
++    private var rate40 = HRRate40(edge:1920,rate:30,vpn:false)
+ 
+     // A failed save must never
+     // repeatedly stop a reconnected session or discard the running VM.
+@@ -164,6 +179,10 @@ enum HRSettings {
+         link=remote
+         remote.onReceive = { [weak self, weak remote] kind, data in
+             guard let self, let remote, self.link === remote else { return }
++            if UIApplication.shared.applicationState == .inactive && !self.GPUAccess40 {
++                if kind == .ready { remote.cancel() }
++                return
++            }
+             guard self.active, self.transitioning || self.alive else { remote.cancel(); return }
+             switch kind {
+             case .ready:
+@@ -215,8 +234,21 @@ enum HRSettings {
+         sound = prefs.bool(forKey:HRSettings.sound)
+         let cap = [1280,1920,2560,3840].contains(prefs.integer(forKey:HRSettings.edge)) ? prefs.integer(forKey:HRSettings.edge) : 1920
+         let rate = prefs.integer(forKey:HRSettings.fps) == 60 ? 60 : 30
+-        frameLimit = rate
+-        hr_begin(Int32(cap),Int32(rate),sound) { [weak remote] data, release in
++        let adaptive40 = prefs.object(forKey:"hr.adaptive40") as? Bool ?? true
++        rate40 = HRRate40(edge:cap,rate:rate,vpn:!HRSettings.direct.isEmpty)
++        frameLimit = adaptive40 ? rate40.fps : rate
++        remote.onRTT40 = { [weak self, weak remote] ms in
++            guard let self, let remote, self.link === remote, self.connected else { return }
++            if adaptive40 {
++                self.rate40.sample(ms)
++                hr_budget40(Int32(self.rate40.kbps))
++            }
++            let drops = hr_drops40()
++            remote.reportDrops40(drops)
++            let budget = adaptive40 ? " • target \(self.rate40.kbps) kbps" : ""
++            self.network40 = "\(ms) ms RTT • \(self.frameLimit) fps limit" + budget + " • \(drops) skipped"
++        }
++        hr_begin(Int32(cap),Int32(frameLimit),sound) { [weak remote] data, release in
+             guard let remote else { return }
+             guard let data else {
+                 remote.send(.close) { [weak remote] in remote?.cancel() }
+@@ -224,6 +256,7 @@ enum HRSettings {
+             }
+             remote.send(.video,data,completion:release)
+         }
++        if adaptive40 { hr_budget40(Int32(rate40.kbps)) }
+         if prefs.bool(forKey: HRSettings.reserve) && !UIDevice.current.isBatteryMonitoringEnabled {
+             UIDevice.current.isBatteryMonitoringEnabled = true
+             ownsBatteryMonitor = true
+@@ -233,7 +266,8 @@ enum HRSettings {
+         work = Task { [weak self,weak remote] in
+             var next = 0.0
+             var nextBattery = 0.0
+-            var appliedRate = rate
++            var appliedRate = self?.frameLimit ?? rate
++            var burstUntil40 = 0.0
+             while !Task.isCancelled {
+                 guard let self, let remote, self.link === remote, self.alive else { return }
+                 if self.sound {
+@@ -255,7 +289,7 @@ enum HRSettings {
+                     if !self.connected { return }
+                 }
+                 if now >= next {
+-                    next=now+0.1
++                    next=now+0.05
+                     let p=ProcessInfo.processInfo
+                     let thermal=p.thermalState
+                     if thermal == .critical {
+@@ -263,15 +297,19 @@ enum HRSettings {
+                         self.requestSave.send(self.generation)
+                         return
+                     }
+-                    let limit = thermal == .serious || p.isLowPowerModeEnabled ? 15 : thermal == .fair ? min(30,rate) : rate
++                    let thermalLimit = thermal == .serious || p.isLowPowerModeEnabled ? 15 : thermal == .fair ? min(30,rate) : rate
++                    let limit = min(thermalLimit, adaptive40 ? self.rate40.fps : rate)
+                     if appliedRate != limit {
+                         hr_rate(Int32(limit))
+                         appliedRate = limit
+                         self.frameLimit = limit
+                     }
+-                    if hr_needs_redraw() { self.refresh() }
+                 }
+-                do { try await Task.sleep(nanoseconds:self.sound ? 16_000_000 : 100_000_000) } catch { return }
++                if hr_needs_redraw() {
++                    self.refresh()
++                    burstUntil40 = now + 0.35
++                }
++                do { try await Task.sleep(nanoseconds:self.sound || now < burstUntil40 ? 16_000_000 : 50_000_000) } catch { return }
+             }
+         }
+     }
+@@ -319,6 +357,9 @@ enum HRSettings {
+         case .cancelPointer: henge_vm_absolute_cancel()
+         }
+     }
++    func transientPause40() {
++        if connected { releaseInput() }
++    }
+     private func releaseInput() {
+         flushClick()
+         if alive {
+@@ -416,6 +457,7 @@ enum HRSettings {
+             ownsBatteryMonitor = false
+         }
+         if !keepCurtain { reveal() }
++        network40 = ""
+         connected=false; audioPending=0
+     }
+     func stop() {
+diff --git a/ios/Henge/Remote/RemoteMedia.h b/ios/Henge/Remote/RemoteMedia.h
+index 492dbcb..ba7d6f1 100644
+--- a/ios/Henge/Remote/RemoteMedia.h
++++ b/ios/Henge/Remote/RemoteMedia.h
+@@ -6,6 +6,8 @@
+ void hr_begin(int edge, int fps, BOOL sound, void (^sink)(NSData *, void (^)(void)));
+ void hr_end(void);
+ void hr_rate(int fps);
++void hr_budget40(int kbps);
++uint32_t hr_drops40(void);
+ void hr_keyframe(void);
+ BOOL hr_needs_redraw(void);
+ NSData *hr_audio(void);
+diff --git a/ios/Henge/Remote/RemoteMedia.m b/ios/Henge/Remote/RemoteMedia.m
+index e5df89a..fe23a74 100644
+--- a/ios/Henge/Remote/RemoteMedia.m
++++ b/ios/Henge/Remote/RemoteMedia.m
+@@ -12,6 +12,7 @@
+ // from a completion. CVMetalTexture and its pixel buffer live through the GPU.
+ @interface HRBuffer : NSObject {
+ @public
++    double captured40;
+     CVPixelBufferRef pixels;
+     CVMetalTextureRef texture;
+     dispatch_semaphore_t slots;
+@@ -29,6 +30,9 @@
+ @public
+     int edge;
+     _Atomic int fps;
++    _Atomic int budget40;
++    _Atomic uint32_t drops40;
++    int applied40;
+     _Atomic bool stopped, redraw, keyframe;
+     double last;
+     CVMetalTextureCacheRef cache;
+@@ -87,6 +91,14 @@ void hr_rate(int fps) {
+     HREncoder *e = currentEncoder();
+     if (e) e->fps = MIN(60, MAX(fps, 15));
+ }
++void hr_budget40(int kbps) {
++    HREncoder *e = currentEncoder();
++    if (e) atomic_store(&e->budget40, MAX(650,MIN(22000,kbps))*1000);
++}
++uint32_t hr_drops40(void) {
++    HREncoder *e = currentEncoder();
++    return e ? atomic_load(&e->drops40) : 0;
++}
+ void hr_keyframe(void) {
+     HREncoder *e = currentEncoder();
+     if (e) e->keyframe = true;
+@@ -102,11 +114,14 @@ id<MTLTexture> hr_target(id<MTLCommandBuffer> cb, unsigned w, unsigned h) {
+     HREncoder *e = currentEncoder();
+     if (!e || !w || !h || !cb) return nil;
+     double now = CACurrentMediaTime();
+-    if (now - e->last < 0.94 / e->fps || dispatch_semaphore_wait(e->slots, DISPATCH_TIME_NOW)) {
++    if (now - e->last < 0.94 / e->fps) { e->redraw = true; return nil; }
++    if (dispatch_semaphore_wait(e->slots, DISPATCH_TIME_NOW)) {
++        atomic_fetch_add(&e->drops40,1);
+         e->redraw = true;
+         return nil;
+     }
+     HRBuffer *frame = [HRBuffer new];
++    frame->captured40 = now;
+     frame->slots = e->slots;
+     double ratio = MIN(1., (double)e->edge / MAX(w,h));
+     unsigned W = MAX(2u, ((unsigned)(w * ratio)) & ~1u);
+@@ -170,6 +185,10 @@ static NSData *hr_packet(CMSampleBufferRef sample) {
+ }
+ - (void)encode:(HRBuffer *)frame {
+     if (stopped) return;
++    // Skip stale raw frames before HEVC references are created.
++    if (CACurrentMediaTime()-frame->captured40 > 0.14) {
++        atomic_fetch_add(&drops40,1); redraw = true; return;
++    }
+     unsigned W = (unsigned)CVPixelBufferGetWidth(frame->pixels), H = (unsigned)CVPixelBufferGetHeight(frame->pixels);
+     if (!codec || encodedW != W || encodedH != H) {
+         if (codec) { VTCompressionSessionInvalidate(codec); CFRelease(codec); codec = NULL; }
+@@ -190,11 +209,16 @@ static NSData *hr_packet(CMSampleBufferRef sample) {
+         }
+         VTSessionSetProperty(codec,kVTCompressionPropertyKey_MaxFrameDelayCount,(__bridge CFNumberRef)@1);
+         VTSessionSetProperty(codec,kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration,(__bridge CFNumberRef)@2);
+-        NSNumber *bitrate = @(MIN(22000000u,MAX(2500000u,W*H*4u)));
++        applied40 = atomic_load(&budget40);
++        NSNumber *bitrate = applied40 ? @(applied40) : @(MIN(22000000u,MAX(2500000u,W*H*4u)));
+         VTSessionSetProperty(codec,kVTCompressionPropertyKey_AverageBitRate,(__bridge CFNumberRef)bitrate);
+         VTSessionSetProperty(codec,kVTCompressionPropertyKey_ExpectedFrameRate,(__bridge CFNumberRef)@(atomic_load(&fps)));
+         VTCompressionSessionPrepareToEncodeFrames(codec);
+     }
++    int live40 = atomic_load(&budget40);
++    if (live40 > 0 && live40 != applied40 &&
++        VTSessionSetProperty(codec,kVTCompressionPropertyKey_AverageBitRate,(__bridge CFNumberRef)@(live40)) == noErr)
++        applied40 = live40;
+     int64_t now = (int64_t)(CACurrentMediaTime()*1000000);
+     BOOL afterIdle = atomic_exchange(&keyframe,false) || now-pts > 1500000;
+     pts = MAX(now,pts+1);
+@@ -204,7 +228,7 @@ static NSData *hr_packet(CMSampleBufferRef sample) {
+         kCMTimeInvalid,(__bridge CFDictionaryRef)options,NULL,^(OSStatus status, VTEncodeInfoFlags flags, CMSampleBufferRef sample) {
+             HREncoder *strong = weak;
+             if (!strong || strong->stopped) return;
+-            if (flags & kVTEncodeInfo_FrameDropped) { strong->redraw = true; return; }
++            if (flags & kVTEncodeInfo_FrameDropped) { atomic_fetch_add(&strong->drops40,1); strong->redraw = true; return; }
+             NSData *packet = status || !sample ? nil : hr_packet(sample);
+             strong->sink(packet, ^{ (void)frame->pixels; });
+         });
+diff --git a/ios/Henge/Remote/RemoteSettings.swift b/ios/Henge/Remote/RemoteSettings.swift
+index a3458fe..a45ad86 100644
+--- a/ios/Henge/Remote/RemoteSettings.swift
++++ b/ios/Henge/Remote/RemoteSettings.swift
+@@ -10,6 +10,7 @@ struct RemoteSettings: View {
+     @AppStorage(HRSettings.standby) private var standby = false
+     @AppStorage(HRSettings.save) private var save=false
+     @AppStorage(HRSettings.fps) private var fps=30
++    @AppStorage("hr.adaptive40") private var adaptive40 = true
+     @AppStorage(HRSettings.edge) private var edge=1920
+     @AppStorage(HRSettings.address) private var address=""
+     @State private var code = ""
+@@ -94,6 +95,8 @@ struct RemoteSettings: View {
+             Text("Your paired phone can change the disconnect timer while connected. Keep Open cancels one countdown. Stay Available keeps this iPad awake in the foreground after a timed save so a paired phone can restore that Mac. Leave it plugged in and secure. Double-tap to reveal the screen. Blackout does not lock the iPad. Battery and heat saves stop hosting.")
+         }
+         Section {
++            Toggle("Adapt video to network delay",isOn:$adaptive40)
++            Text("Reduces bitrate and frame rate during congestion and restores quality gradually. Reconnect to apply.").font(.caption)
+             Picker("Maximum long edge",selection:$edge) {
+                 ForEach([1280,1920,2560,3840],id:\.self) { Text("\($0) px").tag($0) }
+             }
+@@ -210,7 +213,7 @@ struct RemoteHostOverlay: View {
+     let pausedOrBusy: Bool
+     let save: () -> Void
+     @Environment(\.scenePhase) private var phase
+-    private var available: Bool { phase == .active && state == 1 && !pausedOrBusy }
++    private var available: Bool { (phase != .background || host.GPUAccess40) && state == 1 && !pausedOrBusy }
+     var body: some View {
+         ZStack {
+             if !host.hidden && (host.connected || host.remaining > 0) {
+@@ -234,6 +237,13 @@ struct RemoteHostOverlay: View {
+             if on { host.start(mac: macID) }
+             else if !host.transitioning { host.stop() }
+         }
++        .onChange(of:phase) { _, now in
++            if now == .active && available { host.start(mac:macID); host.refreshAfterReturn40() }
++            else if now == .inactive { host.transientPause40() }
++        }
++        .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in
++            host.stop()
++        }
+         .onReceive(host.requestSave) { gen in
+             if gen == henge_vm_generation() && available && henge_vm_state() == 1 { save() }
+             else if host.handoff == .saving(macID) { host.failedHandoff() }
+@@ -246,6 +256,7 @@ struct RemoteHostDetails: View {
+     var body: some View {
+         Section("Henge Remote") {
+             Text(host.status)
++            if !host.network40.isEmpty { Text(host.network40).font(.caption.monospacedDigit()) }
+             if host.connected { Button("Disconnect and Stop Hosting") { host.suspendHosting() } }
+             else {
+                 Button("Start Hosting") { host.start(manual:true) }
+diff --git a/ios/Henge/Remote/RemoteViewer.swift b/ios/Henge/Remote/RemoteViewer.swift
+index fdccc61..1a90766 100644
+--- a/ios/Henge/Remote/RemoteViewer.swift
++++ b/ios/Henge/Remote/RemoteViewer.swift
+@@ -54,6 +54,10 @@ import AVFoundation
+     @Published var aspect: CGFloat = 0
+     @Published var connected=false
+     @Published private(set) var delay: Int?
++    @Published private(set) var stats40 = ""
++    private var bytes40 = 0, frames40 = 0
++    private var drops40: UInt32 = 0
++    private var start40 = 0.0
+     @Published var muted=false { didSet { if muted { speaker.reset() } } }
+     let layer=AVSampleBufferDisplayLayer()
+     private var decoder=HRDecoder()
+@@ -124,6 +128,22 @@ import AVFoundation
+         status="Verifying your Mac…"
+         let remote=HRLink(NWConnection(to:endpoint,using:HRLink.parameters(wifi:wifi)),host:false,pair:pair)
+         link=remote
++        start40 = ProcessInfo.processInfo.systemUptime
++        bytes40 = 0; frames40 = 0; drops40 = 0
++        remote.onDrops40 = { [weak self,weak remote] count in
++            guard let self, let remote, self.link === remote else { return }
++            self.drops40 = count
++        }
++        remote.onRTT40 = { [weak self,weak remote] ms in
++            guard let self, let remote, self.link === remote, self.connected else { return }
++            let now = ProcessInfo.processInfo.systemUptime
++            let span = max(0.001, now-self.start40)
++            let fps = Int((Double(self.frames40)/span).rounded())
++            let kbps = Int(Double(self.bytes40)*0.008/span)
++            self.stats40 = "\(ms) ms RTT  •  \(fps) fps  •  \(kbps) kbps  •  \(self.drops40) skipped"
++            self.start40 = now
++            self.frames40 = 0; self.bytes40 = 0
++        }
+         remote.onReceive = { [weak self, weak remote] kind,data in
+             guard let self, let remote, self.link === remote else { return }
+             switch kind {
+@@ -169,6 +189,7 @@ import AVFoundation
+                     remote.send(.refresh)
+                 }
+                 self.layer.enqueue(sample)
++                self.frames40 += 1; self.bytes40 += data.count
+             case .audio: if !self.muted { self.speaker.play(data) }
+             default: remote.cancel()
+             }
+@@ -176,11 +197,11 @@ import AVFoundation
+         remote.onClose = { [weak self, weak remote] reason in
+             guard let self, let remote, self.link === remote else { return }
+             self.link=nil
+-            if self.connected { self.deadline=ProcessInfo.processInfo.systemUptime+55 }
++            if self.connected { self.deadline=ProcessInfo.processInfo.systemUptime+300 }
+             self.clearDisplay()
+             self.status=reason+" · Retrying…"
+             self.retry=Task { [weak self] in
+-                do { try await Task.sleep(nanoseconds:2_000_000_000) } catch { return }
++                do { try await Task.sleep(nanoseconds:900_000_000) } catch { return }
+                 self?.find(pair)
+             }
+         }
+@@ -220,7 +241,7 @@ import AVFoundation
+     }
+     private func clearDisplay() {
+         firstFrame?.cancel(); firstFrame=nil
+-        aspect=0; connected=false; delay=nil
++        aspect=0; connected=false; delay=nil; stats40=""
+         layer.flushAndRemoveImage(); decoder=HRDecoder()
+         speaker.reset()
+     }
+@@ -292,8 +313,26 @@ private final class HRPad: UIView, UIKeyInput, UIGestureRecognizerDelegate {
+         }
+     }
+     required init?(coder:NSCoder) { fatalError("Programmatic view") }
++    private let marker40 = UIView(frame:CGRect(x:0,y:0,width:18,height:18))
++    private func indicate40(_ location: CGPoint) {
++        if marker40.superview == nil {
++            marker40.isUserInteractionEnabled = false
++            marker40.layer.cornerRadius = 9
++            marker40.layer.borderWidth = 2
++            marker40.layer.borderColor = UIColor.white.cgColor
++            marker40.backgroundColor = UIColor.systemBlue.withAlphaComponent(0.45)
++            addSubview(marker40)
++        }
++        marker40.layer.removeAllAnimations()
++        marker40.center = location
++        marker40.alpha = 1
++        UIView.animate(withDuration:0.16,delay:0.08,options:[.allowUserInteraction,.beginFromCurrentState]) {
++            self.marker40.alpha = 0
++        }
++    }
+     private func point(_ g: UIGestureRecognizer, buttons: UInt8) {
+         if let event=HRInput.point(g.location(in:self),in:bounds.size,aspect:viewer.aspect,buttons:buttons) {
++            indicate40(g.location(in:self))
+             viewer.input(event)
+         } else if buttons==0 && (g.state == .ended || g.state == .cancelled) {
+             viewer.input(HRInput(.cancelPointer))
+@@ -304,6 +343,7 @@ private final class HRPad: UIView, UIKeyInput, UIGestureRecognizerDelegate {
+         if relative {
+             viewer.input(HRInput(.click,right ? 1 : 0))
+         } else if let p=HRInput.point(g.location(in:self),in:bounds.size,aspect:viewer.aspect,buttons:right ? 2 : 1) {
++            indicate40(g.location(in:self))
+             viewer.input(HRInput(.tap,p.x,p.y,p.buttons))
+         }
+     }
+@@ -392,6 +432,14 @@ struct RemoteViewer: View {
+                             .padding(8)
+                     }
+                 }
++                if controls && viewer.aspect > 0 && !viewer.stats40.isEmpty {
++                    VStack {
++                        Text(viewer.stats40).font(.caption2.monospacedDigit()).foregroundStyle(.white)
++                            .padding(7).background(.black.opacity(0.75),in:Capsule()).minimumScaleFactor(0.65)
++                            .padding(.top,max(12,geo.safeAreaInsets.top))
++                        Spacer()
++                    }.allowsHitTesting(false)
++                }
+                 if viewer.aspect==0 {
+                     VStack(spacing:18) {
+                         Image(systemName:"desktopcomputer").font(.system(size:44))
+@@ -433,8 +481,9 @@ struct RemoteViewer: View {
+         .onAppear { if phase == .active { viewer.open() } }
+         .onDisappear { viewer.close() }
+         .onChange(of:phase) { _,new in
+-            if new == .active { viewer.open() }
+-            else { viewer.close() }
++            if new == .background { viewer.close() }
++            else if new == .inactive { viewer.input(HRInput(.release)) }
++            else if !viewer.connected { viewer.open() }
+         }
+     }
+     private func button(_ icon:String,_ name:String, _ action:@escaping ()->Void) -> some View {
+diff --git a/ios/Henge/Remote/RemoteWire.swift b/ios/Henge/Remote/RemoteWire.swift
+index 728cfed..2296c45 100644
+--- a/ios/Henge/Remote/RemoteWire.swift
++++ b/ios/Henge/Remote/RemoteWire.swift
+@@ -6,6 +6,40 @@ enum HRKind: UInt8 { case ready = 1, video, audio, input, ping, pong, close, ref
+ 
+ enum HRWireError: Error { case format, pairing }
+ 
++// Estimate queueing above the best observed path. A stable long-distance
++// path can recover quality even if its baseline latency is high.
++struct HRRate40 {
++    private(set) var kbps: Int
++    private(set) var fps: Int
++    private let ceiling: Int
++    private let maxFPS: Int
++    private var best = 10000
++    private var clean = 0
++    init(edge: Int, rate: Int, vpn: Bool) {
++        ceiling = [1280:4000,1920:9000,2560:15000,3840:22000][edge] ?? 6000
++        kbps = min(ceiling, vpn ? 2200 : 6000)
++        maxFPS = rate
++        fps = vpn ? min(rate,30) : rate
++    }
++    mutating func sample(_ ms: Int) {
++        guard (0...30000).contains(ms) else { return }
++        best = min(best,ms)
++        let excess = ms-best
++        if excess >= 45 || ms >= 350 {
++            kbps = max(650,kbps * (excess >= 140 || ms >= 350 ? 55 : 78) / 100)
++            fps = min(maxFPS, kbps < 1400 ? 15 : 24)
++            clean = 0
++        } else if excess <= 18 {
++            clean += 1
++            if clean >= 3 {
++                kbps = min(ceiling,kbps + max(180,kbps/10))
++                fps = min(maxFPS,kbps < 1400 ? 15 : kbps < 4000 ? 30 : 60)
++                clean = 0
++            }
++        } else { clean = 0 }
++    }
++}
++
+ struct HRPair {
+     static let service = "_henge-vm._tcp"
+     static let port: UInt16 = 52731
+@@ -189,7 +223,7 @@ struct HRInput: Equatable {
+ final class HRLink {
+     let connection: NWConnection
+     let host: Bool
+-    private let queue = DispatchQueue(label:"idream.remote.link",qos:.userInitiated)
++    private let queue = DispatchQueue(label:"idream.remote.link",qos:.userInteractive)
+     private let hello = HRHello()
+     private let pair: HRPair
+     private var cipher: HRCipher?
+@@ -197,6 +231,16 @@ final class HRLink {
+     private var last = ProcessInfo.processInfo.systemUptime
+     private var timer: DispatchSourceTimer?
+     private var pending = 0
++    private var sentAt40: TimeInterval?
++    private var drops40 = Data()
++    var onRTT40: ((Int) -> Void)?
++    var onDrops40: ((UInt32) -> Void)?
++    func reportDrops40(_ value: UInt32) {
++        queue.async {
++            var big = value.bigEndian
++            self.drops40 = withUnsafeBytes(of:&big) { Data($0) }
++        }
++    }
+     var onReceive: ((HRKind, Data) -> Void)?
+     var onClose: ((String) -> Void)?
+ 
+@@ -222,15 +266,28 @@ final class HRLink {
+                 default: break
+                 }
+             }
++            connection.viabilityUpdateHandler = { [weak self] viable in
++                guard let self, !viable, self.authenticated else { return }
++                self.finish("Network path changed")
++            }
+             connection.start(queue:queue)
+             let t = DispatchSource.makeTimerSource(queue:queue)
+             timer=t
+-            t.schedule(deadline:.now()+3,repeating:3,leeway:.milliseconds(200))
++            t.schedule(deadline:.now()+1,repeating:1,leeway:.milliseconds(200))
+             t.setEventHandler { [weak self] in
+                 guard let self else { return }
+                 if ProcessInfo.processInfo.systemUptime - self.last > (self.authenticated ? 12 : 6) {
+                     self.finish("Connection timed out")
+-                } else if self.authenticated { self.write(.ping,Data(),nil) }
++                } else if self.authenticated {
++                    let now = ProcessInfo.processInfo.systemUptime
++                    if let sent = self.sentAt40 {
++                        let delay = Int((now-sent)*1000)
++                        DispatchQueue.main.async { self.onRTT40?(delay) }
++                    } else {
++                        self.sentAt40 = now
++                        self.write(.ping,self.drops40,nil)
++                    }
++                }
+             }
+             t.resume()
+         }
+@@ -272,8 +329,21 @@ final class HRLink {
+                           kind != .ready || body.isEmpty else { throw HRWireError.format }
+                     peer.last=ProcessInfo.processInfo.systemUptime
+                     peer.authenticated=true
+-                    if kind == .ping { peer.write(.pong,Data(),nil); peer.receive(); return }
+-                    if kind == .pong { peer.receive(); return }
++                    if kind == .ping {
++                        if !peer.host && body.count == 4 {
++                            let drops = body.reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
++                            DispatchQueue.main.async { peer.onDrops40?(drops) }
++                        }
++                        peer.write(.pong,Data(),nil); peer.receive(); return
++                    }
++                    if kind == .pong {
++                        if let sent = peer.sentAt40 {
++                            let ms = Int((peer.last-sent)*1000)
++                            peer.sentAt40 = nil
++                            DispatchQueue.main.async { peer.onRTT40?(ms) }
++                        }
++                        peer.receive(); return
++                    }
+                     DispatchQueue.main.async {
+                         peer.onReceive?(kind,body)
+                         peer.queue.async { peer.receive() }
+diff --git a/ios/Henge/SessionView.swift b/ios/Henge/SessionView.swift
+index 7d38995..abf72b8 100644
+--- a/ios/Henge/SessionView.swift
++++ b/ios/Henge/SessionView.swift
+@@ -643,6 +643,7 @@ struct SessionView: View {
+         .onDisappear {
+             HengeAudio.shared.silent.end()
+             owner.visible = false
++            BackgroundSession40.shared.finish("Mac closed.")
+             henge_cancel_start31(creationTicket31)
+             setMeter(false)
+             henge_focus_enable(0)
+@@ -692,6 +693,7 @@ struct SessionView: View {
+ 
+     private func sceneChanged(_ phase: ScenePhase) {
+         owner.phase = phase
++        if phase == .active { BackgroundSession40.shared.foreground() }
+         if phase == .active {
+             HengeAudio.shared.silent.end()
+             if pauseRequested { handlePauseRequest() }
+@@ -732,6 +734,7 @@ struct SessionView: View {
+     private func leaveMac(_ current: VirtualMac, phase: ScenePhase) {
+         // Release input regardless of the save policy. Only skip the automatic
+         // pause and snapshot once the silent player has actually started.
++        if BackgroundSession40.shared.leave(phase) { return }
+         let enabled = UserDefaults.standard.bool(forKey: SilentBackground.key)
+         if HengeAudio.shared.silent.leave(enabled: enabled, background: phase == .background) { return }
+         if phase == .inactive { InstantResume.pause() }
+@@ -1224,6 +1227,7 @@ struct SessionView: View {
+         NavigationStack {
+             List {
+                 if HRSettings.isHost && state == 1 && bootRAM > 0 { RemoteHostDetails() }
++                if state == 1 && bootRAM > 0 { BackgroundDetails40() }
+                 Section("Saved session") {
+                     SilentBackgroundSetting()
+                     SavedSize30(mac: runningMac ?? mac)
+@@ -1786,6 +1790,7 @@ struct SessionView: View {
+                 applyHostHeat(heat)
+             }
+             if state == 2 {
++                BackgroundSession40.shared.finish("Guest stopped.")
+                 HengeAudio.shared.silent.end()
+                 QuickActions.clear()
+                 manualPaused = false
+@@ -1899,6 +1904,7 @@ struct SessionView: View {
+               henge_vm_state() == 1 || henge_vm_state() == 4 else { return }
+         let current = runningMac ?? mac
+         if HRSettings.isHost && HRHost.shared.handoff != .saving(current.id) { HRHost.shared.stop() }
++        BackgroundSession40.shared.finish("Manual session action.")
+         manualBusy = action
+         manualError = nil
+         showDetails = false
+diff --git a/tests/test_manual_session.swift b/tests/test_manual_session.swift
+index 40379c4..c2f74a2 100644
+--- a/tests/test_manual_session.swift
++++ b/tests/test_manual_session.swift
+@@ -40,6 +40,9 @@ enum ManualSessionTests {
+ 
+     @MainActor static func main() {
+         let suffix39 = " mac AA ram 8192 cpus 4 screen 2752x2064 retina false panel a06e host iPad16,5 phys 15416"
++        let from40 = ResumeCompatibility40.candidates("Henge 0.0.2 (40) ce54699322b4 stamp" + suffix39)
++        precondition(from40.count == 2 && from40.allSatisfy { $0.hasSuffix(suffix39) })
++        precondition(ResumeCompatibility40.candidates("Henge 0.0.2 (40) other stamp" + suffix39).isEmpty)
+         let current39 = "Henge 0.0.2 (39) ce54699322b4 stamp" + suffix39
+         precondition(ResumeCompatibility39.previous(current39) == "Henge 0.0.2 (38) ce54699322b4 2026-12-27T22:26:47Z" + suffix39)
+         precondition(ResumeCompatibility39.previous(current39.replacingOccurrences(of: "(39)", with: "(40)")) == nil)
+diff --git a/tests/test_remote_wire.swift b/tests/test_remote_wire.swift
+index c8ed6b6..b1ef3d6 100644
+--- a/tests/test_remote_wire.swift
++++ b/tests/test_remote_wire.swift
+@@ -3,6 +3,17 @@ import Network
+ 
+ @main struct RemoteTests {
+     static func main() throws {
++        var network = HRRate40(edge:1920,rate:60,vpn:true)
++        precondition(network.kbps == 2200 && network.fps == 30)
++        network.sample(35)
++        for _ in 0..<20 { network.sample(400) }
++        precondition(network.kbps == 650 && network.fps == 15)
++        for _ in 0..<120 { network.sample(35) }
++        precondition(network.kbps == 9000 && network.fps == 60)
++        var bounded = HRRate40(edge:1280,rate:30,vpn:false)
++        for _ in 0..<200 { bounded.sample(85) }
++        precondition(bounded.kbps == 4000 && bounded.fps == 30)
++        print("Remote 40 rate: congestion, recovery, ceiling and VPN startup passed")
+         precondition(HRStandby.shouldRestoreBrightness(current: 0))
+         precondition(!HRStandby.shouldRestoreBrightness(current: 0.4))
+         precondition(!HRStandby.shouldRestoreBrightness(current: .nan))
