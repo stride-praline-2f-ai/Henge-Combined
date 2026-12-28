@@ -1,7 +1,7 @@
-name: iDream Build 35 · Local performance and touch
+name: iDream Build 36 · Local display responsiveness
 on:
   push:
-    branches: [codex/idream-local35-touch]
+    branches: [codex/idream-local36-display]
   workflow_dispatch:
     inputs:
       runner:
@@ -10,13 +10,13 @@ on:
         options: [macos-26, macos-15, self-hosted, xcode-27]
         default: macos-26
 concurrency:
-  group: clean-idream-b35-local-lab-${{ inputs.runner || 'self-hosted' }}-${{ github.ref }}
+  group: clean-idream-b36-local-lab-${{ inputs.runner || 'self-hosted' }}-${{ github.ref }}
   cancel-in-progress: true
 permissions:
   contents: read
 jobs:
   arm64:
-    if: github.ref == 'refs/heads/codex/idream-local35-touch'
+    if: github.ref == 'refs/heads/codex/idream-local36-display'
     runs-on: ${{ inputs.runner || 'macos-26' }}
     env:
       HOMEBREW_NO_AUTO_UPDATE: '1'
@@ -195,6 +195,8 @@ jobs:
           git apply --whitespace=error ../overlay/performance37.patch
           echo "a9b9e069194e25b91d61d9e3d9f3aaba1ce77828d5c3d15cc8ffb55edc18c191  ../overlay/local35.patch" | shasum -a 256 -c -
           git apply --whitespace=error ../overlay/local35.patch
+          echo "b51a39552f6abeb0518c32d6be04c24c633375a377e96def0e066f7c34f1b7f5  ../overlay/freeze36.patch" | shasum -a 256 -c -
+          git apply --whitespace=error ../overlay/freeze36.patch
           test ! -e ios/Henge/RemoteHost.swift
           test ! -e ios/Henge/RemoteViewer.swift
           cc -O2 -Wall -Wextra -Werror -std=c11 -pthread -Icore tests/performance37.c -o "$RUNNER_TEMP/performance37"
@@ -234,8 +236,8 @@ jobs:
               data=p.read_bytes()
               assert plistlib.loads(data)['CFBundleVersion']=='20'
               assert data.count(b'<string>20</string>')==1
-              data=data.replace(b'<string>20</string>',b'<string>35</string>')
-              assert plistlib.loads(data)['CFBundleVersion']=='35'
+              data=data.replace(b'<string>20</string>',b'<string>36</string>')
+              assert plistlib.loads(data)['CFBundleVersion']=='36'
               p.write_bytes(data)
           PYVER
           swiftc -swift-version 5 -parse-as-library ios/Henge/PowerReadings.swift tests/test_power_readings.swift -o "$RUNNER_TEMP/power-math"
@@ -484,7 +486,7 @@ jobs:
           export HUSK="$GITHUB_WORKSPACE/build-${{ github.run_id }}-${{ github.run_attempt }}/Husk"
           export IOS_DEPS="$HUSK/build/ios-arm64/sysroot"
           export HENGE_RELEASE_ROOT="$GITHUB_WORKSPACE/build-${{ github.run_id }}-${{ github.run_attempt }}/output"
-          export HENGE_IPA_OUT="$HENGE_RELEASE_ROOT/iDream-B35-LocalTouch.ipa"
+          export HENGE_IPA_OUT="$HENGE_RELEASE_ROOT/iDream-B36-LocalDisplay.ipa"
           mkdir -p "$HENGE_RELEASE_ROOT"
           find . -name '*.sh' -exec chmod +x {} +
           zsh ios/scripts/fetch_deps.sh
@@ -496,8 +498,8 @@ jobs:
         run: |
           set -euo pipefail
           cd "$GITHUB_WORKSPACE/build-${{ github.run_id }}-${{ github.run_attempt }}/output"
-          unzip -tq iDream-B35-LocalTouch.ipa
-          unzip -q iDream-B35-LocalTouch.ipa -d "$RUNNER_TEMP/verify"
+          unzip -tq iDream-B36-LocalDisplay.ipa
+          unzip -q iDream-B36-LocalDisplay.ipa -d "$RUNNER_TEMP/verify"
           app="$RUNNER_TEMP/verify/Payload/Henge.app"
           exe=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")
           mkdir "$RUNNER_TEMP/keyboard"
@@ -556,7 +558,7 @@ jobs:
           grep -F 'Reconnect touch helper' "$RUNNER_TEMP/strings"
           grep -F 'nativeTouchEnhancedV2' "$RUNNER_TEMP/strings"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Info.plist")" = 0.0.2
-          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Info.plist")" = 35
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Info.plist")" = 36
           grep -F 'retaining verified USB' "$RUNNER_TEMP/strings"
           grep -F 'reader verified' "$RUNNER_TEMP/strings"
           grep -F 'idle reader stopped' "$RUNNER_TEMP/strings"
@@ -579,12 +581,12 @@ jobs:
           grep -F 'HV_RX_BATCH' "$RUNNER_TEMP/strings"
           printf 'overlay=%s\nengine=%s\nrun=%s/%s/actions/runs/%s\n' "$GITHUB_SHA" "$(git -C ../engine rev-parse HEAD)" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" > build.txt
           xcodebuild -version >> build.txt
-          shasum -a 256 build.txt iDream-B35-LocalTouch.ipa baseline.txt efficiency.txt compact.txt pairs27.csv workers.csv benchmarks.csv switches.csv remap.csv stress.txt sync.txt | tee SHA256SUMS
+          shasum -a 256 build.txt iDream-B36-LocalDisplay.ipa baseline.txt efficiency.txt compact.txt pairs27.csv workers.csv benchmarks.csv switches.csv remap.csv stress.txt sync.txt | tee SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
-          name: iDream-B35-LocalTouch-${{ inputs.runner || 'macos-26' }}
+          name: iDream-B36-LocalDisplay-${{ inputs.runner || 'macos-26' }}
           path: |
-            build-${{ github.run_id }}-${{ github.run_attempt }}/output/iDream-B35-LocalTouch.ipa
+            build-${{ github.run_id }}-${{ github.run_attempt }}/output/iDream-B36-LocalDisplay.ipa
             build-${{ github.run_id }}-${{ github.run_attempt }}/output/SHA256SUMS
             build-${{ github.run_id }}-${{ github.run_attempt }}/output/build.txt
             build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/stamp_build.py
@@ -650,6 +652,7 @@ jobs:
             build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/silent36.patch
             build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/performance37.patch
             build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/local35.patch
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/freeze36.patch
             build-${{ github.run_id }}-${{ github.run_attempt }}/output/placement28.txt
             build-${{ github.run_id }}-${{ github.run_attempt }}/output/pairs27.csv
             build-${{ github.run_id }}-${{ github.run_attempt }}/output/oled-metal.txt
@@ -735,6 +738,8 @@ jobs:
           git apply --whitespace=error ../overlay/performance37.patch
           echo "a9b9e069194e25b91d61d9e3d9f3aaba1ce77828d5c3d15cc8ffb55edc18c191  ../overlay/local35.patch" | shasum -a 256 -c -
           git apply --whitespace=error ../overlay/local35.patch
+          echo "b51a39552f6abeb0518c32d6be04c24c633375a377e96def0e066f7c34f1b7f5  ../overlay/freeze36.patch" | shasum -a 256 -c -
+          git apply --whitespace=error ../overlay/freeze36.patch
           test ! -e ios/Henge/RemoteHost.swift
           test ! -e ios/Henge/RemoteViewer.swift
           cc -O2 -Wall -Wextra -Werror -std=c11 -pthread -Icore tests/performance37.c -o "$RUNNER_TEMP/performance37"
@@ -774,8 +779,8 @@ jobs:
               data=p.read_bytes()
               assert plistlib.loads(data)['CFBundleVersion']=='20'
               assert data.count(b'<string>20</string>')==1
-              data=data.replace(b'<string>20</string>',b'<string>35</string>')
-              assert plistlib.loads(data)['CFBundleVersion']=='35'
+              data=data.replace(b'<string>20</string>',b'<string>36</string>')
+              assert plistlib.loads(data)['CFBundleVersion']=='36'
               p.write_bytes(data)
           PYVER
           swiftc -swift-version 5 -parse-as-library ios/Henge/PowerReadings.swift tests/test_power_readings.swift -o "$RUNNER_TEMP/power-math"

@@ -1,0 +1,245 @@
+diff --git a/core/machine.c b/core/machine.c
+index 29c7258..36e38f4 100644
+--- a/core/machine.c
++++ b/core/machine.c
+@@ -317,7 +317,8 @@ void hv_cpu_sync(HvCpu *self, HvCpu *target, uint64_t seq) {
+     int mode = hv_knob[HV_K_SYNCWAIT];
+     int sleep = hv_thermal_wait(mode, mm->adaptive_heat, hv_heat_level());
+     uint64_t sampled = mm->heat_trace && s ? mach_absolute_time() : 0;
+-    uint64_t delayed37 = 0;
++    uint64_t delayed37 = 0, firstSlow36 = 0, lastKick36 = 0;
++    int warned36 = 0;
+     int probed = !t0, probed_long = !t0;
+     if (s) __atomic_store_n(&s->phase, HV_PHASE_SYNC, __ATOMIC_RELAXED);
+     for (uint32_t spins = 0;; spins++) {
+@@ -341,6 +342,30 @@ void hv_cpu_sync(HvCpu *self, HvCpu *target, uint64_t seq) {
+         }
+         if (!__atomic_load_n(&t->tlb_live, __ATOMIC_SEQ_CST)) break; /* parked: it does the work before it runs again */
+         if (self) hv_cpu_process_requests(self);
++        /* An exit hint is a single bit. Reassert it when a target is
++           still live but the request has not retired. Never synthesize an
++           acknowledgement or bypass translation invalidation. */
++        if (spins >= 128 && !(spins & 63)) {
++            uint64_t now36 = mach_absolute_time();
++            if (!firstSlow36) firstSlow36 = lastKick36 = now36;
++            if (now36 - lastKick36 >= 480000) {
++                lastKick36 = now36;
++                __atomic_store_n(&target->exit_req, 1, __ATOMIC_SEQ_CST);
++                __asm__ volatile("sev" ::: "memory");
++            }
++            if (!warned36 && now36 - firstSlow36 >= 24000000) {
++                warned36 = 1;
++                int dst = -1, src = -1;
++                for (int k = 0; k < mm->ncpus; ++k) {
++                    if (mm->cpus[k] == target) dst = k;
++                    if (self && mm->cpus[k] == self) src = k;
++                }
++                fprintf(stderr, "Local36 slow sync cpu=%d target=%d phase=%u device=%u outstanding=%llu\n",
++                    src, dst, (unsigned)__atomic_load_n(&t->phase,__ATOMIC_RELAXED),
++                    (unsigned)__atomic_load_n(&t->in_device,__ATOMIC_RELAXED),
++                    (unsigned long long)(seq - ack));
++            }
++        }
+         if (!sleep && mm->park37 && mode==2 && spins>=128 && !(spins & 63)) {
+             uint64_t clock37=mach_absolute_time();
+             if (!delayed37) delayed37=clock37;
+diff --git a/devices/pvg_metal.m b/devices/pvg_metal.m
+index bf2c1b4..84b880a 100644
+--- a/devices/pvg_metal.m
++++ b/devices/pvg_metal.m
+@@ -400,6 +400,10 @@ static HvFrame *new_frame(uint32_t w, uint32_t h) {
+     uint64_t on_screen; /* the mapping showing */
+     _Atomic uint64_t gpu_frames;
+     dispatch_queue_t presenter;
++    // Lock order for a layer switch is target_lock then screen_lock.
++    // Neither a cursor update nor a Metal callback takes target_lock.
++    os_unfair_lock target_lock;
++    _Atomic int cursor_retry;
+     os_unfair_lock screen_lock; /* what to show, and the pointer as the presenter reads it */
+     id<MTLTexture> screen_tex;
+     BOOL screen_half, screen_dirty, presenter_running;
+@@ -3904,6 +3908,16 @@ static NSString *const screen_shaders = @"#include <metal_stdlib>\n"
+ 
+ - (void)presentLoop {
+     for (;;) @autoreleasepool {
++#if TARGET_OS_IOS
++        // Foundation may enter other subsystems. Keep this outside display locks.
++        if (frames37 && adaptive_present && !cool29) {
++            uint64_t powerNow = mach_absolute_time();
++            if (!powerCheck37 || powerNow-powerCheck37 >= 12000000) {
++                lowPower37 = [NSProcessInfo.processInfo isLowPowerModeEnabled];
++                powerCheck37 = powerNow;
++            }
++        }
++#endif
+         os_unfair_lock_lock(&screen_lock);
+         if (!screen_dirty || !layer || gpu_deferred) {
+             presenter_running = NO;
+@@ -3930,10 +3944,6 @@ static NSString *const screen_shaders = @"#include <metal_stdlib>\n"
+             extern uint64_t hv_vm_action37(void);
+             extern int hv_vm_nominal37(void);
+             uint64_t clock37=mach_absolute_time();
+-            if (!powerCheck37 || clock37-powerCheck37>=12000000) {
+-                lowPower37=[NSProcessInfo.processInfo isLowPowerModeEnabled];
+-                powerCheck37=clock37;
+-            }
+             if (desktop33!=submitted33 && hv_vm_nominal37() &&
+                 b37_motion(&cadence37,clock37,hv_vm_action37())) rate37=120;
+             if (lowPower37 || clock37<cadence37.backoff) rate37=60;
+@@ -4110,8 +4120,15 @@ static NSString *const screen_shaders = @"#include <metal_stdlib>\n"
+ #endif
+         // Serialize the final check and commit with set_layer: a switch that has
+         // returned must not be followed by a commit to its old target.
++        os_unfair_lock_lock(&target_lock);
+         os_unfair_lock_lock(&screen_lock);
+         if (layer_generation == generation && layer == target) {
++            // Reserve the presentation while locked. The completion runs on
++            // the serial presenter, so it cannot retire this frame early.
++#if TARGET_OS_IOS
++            if (frames37 && cb) flight37++;
++#endif
++            os_unfair_lock_unlock(&screen_lock);
+             if (heat_trace) {
+                 __weak HvReplay *owner = self;
+                 uint64_t stamp=0;
+@@ -4153,7 +4170,6 @@ static NSString *const screen_shaders = @"#include <metal_stdlib>\n"
+ #if TARGET_OS_IOS
+             if (frames37 && cb) {
+                 __weak HvReplay *owner37=self;
+-                flight37++;
+                 [cb addCompletedHandler:^(id<MTLCommandBuffer> finished) {
+                     (void)finished;
+                     HvReplay *r=owner37;
+@@ -4170,7 +4186,9 @@ static NSString *const screen_shaders = @"#include <metal_stdlib>\n"
+                         HvReplay *r=owner37;
+                         double t=item.presentedTime;
+                         if (!r || !(t>0) || !isfinite(t)) return;
+-                        os_unfair_lock_lock(&r->screen_lock);
++                        // Never block the drawable callback on the presenter.
++                        // A contended timing sample is optional.
++                        if (!os_unfair_lock_trylock(&r->screen_lock)) return;
+                         if (r->layer_generation==generation)
+                             b37_display(&r->cadence37,(uint64_t)(t*24000000.0),high37);
+                         os_unfair_lock_unlock(&r->screen_lock);
+@@ -4179,13 +4197,16 @@ static NSString *const screen_shaders = @"#include <metal_stdlib>\n"
+             }
+ #endif
+             [cb presentDrawable:drawable];
+-            if (!submitGPU(cb, NULL)) {
++            BOOL committed = submitGPU(cb, NULL);
++            os_unfair_lock_lock(&screen_lock);
++            if (!committed) {
+ #if TARGET_OS_IOS
+                 if (frames37 && cb) flight37--;
+ #endif
+                 screen_dirty = YES;
+                 presenter_running = NO;
+                 os_unfair_lock_unlock(&screen_lock);
++                os_unfair_lock_unlock(&target_lock);
+                 return;
+             }
+             gpu_frames++;
+@@ -4202,6 +4223,7 @@ static NSString *const screen_shaders = @"#include <metal_stdlib>\n"
+             screen_dirty = YES;
+         }
+         os_unfair_lock_unlock(&screen_lock);
++        os_unfair_lock_unlock(&target_lock);
+     }
+ }
+ 
+@@ -4322,6 +4344,7 @@ HvPvgMetal *hv_pvg_metal_create(HvPvgLite *lite) {
+         r->queue = [dev newCommandQueueWithMaxCommandBufferCount:64];
+         r->worker = dispatch_queue_create("hengevm.pvg", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0));
+         r->presenter = dispatch_queue_create("hengevm.present", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0));
++        r->target_lock = OS_UNFAIR_LOCK_INIT;
+         r->screen_lock = OS_UNFAIR_LOCK_INIT;
+         r->extra_tasks = nil;
+         r->mapped_textures = [NSMutableDictionary new];
+@@ -4363,11 +4386,13 @@ void hv_pvg_metal_destroy(HvPvgMetal *m) {
+ #endif
+         if (r->shot_timer) { dispatch_source_cancel(r->shot_timer); r->shot_timer = nil; }
+         if (cp.timer) { dispatch_source_cancel(cp.timer); cp.timer = nil; }
++        os_unfair_lock_lock(&r->target_lock);
+         os_unfair_lock_lock(&r->screen_lock);
+         r->layer = nil;
+         r->layer_generation++;
+         r->screen_dirty = NO;
+         os_unfair_lock_unlock(&r->screen_lock);
++        os_unfair_lock_unlock(&r->target_lock);
+         /* No CPU can enqueue more work. Delayed presentation blocks see
+            stopping before touching guest memory, and commands still queued,
+            of which there can be minutes' worth, are dropped. */
+@@ -4497,21 +4522,26 @@ void hv_pvg_metal_set_layer(HvPvgMetal *m, void *layer) {
+     if (!m) return;
+     HvReplay *r = (__bridge HvReplay *)m;
+     CAMetalLayer *l = (__bridge CAMetalLayer *)layer;
+-    // Invalidate immediately, even when the guest GPU worker has a backlog.
++    // Read associated objects outside both locks. Hold the old layer until unlock.
++    NSNumber *setting = l ? objc_getAssociatedObject(l, &oledKey) : nil;
++    int config = setting.intValue;
++    os_unfair_lock_lock(&r->target_lock);
+     os_unfair_lock_lock(&r->screen_lock);
+     r->layer_generation++; /* reattaching the same layer also wakes a stopped presenter */
+     r->lastSubmit31 = 0;
+     r->cadence37=(Motion37){0};
+-    r->powerCheck37=0;
++    // The presenter owns its low-power cache across layer changes.
++    __attribute__((objc_precise_lifetime)) CAMetalLayer *previous = r->layer;
++    (void)previous;
+     r->layer = l;
+-    NSNumber *setting = l ? objc_getAssociatedObject(l, &oledKey) : nil;
+-    r->requestedColor = setting.intValue;
++    r->requestedColor = config;
+     if (!l) atomic_store(&oledOutput, 0);
+     r->drawable_retry_pending = NO;
+     r->drawable_retry_deadline = r->drawable_retry_cooldown = 0;
+     r->screen_dirty = YES;
+     [r kickPresenter:YES];
+     os_unfair_lock_unlock(&r->screen_lock);
++    os_unfair_lock_unlock(&r->target_lock);
+     dispatch_async(r->worker, ^{
+         if (r->on_screen) [r present:r->on_screen];
+     });
+@@ -4526,15 +4556,21 @@ static void refresh_cursor(HvReplay *r, int edge) {
+         if (r->heat_trace) atomic_fetch_add(&r->hidden_motion, 1);
+         return;
+     }
+-    if ([r hasDisplayLayer]) { /* no need to queue behind the guest's GPU work */
+-        [r screenChanged];
+-        return;
++    // Called from UIKit and the guest device poller. Neither should wait
++    // for a frame. On contention coalesce to the newest cursor per VM.
++    if (os_unfair_lock_trylock(&r->screen_lock)) {
++        BOOL attached = r->layer != nil;
++        if (attached && r->screen_tex) {
++            r->screen_dirty = YES;
++            [r kickPresenter:YES];
++        }
++        os_unfair_lock_unlock(&r->screen_lock);
++        if (attached) return;
+     }
+-    static _Atomic int queued;
+-    if (atomic_exchange(&queued, 1)) return; /* one is already on its way, and it will read the newest position */
++    if (atomic_exchange(&r->cursor_retry, 1)) return;
+     dispatch_async(r->worker, ^{
+-        atomic_store(&queued, 0);
+-        [r drawCursor];
++        atomic_store(&r->cursor_retry, 0);
++        if (!atomic_load(&r->stopping)) [r drawCursor];
+     });
+ }
+ 
+diff --git a/host/native_touch.c b/host/native_touch.c
+index 8f92800..6a71a91 100644
+--- a/host/native_touch.c
++++ b/host/native_touch.c
+@@ -157,7 +157,8 @@ HvTouchMarker hv_native_touch_take_marker(void) {
+ }
+ void hv_native_touch_presented(HvTouchMarker m, double t) {
+     if (!m.sample || !isfinite(t) || t < m.sample || t - m.sample > 10) return;
+-    pthread_mutex_lock(&mutex);
++    /* A timing sample must never stall the drawable callback. */
++    if (pthread_mutex_trylock(&mutex)) return;
+     if (measuring && m.generation == epoch && m.session == session) {
+         double ms = (t - m.sample)*1000;
+         stats.display_ms += (ms - stats.display_ms) / ++stats.presentations;
