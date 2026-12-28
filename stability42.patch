@@ -1,0 +1,278 @@
+diff --git a/host/native_touch.c b/host/native_touch.c
+index 67d75c1..8f92800 100644
+--- a/host/native_touch.c
++++ b/host/native_touch.c
+@@ -63,7 +63,7 @@ typedef struct {
+ } Press31;
+ static struct {
+     Frame down;
+-    int mapped, retiring, in_flight;
++    int mapped, retiring, in_flight, relay_down;
+     uint32_t evidence, challenge, live_probe;
+     double probe_deadline;
+     int can_resume, parked, verifying, restoring, reader_pending;
+@@ -1034,6 +1034,18 @@ int hv_native_touch_usb_report(uint32_t generation, const uint8_t report[32]) {
+                       ? (usb.v2 && !memcmp(report, (uint8_t[32]){1}, 32) &&
+                          usb.v2(usb.context, (uint8_t[HV_V2_BYTES]){1}))
+                       : usb.report(usb.context, report));
++    /* A relay heartbeat or a fetched HTTP command is not a contact.
++       Count only rising edges actually submitted back to the USB endpoint.
++       report[31] includes retiring slots. Check each slot's tip bit. */
++    if (accepted && !direct && status == HV_TOUCH_READY && report[0] == 1 && report[31] <= 5) {
++        int down = 0;
++        for (unsigned i = 0; i < report[31]; i++) down |= report[1 + 6*i] & 1;
++        if (down && !panel.relay_down) {
++            panel.health.reads++;
++            panel.last_read = now();
++        }
++        panel.relay_down = down;
++    }
+     pthread_mutex_unlock(&mutex); return accepted;
+ }
+ 
+diff --git a/ios/Henge/ManualSessionAction.swift b/ios/Henge/ManualSessionAction.swift
+index 4d11994..fbcb854 100644
+--- a/ios/Henge/ManualSessionAction.swift
++++ b/ios/Henge/ManualSessionAction.swift
+@@ -43,8 +43,19 @@ enum ResumeCompatibility39 {
+ 
+ // No machine or snapshot layout change in Build 40. Never rewrite a file.
+ // Only try the exact published packages, then check the native fingerprint.
++enum Stability42 {
++    static func coldCPUs(_ requested: Int, ipad: Bool, enabled: Bool) -> Int {
++        ipad && enabled && requested >= 8 ? 4 : requested
++    }
++}
++
+ enum ResumeCompatibility40 {
+     static func candidates(_ identity: String) -> [String] {
++        let latest = "Henge 0.0.2 (42) ce54699322b4 "
++        if identity.hasPrefix(latest) {
++            // 41 was an intermediate test build. Preserve the verified 40/39/38 allowlist.
++            return candidates("Henge 0.0.2 (41) ce54699322b4 " + String(identity.dropFirst(latest.count)))
++        }
+         let current = "Henge 0.0.2 (41) ce54699322b4 "
+         if identity.hasPrefix(current) {
+             let suffix = identity.dropFirst(current.count).drop(while: { $0 != " " })
+diff --git a/ios/Henge/NativeTouchSession.swift b/ios/Henge/NativeTouchSession.swift
+index 8225cec..ec3aa5f 100644
+--- a/ios/Henge/NativeTouchSession.swift
++++ b/ios/Henge/NativeTouchSession.swift
+@@ -498,7 +498,18 @@ final class NativeTouchSession {
+                 }
+             }
+         }
+-        if ready && direct && !resuming && delivery.hasMisses {
++        if ready && !enhanced && automatic && !resuming && !parked && !delivery.holding,
++           defaults.bool(forKey: Self.rescueKey), let frame, now() >= nextMacRefresh,
++           delivery.takeRescue(epoch: hv_native_touch_epoch(), token: hv_native_touch_input_token(),
++                               frame: frame, now: now()) {
++            nextMacRefresh = now() + 8
++            autoRefreshes += 1
++            reconnect()
++            recoveryNote = "Refreshing touch after four taps without a redraw."
++            HengeLog.log("input", recoveryNote)
++            return
++        }
++        if ready && !resuming && !parked && delivery.hasMisses {
+             let allowed = defaults.object(forKey: Self.autoKey) as? Bool ?? true
+             if !allowed {
+                 delivery.clear()
+@@ -511,10 +522,11 @@ final class NativeTouchSession {
+                 probePending = false
+                 changedRequest()
+                 lastCheck = ""
+-                recoveryNote = "Reconnecting after unread USB presses. Waiting for a new Mac HID receipt."
++                recoveryNote = enhanced ? "Reconnecting after unread USB presses. Waiting for a new Mac HID receipt." :
++                    (direct ? "Reconnecting after unread USB presses." : "Reconnecting after missing relay contact reports.")
+                 awaitingReceipt32 = enhanced
+                 recoveryFloor32 = 0
+-                HengeLog.log("input", "Automatic touch refresh after repeated gestures without a USB press read")
++                HengeLog.log("input", recoveryNote)
+                 return
+             }
+         }
+diff --git a/ios/Henge/NativeTouchSurface.swift b/ios/Henge/NativeTouchSurface.swift
+index 2f583e9..27ecc8b 100644
+--- a/ios/Henge/NativeTouchSurface.swift
++++ b/ios/Henge/NativeTouchSurface.swift
+@@ -203,7 +203,7 @@ struct NativeTouchSurface: UIViewRepresentable {
+                 fingers.append(finger)
+             }
+             if fingers.count != oldCount {
+-                if oldCount == 0, directUSB, let delivery {
++                if oldCount == 0, let delivery {
+                     delivery.begin(epoch: generation, reads: hv_native_touch_health().reads,
+                                    now: ProcessInfo.processInfo.systemUptime)
+                 }
+@@ -290,7 +290,7 @@ struct NativeTouchSurface: UIViewRepresentable {
+                 }
+                 if moved { send(event?.timestamp) }
+             }
+-            if directUSB, enhanced, !waitForLift, held.count == 1, touches.count == 1,
++            if !waitForLift, held.count == 1, touches.count == 1,
+                fingers.count == 1, let finger = fingers.first, touches.contains(finger.touch),
+                finger.touch.type == .direct, finger.touch.tapCount == 4,
+                abs(finger.point.x - finger.start.x) + abs(finger.point.y - finger.start.y) < 12,
+diff --git a/ios/Henge/SessionView.swift b/ios/Henge/SessionView.swift
+index 97bed30..8d1a4b4 100644
+--- a/ios/Henge/SessionView.swift
++++ b/ios/Henge/SessionView.swift
+@@ -111,6 +111,7 @@ struct SessionView: View {
+     @State private var helperRunning = false
+     @State private var typingHelperCommand = false
+     @AppStorage(NativeTouchSession.key) private var nativeTouchEnabled = true
++    @AppStorage("idream.ipad.stability42") private var stability42 = true
+     @AppStorage(NativeTouchSession.rescueKey) private var staticRescue41 = false
+     @AppStorage(NativeTouchSession.autoKey) private var autoTouchRecovery = true
+     @AppStorage(NativeTouchSession.directKey) private var directUSB = true
+@@ -1243,6 +1244,11 @@ struct SessionView: View {
+                     LabeledContent(L10n.text("Memory Allocation"), value: bootRAM > 0 ? "\(ramText) (\(ramModeLabel))" : ramModeLabel)
+                     LabeledContent(L10n.text("Requested RAM"), value: GuestRAMBudget.text(requestedRAMMB))
+                     LabeledContent(L10n.text("Active CPUs"), value: "\(cpusOn)/\(bootCPUs)")
++                    if UIDevice.current.userInterfaceIdiom == .pad && mac.configuredCPUs >= 8 {
++                        Toggle("iPad stability mode", isOn: $stability42)
++                        Text("Use four CPUs and standard priority on the next full boot. Saved sessions keep their CPU count.")
++                            .font(.footnote).foregroundStyle(.secondary)
++                    }
+                     LabeledContent(L10n.text("Thermal State"), value: L10n.text(Self.thermalLabel(thermalState)))
+                     LabeledContent(L10n.text("Translation Rate"), value: String(format: "%.1f M/s", blocksPerSecond / 1e6))
+                     LabeledContent(L10n.text("Network Packets"), value: L10n.format("TX %@, RX %@", String(describing: framesOut), String(describing: framesIn)))
+@@ -1297,13 +1303,18 @@ struct SessionView: View {
+                         Text("Pointer input stays available while the guest starts. Touch takes over after the Mac verifies the display.")
+                             .font(.footnote).foregroundStyle(.secondary)
+                         Toggle("Touch Display (experimental)", isOn: $directUSB)
+-                        if directUSB {
+-                            Toggle("Automatically recover stalled touch", isOn: $autoTouchRecovery)
+-                            if autoTouchRecovery && enhancedTouch {
++                        Toggle("Automatically recover stalled touch", isOn: $autoTouchRecovery)
++                        if autoTouchRecovery {
+                                 Toggle("Recover after four taps without a redraw", isOn: $staticRescue41)
+                                 Text("Optional. Tap one spot quickly four times with one finger. Normal taps still reach the Mac. An unchanged screen can also be normal.")
+                                     .font(.footnote).foregroundStyle(.secondary)
+-                            }
++                        }
++                        if !directUSB {
++                            Text("Relay checks for contact reports returning from the Mac. Automatic refreshes this boot: " + String(nativeTouch.autoRefreshes))
++                                .font(.footnote).foregroundStyle(.secondary)
++                            if !nativeTouch.recoveryNote.isEmpty { Text(nativeTouch.recoveryNote).font(.footnote) }
++                        }
++                        if directUSB {
+                             Text("Checks USB and Mac HID separately after you lift. Shift-O also forces a refresh. Automatic refreshes this boot: " + String(nativeTouch.autoRefreshes))
+                                 .font(.footnote).foregroundStyle(.secondary)
+                             if !nativeTouch.recoveryNote.isEmpty {
+@@ -1353,6 +1364,8 @@ struct SessionView: View {
+                         } else if nativeTouch.enhanced && !nativeTouch.ready && nativeTouch.status == 1 {
+                             Text("Checking display association and USB reader. Input resumes after verification.")
+                                 .font(.footnote)
++                        } else if nativeTouch.ready && !nativeTouch.direct {
++                            Text("Relay connected. Mac app delivery is unverified.").font(.footnote)
+                         } else {
+                             Text(nativeTouch.ready ? "USB attached. Check the latest Mac HID receipt below or run the AppKit test." : "Waiting for the touch helper. Reconnection is automatic.")
+                                 .font(.footnote)
+@@ -1638,9 +1651,12 @@ struct SessionView: View {
+             configuredMac.resolvedMLB
+         )
+         // Use the same effective count for initial boot, save and restore on 8 GB iPads.
+-        let activeCPUs = EngineTuning.sessionCPUs(requested: configuredMac.effectiveCPUs,
++        let requestedCPUs42 = EngineTuning.sessionCPUs(requested: configuredMac.effectiveCPUs,
+             memoryGB: Device.physicalMemoryGB, safeLimit: Device.maxSafeCPUs,
+             allowAll: ProcessInfo.processInfo.environment["HV_ALLOW_ALL_CPUS"] != nil, cool: EngineTuning.coolDuo())
++        let ipad42 = UIDevice.current.userInterfaceIdiom == .pad
++        let cold42 = Stability42.coldCPUs(requestedCPUs42, ipad: ipad42, enabled: stability42)
++        var activeCPUs = cold42
+         if activeCPUs != configuredMac.configuredCPUs {
+             HengeLog.log("session", "adaptive CPU count: \(activeCPUs) of configured \(configuredMac.configuredCPUs) for host")
+         }
+@@ -1671,7 +1687,18 @@ struct SessionView: View {
+         var restoreIdentity: String?
+         if hasSnapshot && !wantRecovery {
+             failurePhase = "snapshot identity"
+-            let check = InstantResume.checkedSave(for: configuredMac, ramMB: ram, cpus: activeCPUs)
++            // Never alter a saved machine's topology. Try only the two known
++            // profiles with the same identity, RAM and native checks.
++            activeCPUs = requestedCPUs42
++            var check = InstantResume.checkedSave(for: configuredMac, ramMB: ram, cpus: activeCPUs)
++            let alternate42 = Stability42.coldCPUs(requestedCPUs42, ipad: ipad42, enabled: true)
++            if check.date == nil && check.status == -2 && alternate42 != activeCPUs {
++                let alternate = InstantResume.checkedSave(for: configuredMac, ramMB: ram, cpus: alternate42)
++                if alternate.date != nil {
++                    check = alternate
++                    activeCPUs = alternate42
++                }
++            }
+             guard let at = check.date else {
+                 retainedSnapshot = true
+                 HengeLog.log("launch", "snapshot rejected status=\(check.status)")
+@@ -1720,6 +1747,11 @@ struct SessionView: View {
+             }
+         }
+         let restoring = restoredAt != nil
++        if activeCPUs != requestedCPUs42 && stability42 {
++            setenv("HV_QOS", "init", 1)
++            setenv("HV_BALANCED_BOOST", "0", 1)
++            HengeLog.log("launch", "iPad stability mode: four vCPUs at standard priority")
++        }
+         failurePhase = restoring ? "native resume" : "native boot"
+         let restoreHz: UInt32 = restoring && v2Requested ? (Device.maxDisplayRefreshHz >= 120 ? 120 : 60) : 0
+         henge_vm_set_restore_touch(restoreHz, tryIntegrated ? 1 : 0)
+diff --git a/tests/test_manual_session.swift b/tests/test_manual_session.swift
+index ae595c2..4c9f7af 100644
+--- a/tests/test_manual_session.swift
++++ b/tests/test_manual_session.swift
+@@ -42,6 +42,11 @@ enum ManualSessionTests {
+         let suffix39 = " mac AA ram 8192 cpus 4 screen 2752x2064 retina false panel a06e host iPad16,5 phys 15416"
+         let from40 = ResumeCompatibility40.candidates("Henge 0.0.2 (40) ce54699322b4 stamp" + suffix39)
+         let from41 = ResumeCompatibility40.candidates("Henge 0.0.2 (41) ce54699322b4 stamp" + suffix39)
++        precondition(ResumeCompatibility40.candidates("Henge 0.0.2 (42) ce54699322b4 stamp" + suffix39) == from41)
++        precondition(Stability42.coldCPUs(8, ipad: true, enabled: true) == 4)
++        precondition(Stability42.coldCPUs(8, ipad: false, enabled: true) == 8)
++        precondition(Stability42.coldCPUs(8, ipad: true, enabled: false) == 8)
++        precondition(Stability42.coldCPUs(6, ipad: true, enabled: true) == 6)
+         precondition(from41 == ["Henge 0.0.2 (40) ce54699322b4 2026-12-27T23:31:21Z" + suffix39] + from40)
+         precondition(ResumeCompatibility40.candidates("Henge 0.0.2 (41) other stamp" + suffix39).isEmpty)
+         precondition(from40.count == 2 && from40.allSatisfy { $0.hasSuffix(suffix39) })
+diff --git a/tests/test_native_touch_session.swift b/tests/test_native_touch_session.swift
+index 7cebf06..f68a840 100644
+--- a/tests/test_native_touch_session.swift
++++ b/tests/test_native_touch_session.swift
+@@ -394,6 +394,39 @@ import CoreGraphics
+         print("Recovery32 PASS USB advancing, observer lost, recheck, reconnect, first matched press")
+         session.stop()
+         hv_native_touch_set_usb(nil)
++        defaults.set(false, forKey: NativeTouchSession.directKey)
++        hv_native_touch_set_usb(&usb)
++        let relay42 = NativeTouchSession(defaults: defaults, now: { time })
++        relay42.beginBoot()
++        relay42.poll(active:true, helperRunning:true)
++        let epoch42 = hv_native_touch_epoch()
++        hv_native_touch_report(epoch42,2)
++        relay42.poll(active:true, helperRunning:true)
++        precondition(relay42.ready && !relay42.direct)
++        var report42 = [UInt8](repeating:0,count:32)
++        report42[0] = 1
++        report42[31] = 1
++        report42[2] = 1
++        for flag: UInt8 in [3,3,2,2] {
++            report42[1] = flag
++            precondition(hv_native_touch_usb_report(epoch42, report42) != 0)
++        }
++        precondition(hv_native_touch_health().reads == 1)
++        for _ in 0..<2 {
++            relay42.delivery.begin(epoch:epoch42, reads:1, now:time)
++            time += 0.1
++            relay42.delivery.end(now:time)
++            hv_native_touch_report(epoch42,2)
++            relay42.poll(active:true, helperRunning:true)
++            precondition(relay42.ready)
++        }
++        time += 2
++        hv_native_touch_report(epoch42,2)
++        relay42.poll(active:true, helperRunning:true)
++        precondition(!relay42.ready && relay42.autoRefreshes == 1)
++        relay42.stop()
++        hv_native_touch_set_usb(nil)
++        print("Relay42 PASS missing contact reports despite heartbeat, duplicate down and lift ignored")
+         let watch = TouchDeliveryWatch()
+         for n in [1.0, 2.0] {
+             watch.begin(epoch: 1, reads: 0, now: n)
