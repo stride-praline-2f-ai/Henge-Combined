@@ -1,22 +1,22 @@
-name: iDream Build 35 · Integrated Duo Cool and M4
+name: iDream Build 35.1 · Local performance and touch
 on:
   push:
-    branches: [codex/idream-duo35]
+    branches: [codex/idream-local35-touch]
   workflow_dispatch:
     inputs:
       runner:
         description: Mac with a configured iOS device SDK
         type: choice
         options: [macos-26, macos-15, self-hosted, xcode-27]
-        default: xcode-27
+        default: macos-26
 concurrency:
-  group: clean-idream-b35-lab-${{ inputs.runner || 'macos-26' }}-${{ github.ref }}
+  group: clean-idream-b35-local-lab-${{ inputs.runner || 'self-hosted' }}-${{ github.ref }}
   cancel-in-progress: true
 permissions:
   contents: read
 jobs:
   arm64:
-    if: github.ref == 'refs/heads/codex/idream-duo35'
+    if: github.ref == 'refs/heads/codex/idream-local35-touch'
     runs-on: ${{ inputs.runner || 'macos-26' }}
     env:
       HOMEBREW_NO_AUTO_UPDATE: '1'
@@ -189,6 +189,17 @@ jobs:
           git apply --whitespace=error ../overlay/boost34.patch
           echo "6f3cebd1d492a126f42a89169bd2df9777a9f39d80b16f0066e6fb1c33cbf5ac  ../overlay/duo35.patch" | shasum -a 256 -c -
           git apply --whitespace=error ../overlay/duo35.patch
+          echo "0adc775ee0d0b34e4eea1e89c47f8c90fd854341f3c45159ce9c86d6ad456059  ../overlay/silent36.patch" | shasum -a 256 -c -
+          git apply --whitespace=error ../overlay/silent36.patch
+          echo "f590b65e286ed77423f0895e52ac9fcdefe9b9a7645a741d2c6c63bee4c33fef  ../overlay/performance37.patch" | shasum -a 256 -c -
+          git apply --whitespace=error ../overlay/performance37.patch
+          echo "a9b9e069194e25b91d61d9e3d9f3aaba1ce77828d5c3d15cc8ffb55edc18c191  ../overlay/local35.patch" | shasum -a 256 -c -
+          git apply --whitespace=error ../overlay/local35.patch
+          test ! -e ios/Henge/RemoteHost.swift
+          test ! -e ios/Henge/RemoteViewer.swift
+          cc -O2 -Wall -Wextra -Werror -std=c11 -pthread -Icore tests/performance37.c -o "$RUNNER_TEMP/performance37"
+          "$RUNNER_TEMP/performance37"
+          python3 tests/test_silent36.py
           python3 tests/test_audio28.py
           cc -Wall -Wextra -Werror -std=c11 -Icore tests/boost34.c -o "$RUNNER_TEMP/boost34"
           "$RUNNER_TEMP/boost34"
@@ -223,8 +234,8 @@ jobs:
               data=p.read_bytes()
               assert plistlib.loads(data)['CFBundleVersion']=='20'
               assert data.count(b'<string>20</string>')==1
-              data=data.replace(b'<string>20</string>',b'<string>35</string>')
-              assert plistlib.loads(data)['CFBundleVersion']=='35'
+              data=data.replace(b'<string>20</string>',b'<string>35.1</string>')
+              assert plistlib.loads(data)['CFBundleVersion']=='35.1'
               p.write_bytes(data)
           PYVER
           swiftc -swift-version 5 -parse-as-library ios/Henge/PowerReadings.swift tests/test_power_readings.swift -o "$RUNNER_TEMP/power-math"
@@ -282,7 +293,7 @@ jobs:
           clang -fobjc-arc -Idevices tests/test_oled_metal.m -framework Metal -framework Foundation -o "$RUNNER_TEMP/oled-metal"
           "$RUNNER_TEMP/oled-metal" | tee ../output/oled-metal.txt
           make -j3 build/test_usb_touchscreen build/henge-touch-agent.tar.gz build/henge-agent.gz build/idream-keyboard.tar.gz
-          clang -Ihost -pthread tests/test_touch_resume_http.c host/share.c host/native_touch.c -o build/resume-http
+          clang -DHV_TEST_LAUNCH37=1 -Ihost -pthread tests/test_touch_resume_http.c host/share.c host/native_touch.c -o build/resume-http
           build/resume-http
           build/test_usb_touchscreen
           clang -Ihost -DHV_TOUCH_READY_SECONDS=0.3 -c host/native_touch.c -o build/touch.o
@@ -356,8 +367,8 @@ jobs:
           python3 - <<'PYTEST'
           from pathlib import Path
           rows = [dict(item.split('=') for item in line.split()) for line in Path('../output/sync.txt').read_text().splitlines() if line.startswith('mode=')]
-          assert len(rows) == 9 and all(int(row['acks']) == 240 for row in rows)
-          assert [int(row['observed_parks']) > 0 for row in rows] == [False,False,True,True,True,False,True,True,False]
+          assert len(rows) == 11 and all(int(row['acks']) == 240 for row in rows)
+          assert [int(row['observed_parks']) > 0 for row in rows] == [False,False,True,True,True,False,True,True,False,True,False]
           print('Fair with adaptation off/on, waiter CPU ms', rows[1]['waiter_cpu_ms'], rows[2]['waiter_cpu_ms'])
           PYTEST
       - name: Check offsets and contiguous mappings on Mach
@@ -473,7 +484,7 @@ jobs:
           export HUSK="$GITHUB_WORKSPACE/build-${{ github.run_id }}-${{ github.run_attempt }}/Husk"
           export IOS_DEPS="$HUSK/build/ios-arm64/sysroot"
           export HENGE_RELEASE_ROOT="$GITHUB_WORKSPACE/build-${{ github.run_id }}-${{ github.run_attempt }}/output"
-          export HENGE_IPA_OUT="$HENGE_RELEASE_ROOT/iDream-B35-DuoCool.ipa"
+          export HENGE_IPA_OUT="$HENGE_RELEASE_ROOT/iDream-B35.1-Local.ipa"
           mkdir -p "$HENGE_RELEASE_ROOT"
           find . -name '*.sh' -exec chmod +x {} +
           zsh ios/scripts/fetch_deps.sh
@@ -485,8 +496,8 @@ jobs:
         run: |
           set -euo pipefail
           cd "$GITHUB_WORKSPACE/build-${{ github.run_id }}-${{ github.run_attempt }}/output"
-          unzip -tq iDream-B35-DuoCool.ipa
-          unzip -q iDream-B35-DuoCool.ipa -d "$RUNNER_TEMP/verify"
+          unzip -tq iDream-B35.1-Local.ipa
+          unzip -q iDream-B35.1-Local.ipa -d "$RUNNER_TEMP/verify"
           app="$RUNNER_TEMP/verify/Payload/Henge.app"
           exe=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")
           mkdir "$RUNNER_TEMP/keyboard"
@@ -518,6 +529,10 @@ jobs:
           grep -F 'FastMem routes CPU' "$RUNNER_TEMP/strings"
           grep -F 'HV_ADAPTIVE_HEAT' "$RUNNER_TEMP/strings"
           grep -F 'iDream OLED' "$RUNNER_TEMP/strings"
+          grep -F '/.idream/launch37' "$RUNNER_TEMP/share-agent-strings"
+          grep -F 'iDream launch totals' "$RUNNER_TEMP/strings"
+          grep -F 'iDream Metal backpressure' "$RUNNER_TEMP/strings"
+          grep -F 'HV_PARK37' "$RUNNER_TEMP/strings"
           grep -F 'display-color' "$RUNNER_TEMP/share-agent-strings"
           grep -F 'Sustained Metal' "$RUNNER_TEMP/strings"
           grep -F 'Sustained JIT' "$RUNNER_TEMP/strings"
@@ -530,6 +545,8 @@ jobs:
           grep -F 'HV_GUEST_CPU' "$RUNNER_TEMP/strings"
           grep -F 'Sustained Work' "$RUNNER_TEMP/strings"
           grep -F 'HV_COMPACT' "$RUNNER_TEMP/strings"
+          grep -F 'henge.silentBackground' "$RUNNER_TEMP/strings"
+          /usr/libexec/PlistBuddy -c 'Print :UIBackgroundModes' "$app/Info.plist" | grep -w audio
           grep -F "HV_DUO_COOL" "$RUNNER_TEMP/strings"
           grep -F "idream.jit.shared28" "$RUNNER_TEMP/strings"
           grep -F "HV_PVG_ARCHIVE" "$RUNNER_TEMP/strings"
@@ -539,7 +556,7 @@ jobs:
           grep -F 'Reconnect touch helper' "$RUNNER_TEMP/strings"
           grep -F 'nativeTouchEnhancedV2' "$RUNNER_TEMP/strings"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Info.plist")" = 0.0.2
-          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Info.plist")" = 35
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Info.plist")" = 35.1
           grep -F 'retaining verified USB' "$RUNNER_TEMP/strings"
           grep -F 'reader verified' "$RUNNER_TEMP/strings"
           grep -F 'idle reader stopped' "$RUNNER_TEMP/strings"
@@ -562,12 +579,12 @@ jobs:
           grep -F 'HV_RX_BATCH' "$RUNNER_TEMP/strings"
           printf 'overlay=%s\nengine=%s\nrun=%s/%s/actions/runs/%s\n' "$GITHUB_SHA" "$(git -C ../engine rev-parse HEAD)" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" > build.txt
           xcodebuild -version >> build.txt
-          shasum -a 256 build.txt iDream-B35-DuoCool.ipa baseline.txt efficiency.txt compact.txt pairs27.csv workers.csv benchmarks.csv switches.csv remap.csv stress.txt sync.txt | tee SHA256SUMS
+          shasum -a 256 build.txt iDream-B35.1-Local.ipa baseline.txt efficiency.txt compact.txt pairs27.csv workers.csv benchmarks.csv switches.csv remap.csv stress.txt sync.txt | tee SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
-          name: iDream-B35-DuoCool-${{ inputs.runner || 'macos-26' }}
+          name: iDream-B35.1-Local-${{ inputs.runner || 'macos-26' }}
           path: |
-            build-${{ github.run_id }}-${{ github.run_attempt }}/output/iDream-B35-DuoCool.ipa
+            build-${{ github.run_id }}-${{ github.run_attempt }}/output/iDream-B35.1-Local.ipa
             build-${{ github.run_id }}-${{ github.run_attempt }}/output/SHA256SUMS
             build-${{ github.run_id }}-${{ github.run_attempt }}/output/build.txt
             build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/stamp_build.py
@@ -630,6 +647,9 @@ jobs:
             build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/interaction33.patch
             build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/boost34.patch
             build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/duo35.patch
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/silent36.patch
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/performance37.patch
+            build-${{ github.run_id }}-${{ github.run_attempt }}/overlay/local35.patch
             build-${{ github.run_id }}-${{ github.run_attempt }}/output/placement28.txt
             build-${{ github.run_id }}-${{ github.run_attempt }}/output/pairs27.csv
             build-${{ github.run_id }}-${{ github.run_attempt }}/output/oled-metal.txt
@@ -709,6 +729,17 @@ jobs:
           git apply --whitespace=error ../overlay/boost34.patch
           echo "6f3cebd1d492a126f42a89169bd2df9777a9f39d80b16f0066e6fb1c33cbf5ac  ../overlay/duo35.patch" | shasum -a 256 -c -
           git apply --whitespace=error ../overlay/duo35.patch
+          echo "0adc775ee0d0b34e4eea1e89c47f8c90fd854341f3c45159ce9c86d6ad456059  ../overlay/silent36.patch" | shasum -a 256 -c -
+          git apply --whitespace=error ../overlay/silent36.patch
+          echo "f590b65e286ed77423f0895e52ac9fcdefe9b9a7645a741d2c6c63bee4c33fef  ../overlay/performance37.patch" | shasum -a 256 -c -
+          git apply --whitespace=error ../overlay/performance37.patch
+          echo "a9b9e069194e25b91d61d9e3d9f3aaba1ce77828d5c3d15cc8ffb55edc18c191  ../overlay/local35.patch" | shasum -a 256 -c -
+          git apply --whitespace=error ../overlay/local35.patch
+          test ! -e ios/Henge/RemoteHost.swift
+          test ! -e ios/Henge/RemoteViewer.swift
+          cc -O2 -Wall -Wextra -Werror -std=c11 -pthread -Icore tests/performance37.c -o "$RUNNER_TEMP/performance37"
+          "$RUNNER_TEMP/performance37"
+          python3 tests/test_silent36.py
           python3 tests/test_audio28.py
           cc -Wall -Wextra -Werror -std=c11 -Icore tests/boost34.c -o "$RUNNER_TEMP/boost34"
           "$RUNNER_TEMP/boost34"
@@ -743,8 +774,8 @@ jobs:
               data=p.read_bytes()
               assert plistlib.loads(data)['CFBundleVersion']=='20'
               assert data.count(b'<string>20</string>')==1
-              data=data.replace(b'<string>20</string>',b'<string>35</string>')
-              assert plistlib.loads(data)['CFBundleVersion']=='35'
+              data=data.replace(b'<string>20</string>',b'<string>35.1</string>')
+              assert plistlib.loads(data)['CFBundleVersion']=='35.1'
               p.write_bytes(data)
           PYVER
           swiftc -swift-version 5 -parse-as-library ios/Henge/PowerReadings.swift tests/test_power_readings.swift -o "$RUNNER_TEMP/power-math"
@@ -790,7 +821,7 @@ jobs:
           clang -Ihost -DHV_TOUCH_READY_SECONDS=0.3 -c host/native_touch.c -o "$RUNNER_TEMP/touch.o"
           swiftc -parse-as-library -import-objc-header host/native_touch.h tests/test_native_touch_session.swift tests/native_touch_session_stub.swift ios/Henge/NativeTouchSession.swift "$RUNNER_TEMP/touch.o" -o "$RUNNER_TEMP/session"
           "$RUNNER_TEMP/session"
-          swiftc -frontend -parse ios/Henge/{SessionView,NativeTouchSession,NativeTouchSurface,InstantResume,Hardware,Installer,MacSettingsView,Machines,SettingsView,Sharing}.swift tools/henge-touch-agent.swift tools/native-touch/*.swift
+          swiftc -frontend -parse ios/Henge/{SilentBackground,HengeApp,SessionView,NativeTouchSession,NativeTouchSurface,InstantResume,Hardware,Installer,MacSettingsView,Machines,SettingsView,Sharing}.swift tools/henge-touch-agent.swift tools/native-touch/*.swift
           gcc -std=gnu11 -O1 -g -Ihost -Icore -Idevices -ffunction-sections -fdata-sections -Wl,--gc-sections -fsanitize=undefined,address -fno-sanitize-recover=all -no-pie -pthread tests/test_usb_touchscreen.c devices/{xhci,pcie}.c host/native_touch.c tests/usb_linux_bus.c -o "$RUNNER_TEMP/usb"
           ASAN_OPTIONS=detect_leaks=0 "$RUNNER_TEMP/usb"
       - name: Linux alias and permission regression tests

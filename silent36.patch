@@ -1,0 +1,898 @@
+diff --git a/devices/background_gpu.h b/devices/background_gpu.h
+new file mode 100644
+index 0000000..77109ae
+--- /dev/null
++++ b/devices/background_gpu.h
+@@ -0,0 +1,37 @@
++#ifndef HENGE_BACKGROUND_GPU_H
++#define HENGE_BACKGROUND_GPU_H
++#include <pthread.h>
++#include <stdatomic.h>
++
++// A single virtual Mac owns the device. Serialize the last commit with background entry.
++// Only the serial guest graphics worker may sleep. Neither the presenter (holding
++// screen_lock) nor the device/CPU threads can wait for the app to become active.
++static pthread_mutex_t gpu_lock = PTHREAD_MUTEX_INITIALIZER;
++static pthread_cond_t gpu_ready = PTHREAD_COND_INITIALIZER;
++static _Atomic int gpu_deferred;
++
++static void gpu_set_deferred_locked(int value) {
++    atomic_store(&gpu_deferred, value);
++    if (!value) pthread_cond_broadcast(&gpu_ready);
++}
++
++static void gpu_stop_worker(_Atomic int *stopping) {
++    pthread_mutex_lock(&gpu_lock);
++    atomic_store(stopping, 1);
++    pthread_cond_broadcast(&gpu_ready);
++    pthread_mutex_unlock(&gpu_lock);
++}
++
++// On success the caller owns gpu_lock through the commit.
++static int gpu_begin_commit(_Atomic int *stopping) {
++    pthread_mutex_lock(&gpu_lock);
++    while (atomic_load(&gpu_deferred)) {
++        if (!stopping || atomic_load(stopping)) {
++            pthread_mutex_unlock(&gpu_lock);
++            return 0;
++        }
++        pthread_cond_wait(&gpu_ready, &gpu_lock);
++    }
++    return 1;
++}
++#endif
+diff --git a/devices/pvg_metal.m b/devices/pvg_metal.m
+index 106862c..ec4daae 100644
+--- a/devices/pvg_metal.m
++++ b/devices/pvg_metal.m
+@@ -47,6 +47,38 @@ int henge_display_configure(void *ptr, int source, int edr, float room, int comp
+     return 1;
+ }
+
++#if TARGET_OS_IOS
++#include "background_gpu.h"
++// All submissions share one Metal queue. On entry let already committed work
++// reach the scheduler. Keep guest commands in order until the foreground.
++static id<MTLCommandBuffer> latestSubmission;
++void henge_display_background(int background) {
++    pthread_mutex_lock(&gpu_lock);
++    gpu_set_deferred_locked(background);
++    id<MTLCommandBuffer> last = latestSubmission;
++    pthread_mutex_unlock(&gpu_lock);
++    if (background) [last waitUntilScheduled];
++}
++
++static BOOL submitGPU(id<MTLCommandBuffer> cb, _Atomic int *stopping) {
++    if (!gpu_begin_commit(stopping)) return NO;
++    @try {
++        [cb commit];
++        latestSubmission = cb;
++    } @finally {
++        pthread_mutex_unlock(&gpu_lock);
++    }
++    return YES;
++}
++#else
++#define gpu_deferred 0
++static BOOL submitGPU(id<MTLCommandBuffer> cb, _Atomic int *stopping) {
++    (void)stopping;
++    [cb commit];
++    return YES;
++}
++#endif
++
+ #if TARGET_OS_IOS
+ #include "power_spans.h"
+ static os_unfair_lock meter_lock = OS_UNFAIR_LOCK_INIT;
+@@ -3303,7 +3335,11 @@ static BOOL copy_fits(id<MTLBuffer> b, uint64_t off, uint64_t row, uint64_t imag
+         atomic_fetch_sub(&self->inflight, 1);
+         dispatch_group_leave(self->completions);
+     }];
+-    [cb commit];
++    if (!submitGPU(cb, &stopping)) {
++        atomic_fetch_sub(&inflight, 1);
++        dispatch_group_leave(completions);
++        return; // teardown cancelled a deferred command
++    }
+     last_cb = cb;
+     if (sync) [cb waitUntilCompleted];
+ }
+@@ -3735,7 +3771,7 @@ static NSString *const screen_shaders = @"#include <metal_stdlib>\n"
+     /* screen_lock held */
+     if (atomic_load(&stopping)) return;
+     if (fresh) screen_requests++;
+-    if (presenter_running || !layer || !screen_tex || drawable_retry_pending) return;
++    if (gpu_deferred || presenter_running || !layer || !screen_tex || drawable_retry_pending) return;
+     if (drawable_retry_cooldown) {
+         double delay = drawable_retry_cooldown - now_seconds();
+         if (delay > 0) {
+@@ -3857,7 +3893,7 @@ static NSString *const screen_shaders = @"#include <metal_stdlib>\n"
+ - (void)presentLoop {
+     for (;;) @autoreleasepool {
+         os_unfair_lock_lock(&screen_lock);
+-        if (!screen_dirty || !layer) {
++        if (!screen_dirty || !layer || gpu_deferred) {
+             presenter_running = NO;
+             os_unfair_lock_unlock(&screen_lock);
+             return;
+@@ -4071,7 +4107,12 @@ static NSString *const screen_shaders = @"#include <metal_stdlib>\n"
+                 }];
+             }
+             [cb presentDrawable:drawable];
+-            [cb commit];
++            if (!submitGPU(cb, NULL)) {
++                screen_dirty = YES;
++                presenter_running = NO;
++                os_unfair_lock_unlock(&screen_lock);
++                return;
++            }
+             gpu_frames++;
+ #if TARGET_OS_IOS
+             /* Cursor commits remain in public diagnostics, but do not
+@@ -4239,7 +4280,11 @@ void hv_pvg_metal_destroy(HvPvgMetal *m) {
+     if (!m) return;
+     @autoreleasepool {
+         HvReplay *r = CFBridgingRelease(m);
++#if TARGET_OS_IOS
++        gpu_stop_worker(&r->stopping);
++#else
+         atomic_store(&r->stopping, 1);
++#endif
+         if (r->shot_timer) { dispatch_source_cancel(r->shot_timer); r->shot_timer = nil; }
+         if (cp.timer) { dispatch_source_cancel(cp.timer); cp.timer = nil; }
+         os_unfair_lock_lock(&r->screen_lock);
+@@ -4252,8 +4297,17 @@ void hv_pvg_metal_destroy(HvPvgMetal *m) {
+            of which there can be minutes' worth, are dropped. */
+         dispatch_sync(r->worker, ^{ r->late = NO; });
+         dispatch_sync(r->presenter, ^{});
++#if TARGET_OS_IOS
++        // No producer remains. Drain the last actual submission without
++        // issuing a forbidden new fence if the guest quits in the background.
++        pthread_mutex_lock(&gpu_lock);
++        id<MTLCommandBuffer> fence = latestSubmission;
++        latestSubmission = nil;
++        pthread_mutex_unlock(&gpu_lock);
++#else
+         id<MTLCommandBuffer> fence = [r->queue commandBuffer];
+         [fence commit];
++#endif
+         [fence waitUntilCompleted];
+         dispatch_group_wait(r->completions, DISPATCH_TIME_FOREVER);
+         /* The first worker barrier excluded further freezes. Join only
+@@ -4470,7 +4524,10 @@ void hv_pvg_metal_after_gpu(HvPvgMetal *m, HvPvgLite *lite, uint64_t index, uint
+                 hv_pvg_lite_mapper_done(lite, index, generation);
+                 dispatch_group_leave(r->completions);
+             }];
+-            [fence commit];
++            if (!submitGPU(fence, &r->stopping)) {
++                dispatch_group_leave(r->completions);
++                return;
++            }
+             r->last_cb = fence;
+         }
+     });
+@@ -4574,7 +4631,7 @@ int hv_pvg_metal_checkpoint31(HvPvgMetal *m) {
+                 if (ok) visit(r->extra_tasks[task],task.unsignedIntValue);
+             [blit endEncoding];
+             if (cb) {
+-                [cb commit];
++                if (!submitGPU(cb, NULL)) { ok = 0; return; }
+                 [cb waitUntilCompleted];
+                 if (cb.status != MTLCommandBufferStatusCompleted || cb.error) ok = 0;
+             }
+diff --git a/host/audio_mac.c b/host/audio_mac.c
+index 1422ebe..84bf57a 100644
+--- a/host/audio_mac.c
++++ b/host/audio_mac.c
+@@ -13,6 +13,11 @@
+ #define HV_OUTPUT_UNIT kAudioUnitSubType_DefaultOutput
+ #endif
+ #include <stdio.h>
++#include <stdatomic.h>
++#include <string.h>
++
++static _Atomic int silent_output;
++void henge_audio_silent(int silent) { atomic_store(&silent_output, silent); }
+
+ static AudioComponentInstance unit;
+ static int unit_running;
+@@ -22,8 +27,13 @@ static OSStatus render(void *ref, AudioUnitRenderActionFlags *flags, const Audio
+                        UInt32 frames, AudioBufferList *io) {
+     (void)flags, (void)ts, (void)bus, (void)frames;
+     HvVirtioSnd *d = ref;
+-    for (UInt32 i = 0; i < io->mNumberBuffers; i++)
+-        hv_virtio_snd_pull(d, io->mBuffers[i].mData, io->mBuffers[i].mDataByteSize);
++    // Keep draining the ring so guest sound advances and no old audio plays on return.
++    for (UInt32 i = 0; i < io->mNumberBuffers; i++) {
++        AudioBuffer *buffer = &io->mBuffers[i];
++        hv_virtio_snd_pull(d, buffer->mData, buffer->mDataByteSize);
++        if (atomic_load_explicit(&silent_output, memory_order_relaxed))
++            memset(buffer->mData, 0, buffer->mDataByteSize);
++    }
+     return noErr;
+ }
+
+diff --git a/ios/Henge/HengeApp.swift b/ios/Henge/HengeApp.swift
+index 3a883b1..b34ccff 100644
+--- a/ios/Henge/HengeApp.swift
++++ b/ios/Henge/HengeApp.swift
+@@ -127,6 +127,7 @@ extension View {
+ /// sound went.
+ final class HengeAudio {
+     static let shared = HengeAudio()
++    let silent = SilentBackground()
+     private var observers: [NSObjectProtocol] = []
+
+     /// At launch, once.
+@@ -139,7 +140,9 @@ final class HengeAudio {
+         })
+         observers.append(center.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: session, queue: .main) { [weak self] _ in
+             HengeLog.log("audio", "media services were reset")
++            try? AVAudioSession.sharedInstance().setCategory(.playback, options: [.mixWithOthers])
+             self?.comeBack()
++            self?.silent.recover(reset: true)
+         })
+         observers.append(center.addObserver(forName: AVAudioSession.routeChangeNotification, object: session, queue: .main) { [weak self] note in
+             self?.routeChanged(note)
+@@ -163,10 +166,14 @@ final class HengeAudio {
+               let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
+         switch type {
+         case .began:
++            silent.interruptionBegan()
+             HengeLog.log("audio", "interrupted")
+         case .ended:
+             HengeLog.log("audio", "interruption ended")
+-            comeBack()
++            let options = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
++            let resume = AVAudioSession.InterruptionOptions(rawValue: options).contains(.shouldResume)
++            if resume || UIApplication.shared.applicationState == .active { comeBack() }
++            silent.interruptionEnded(mayResume: resume)
+         @unknown default:
+             break
+         }
+@@ -179,7 +186,10 @@ final class HengeAudio {
+         HengeLog.log("audio", "output now \(Self.describe(route)) (reason \(raw))")
+         // A new output, or the old one gone: a fresh player is made for whatever is current. RemoteIO
+         // usually follows on its own; this covers the times it stops instead (a display's audio going away).
+-        if reason == .newDeviceAvailable || reason == .oldDeviceUnavailable { henge_vm_audio_kick() }
++        if reason == .newDeviceAvailable || reason == .oldDeviceUnavailable {
++            henge_vm_audio_kick()
++            silent.recover()
++        }
+     }
+
+     private func comeBack() {
+diff --git a/ios/Henge/Native/henge-vm.h b/ios/Henge/Native/henge-vm.h
+index 496b051..055508e 100644
+--- a/ios/Henge/Native/henge-vm.h
++++ b/ios/Henge/Native/henge-vm.h
+@@ -6,6 +6,8 @@
+ #include <stdint.h>
+
+ void henge_vm_audio_kick(void);
++void henge_audio_silent(int silent);
++void henge_display_background(int background);
+ void hv_power_gpu_enable(int on);
+ uint64_t hv_power_gpu_ns(void);
+
+diff --git a/ios/Henge/SessionView.swift b/ios/Henge/SessionView.swift
+index 879020c..0c65bd7 100644
+--- a/ios/Henge/SessionView.swift
++++ b/ios/Henge/SessionView.swift
+@@ -338,6 +338,10 @@ struct SessionView: View {
+
+     var body: some View {
+         let _ = interfaceLocale
++        sessionContent
++    }
++
++    private var desktop: some View {
+         GeometryReader { geo in
+             let insets = geo.safeAreaInsets
+             let full = CGSize(width: geo.size.width + insets.leading + insets.trailing,
+@@ -504,6 +508,10 @@ struct SessionView: View {
+             .onAppear { shown = layout.shown }
+             .onChange(of: layout.shown) { shown = $0 }
+         }
++    }
++
++    private var sessionControls: some View {
++        desktop
+         .statusBarHidden(controlsHidden || zoomed || Device.isPad)
+         .persistentSystemOverlays(.hidden)
+         .defersSystemGestures(on: sessionEdges ? .all : [])
+@@ -553,6 +561,10 @@ struct SessionView: View {
+         } message: {
+             Text("Save & Close writes the session to disk. Force Shut Down loses unsaved work.")
+         }
++    }
++
++    private var sessionContent: some View {
++        sessionControls
+         .onChange(of: zoomed) { on in
+             zoomFollowing?.cancel()
+             zoomFollowing = on ? Task { await followPointer() } : nil
+@@ -590,40 +602,7 @@ struct SessionView: View {
+             let current = ProcessInfo.processInfo.thermalState
+             if current != thermalState { applyHostHeat(current) }
+         }
+-        .onChange(of: scenePhase) { phase in
+-            if phase == .active && pauseRequested { handlePauseRequest() }
+-            guard !manualPaused && manualBusy == nil else {
+-                if phase == .background && manualPaused && manualBusy == nil {
+-                    InstantResume.suspend(runningMac ?? mac, ramMB: bootRAM, cpus: bootCPUs)
+-                }
+-                return
+-            }
+-            let currentMac = runningMac ?? mac
+-            guard phase != .active else {
+-                applyHostHeat(ProcessInfo.processInfo.thermalState)
+-                display.refresh()
+-                let ticket = resumeTicket
+-                InstantResume.cameBack(currentMac) {
+-                    guard ticket == resumeTicket else { return }
+-                    if henge_vm_state() == 1 { nativeTouch.resumeInput() }
+-                    else if henge_vm_state() == 4 { manualPaused = true }
+-                    else { nativeTouch.stop() }
+-                    inputSuspended = false
+-                }
+-                return
+-            }
+-            HardwareKeys.releaseAll()
+-            sillKeyboard.releaseAll()
+-            HardwareMouse.shared.releaseButtons()
+-            henge_vm_absolute_cancel()
+-            VolumeClicks.shared.releaseButtons()
+-            resumeTicket &+= 1
+-            inputSuspended = true
+-            fallbackFour = false
+-            nativeTouch.suspendInput()
+-            if phase == .inactive { InstantResume.pause() }
+-            if phase == .background && bootRAM > 0 { InstantResume.suspend(currentMac, ramMB: bootRAM, cpus: bootCPUs) }
+-        }
++        .onChange(of: scenePhase) { phase in sceneChanged(phase) }
+         .onChange(of: showDetails) { showing in
+             if showing { HardwareKeys.releaseAll(); StickyKeys.shared.releaseAll(); sillKeyboard.releaseAll() }
+         }
+@@ -642,6 +621,7 @@ struct SessionView: View {
+             VolumeClicks.shared.start()
+         }
+         .onDisappear {
++            HengeAudio.shared.silent.end()
+             henge_cancel_start31(creationTicket31)
+             setMeter(false)
+             henge_focus_enable(0)
+@@ -670,22 +650,71 @@ struct SessionView: View {
+         .task(id: monitorFocus) { await watchFocus(enabled: monitorFocus) }
+         .task(id: bootAttempt) { await run() }
+         .task { await Sharing.followMacClipboard() }
+-        .task(id: nativeTouchEnabled) {
+-            guard nativeTouchEnabled else { nativeTouch.stop(); return }
+-            // A long-lived task must not sample a captured scenePhase.
+-            // The scene callbacks and serial resume completion own this gate.
+-            while !Task.isCancelled {
+-                if inputSuspended || henge_vm_state() == 4 {
+-                    try? await Task.sleep(for: .milliseconds(150))
+-                    continue
+-                }
+-                nativeTouch.poll(active: henge_vm_state() == 1 && (!pointerNeeded || keepPanelBehindModal) && !display.isExternal,
+-                                 helperRunning: Sharing.helperRunning, maxHz: Int(Device.maxDisplayRefreshHz))
+-                try? await Task.sleep(for: .milliseconds(nativeTouch.pollDelayMS))
++        .task(id: nativeTouchEnabled) { await pollNativeTouch() }
++    }
++
++    private func pollNativeTouch() async {
++        guard nativeTouchEnabled else { nativeTouch.stop(); return }
++        // A long-lived task must not sample a captured scenePhase.
++        // The scene callbacks and serial resume completion own this gate.
++        while !Task.isCancelled {
++            if inputSuspended || henge_vm_state() == 4 {
++                try? await Task.sleep(for: .milliseconds(150))
++                continue
+             }
++            nativeTouch.poll(active: henge_vm_state() == 1 && (!pointerNeeded || keepPanelBehindModal) && !display.isExternal,
++                             helperRunning: Sharing.helperRunning, maxHz: Int(Device.maxDisplayRefreshHz))
++            try? await Task.sleep(for: .milliseconds(nativeTouch.pollDelayMS))
+         }
+     }
+
++    private func sceneChanged(_ phase: ScenePhase) {
++        if phase == .active {
++            HengeAudio.shared.silent.end()
++            if pauseRequested { handlePauseRequest() }
++        }
++        guard !manualPaused && manualBusy == nil else {
++            if phase == .background && manualPaused && manualBusy == nil {
++                InstantResume.suspend(runningMac ?? mac, ramMB: bootRAM, cpus: bootCPUs)
++            }
++            return
++        }
++        let currentMac = runningMac ?? mac
++        guard phase != .active else {
++            applyHostHeat(ProcessInfo.processInfo.thermalState)
++            display.refresh()
++            let ticket = resumeTicket
++            InstantResume.cameBack(currentMac) {
++                guard ticket == resumeTicket else { return }
++                if henge_vm_state() == 1 { nativeTouch.resumeInput() }
++                else if henge_vm_state() == 4 { manualPaused = true }
++                else { nativeTouch.stop() }
++                inputSuspended = false
++            }
++            return
++        }
++        HardwareKeys.releaseAll()
++        sillKeyboard.releaseAll()
++        HardwareMouse.shared.releaseButtons()
++        henge_vm_absolute_cancel()
++        VolumeClicks.shared.releaseButtons()
++        resumeTicket &+= 1
++        inputSuspended = true
++        fallbackFour = false
++        nativeTouch.suspendInput()
++        guard bootRAM > 0 else { return }
++        leaveMac(currentMac, phase: phase)
++    }
++
++    private func leaveMac(_ current: VirtualMac, phase: ScenePhase) {
++        // Release input regardless of the save policy. Only skip the automatic
++        // pause and snapshot once the silent player has actually started.
++        let enabled = UserDefaults.standard.bool(forKey: SilentBackground.key)
++        if HengeAudio.shared.silent.leave(enabled: enabled, background: phase == .background) { return }
++        if phase == .inactive { InstantResume.pause() }
++        if phase == .background { InstantResume.suspend(current, ramMB: bootRAM, cpus: bootCPUs) }
++    }
++
+     /// When there is something of the app's to point at, iPadOS gets its own pointer back.
+     private var v2Requested: Bool {
+         nativeTouchEnabled && directUSB && enhancedTouch && !display.isExternal
+@@ -1172,6 +1201,7 @@ struct SessionView: View {
+         NavigationStack {
+             List {
+                 Section("Saved session") {
++                    SilentBackgroundSetting()
+                     SavedSize30(mac: runningMac ?? mac)
+                 }
+                 Section(phase) {
+@@ -1694,10 +1724,7 @@ struct SessionView: View {
+         if scenePhase != .active {
+             inputSuspended = true
+             nativeTouch.suspendInput()
+-            InstantResume.pause()
+-            if scenePhase == .background {
+-                InstantResume.suspend(configuredMac, ramMB: ram, cpus: bootCPUs)
+-            }
++            leaveMac(configuredMac, phase: scenePhase)
+         }
+         ramMode = henge_vm_ram_mode()
+         henge_vm_set_cursor_style(Int32(display.isExternal ? 1 : cursorScale), sharpCursor ? 1 : 0)
+@@ -1731,6 +1758,7 @@ struct SessionView: View {
+                 applyHostHeat(heat)
+             }
+             if state == 2 {
++                HengeAudio.shared.silent.end()
+                 QuickActions.clear()
+                 manualPaused = false
+                 keyboard = .none
+@@ -1870,9 +1898,9 @@ struct SessionView: View {
+                     applyHostHeat(ProcessInfo.processInfo.thermalState)
+                     nativeTouch.resumeInput()
+                     inputSuspended = false
+-                } else { InstantResume.pause() }
++                } else { leaveMac(current, phase: scenePhase) }
+             }
+-            if scenePhase == .background && (state == 1 || state == 4) {
++            if scenePhase == .background && state == 4 {
+                 InstantResume.suspend(current, ramMB: bootRAM, cpus: bootCPUs)
+             }
+         }
+diff --git a/ios/Henge/SettingsView.swift b/ios/Henge/SettingsView.swift
+index 4519188..a18373b 100644
+--- a/ios/Henge/SettingsView.swift
++++ b/ios/Henge/SettingsView.swift
+@@ -196,7 +196,8 @@ struct SettingsView: View {
+                         .font(.footnote).foregroundStyle(.secondary)
+                 }
+                 .listRowBackground(Desk.card)
+-                Section(L10n.text("Instant Resume (Background State Freeze)")) {
++                Section(L10n.text("Background & Instant Resume")) {
++                    SilentBackgroundSetting()
+                     Toggle(L10n.text("Auto-Save State on Background"), isOn: $instantResume)
+                     Text(L10n.text("Compresses and saves the running Mac state when backgrounded so you can resume in seconds even if iOS terminates iDream (experimental)."))
+                         .font(.footnote).foregroundStyle(.secondary)
+@@ -494,3 +495,18 @@ private struct PhysicalKeyboardSettings: View {
+         .listRowBackground(Desk.card)
+     }
+ }
++
++struct SilentBackgroundSetting: View {
++    @AppStorage(SilentBackground.key) private var enabled = false
++
++    var body: some View {
++        Toggle("Keep Mac Running Silently", isOn: $enabled)
++        if enabled {
++            Text("While silent playback works, the Mac skips automatic saving. Graphics wait until you return. iOS can still interrupt or close iDream, losing unsaved work. Expect more battery use and heat.")
++                .font(.footnote).foregroundStyle(.secondary)
++        } else {
++            Text("Try to keep the Mac working when you switch apps or lock the screen. Mutes guest audio and suspends microphone forwarding while away.")
++                .font(.footnote).foregroundStyle(.secondary)
++        }
++    }
++}
+diff --git a/ios/Henge/Sharing.swift b/ios/Henge/Sharing.swift
+index a6ed559..1277591 100644
+--- a/ios/Henge/Sharing.swift
++++ b/ios/Henge/Sharing.swift
+@@ -285,6 +285,30 @@ final class MicForwarder {
+     private let queue = DispatchQueue(label: "com.henge.mic", qos: .userInteractive)
+     private var engine: AVAudioEngine?
+     private var converter: AVAudioConverter?
++    private var suspended = false
++    private var request: (channels: UInt32, format: UInt32, rate: UInt32)?
++    private var ticket: UInt64 = 0
++
++    func setSuspended(_ value: Bool) {
++        queue.async {
++            self.suspended = value
++            self.updateCapture()
++        }
++    }
++
++    private func updateCapture() {
++        ticket &+= 1
++        let expected = ticket
++        stopLocked()
++        guard !suspended, let request else { return }
++        AVAudioSession.sharedInstance().requestRecordPermission { granted in
++            guard granted else { return }
++            self.queue.async {
++                guard expected == self.ticket, !self.suspended else { return }
++                self.startLocked(channels: request.channels, format: request.format, rateHz: request.rate)
++            }
++        }
++    }
+
+     private init() {}
+
+@@ -307,19 +331,15 @@ final class MicForwarder {
+
+     func start(channels: UInt32, format: UInt32, rateHz: UInt32) {
+         queue.async {
+-            self.stopLocked()
+-            AVAudioSession.sharedInstance().requestRecordPermission { granted in
+-                guard granted else { return }
+-                self.queue.async {
+-                    self.startLocked(channels: channels, format: format, rateHz: rateHz)
+-                }
+-            }
++            self.request = (channels, format, rateHz)
++            self.updateCapture()
+         }
+     }
+
+     func stop() {
+         queue.async {
+-            self.stopLocked()
++            self.request = nil
++            self.updateCapture()
+         }
+     }
+
+diff --git a/ios/Henge/SilentBackground.swift b/ios/Henge/SilentBackground.swift
+new file mode 100644
+index 0000000..a9e3684
+--- /dev/null
++++ b/ios/Henge/SilentBackground.swift
+@@ -0,0 +1,120 @@
++import Foundation
++import AVFAudio
++
++/// Main queue only. One decision per trip away, even when pause or save is still queued.
++final class SilentBackground {
++    static let key = "henge.silentBackground"
++    private var player: AVAudioPlayer?
++    private var generation: UInt64?
++    private var declined = false
++    private var interrupted = false
++    private var resumeDenied = false
++    private var entry: (time: TimeInterval, blocks: UInt64)?
++
++    // One second of mono 16-bit PCM. There is no tone, file dependency or volume change.
++    static let silence: Data = {
++        var data = Data()
++        func word<T: FixedWidthInteger>(_ value: T) {
++            withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) }
++        }
++        let rate: UInt32 = 16000
++        data.append(contentsOf: "RIFF".utf8)
++        word(36 + rate * 2)
++        data.append(contentsOf: "WAVEfmt ".utf8)
++        word(UInt32(16))
++        word(UInt16(1))
++        word(UInt16(1))
++        word(rate)
++        word(rate * 2)
++        word(UInt16(2))
++        word(UInt16(16))
++        data.append(contentsOf: "data".utf8)
++        word(rate * 2)
++        data.append(Data(count: Int(rate * 2)))
++        return data
++    }()
++
++    private func play() -> Bool {
++        guard !interrupted else { return false }
++        if player?.isPlaying == true { return true }
++        do {
++            try AVAudioSession.sharedInstance().setActive(true)
++            let loop = try AVAudioPlayer(data: Self.silence)
++            loop.numberOfLoops = -1
++            guard loop.play(), loop.isPlaying else { return false }
++            player = loop
++            return true
++        } catch {
++            HengeLog.log("background", "Silent playback unavailable: \(error.localizedDescription)")
++            return false
++        }
++    }
++
++    // Start before background entry, while the audio session can still be activated.
++    func leave(enabled: Bool, background: Bool) -> Bool {
++        guard !declined, enabled, henge_vm_state() == 1 else {
++            end()
++            declined = true
++            return false
++        }
++        if entry == nil {
++            guard !resumeDenied, play() else {
++                end()
++                HengeLog.log("background", "Using normal pause and save policy")
++                declined = true
++                return false
++            }
++        }
++        if generation == nil {
++            generation = henge_vm_generation()
++            henge_audio_silent(1)
++            MicForwarder.shared.setSuspended(true)
++            HengeLog.log("background", "Silent playback started")
++        }
++        guard generation == henge_vm_generation() else { end(); return false }
++        if background && entry == nil {
++            entry = (ProcessInfo.processInfo.systemUptime, henge_vm_blocks())
++            henge_display_background(1)
++        }
++        return true
++    }
++
++    func interruptionBegan() {
++        interrupted = true
++        player?.stop()
++        player = nil
++    }
++
++    func recover(reset: Bool = false) {
++        if reset { player = nil; interrupted = false }
++        guard generation != nil else { return }
++        guard generation == henge_vm_generation(), henge_vm_state() == 1 else { end(); return }
++        if !resumeDenied && !interrupted && !play() {
++            HengeLog.log("background", "Playback interrupted. iOS may suspend this session.")
++        }
++    }
++
++    func interruptionEnded(mayResume: Bool) {
++        interrupted = false
++        resumeDenied = !mayResume && generation != nil
++        recover()
++    }
++
++    func end() {
++        declined = false
++        resumeDenied = false
++        guard let owner = generation else { return }
++        generation = nil
++        player?.stop()
++        player = nil
++        henge_display_background(0)
++        henge_audio_silent(0)
++        MicForwarder.shared.setSuspended(false)
++        if let entry, owner == henge_vm_generation(), henge_vm_state() == 1 {
++            let blocks = henge_vm_blocks()
++            let seconds = Int(ProcessInfo.processInfo.systemUptime - entry.time)
++            HengeLog.log("background", "Away \(seconds)s, guest blocks advanced \(blocks >= entry.blocks ? blocks - entry.blocks : 0)")
++        }
++        entry = nil
++    }
++}
+diff --git a/tests/test_silent36.py b/tests/test_silent36.py
+new file mode 100644
+index 0000000..c9ff5da
+--- /dev/null
++++ b/tests/test_silent36.py
+@@ -0,0 +1,78 @@
++"""Run the Swift lifecycle and the native render/gating paths without a device."""
++from pathlib import Path
++import plistlib
++import subprocess
++import tempfile
++import wave
++
++assert 'audio' in plistlib.loads(Path('ios/Henge/Info.plist').read_bytes())['UIBackgroundModes']
++source = Path('ios/Henge/SilentBackground.swift').read_text()
++audio = Path('host/audio_mac.c').read_text()
++render = audio[audio.index('static _Atomic int silent_output'):audio.index('static int start(')]
++native = r"""
++#include "background_gpu.h"
++#include <assert.h>
++#include <stdint.h>
++#include <string.h>
++#include <stdio.h>
++typedef unsigned UInt32;
++typedef int AudioComponentInstance, OSStatus, AudioUnitRenderActionFlags, AudioTimeStamp, HvVirtioSnd;
++typedef struct { void *mData; UInt32 mDataByteSize; } AudioBuffer;
++typedef struct { UInt32 mNumberBuffers; AudioBuffer mBuffers[2]; } AudioBufferList;
++enum { noErr = 0 };
++static int pulls;
++static void hv_virtio_snd_pull(HvVirtioSnd *d, void *p, UInt32 len) {
++    memset(p, ++pulls, len);
++}
++""" + render + r"""
++static _Atomic int stopping, ran;
++static void *worker(void *unused) {
++    if (gpu_begin_commit(&stopping)) {
++        atomic_store(&ran, 1);
++        pthread_mutex_unlock(&gpu_lock);
++    }
++    return NULL;
++}
++static void defer(int value) {
++    pthread_mutex_lock(&gpu_lock);
++    gpu_set_deferred_locked(value);
++    pthread_mutex_unlock(&gpu_lock);
++}
++int main(void) {
++    unsigned char a[7], b[15];
++    AudioBufferList io = {2, {{a,sizeof a},{b,sizeof b}}};
++    for (int i=0; i<3; ++i) {
++        henge_audio_silent(i == 1);
++        render(NULL, NULL, NULL, 0, 0, &io);
++        assert(pulls == 2*(i+1));
++        for (unsigned j=0;j<sizeof a;j++) assert(a[j] == (i==1 ? 0 : pulls-1));
++        for (unsigned j=0;j<sizeof b;j++) assert(b[j] == (i==1 ? 0 : pulls));
++    }
++    for (int i=0;i<100;i++) {
++        pthread_t thread;
++        ran = stopping = 0;
++        defer(1);
++        assert(!gpu_begin_commit(NULL));
++        assert(!pthread_create(&thread, NULL, worker, NULL));
++        assert(!ran);
++        if (i%2) gpu_stop_worker(&stopping);
++        else defer(0);
++        assert(!pthread_join(thread, NULL));
++        assert(ran == !(i%2));
++    }
++    puts("Guest PCM drain, mute, unmute and GPU foreground/shutdown gates passed");
++}
++"""
++with tempfile.TemporaryDirectory() as work:
++    folder = Path(work)
++    swift = folder / 'SilentBackground.swift'
++    swift.write_text(source.replace('import AVFAudio', ''))
++    subprocess.run(['swiftc', '-swift-version', '5', '-parse-as-library', swift,
++                    'tests/test_silent36.swift', '-o', folder/'check'], check=True)
++    subprocess.run([folder/'check', folder/'silent.wav'], check=True)
++    with wave.open(str(folder/'silent.wav')) as w:
++        assert (w.getframerate(), w.getnframes(), w.getsampwidth(), w.getnchannels()) == (16000,16000,2,1)
++        assert w.readframes(16000) == bytes(32000)
++    subprocess.run(['cc','-std=c11','-pthread','-Idevices','-x','c','-','-o',folder/'native'],
++                   input=native, text=True, check=True)
++    subprocess.run([folder/'native'], check=True, timeout=15)
+diff --git a/tests/test_silent36.swift b/tests/test_silent36.swift
+new file mode 100644
+index 0000000..9269b42
+--- /dev/null
++++ b/tests/test_silent36.swift
+@@ -0,0 +1,102 @@
++import Foundation
++
++// Compile the production controller against deterministic AVFAudio stand-ins.
++private var state: Int32 = 1
++private var generation: UInt64 = 4
++private var muted = false
++private var deferred = false
++private var blocks: UInt64 = 100
++func henge_vm_state() -> Int32 { state }
++func henge_vm_generation() -> UInt64 { generation }
++func henge_vm_blocks() -> UInt64 { blocks }
++func henge_audio_silent(_ on: Int32) { muted = on != 0 }
++func henge_display_background(_ on: Int32) { deferred = on != 0 }
++enum HengeLog {
++    static var last = ""
++    static func log(_ tag: String, _ text: String) { last = text }
++}
++final class MicForwarder {
++    static let shared = MicForwarder()
++    var suspended = false
++    func setSuspended(_ value: Bool) { suspended = value }
++}
++struct AVAudioSession {
++    static func sharedInstance() -> Self { Self() }
++    func setActive(_ value: Bool) throws { precondition(value) }
++}
++final class AVAudioPlayer {
++    static var allowed = true
++    static var starts = 0
++    static var live = 0
++    var isPlaying = false
++    var numberOfLoops = 0
++    init(data: Data) throws { precondition(data.count == 32044) }
++    func play() -> Bool {
++        precondition(numberOfLoops == -1 && Self.live == 0)
++        Self.starts += 1
++        if Self.allowed { Self.live += 1; isPlaying = true }
++        return isPlaying
++    }
++    func stop() {
++        if isPlaying { Self.live -= 1; isPlaying = false }
++    }
++    deinit { stop() }
++}
++
++@main
++enum SilentTest {
++    static func main() throws {
++        try SilentBackground.silence.write(to: URL(fileURLWithPath: CommandLine.arguments[1]))
++        let s = SilentBackground()
++        func leave(_ background: Bool = false) -> Bool { s.leave(enabled: true, background: background) }
++        func checkOff() {
++            precondition(!muted && !deferred && !MicForwarder.shared.suspended && AVAudioPlayer.live == 0)
++        }
++        precondition(!s.leave(enabled: false, background: false))
++        s.end()
++        for stopped: Int32 in [0, 2, 3, 4] {
++            state = stopped
++            precondition(!leave(true))
++            s.end()
++        }
++        precondition(AVAudioPlayer.starts == 0)
++        state = 1
++        AVAudioPlayer.allowed = false
++        precondition(!leave())
++        AVAudioPlayer.allowed = true
++        precondition(!leave(true)) // automatic pause may already be queued
++        s.end()
++        checkOff()
++        precondition(leave() && muted && !deferred && MicForwarder.shared.suspended)
++        precondition(leave(true) && deferred && leave(true) && AVAudioPlayer.starts == 2)
++        s.interruptionBegan()
++        precondition(AVAudioPlayer.live == 0 && deferred)
++        s.interruptionEnded(mayResume: true)
++        precondition(AVAudioPlayer.live == 1)
++        s.recover(reset: true)
++        precondition(AVAudioPlayer.live == 1)
++        blocks += 42
++        s.end()
++        precondition(HengeLog.last.hasSuffix("advanced 42"))
++        checkOff()
++        precondition(leave(true))
++        s.interruptionBegan()
++        s.interruptionEnded(mayResume: false)
++        s.recover()
++        precondition(AVAudioPlayer.live == 0)
++        s.end()
++        checkOff()
++        precondition(leave())
++        s.interruptionBegan()
++        precondition(!leave(true))
++        s.interruptionEnded(mayResume: true)
++        s.end()
++        checkOff()
++        precondition(leave(true))
++        generation += 1
++        s.recover()
++        checkOff()
++        for _ in 0..<100 { precondition(leave()); s.end(); checkOff() }
++        print("Silent playback lifecycle, save fallback, interruption and teardown passed")
++    }
++}

@@ -1,0 +1,615 @@
+diff --git a/host/native_touch.c b/host/native_touch.c
+index 04e5db3..8f92800 100644
+--- a/host/native_touch.c
++++ b/host/native_touch.c
+@@ -31,7 +31,8 @@ static char reason[HV_TOUCH_REASON_MAX];
+ static double now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec / 1e9; }
+ /* The windows may be set at build time (the timeout tests do) or at run time. */
+ #ifndef HV_TOUCH_ABSENT_SECONDS
+-#define HV_TOUCH_ABSENT_SECONDS 12.0
++/* Allow a slow guest to collect the initial command (BlkDev9/Henge #5). */
++#define HV_TOUCH_ABSENT_SECONDS 20.0
+ #endif
+ #ifndef HV_TOUCH_SETUP_SECONDS
+ #define HV_TOUCH_SETUP_SECONDS 90.0
+@@ -62,7 +63,7 @@ typedef struct {
+ } Press31;
+ static struct {
+     Frame down;
+-    int mapped, retiring, in_flight;
++    int mapped, retiring, in_flight, relay_down;
+     uint32_t evidence, challenge, live_probe;
+     double probe_deadline;
+     int can_resume, parked, verifying, restoring, reader_pending;
+@@ -1033,6 +1034,18 @@ int hv_native_touch_usb_report(uint32_t generation, const uint8_t report[32]) {
+                       ? (usb.v2 && !memcmp(report, (uint8_t[32]){1}, 32) &&
+                          usb.v2(usb.context, (uint8_t[HV_V2_BYTES]){1}))
+                       : usb.report(usb.context, report));
++    /* A relay heartbeat or a fetched HTTP command is not a contact.
++       Count only rising edges actually submitted back to the USB endpoint.
++       report[31] includes retiring slots. Check each slot's tip bit. */
++    if (accepted && !direct && status == HV_TOUCH_READY && report[0] == 1 && report[31] <= 5) {
++        int down = 0;
++        for (unsigned i = 0; i < report[31]; i++) down |= report[1 + 6*i] & 1;
++        if (down && !panel.relay_down) {
++            panel.health.reads++;
++            panel.last_read = now();
++        }
++        panel.relay_down = down;
++    }
+     pthread_mutex_unlock(&mutex); return accepted;
+ }
+ 
+diff --git a/ios/Henge/NativeTouchSession.swift b/ios/Henge/NativeTouchSession.swift
+index 74ffbe3..ec3aa5f 100644
+--- a/ios/Henge/NativeTouchSession.swift
++++ b/ios/Henge/NativeTouchSession.swift
+@@ -15,16 +15,37 @@ import Observation
+     private var secondMiss: TimeInterval?
+     private var nextAllowed: TimeInterval = 0
+ 
++    // UIKit identifies consecutive taps. Never store points or replay touches.
++    private var rescue: (epoch: UInt32, token: UInt32, frame: UInt64, at: TimeInterval)?
++    func requestRescue(epoch: UInt32, token: UInt32, frame: UInt64, now: TimeInterval) {
++        guard let downAt, now >= downAt, now - downAt < 0.35 else { return }
++        rescue = (epoch, token, frame, now)
++    }
++    func takeRescue(epoch: UInt32, token: UInt32, frame: UInt64, now: TimeInterval) -> Bool {
++        guard let r = rescue else { return false }
++        guard epoch == r.epoch, token == r.token, frame == r.frame,
++              now >= r.at, now - r.at <= 2 else { rescue = nil; return false }
++        guard !holding, now - r.at >= 0.7 else { return false }
++        rescue = nil
++        return true
++    }
++
+     var hasMisses: Bool { firstMiss != nil }
+     var holding: Bool { downAt != nil }
+ 
+     func clear() {
++        rescue = nil
++        clearMisses()
+         downAt = nil
++    }
++
++    private func clearMisses() {
+         firstMiss = nil
+         secondMiss = nil
+     }
+ 
+     func begin(epoch: UInt32, reads: UInt32, now: TimeInterval) {
++        rescue = nil
+         if epoch != self.epoch || reads != self.reads { clear() }
+         self.epoch = epoch
+         self.reads = reads
+@@ -47,7 +68,7 @@ import Observation
+     func needsRefresh(epoch: UInt32, reads: UInt32, now: TimeInterval, canAttach: Bool) -> Bool {
+         guard let firstMiss else { return false }
+         guard self.epoch == epoch, self.reads == reads, now >= firstMiss,
+-              now - firstMiss <= 11 else { clear(); return false }
++              now - firstMiss <= 11 else { clearMisses(); return false }
+         guard let secondMiss, downAt == nil, now - secondMiss >= 1.5,
+               now >= nextAllowed, canAttach else { return false }
+         nextAllowed = now + 30
+@@ -57,8 +78,9 @@ import Observation
+ }
+ 
+ // A working USB endpoint can outlive the Mac event observer. Keep a
+-// separate baseline and require new real presses after every recheck.
+-private struct ReceiptRecovery32 {
++// separate baseline. A lost, previously working observer gets one bounded
++// rebind before reconnect. Unsupported helpers never trigger that escalation.
++struct ReceiptRecovery32 {
+     var token: UInt32 = 0
+     var epoch: UInt32 = 0
+     var baseline: UInt32 = 0
+@@ -67,6 +89,7 @@ private struct ReceiptRecovery32 {
+     var hadObserver = false
+     var rechecked = false
+     var lastConfirmed: UInt32 = 0
++    var rebindDeadline: TimeInterval?
+ 
+     mutating func observe(_ h: HvTouchHealth, epoch current: UInt32, token nonce: UInt32,
+                           now: TimeInterval) -> Bool {
+@@ -74,13 +97,25 @@ private struct ReceiptRecovery32 {
+             self = ReceiptRecovery32(token: nonce, epoch: current,
+                                      baseline: h.verified_reads, lastConfirmed: h.mac_confirmed)
+         }
+-        if h.mac_monitor != 0 { hadObserver = true }
++        if h.mac_monitor != 0 || h.mac_confirmed != 0 { hadObserver = true }
+         if h.mac_confirmed != lastConfirmed {
+             lastConfirmed = h.mac_confirmed
+             baseline = max(baseline, h.mac_confirmed)
+             first = nil
+             due = nil
+             rechecked = false
++            rebindDeadline = nil
++        }
++        if let deadline = rebindDeadline, now >= deadline {
++            // A new observer cannot acknowledge a token that was retired.
++            // If it is back, only escalate on fresh failures.
++            if h.mac_monitor != 0 {
++                rebindDeadline = nil
++            } else if now - deadline <= 6 {
++                return h.safe_to_recheck != 0
++            } else {
++                rebindDeadline = nil
++            }
+         }
+         if h.verified_reads <= baseline { return false }
+         if first == nil { first = now }
+@@ -90,8 +125,8 @@ private struct ReceiptRecovery32 {
+             due = nil
+             return false
+         }
+-        if h.verified_reads - baseline >= 2 && due == nil { due = now + 2.5 }
+-        guard let due, now >= due, h.safe_to_recheck != 0, h.companion_live != 0 else { return false }
++        if h.verified_reads - baseline >= 2 && due == nil { due = now + 1.75 }
++        guard let due, now >= due, h.safe_to_recheck != 0, (hadObserver || h.companion_live != 0) else { return false }
+         return h.receipt_capable != 0 || hadObserver || !rechecked
+     }
+ }
+@@ -99,6 +134,7 @@ private struct ReceiptRecovery32 {
+ /// Negotiate at login. Keep pointer input available until the guest confirms its display.
+ @MainActor @Observable
+ final class NativeTouchSession {
++    static let rescueKey = "idream.touch.staticRescue41"
+     static let autoKey = "idream.touch.autoRecovery"
+     let delivery = TouchDeliveryWatch()
+     private(set) var autoRefreshes = 0
+@@ -109,7 +145,12 @@ final class NativeTouchSession {
+     private var recoveryFloor32: UInt32 = 0
+ 
+     var requested = false {
+-        didSet { defaults.set(requested, forKey: Self.key) }
++        didSet {
++            // Observing a preference must never write it back into SwiftUI.
++            if Self.setting(defaults, Self.key) != requested {
++                defaults.set(requested, forKey: Self.key)
++            }
++        }
+     }
+     private(set) var ready = false
+     private(set) var status: Int32 = 0
+@@ -180,7 +221,7 @@ final class NativeTouchSession {
+     // Adopt the pending verification without a changedRequest() unplug.
+     func adoptSavedPanel() {
+         guard hv_native_touch_status() != 0 else { return }
+-        guard defaults.bool(forKey: Self.key), defaults.bool(forKey: Self.directKey),
++        guard Self.setting(defaults, Self.key), Self.setting(defaults, Self.directKey),
+               (defaults.object(forKey: Self.enhancedKey) as? Bool ?? true) else {
+             stop()
+             return
+@@ -235,6 +276,10 @@ final class NativeTouchSession {
+     }
+ 
+     func beginBoot() {
++        // The companion travels in the app bundle, and the helper update command installs it
++        // from there. Without it the Mac's helper has nothing to launch, and nothing else says so.
++        let package = Bundle.main.path(forResource: "henge-touch-agent.tar", ofType: "gz")
++        HengeLog.log("input", "native touch: requested \(requested), helper package \(package == nil ? "missing" : "present")")
+         autoRefreshes = 0
+         nextMacRefresh = 0
+         receipts32 = ReceiptRecovery32()
+@@ -266,18 +311,15 @@ final class NativeTouchSession {
+     private var toldStatus: Int32 = -1
+     private var toldRequest: Bool?
+ 
++    private static func setting(_ defaults: UserDefaults, _ key: String) -> Bool {
++        defaults.object(forKey: key) as? Bool ?? true
++    }
++
+     init(defaults: UserDefaults = .standard,
+          now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
+-        // Match the SwiftUI defaults for a clean install and a restored VM.
+-        // Registration does not overwrite choices saved by the user.
+-        defaults.register(defaults: [Self.key: true, Self.directKey: true])
+         self.defaults = defaults
+         self.now = now
+-        requested = defaults.bool(forKey: Self.key)
+-        // The companion travels in the app bundle, and the helper update command installs it
+-        // from there. Without it the Mac's helper has nothing to launch, and nothing else says so.
+-        let package = Bundle.main.path(forResource: "henge-touch-agent.tar", ofType: "gz")
+-        HengeLog.log("input", "native touch: requested \(requested), helper package \(package == nil ? "missing" : "present")")
++        requested = Self.setting(defaults, Self.key)
+     }
+ 
+     func changedRequest() {
+@@ -290,14 +332,14 @@ final class NativeTouchSession {
+         HengeLog.log("input", "native touch: \(requested ? "on" : "off")")
+     }
+ 
+-    func poll(active: Bool, helperRunning: Bool, maxHz: Int = 60) {
++    func poll(active: Bool, helperRunning: Bool, maxHz: Int = 60, frame: UInt64? = nil) {
+         // The switch now lives in Settings, not beside this session: read what it stored, and
+         // a change made while the Mac runs acts like a toggle here.
+-        if defaults.bool(forKey: Self.key) != requested {
+-            requested = defaults.bool(forKey: Self.key)
++        if Self.setting(defaults, Self.key) != requested {
++            requested = Self.setting(defaults, Self.key)
+             changedRequest()
+         }
+-        let useDisplay = defaults.bool(forKey: Self.directKey)
++        let useDisplay = Self.setting(defaults, Self.directKey)
+         let tryPanel = useDisplay && (defaults.object(forKey: Self.integratedKey) as? Bool ?? true)
+         let v2 = useDisplay && (defaults.object(forKey: Self.enhancedKey) as? Bool ?? true)
+         if direct != useDisplay || integrated != tryPanel || wantsEnhanced != v2 {
+@@ -421,14 +463,18 @@ final class NativeTouchSession {
+                 recoveryNote = "Mac HID confirmed a new gesture after recovery."
+             }
+             if !delivery.holding && h.safe_to_recheck != 0 && t >= nextMacRefresh {
++                let rescue = defaults.bool(forKey: Self.rescueKey) && frame.map {
++                    delivery.takeRescue(epoch: current, token: nonce, frame: $0, now: t)
++                } == true
+                 // Never unplug solely because the observer is unsupported.
+                 // Refresh its binding once, even if USB reads keep advancing.
+-                if overdue && h.mac_missing == 0 && !receipts32.rechecked &&
++                if !rescue && overdue && h.mac_missing == 0 && !receipts32.rechecked &&
+                     hv_native_touch_recheck32(current, nonce, h.verified_reads) != 0 {
+                     let previous = receipts32.hadObserver
+                     receipts32 = ReceiptRecovery32(token: hv_native_touch_input_token(), epoch: current,
+                         baseline: h.verified_reads, hadObserver: previous, rechecked: true,
+-                        lastConfirmed: h.mac_confirmed)
++                        lastConfirmed: h.mac_confirmed,
++                        rebindDeadline: previous ? t + 1.75 : nil)
+                     recoveryFloor32 = h.verified_reads
+                     awaitingReceipt32 = true
+                     recoveryNote = "Rechecking Mac HID and display mapping. Waiting for a new gesture."
+@@ -436,20 +482,34 @@ final class NativeTouchSession {
+                     return
+                 }
+                 let lostAgain = overdue && receipts32.rechecked && receipts32.hadObserver
+-                if h.mac_missing != 0 || lostAgain {
++                if h.mac_missing != 0 || lostAgain || rescue {
+                     nextMacRefresh = t + 8
+                     autoRefreshes += 1
+                     probePending = false
+                     changedRequest()
++                    lastCheck = ""
+                     awaitingReceipt32 = true
+                     recoveryFloor32 = 0
+-                    recoveryNote = "Reconnecting after unconfirmed presses. Waiting for a new Mac HID receipt."
++                    recoveryNote = rescue ? "Reconnecting after four taps without a redraw." :
++                        "Reconnecting after unconfirmed presses. Waiting for a new Mac HID receipt."
++                    HengeLog.log("input", "Touch recovery epoch=\(current) USB=\(h.verified_reads) HID=\(h.mac_confirmed) helper=\(h.companion_live) monitor=\(h.mac_monitor)")
+                     HengeLog.log("input", recoveryNote)
+                     return
+                 }
+             }
+         }
+-        if ready && direct && !resuming && delivery.hasMisses {
++        if ready && !enhanced && automatic && !resuming && !parked && !delivery.holding,
++           defaults.bool(forKey: Self.rescueKey), let frame, now() >= nextMacRefresh,
++           delivery.takeRescue(epoch: hv_native_touch_epoch(), token: hv_native_touch_input_token(),
++                               frame: frame, now: now()) {
++            nextMacRefresh = now() + 8
++            autoRefreshes += 1
++            reconnect()
++            recoveryNote = "Refreshing touch after four taps without a redraw."
++            HengeLog.log("input", recoveryNote)
++            return
++        }
++        if ready && !resuming && !parked && delivery.hasMisses {
+             let allowed = defaults.object(forKey: Self.autoKey) as? Bool ?? true
+             if !allowed {
+                 delivery.clear()
+@@ -462,10 +522,11 @@ final class NativeTouchSession {
+                 probePending = false
+                 changedRequest()
+                 lastCheck = ""
+-                recoveryNote = "Reconnecting after unread USB presses. Waiting for a new Mac HID receipt."
++                recoveryNote = enhanced ? "Reconnecting after unread USB presses. Waiting for a new Mac HID receipt." :
++                    (direct ? "Reconnecting after unread USB presses." : "Reconnecting after missing relay contact reports.")
+                 awaitingReceipt32 = enhanced
+                 recoveryFloor32 = 0
+-                HengeLog.log("input", "Automatic touch refresh after repeated gestures without a USB press read")
++                HengeLog.log("input", recoveryNote)
+                 return
+             }
+         }
+diff --git a/ios/Henge/NativeTouchSurface.swift b/ios/Henge/NativeTouchSurface.swift
+index 1002029..27ecc8b 100644
+--- a/ios/Henge/NativeTouchSurface.swift
++++ b/ios/Henge/NativeTouchSurface.swift
+@@ -203,7 +203,7 @@ struct NativeTouchSurface: UIViewRepresentable {
+                 fingers.append(finger)
+             }
+             if fingers.count != oldCount {
+-                if oldCount == 0, directUSB, let delivery {
++                if oldCount == 0, let delivery {
+                     delivery.begin(epoch: generation, reads: hv_native_touch_health().reads,
+                                    now: ProcessInfo.processInfo.systemUptime)
+                 }
+@@ -290,6 +290,14 @@ struct NativeTouchSurface: UIViewRepresentable {
+                 }
+                 if moved { send(event?.timestamp) }
+             }
++            if !waitForLift, held.count == 1, touches.count == 1,
++               fingers.count == 1, let finger = fingers.first, touches.contains(finger.touch),
++               finger.touch.type == .direct, finger.touch.tapCount == 4,
++               abs(finger.point.x - finger.start.x) + abs(finger.point.y - finger.start.y) < 12,
++               UserDefaults.standard.bool(forKey: NativeTouchSession.rescueKey) {
++                delivery?.requestRescue(epoch: generation, token: inputToken,
++                    frame: UInt64(henge_vm_gpu_frames()), now: ProcessInfo.processInfo.systemUptime)
++            }
+             lift(touches, stamp: event?.timestamp)
+         }
+         override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+diff --git a/ios/Henge/SessionView.swift b/ios/Henge/SessionView.swift
+index a0b9e06..f1bb72f 100644
+--- a/ios/Henge/SessionView.swift
++++ b/ios/Henge/SessionView.swift
+@@ -28,7 +28,7 @@ struct SessionView: View {
+     @State private var framesIn: UInt64 = 0
+     @State private var log: [String] = []
+     @State private var started = Date()
+-    @State private var powerMonitor = SessionPower()
++    private var powerMonitor: SessionPower { owner.power }
+     @State private var taskStart27: TaskCost27?
+     @State private var taskReport27 = ""
+     @AppStorage(SessionPower.key) private var powerEnabled = false
+@@ -110,6 +110,7 @@ struct SessionView: View {
+     @State private var helperRunning = false
+     @State private var typingHelperCommand = false
+     @AppStorage(NativeTouchSession.key) private var nativeTouchEnabled = true
++    @AppStorage(NativeTouchSession.rescueKey) private var staticRescue41 = false
+     @AppStorage(NativeTouchSession.autoKey) private var autoTouchRecovery = true
+     @AppStorage(NativeTouchSession.directKey) private var directUSB = true
+     @AppStorage(NativeTouchSession.integratedKey) private var tryIntegrated = true
+@@ -120,7 +121,14 @@ struct SessionView: View {
+     @State private var inputSuspended = true
+     @State private var fallbackFour = false
+     @State private var resumeTicket: UInt64 = 0
+-    @State private var nativeTouch = NativeTouchSession()
++    // StateObject constructs its wrapped object lazily, once per mounted Mac.
++    // SwiftUI still tracks reads of the nested @Observable touch session.
++    @MainActor private final class SessionOwner: ObservableObject {
++        let touch = NativeTouchSession()
++        let power = SessionPower()
++    }
++    @StateObject private var owner = SessionOwner()
++    private var nativeTouch: NativeTouchSession { owner.touch }
+     @State private var helperOutdated = false
+     @State private var dnsFailures: UInt64 = 0
+     @State private var shown = CGSize(width: 0.5, height: 0.5) // how much of the Mac's screen the zoomed view shows
+@@ -663,7 +671,8 @@ struct SessionView: View {
+                 continue
+             }
+             nativeTouch.poll(active: henge_vm_state() == 1 && (!pointerNeeded || keepPanelBehindModal) && !display.isExternal,
+-                             helperRunning: Sharing.helperRunning, maxHz: Int(Device.maxDisplayRefreshHz))
++                             helperRunning: Sharing.helperRunning, maxHz: Int(Device.maxDisplayRefreshHz),
++                             frame: staticRescue41 ? UInt64(henge_vm_gpu_frames()) : nil)
+             try? await Task.sleep(for: .milliseconds(nativeTouch.pollDelayMS))
+         }
+     }
+@@ -1267,9 +1276,19 @@ struct SessionView: View {
+                         Text("Pointer input stays available while the guest starts. Touch takes over after the Mac verifies the display.")
+                             .font(.footnote).foregroundStyle(.secondary)
+                         Toggle("Touch Display (experimental)", isOn: $directUSB)
++                        Toggle("Automatically recover stalled touch", isOn: $autoTouchRecovery)
++                        if autoTouchRecovery {
++                                Toggle("Recover after four taps without a redraw", isOn: $staticRescue41)
++                                Text("Optional. Tap one spot quickly four times with one finger. Normal taps still reach the Mac. An unchanged screen can also be normal.")
++                                    .font(.footnote).foregroundStyle(.secondary)
++                        }
++                        if !directUSB {
++                            Text("Relay checks for contact reports returning from the Mac. Automatic refreshes this boot: " + String(nativeTouch.autoRefreshes))
++                                .font(.footnote).foregroundStyle(.secondary)
++                            if !nativeTouch.recoveryNote.isEmpty { Text(nativeTouch.recoveryNote).font(.footnote) }
++                        }
+                         if directUSB {
+-                            Toggle("Automatically recover stalled touch", isOn: $autoTouchRecovery)
+-                            Text("If two gestures go unread, reconnect after you lift. Shift-O also forces a refresh. Automatic refreshes this boot: " + String(nativeTouch.autoRefreshes))
++                            Text("Checks USB and Mac HID separately after you lift. Shift-O also forces a refresh. Automatic refreshes this boot: " + String(nativeTouch.autoRefreshes))
+                                 .font(.footnote).foregroundStyle(.secondary)
+                             if !nativeTouch.recoveryNote.isEmpty {
+                                 Text(nativeTouch.recoveryNote).font(.footnote)
+@@ -1318,6 +1337,8 @@ struct SessionView: View {
+                         } else if nativeTouch.enhanced && !nativeTouch.ready && nativeTouch.status == 1 {
+                             Text("Checking display association and USB reader. Input resumes after verification.")
+                                 .font(.footnote)
++                        } else if nativeTouch.ready && !nativeTouch.direct {
++                            Text("Relay connected. Mac app delivery is unverified.").font(.footnote)
+                         } else {
+                             Text(nativeTouch.ready ? "USB attached. Check the latest Mac HID receipt below or run the AppKit test." : "Waiting for the touch helper. Reconnection is automatic.")
+                                 .font(.footnote)
+@@ -2001,6 +2022,8 @@ private struct TouchReaderStatus: View {
+                     Text(h.presses > h.mac_confirmed ? "Paused. Latest gesture unconfirmed by Mac HID." : "Mac HID checks paused.")
+                 } else if h.mac_missing != 0 {
+                     Text("Mac HID has missed two gestures.").foregroundStyle(.orange)
++                } else if h.companion_live == 0 && h.presses > h.mac_confirmed {
++                    Text("Touch helper overdue. Latest gesture unconfirmed.").foregroundStyle(.orange)
+                 } else if h.mac_monitor == 0 {
+                     Text("Mac HID confirmation unavailable. Requires the updated helper and V2.")
+                 } else if h.presses > h.mac_confirmed {
+diff --git a/tests/test_native_touch_session.swift b/tests/test_native_touch_session.swift
+index da21303..f68a840 100644
+--- a/tests/test_native_touch_session.swift
++++ b/tests/test_native_touch_session.swift
+@@ -21,6 +21,15 @@ import CoreGraphics
+         let suite = "NativeTouchSessionTests.\(UUID().uuidString)"
+         let defaults = UserDefaults(suiteName: suite)!
+         defer { defaults.removePersistentDomain(forName: suite) }
++        // Reproduce the repeated view construction seen in both Build 38 logs.
++        let registration = defaults.volatileDomain(forName: UserDefaults.registrationDomain)
++        for _ in 0..<800 {
++            precondition(NativeTouchSession(defaults: defaults).requested)
++        }
++        for key in [NativeTouchSession.key, NativeTouchSession.directKey] {
++            precondition(defaults.persistentDomain(forName: suite)?[key] == nil)
++            precondition((defaults.volatileDomain(forName: UserDefaults.registrationDomain)[key] as? Bool) == (registration[key] as? Bool))
++        }
+         var time: TimeInterval = 0
+         let session = NativeTouchSession(defaults: defaults, now: { time })
+         session.beginBoot()
+@@ -343,9 +352,81 @@ import CoreGraphics
+         session.poll(active:true, helperRunning:true)
+         precondition(session.ready && hv_native_touch_health().mac_confirmed == 1)
+         precondition(session.recoveryNote.contains("confirmed a new gesture"))
++        time += 10
++        hv_native_touch_receipt(newEpoch32,newToken32,0,0,0)
++        tap32(6,newEpoch32)
++        tap32(7,newEpoch32)
++        session.poll(active:true, helperRunning:true)
++        time += 2
++        session.poll(active:true, helperRunning:true)
++        precondition(session.ready && hv_native_touch_input_token() != newToken32)
++        time += 2
++        session.poll(active:true, helperRunning:false)
++        precondition(!session.ready && session.autoRefreshes == 2)
++        var silent = HvTouchHealth()
++        silent.verified_reads = 2
++        silent.safe_to_recheck = 1
++        var previous = ReceiptRecovery32(token: 2, epoch: 1, hadObserver: true)
++        var legacy = ReceiptRecovery32(token: 2, epoch: 1)
++        for t in [0.0, 2.0] {
++            precondition(!legacy.observe(silent, epoch: 1, token: 2, now: t))
++            precondition(previous.observe(silent, epoch: 1, token: 2, now: t) == (t == 2))
++        }
++        var rebound = ReceiptRecovery32(token: 3, epoch: 1, baseline: 2,
++            hadObserver: true, rechecked: true, rebindDeadline: 5)
++        silent.safe_to_recheck = 0
++        precondition(!rebound.observe(silent, epoch: 1, token: 3, now: 5))
++        silent.safe_to_recheck = 1
++        silent.mac_confirmed = 3
++        silent.verified_reads = 3
++        precondition(!rebound.observe(silent, epoch: 1, token: 3, now: 6))
++        precondition(rebound.rebindDeadline == nil)
++        let rescue = TouchDeliveryWatch()
++        for frame in [UInt64(8), UInt64(9)] {
++            rescue.begin(epoch: 1, reads: 3, now: 7)
++            rescue.requestRescue(epoch: 1, token: 2, frame: 9, now: 7.1)
++            rescue.end(now: 7.1)
++            precondition(!rescue.needsRefresh(epoch: 1, reads: 4, now: 7.2, canAttach: true))
++            precondition(rescue.takeRescue(epoch: 1, token: 2, frame: frame, now: 8) == (frame == 9))
++            precondition(!rescue.takeRescue(epoch: 1, token: 2, frame: frame, now: 8.1))
++        }
++        print("Recovery41 PASS silent helper, no extra taps, busy reader, fresh confirmation, optional redraw guard")
+         print("Recovery32 PASS USB advancing, observer lost, recheck, reconnect, first matched press")
+         session.stop()
+         hv_native_touch_set_usb(nil)
++        defaults.set(false, forKey: NativeTouchSession.directKey)
++        hv_native_touch_set_usb(&usb)
++        let relay42 = NativeTouchSession(defaults: defaults, now: { time })
++        relay42.beginBoot()
++        relay42.poll(active:true, helperRunning:true)
++        let epoch42 = hv_native_touch_epoch()
++        hv_native_touch_report(epoch42,2)
++        relay42.poll(active:true, helperRunning:true)
++        precondition(relay42.ready && !relay42.direct)
++        var report42 = [UInt8](repeating:0,count:32)
++        report42[0] = 1
++        report42[31] = 1
++        report42[2] = 1
++        for flag: UInt8 in [3,3,2,2] {
++            report42[1] = flag
++            precondition(hv_native_touch_usb_report(epoch42, report42) != 0)
++        }
++        precondition(hv_native_touch_health().reads == 1)
++        for _ in 0..<2 {
++            relay42.delivery.begin(epoch:epoch42, reads:1, now:time)
++            time += 0.1
++            relay42.delivery.end(now:time)
++            hv_native_touch_report(epoch42,2)
++            relay42.poll(active:true, helperRunning:true)
++            precondition(relay42.ready)
++        }
++        time += 2
++        hv_native_touch_report(epoch42,2)
++        relay42.poll(active:true, helperRunning:true)
++        precondition(!relay42.ready && relay42.autoRefreshes == 1)
++        relay42.stop()
++        hv_native_touch_set_usb(nil)
++        print("Relay42 PASS missing contact reports despite heartbeat, duplicate down and lift ignored")
+         let watch = TouchDeliveryWatch()
+         for n in [1.0, 2.0] {
+             watch.begin(epoch: 1, reads: 0, now: n)
+diff --git a/ios/Henge/EngineTuning.swift b/ios/Henge/EngineTuning.swift
+index 39c03b3..7e7f1e1 100644
+--- a/ios/Henge/EngineTuning.swift
++++ b/ios/Henge/EngineTuning.swift
+@@ -13,6 +13,11 @@ enum EngineTuning {
+         supportsM4Preset(model: Device.modelIdentifier, physicalBytes: ProcessInfo.processInfo.physicalMemory)
+     }
+ 
++    static let launchGuardKey = "idream.launchGuard39"
++    static func cacheMB39(_ requested: Int, physicalMiB: UInt64, m4: Bool, guardEnabled: Bool) -> Int {
++        physicalMiB < 10000 || (m4 && guardEnabled) ? min(requested, 1024) : requested
++    }
++
+     static let warmKey = "idream.plans30"
+     static let readAheadKey = "idream.readAhead30"
+     static let fastKey = "idream.fastSave30"
+diff --git a/ios/Henge/JIT/JITBootstrap.swift b/ios/Henge/JIT/JITBootstrap.swift
+index 7ba2e9c..f676cd4 100644
+--- a/ios/Henge/JIT/JITBootstrap.swift
++++ b/ios/Henge/JIT/JITBootstrap.swift
+@@ -81,12 +81,12 @@ enum JITBootstrap {
+         let physMB = ProcessInfo.processInfo.physicalMemory >> 20
+         let stored = UserDefaults.standard.object(forKey: codeCacheKey) as? Int
+         let rawChoice = stored ?? defaultCodeCacheMB
+-        let chosen: Int
+-        if physMB < 10_000 && rawChoice > 1024 {
+-            HengeLog.log("jit", "capping stored codeCacheMB \(rawChoice) -> 1024 MB on \(physMB) MiB host to balance JIT capacity and guest RAM")
+-            chosen = 1024
+-        } else {
+-            chosen = rawChoice
++        // The high address reservations still exist during the initial UI transition.
++        // Leave room for UIKit even on an M4 with ample physical memory.
++        let chosen = EngineTuning.cacheMB39(rawChoice, physicalMiB: physMB, m4: EngineTuning.m4Eligible,
++            guardEnabled: UserDefaults.standard.object(forKey: EngineTuning.launchGuardKey) as? Bool ?? true)
++        if chosen != rawChoice {
++            HengeLog.log("jit", "Launch headroom: requested \(rawChoice) MiB, using \(chosen) MiB")
+         }
+         switch chosen {
+         case 1792: return 1792 << 20
+diff --git a/ios/Henge/SettingsView.swift b/ios/Henge/SettingsView.swift
+index a99b7c3..95c2883 100644
+--- a/ios/Henge/SettingsView.swift
++++ b/ios/Henge/SettingsView.swift
+@@ -34,6 +34,7 @@ struct SettingsView: View {
+     @AppStorage(EngineTuning.wfiSpinKey) private var wfiSpin = false
+     @AppStorage(EngineTuning.superblocksKey) private var superblocks = true
+     @AppStorage(EngineTuning.compactJitMetadataKey) private var compactJitMetadata = (ProcessInfo.processInfo.physicalMemory < (10_000 << 20))
++    @AppStorage(EngineTuning.launchGuardKey) private var launchGuard = true
+     @AppStorage(JITBootstrap.codeCacheKey) private var codeCacheMB = JITBootstrap.defaultCodeCacheMB
+     @AppStorage(DeskAppearance.key) private var appearance = DeskAppearance.system
+     @AppStorage(InstantResume.key) private var instantResume = false
+@@ -192,6 +193,10 @@ struct SettingsView: View {
+                     QuietCPUSettings()
+                     LightWorkSettings()
+                     EfficiencyExperiments()
++                    if EngineTuning.m4Eligible {
++                        Toggle("Reserve memory for Mac startup", isOn: $launchGuard)
++                        Text("Limits the code cache to 1 GB on this iPad to leave space for the app. Larger caches may reduce recompilation. Restart iDream to apply.").font(.footnote).foregroundStyle(.secondary)
++                    }
+                     Picker(L10n.text("JIT Code Cache Size"), selection: $codeCacheMB) {
+                         Text("512 MB").tag(512)
+                         Text("768 MB").tag(768)
+@@ -200,6 +205,9 @@ struct SettingsView: View {
+                         Text("1.5 GB").tag(1536)
+                         Text("1.75 GB").tag(1792)
+                     }
++                    if EngineTuning.m4Eligible && launchGuard && codeCacheMB > 1024 {
++                        Text("Your larger selection is saved. The startup limit takes priority.").font(.caption)
++                    }
+                     Text(L10n.text("A larger code cache reduces recompilation and improves smoothness (requires restarting iDream); lower this if JIT fails to enable on lower-memory devices."))
+                         .font(.footnote).foregroundStyle(.secondary)
+                     Toggle(isOn: $compactJitMetadata) {
+diff --git a/tests/test_engine_tuning.swift b/tests/test_engine_tuning.swift
+index 5e5f542..a293495 100644
+--- a/tests/test_engine_tuning.swift
++++ b/tests/test_engine_tuning.swift
+@@ -13,6 +13,12 @@ enum HengeLog {
+ struct EngineTuningTests {
+     static func main() throws {
+         let suite = "com.henge.tests.tuning.\(UUID().uuidString)"
++        for mb in [512,768,1024,1280,1536,1792] {
++            precondition(EngineTuning.cacheMB39(mb, physicalMiB: 15416, m4: true, guardEnabled: true) == min(mb,1024))
++            precondition(EngineTuning.cacheMB39(mb, physicalMiB: 15416, m4: true, guardEnabled: false) == mb)
++            precondition(EngineTuning.cacheMB39(mb, physicalMiB: 11500, m4: false, guardEnabled: true) == mb)
++            precondition(EngineTuning.cacheMB39(mb, physicalMiB: 7644, m4: false, guardEnabled: false) == min(mb,1024))
++        }
+         let preferences = UserDefaults(suiteName: suite)!
+         let documents = FileManager.default.temporaryDirectory
+             .appendingPathComponent("ipac-tuning-test-\(UUID().uuidString)", isDirectory: true)
