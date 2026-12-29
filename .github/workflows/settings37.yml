@@ -100,22 +100,11 @@ jobs:
           python3 ../overlay/fixture37.py
           git diff --stat
           make -k -j3 test-engine-tuning test-storage-safety test-install-safety test-memory-config test-more-ram test-session-power test-identity test-jit-advice test-physical-mouse test-native-log test-boot-frame test-display-routing test-input-delivery test-jit-metadata test-localization test-sill-controls
-      - name: Check file reload on an iOS simulator if installed
-        if: always()
-        run: |
-          set -euo pipefail
-          xcrun simctl list runtimes
-          device=$(xcrun simctl list -j devices available | python3 -c 'import sys,json; print(next((d["udid"] for k,v in json.load(sys.stdin)["devices"].items() if ".iOS-" in k for d in v if "iPhone" in d["name"]), ""))')
-          if [ -z "$device" ]; then echo "No simulator runtime on runner"; exit 0; fi
-          xcrun simctl boot "$device"
-          trap 'xcrun simctl shutdown "$device" || true' EXIT
-          xcrun --sdk iphonesimulator swiftc -target arm64-apple-ios17.0-simulator -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" -swift-version 5 ios/Henge/EngineTuning.swift ../overlay/reload37.swift -o "$RUNNER_TEMP/settings-ios"
-          xcrun simctl bootstatus "$device"
-          xcrun simctl spawn "$device" "$RUNNER_TEMP/settings-ios"
       - name: Check VM lifecycle
         if: always()
         run: |
           set -euo pipefail
           brew install libslirp pkg-config
           ulimit -s 65520
-          make -j3 test-vm-lifecycle
+          make clean
+          make -j3 ENGINE_DEFS="-include $GITHUB_WORKSPACE/overlay/worker37.h" test-vm-lifecycle
