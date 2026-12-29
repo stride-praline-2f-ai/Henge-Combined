@@ -1,0 +1,104 @@
+name: Local 37 settings and lifecycle checks
+on:
+  push:
+    branches: [codex/local37-settings-check]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: macos-26
+    timeout-minutes: 30
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+    defaults:
+      run:
+        working-directory: engine
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: overlay
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          repository: JacobSalih/iDream
+          ref: ce54699322b49cb532c6ab3801e3179d02cc35b4
+          path: engine
+          persist-credentials: false
+      - name: Reconstruct Local 37
+        run: |
+          set -euo pipefail
+          git apply ../overlay/direct.patch
+          git apply ../overlay/selective.patch
+          git apply ../overlay/touch.patch
+          git apply ../overlay/hybrid.patch
+          git apply ../overlay/sustained.patch
+          git apply ../overlay/efficiency.patch
+          git apply --whitespace=error ../overlay/touch-display.patch
+          git apply --whitespace=error ../overlay/touch-v2.patch
+          git apply --whitespace=error ../overlay/touch-reliability.patch
+          git apply --whitespace=error ../overlay/touch-restore.patch
+          git apply --whitespace=error ../overlay/touch-priority.patch
+          git apply --whitespace=error ../overlay/helper-recovery.patch
+          git apply --whitespace=error ../overlay/touch-idle.patch
+          git apply --whitespace=error ../overlay/session-start.patch
+          git apply --whitespace=error ../overlay/build10.patch
+          git apply --whitespace=error ../overlay/island12.patch
+          git apply --whitespace=error ../overlay/panel13.patch
+          git apply --whitespace=error ../overlay/power14.patch
+          git apply --whitespace=error ../overlay/duo15.patch
+          git apply --whitespace=error ../overlay/touch16.patch
+          git apply --whitespace=error ../overlay/keyboard17.patch
+          git apply --whitespace=error ../overlay/keyboard18.patch
+          git apply --whitespace=error ../overlay/keyboard19.patch
+          git apply --whitespace=error ../overlay/scroll20.patch
+          git apply --whitespace=error ../overlay/cpu21.patch
+          git apply --whitespace=error ../overlay/oled23.patch
+          git apply --whitespace=error ../overlay/oled24.patch
+          git apply --whitespace=error ../overlay/performance25.patch
+          git apply --whitespace=error ../overlay/motion26.patch
+          git apply --whitespace=error ../overlay/efficiency27.patch
+          git apply --whitespace=error ../overlay/compact28.patch
+          git apply --whitespace=error ../overlay/ames-engine.patch
+          git apply --whitespace=error ../overlay/ames-devices.patch
+          git apply --whitespace=error ../overlay/ames-graphics.patch
+          git apply --whitespace=error ../overlay/ames-services.patch
+          git apply --whitespace=error ../overlay/adapt28.patch
+          git apply --whitespace=error ../overlay/receipts29.patch
+          git apply --whitespace=error ../overlay/startup30.patch
+          git apply --whitespace=error ../overlay/integrated31.patch
+          git apply --whitespace=error ../overlay/recovery32.patch
+          git apply --whitespace=error ../overlay/interaction33.patch
+          git apply --whitespace=error ../overlay/boost34.patch
+          git apply --whitespace=error ../overlay/duo35.patch
+          git apply --whitespace=error ../overlay/silent36.patch
+          git apply --whitespace=error ../overlay/performance37.patch
+          git apply --whitespace=error ../overlay/local35.patch
+          git apply --whitespace=error ../overlay/freeze36.patch
+          git apply --whitespace=error ../overlay/local37-scan.patch
+          git apply --whitespace=error ../overlay/local37-io.patch
+          git apply --whitespace=error ../overlay/local37-jit.patch
+          git apply --whitespace=error ../overlay/local37-dispatch.patch
+          git apply --whitespace=error ../overlay/local37-installer.patch
+          git apply --whitespace=error ../overlay/sdk26.patch
+          python3 ../overlay/stamp_build.py a54e65d3aee6db8de634eec839bc3e2bd8a12c4f
+          sed -i '' 's|<string>20</string>|<string>37</string>|' ios/{Henge,HengeJITHelper}/Info.plist
+          git add -A
+          test "$(git write-tree)" = b4da4ef23eb015d08883d0c16de52e6478250696
+      - name: Run preferences and file reload probe
+        run: |
+          set -euo pipefail
+          swiftc -swift-version 5 ios/Henge/EngineTuning.swift ../overlay/reload37.swift -o "$RUNNER_TEMP/probe"
+          "$RUNNER_TEMP/probe"
+      - name: Check storage, display, power, input and JIT
+        run: |
+          set -euo pipefail
+          ulimit -s 65520
+          make -k -j3 test-engine-tuning test-storage-safety test-install-safety test-memory-config test-more-ram test-session-power test-identity test-jit-advice test-physical-mouse test-native-log test-boot-frame test-display-routing test-input-delivery test-jit-metadata test-localization test-sill-controls
+      - name: Check VM lifecycle
+        if: always()
+        run: |
+          set -euo pipefail
+          brew install libslirp pkg-config
+          ulimit -s 65520
+          make -j3 test-vm-lifecycle
