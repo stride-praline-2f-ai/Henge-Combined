@@ -22,5 +22,19 @@ enum HengeLog { static func log(_ category: String, _ message: String) {} }
         apply()
         try FileManager.default.removeItem(at:file)
         apply()
+        #if os(iOS)
+        precondition(value("HV_RANGE_DROP") == "absent" && value("HV_ALLOW_ALL_CPUS") == "absent")
+        precondition(value("HV_HZ") == "60" && value("HV_FLUSH") == "2")
+        d.set(-1,forKey:EngineTuning.refreshKey)
+        EngineTuning.apply(defaults:d,documents:tmp,eligible:true)
+        let power = ProcessInfo.processInfo
+        let raise = !power.isLowPowerModeEnabled && power.thermalState != .serious && power.thermalState != .critical
+        precondition(value("HV_HZ") == (raise ? "120" : "60") && value("HV_MOTION26") == "1")
+        d.set(120,forKey:EngineTuning.refreshKey)
+        Device.maxDisplayRefreshHz = 60
+        EngineTuning.apply(defaults:d,documents:tmp,eligible:false)
+        precondition(value("HV_HZ") == "60" && value("HV_MOTION26") == "0")
+        print("iOS preference reload, disk and display checks passed")
+        #endif
     }
 }
