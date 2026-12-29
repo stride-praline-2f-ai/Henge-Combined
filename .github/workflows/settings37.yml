@@ -80,11 +80,14 @@ jobs:
           git apply --whitespace=error ../overlay/local37-jit.patch
           git apply --whitespace=error ../overlay/local37-dispatch.patch
           git apply --whitespace=error ../overlay/local37-installer.patch
+          swiftc -swift-version 5 ios/Henge/EngineTuning.swift ../overlay/reload37.swift -o "$RUNNER_TEMP/before"
+          "$RUNNER_TEMP/before"
+          git apply --whitespace=error ../overlay/local37-settings.patch
           git apply --whitespace=error ../overlay/sdk26.patch
-          python3 ../overlay/stamp_build.py a54e65d3aee6db8de634eec839bc3e2bd8a12c4f
+          python3 ../overlay/stamp_build.py 5274102b65951873c78e89479d722d62c165dbb5
           sed -i '' 's|<string>20</string>|<string>37</string>|' ios/{Henge,HengeJITHelper}/Info.plist
           git add -A
-          test "$(git write-tree)" = b4da4ef23eb015d08883d0c16de52e6478250696
+          test "$(git write-tree)" = 96f3c268d80abae78b16cfc0143b5803656480fa
       - name: Run preferences and file reload probe
         run: |
           set -euo pipefail
@@ -94,7 +97,21 @@ jobs:
         run: |
           set -euo pipefail
           ulimit -s 65520
+          python3 ../overlay/fixture37.py
+          git diff --stat
           make -k -j3 test-engine-tuning test-storage-safety test-install-safety test-memory-config test-more-ram test-session-power test-identity test-jit-advice test-physical-mouse test-native-log test-boot-frame test-display-routing test-input-delivery test-jit-metadata test-localization test-sill-controls
+      - name: Check file reload on an iOS simulator if installed
+        if: always()
+        run: |
+          set -euo pipefail
+          xcrun simctl list runtimes
+          device=$(xcrun simctl list -j devices available | python3 -c 'import sys,json; print(next((d["udid"] for k,v in json.load(sys.stdin)["devices"].items() if ".iOS-" in k for d in v if "iPhone" in d["name"]), ""))')
+          if [ -z "$device" ]; then echo "No simulator runtime on runner"; exit 0; fi
+          xcrun simctl boot "$device"
+          trap 'xcrun simctl shutdown "$device" || true' EXIT
+          xcrun --sdk iphonesimulator swiftc -target arm64-apple-ios17.0-simulator -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" -swift-version 5 ios/Henge/EngineTuning.swift ../overlay/reload37.swift -o "$RUNNER_TEMP/settings-ios"
+          xcrun simctl bootstatus "$device"
+          xcrun simctl spawn "$device" "$RUNNER_TEMP/settings-ios"
       - name: Check VM lifecycle
         if: always()
         run: |
