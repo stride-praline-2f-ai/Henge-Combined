@@ -207,3 +207,15 @@ index 32aec42..b74d7c8 100644
      m.heat_trace = 1;
      /* The programs' own text is guest RAM at PA = host address, so ADR and
         pointer values agree with the native run. */
+diff --git a/ios/Henge/HengeApp.swift b/ios/Henge/HengeApp.swift
+index b34ccff..083676c 100644
+--- a/ios/Henge/HengeApp.swift
++++ b/ios/Henge/HengeApp.swift
+@@ -12,6 +12,7 @@ struct HengeApp: App {
+         // allocator's first lines land in Documents/idream.log too.
+         HengeLog.start()
+         HengeLog.log("boot", "address space: \(henge_largest_reservation_gb()) GB can be reserved in one piece")
++        HardwareShortcutMapper.migrateSettings()
+         EngineTuning.apply()
+         HengeLog.logFootprint("app-launch")
+         JITBootstrap.noteLaunchState()

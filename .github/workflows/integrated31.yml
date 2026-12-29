@@ -207,7 +207,7 @@ jobs:
           git apply --whitespace=error ../overlay/local37-dispatch.patch
           echo "b7f4122a8b7508e5bc59ca7a96b25e12ccbcaf3998e126093b1a5e0ea2223f70  ../overlay/local37-installer.patch" | shasum -a 256 -c -
           git apply --whitespace=error ../overlay/local37-installer.patch
-          echo "5fffd34f379be5941ab1585a7e855fea211608df99cbbd0bf706ffb63477889f  ../overlay/local37-settings.patch" | shasum -a 256 -c -
+          echo "c03dda0e5e231050ec70f00d0145c3f3daa3257e219465d8a6670e171141c531  ../overlay/local37-settings.patch" | shasum -a 256 -c -
           git apply --whitespace=error ../overlay/local37-settings.patch
           cc -std=gnu11 -O2 -Icore -Ihost -pthread ../overlay/check-local37.c -o "$RUNNER_TEMP/cache37"
           "$RUNNER_TEMP/cache37"
@@ -270,6 +270,7 @@ jobs:
           python3 tests/test_mapper_order.py
           cc -std=c11 -Idevices -Wall -Wextra -Werror tests/test_surface_pages.c -o "$RUNNER_TEMP/surfaces"
           "$RUNNER_TEMP/surfaces"
+          grep -F 'HardwareShortcutMapper.migrateSettings()' ios/Henge/HengeApp.swift
           swiftc -parse-as-library ios/Henge/HardwareShortcutMapper.swift tests/test_hardware_shortcuts.swift -o "$RUNNER_TEMP/shortcuts"
           "$RUNNER_TEMP/shortcuts"
           swiftc -parse-as-library ios/Henge/ManualSessionAction.swift tests/test_manual_session.swift -o "$RUNNER_TEMP/manual"
@@ -776,7 +777,7 @@ jobs:
           git apply --whitespace=error ../overlay/local37-dispatch.patch
           echo "b7f4122a8b7508e5bc59ca7a96b25e12ccbcaf3998e126093b1a5e0ea2223f70  ../overlay/local37-installer.patch" | shasum -a 256 -c -
           git apply --whitespace=error ../overlay/local37-installer.patch
-          echo "5fffd34f379be5941ab1585a7e855fea211608df99cbbd0bf706ffb63477889f  ../overlay/local37-settings.patch" | shasum -a 256 -c -
+          echo "c03dda0e5e231050ec70f00d0145c3f3daa3257e219465d8a6670e171141c531  ../overlay/local37-settings.patch" | shasum -a 256 -c -
           git apply --whitespace=error ../overlay/local37-settings.patch
           cc -std=gnu11 -O2 -Icore -Ihost -pthread ../overlay/check-local37.c -o "$RUNNER_TEMP/cache37"
           "$RUNNER_TEMP/cache37"
@@ -837,6 +838,7 @@ jobs:
           python3 tests/test_mapper_order.py
           cc -std=c11 -Idevices -Wall -Wextra -Werror tests/test_surface_pages.c -o "$RUNNER_TEMP/surfaces"
           "$RUNNER_TEMP/surfaces"
+          grep -F 'HardwareShortcutMapper.migrateSettings()' ios/Henge/HengeApp.swift
           swiftc -parse-as-library ios/Henge/HardwareShortcutMapper.swift tests/test_hardware_shortcuts.swift -o "$RUNNER_TEMP/shortcuts"
           "$RUNNER_TEMP/shortcuts"
           swiftc -parse-as-library ios/Henge/ManualSessionAction.swift tests/test_manual_session.swift -o "$RUNNER_TEMP/manual"

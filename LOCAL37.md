@@ -14,7 +14,7 @@ The integrated31 workflow applies the five upstream adaptations and a settings f
 
 ## Settings follow-up
 
-The local37-settings patch restores inherited environment values when a line is removed from henge-env.txt or the file is deleted. Explicit off values for HV_ALLOW_ALL_CPUS keep the host CPU limit. Active engine settings reports adaptive presentation only when the panel ceiling is 120 Hz. The Mac JIT test now reads and asserts HV_NO_RAS. The tuning test covers 240 FastMem combinations, saved settings, preset precedence, independent switches and file removal.
+The local37-settings patch restores inherited environment values when a line is removed from henge-env.txt or the file is deleted. Explicit off values for HV_ALLOW_ALL_CPUS keep the host CPU limit. On launch, a saved combined Control shortcut choice migrates to Tab and Q only where the individual setting is missing. The Active engine settings panel reports adaptive presentation only when the panel ceiling is 120 Hz. The Mac JIT test now reads and asserts HV_NO_RAS. The tuning test covers 240 FastMem combinations, saved settings, preset precedence, independent switches and file removal.
 
 Saved preference names and per-Mac data formats are unchanged. Fully shut down the guest to apply engine options. Restart iDream after changing code cache size or the startup memory reserve.
 
