@@ -1,0 +1,209 @@
+diff --git a/core/machine.c b/core/machine.c
+index 096de71..d0fe872 100644
+--- a/core/machine.c
++++ b/core/machine.c
+@@ -69,6 +69,8 @@ int hv_machine_init(HvMachine *m, size_t jit_bytes) {
+     /* The host tests open their own region, the app attaches one. Exercise
+        the same translator switches without resetting test-specific knobs. */
+     hv_knob[HV_K_COMPACT] = getenv("HV_COMPACT") ? atoi(getenv("HV_COMPACT")) : 0;
++    const char *no_ras = getenv("HV_NO_RAS");
++    hv_knob[HV_K_NO_RAS] = no_ras ? (*no_ras ? atoi(no_ras) : 1) : 0;
+     if (getenv("HV_K2")) hv_knob[HV_K_TEST2] = atoi(getenv("HV_K2"));
+     if (getenv("HV_GROUPS")) hv_knob[HV_K_GROUPS] = atoi(getenv("HV_GROUPS"));
+     memset(m, 0, sizeof *m);
+diff --git a/ios/Henge/EngineTuning.swift b/ios/Henge/EngineTuning.swift
+index 7e7f1e1..241d8fc 100644
+--- a/ios/Henge/EngineTuning.swift
++++ b/ios/Henge/EngineTuning.swift
+@@ -103,7 +103,34 @@ enum EngineTuning {
+         return cool && !allowAll ? min(3, effective) : effective
+     }
+ 
++    // A file can supply extra keys which have no Settings default. Remember
++    // only those overrides and restore their previous values on the next
++    // launch, unless another subsystem already replaced them.
++    private final class FileOverrides: @unchecked Sendable {
++        let lock = NSLock()
++        var previous: [String: (original: String?, applied: String)] = [:]
++
++        func restore() {
++            for (key, entry) in previous {
++                guard getenv(key).map({ String(cString: $0) }) == entry.applied else { continue }
++                if let value = entry.original { setenv(key, value, 1) }
++                else { unsetenv(key) }
++            }
++            previous.removeAll(keepingCapacity: true)
++        }
++    }
++    private static let fileOverrides = FileOverrides()
++
++    static var allowAllCPUs: Bool {
++        guard let value = getenv("HV_ALLOW_ALL_CPUS") else { return false }
++        // Keep the legacy presence switch, but respect an explicit off value.
++        return !["0", "off", "false", "no"].contains(String(cString: value).lowercased())
++    }
++
+     static func apply(defaults d: UserDefaults = .standard, documents: URL? = nil, eligible: Bool = m4Eligible) {
++        fileOverrides.lock.lock()
++        defer { fileOverrides.lock.unlock() }
++        fileOverrides.restore()
+         var env = defaults
+         let adaptive = (d.object(forKey: adaptiveKey) as? Bool) ?? true
+         let lightWork = (d.object(forKey: browseKey) as? Bool) ?? eligible
+@@ -197,6 +224,7 @@ enum EngineTuning {
+         // GPU command trace: on while Documents/trace-on exists (it is checked every frame, so it can be toggled live).
+         env["HV_PVG_TRACE_FILE"] = docs.appendingPathComponent("trace-on").path
+         let url = docs.appendingPathComponent("henge-env.txt")
++        let managed = Set(env.keys).union(["HV_SUPERBLOCKS"])
+         if let text = try? String(contentsOf: url, encoding: .utf8) {
+             for raw in text.split(whereSeparator: \.isNewline) {
+                 let line = raw.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init)?
+@@ -212,6 +240,10 @@ enum EngineTuning {
+         // The sustained build also enforces this floor on legacy preferences and overrides.
+         env["HV_HZ"] = env["HV_HZ"] == "120" && Device.maxDisplayRefreshHz >= 120 ? "120" : "60"
+         for (k, v) in env.sorted(by: { $0.key < $1.key }) {
++            if !managed.contains(k) {
++                let original = getenv(k).map { String(cString: $0) }
++                fileOverrides.previous[k] = (original, v)
++            }
+             setenv(k, v, 1)
+             HengeLog.log("tuning", "\(k)=\(v)")
+         }
+diff --git a/ios/Henge/SessionView.swift b/ios/Henge/SessionView.swift
+index f1bb72f..ba3b813 100644
+--- a/ios/Henge/SessionView.swift
++++ b/ios/Henge/SessionView.swift
+@@ -1625,7 +1625,7 @@ struct SessionView: View {
+         // Use the same effective count for initial boot, save and restore on 8 GB iPads.
+         let activeCPUs = EngineTuning.sessionCPUs(requested: configuredMac.effectiveCPUs,
+             memoryGB: Device.physicalMemoryGB, safeLimit: Device.maxSafeCPUs,
+-            allowAll: ProcessInfo.processInfo.environment["HV_ALLOW_ALL_CPUS"] != nil, cool: EngineTuning.coolDuo())
++            allowAll: EngineTuning.allowAllCPUs, cool: EngineTuning.coolDuo())
+         if activeCPUs != configuredMac.configuredCPUs {
+             HengeLog.log("session", "adaptive CPU count: \(activeCPUs) of configured \(configuredMac.configuredCPUs) for host")
+         }
+@@ -2125,7 +2125,7 @@ private struct SessionPolicy31: View {
+         DisclosureGroup("Active engine settings") {
+             LabeledContent("Disk flush", value: value("HV_FLUSH") == "2" ? "Ordered barrier" : "Full sync")
+             LabeledContent("Panel ceiling", value: value("HV_HZ") + " Hz")
+-            LabeledContent("Adaptive presentation", value: flag("HV_MOTION26"))
++            LabeledContent("Adaptive presentation", value: value("HV_HZ") == "120" ? flag("HV_MOTION26") : "Off")
+             Group {
+                 LabeledContent("Smooth desktop motion", value: flag("HV_FRAMES37"))
+                 LabeledContent("Long CPU waits", value: flag("HV_PARK37"))
+diff --git a/tests/test_engine_tuning.swift b/tests/test_engine_tuning.swift
+index a293495..ffe503a 100644
+--- a/tests/test_engine_tuning.swift
++++ b/tests/test_engine_tuning.swift
+@@ -241,6 +241,98 @@ struct EngineTuningTests {
+         preferences.set(false, forKey: EngineTuning.duoKey)
+         EngineTuning.apply(defaults: preferences, documents: documents, eligible: false)
+         expect(environment("HV_DIRECT_POLICY") == "alias" && environment("HV_DIRECT_MB") == "64", "Duo restores preferences")
++        // Each pass reads a fresh view of the same persistent preferences.
++        Device.modelIdentifier = "test"
++        Device.maxDisplayRefreshHz = 120
++        preferences.removePersistentDomain(forName: suite)
++        func reload() {
++            EngineTuning.apply(defaults: UserDefaults(suiteName: suite)!, documents: documents, eligible: false)
++        }
++        let keys = ["HV_RANGE_DROP", "HV_ALLOW_ALL_CPUS", "HV_NO_RAS", "HV_OTHER_OWNER", "HV_TEST_PATH"]
++        for key in keys { unsetenv(key) }
++        setenv("HV_NO_RAS", "0", 1)
++        preferences.set(60, forKey: EngineTuning.refreshKey)
++        preferences.set(false, forKey: EngineTuning.superblocksKey)
++        try """
++            HV_RANGE_DROP=128
++            HV_NO_RAS=1
++            HV_OTHER_OWNER=old
++            HV_ALLOW_ALL_CPUS=1
++            HV_TEST_PATH = {Documents}/file # check expansion
++            HV_FLUSH=1
++            HV_SUPERBLOCKS=1
++            HV_HZ=120
++            """.write(to: envFile, atomically: true, encoding: .utf8)
++        reload()
++        reload()
++        expect(environment("HV_RANGE_DROP") == "128" && environment("HV_NO_RAS") == "1", "File-only tuning")
++        expect(EngineTuning.allowAllCPUs, "Explicit CPU override")
++        expect(environment("HV_TEST_PATH") == documents.path + "/file", "Document expansion")
++        expect(environment("HV_FLUSH") == "0", "Never skip the write fence")
++        expect(environment("HV_SUPERBLOCKS") == "1" && environment("HV_HZ") == "120", "File precedence")
++        setenv("HV_OTHER_OWNER", "new", 1)
++        try "HV_RANGE_DROP=64\nHV_ALLOW_ALL_CPUS=0".write(to: envFile, atomically: true, encoding: .utf8)
++        reload()
++        expect(environment("HV_RANGE_DROP") == "64", "Change an override")
++        expect(!EngineTuning.allowAllCPUs, "An explicit zero keeps the CPU safety limit")
++        expect(environment("HV_NO_RAS") == "0", "Restore inherited process value")
++        expect(environment("HV_OTHER_OWNER") == "new", "Preserve later environment changes")
++        expect(environment("HV_SUPERBLOCKS") == nil && environment("HV_HZ") == "60", "Recover saved preferences")
++        expect(environment("HV_TEST_PATH") == nil && environment("HV_FLUSH") == "2", "Clear removed keys")
++        try FileManager.default.removeItem(at: envFile)
++        reload()
++        expect(environment("HV_RANGE_DROP") == nil, "Removed range override delegates to the C default")
++        expect(environment("HV_ALLOW_ALL_CPUS") == nil && !EngineTuning.allowAllCPUs, "Restore CPU policy")
++        expect(environment("HV_RAM_TEST_SENTINEL") == "over-physical-memory", "Unrelated variables survive")
++        for key in keys { unsetenv(key) }
++        for (key, name) in [(EngineTuning.parkKey37,"HV_PARK37"), (EngineTuning.frameKey37,"HV_FRAMES37"),
++                            (EngineTuning.focusKey37,"HV_FOCUS37"), (EngineTuning.learnKey37,"HV_LEARN37"),
++                            (EngineTuning.pointerKey33,"HV_POINTER33"), (EngineTuning.balancedBoostKey,"HV_BALANCED_BOOST"),
++                            (EngineTuning.shareProbesKey,"HV_SHARE_PROBES"), (EngineTuning.fastKey,"IDREAM_FAST_SAVE"),
++                            ("idream.archive28","HV_PVG_ARCHIVE"), (EngineTuning.readAheadKey,"IDREAM_READ_AHEAD")] {
++            for setting in [true, false] {
++                preferences.set(setting, forKey: key)
++                reload()
++                expect(environment(name) == (setting ? "1" : "0"), "Independent preference " + key)
++            }
++        }
++        for thermal in [true, false] {
++            for trace in [true, false] {
++                for quiet in [0, 1, 2, 9] {
++                    preferences.set(thermal, forKey: EngineTuning.adaptiveKey)
++                    preferences.set(trace, forKey: EngineTuning.heatTraceKey)
++                    preferences.set(true, forKey: EngineTuning.guestCPUKey)
++                    preferences.set(true, forKey: EngineTuning.browseKey)
++                    preferences.set(quiet, forKey: EngineTuning.quietCPUKey)
++                    reload()
++                    expect(environment("HV_QUIET_CPU") == (thermal && quiet <= 2 ? String(quiet) : "0"), "Pacing gate")
++                    expect(environment("HV_EVENT_BACKOFF") == (thermal ? "1" : "0"), "Event gate")
++                    expect(environment("HV_BROWSE25") == (thermal ? "1" : "0"), "Light workload gate")
++                    expect(environment("HV_GUEST_CPU") == (trace ? "1" : "0"), "Process logging requires diagnostics")
++                }
++            }
++        }
++        preferences.removePersistentDomain(forName: suite)
++        preferences.set(true, forKey: EngineTuning.directKey)
++        for strategy in ["alias","offset","hybrid"] {
++            preferences.set(strategy, forKey: EngineTuning.policyKey)
++            for size in [0,64,256,512,1024] {
++                preferences.set(size, forKey: EngineTuning.windowKey)
++                for direct in [false,true] {
++                    preferences.set(direct, forKey: EngineTuning.orderKey)
++                    for batch in [1,4,16,128] {
++                        preferences.set(batch, forKey: EngineTuning.batchKey)
++                        for counters in [false,true] {
++                            preferences.set(counters, forKey: EngineTuning.countersKey)
++                            reload()
++                            let key = ["HV_DIRECT","HV_DIRECT_POLICY","HV_DIRECT_MB","HV_DIRECT_ORDER","HV_DIRECT_BATCH","HV_DIRECT_STATS"]
++                            let expected = ["1",strategy,String(size),direct ? "direct" : "tlb",String(batch),counters ? "1" : "0"]
++                            expect(key.map { environment($0) ?? "-" } == expected, "FastMem " + expected.joined(separator: "/"))
++                        }
++                    }
++                }
++            }
++        }
+         print("Engine tuning: \(checks) checks passed")
+     }
+ }
+diff --git a/tests/test_jit.c b/tests/test_jit.c
+index 32aec42..b74d7c8 100644
+--- a/tests/test_jit.c
++++ b/tests/test_jit.c
+@@ -50,6 +50,8 @@ int main(void) {
+         return 1;
+     }
+     if (getenv("HV_COMPACT") && hv_knob[HV_K_COMPACT] != atoi(getenv("HV_COMPACT"))) return 2;
++    if (getenv("HV_NO_RAS") && *getenv("HV_NO_RAS") &&
++        hv_knob[HV_K_NO_RAS] != atoi(getenv("HV_NO_RAS"))) return 3;
+     m.heat_trace = 1;
+     /* The programs' own text is guest RAM at PA = host address, so ADR and
+        pointer values agree with the native run. */
