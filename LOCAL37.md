@@ -1,0 +1,17 @@
+# iDream Local 37 · Performance and stability
+
+This is the local-only successor to [Local Display 36](https://github.com/stride-praline-2f-ai/Henge-Combined/tree/f97e88e9e10fcc9be63ed526e1b9bbffabdbdc00) on JacobSalih/iDream ce54699322b49cb532c6ab3801e3179d02cc35b4. The older performance37.patch belongs to the Local 36 base. The new package is iDream-B37-LocalPerformance.ipa. Check its full revision in the boot log, as a separate experimental line also used number 37.
+
+The integrated31 workflow applies these five independent patches after freeze36, then handles SDK compatibility and bundle versions in both jobs. Each layer adapts selected changes by oliverames from Leviidev/Henge.
+
+| Patch | Upstream | Local behavior |
+| --- | --- | --- |
+| local37-scan | [271](https://github.com/Leviidev/Henge/pull/271) | Cancellable 4 MiB searches, asynchronous first-frame stop, scanner drain for pause and teardown, restart pending work on continue. |
+| local37-io | [268](https://github.com/Leviidev/Henge/pull/268) | Publish one bounded batch of block requests per notify. Try remote invalidation up to 256 pages. Set HV_RANGE_DROP=128 in henge-env.txt to restore the previous threshold. |
+| local37-jit | [267](https://github.com/Leviidev/Henge/pull/267) | Pair tag and target loads and overlap return address calculation. Preserve the x15 compact exit contract and existing front-cache policy. |
+| local37-dispatch | [269](https://github.com/Leviidev/Henge/pull/269) | Promptly service expired unmasked deadlines and unlink stale translations at publication. Storage remains alive until the global flush. |
+| local37-installer | [178](https://github.com/Leviidev/Henge/pull/178) | Show macOS version and build from the validated manifest for new imports and report mismatched downloads. Keep the previous file if validation fails. |
+
+Use a separate fully shut-down test Mac. Back up the disk and auxiliary storage before upgrades. Do not move suspended state between packages. For rollback use the original build and its own matching files. To isolate a layer, remove both checksum/application pairs in the workflow and its layer-specific tests or binary checks. Retain the original base order.
+
+Before general use compare cold boot, first responsive touch, warm and cold app launches, scrolling, repeated saves, clean shutdown, disk flushes and boot after pause on the same device and settings. Check renamed restore images and interrupted copies. Hosted tests cannot establish real-device performance, thermal behavior or compatibility with existing saved sessions.

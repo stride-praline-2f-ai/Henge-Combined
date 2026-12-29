@@ -1,3 +1,7 @@
+# [Local 37 · Performance and stability](LOCAL37.md)
+
+The following notes describe the earlier OLED foundation.
+
 # Build 23 · Native OLED
 
 Based on the verified Build 21 CPU branch. IO22 is independent. The new display mode is opt-in. Leave Native OLED off to keep the original controls.

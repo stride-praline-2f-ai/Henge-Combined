@@ -1,0 +1,154 @@
+diff --git a/core/machine.c b/core/machine.c
+index 36e38f4..096de71 100644
+--- a/core/machine.c
++++ b/core/machine.c
+@@ -51,7 +51,7 @@ static void knobs_init(void) {
+     if (!getenv("HV_IJC_PAGES")) hv_knob[HV_K_IJCPAGES] = 1;
+     if (!getenv("HV_DNS_PROXY")) hv_knob[HV_K_DNSPROXY] = 1;
+     hv_knob[HV_K_HOIST] = getenv("HV_HOIST_CHECK") ? atoi(getenv("HV_HOIST_CHECK")) : 1;
+-    hv_knob[HV_K_RANGEDROP] = getenv("HV_RANGE_DROP") ? atoi(getenv("HV_RANGE_DROP")) : 128;
++    hv_knob[HV_K_RANGEDROP] = getenv("HV_RANGE_DROP") ? atoi(getenv("HV_RANGE_DROP")) : 256;
+ }
+ 
+ int hv_knob_set(HvMachine *m, const char *name, int value) {
+@@ -136,7 +136,7 @@ static int init_rest(HvMachine *m) {
+        without (most walks a drop met were of other pages), and the phone's login storm waits up to 24% of a CPU. */
+     hv_knob[HV_K_WALKLOG] = getenv("HV_WALK_LOG") ? atoi(getenv("HV_WALK_LOG")) : 1;
+     hv_knob[HV_K_HOIST] = getenv("HV_HOIST_CHECK") ? atoi(getenv("HV_HOIST_CHECK")) : 1;
+-    hv_knob[HV_K_RANGEDROP] = getenv("HV_RANGE_DROP") ? atoi(getenv("HV_RANGE_DROP")) : 128;
++    hv_knob[HV_K_RANGEDROP] = getenv("HV_RANGE_DROP") ? atoi(getenv("HV_RANGE_DROP")) : 256;
+     /* On unless asked: a code change used to drop every CPU's whole branch cache (~100/s with JavaScriptCore's JIT
+        on the Mac bench, 300-390K refills/s after); now only the page's targets (Mac 2026-11-09: resets 195 -> 2/s,
+        a JIT check of 200 recompiled functions correct; bench times the same within noise). */
+diff --git a/devices/virtio_blk.c b/devices/virtio_blk.c
+index e0cdd1f..f0e4717 100644
+--- a/devices/virtio_blk.c
++++ b/devices/virtio_blk.c
+@@ -281,10 +281,13 @@ static void fail_request(HvVirtio *v, const HvVirtqElem *e) {
+    behind for room is taken when a request before it completes. */
+ static void notify(HvVirtio *v, int q) {
+     HvVirtioBlk *b = v->dev;
+-    int any = 0;
+     if (b->stopping) return; /* nobody to work on it: it stays in the guest's ring until the workers are back */
+-    for (uint32_t left = v->q[q].size; left && b->submitted - b->published < HV_VBLK_RING && b->queued_bytes < MAX_BYTES; left--) {
+-        HvVblkReq *r = &b->ring[b->submitted % HV_VBLK_RING];
++    /* The device lock serializes producers. Stage a bounded prefix without
++       exposing uninitialized ring entries or locking around guest copies. */
++    uint32_t first = __atomic_load_n(&b->submitted, __ATOMIC_ACQUIRE);
++    uint32_t next = first;
++    for (uint32_t left = v->q[q].size; left && next - b->published < HV_VBLK_RING && b->queued_bytes < MAX_BYTES; left--) {
++        HvVblkReq *r = &b->ring[next % HV_VBLK_RING];
+         int got = hv_virtq_pop(v, q, &r->e);
+         if (got == 0) break;
+         uint64_t bytes = all_bytes(&r->e);
+@@ -306,12 +309,14 @@ static void notify(HvVirtio *v, int q) {
+         hv_virtq_read(v, &r->e, 0, &r->type, 4);
+         r->bytes = bytes;
+         b->queued_bytes += bytes;
++        next++;
++    }
++    if (next != first) {
+         pthread_mutex_lock(&b->mu);
+-        __atomic_store_n(&b->submitted, b->submitted + 1, __ATOMIC_RELEASE);
++        __atomic_store_n(&b->submitted, next, __ATOMIC_RELEASE);
+         pthread_mutex_unlock(&b->mu);
+-        any = 1;
++        pthread_cond_broadcast(&b->cv);
+     }
+-    if (any) pthread_cond_broadcast(&b->cv);
+ }
+ 
+ void hv_virtio_blk_drain(HvVirtioBlk *b) {
+diff --git a/tests/test_mmu.c b/tests/test_mmu.c
+index 07bc8d3..62ec5b0 100644
+--- a/tests/test_mmu.c
++++ b/tests/test_mmu.c
+@@ -472,48 +472,50 @@ int main(void) {
+         cpu2.ttbr0_el1 = 5ull << 48 | (cpu.ttbr0_el1 & 0x0000fffffffffffeull); /* running ASID 5: its live entries are that one's */
+         HvPerCpu *p2 = cpu2.pc_state;
+         const uint64_t base = 0x100000000ull;
+-        const int32_t ks[6] = {0, 1, 32, 63, 64, 100};
+-        for (int knob = 1; knob >= 0; knob--) {
+-            hv_knob[HV_K_RANGEDROP] = knob ? 1024 : 0;
+-            hv_tlb_flush(&cpu2);
+-            for (int k = 0; k < 6; k++) {
+-                uint64_t va = base + ((uint64_t)ks[k] << 14);
+-                HvTlbEntry *t = hv_tlb_ent(&cpu2, (va >> 14) & (HV_TLB_SIZE - 1), 0);
+-                t->read_tag = va - HV_TLB_ADJ;
+-                t->addend = 0;
+-            }
+-            /* a stashed (switched-out) address space of ASID 5: one page inside the range, one past it */
+-            HvTlbStash *st = &p2->stash[0];
+-            st->ttbr0 = 5ull << 48 | 0x4000;
+-            st->n = 2;
+-            st->ent[0] = (HvTlbEntry){.read_tag = base + (40ull << 14) - HV_TLB_ADJ, .write_tag = HV_TLB_INVALID, .exec_tag = HV_TLB_INVALID};
+-            st->ent[1] = (HvTlbEntry){.read_tag = base + (200ull << 14) - HV_TLB_ADJ, .write_tag = HV_TLB_INVALID, .exec_tag = HV_TLB_INVALID};
+-            p2->nreq = 0, p2->req_flags = 0;
+-            cpu.el = 1;
+-            cpu.x[1] = 5ull << 48 | 2ull << 46 | 0ull << 44 | 31ull << 39 | ((base >> 14) & 0x1fffffffffull); /* (31+1) << 1 = 64 pages */
+-            hv_sysreg_sys(&cpu, 0xd5088221u, 0); /* tlbi rvae1is, x1 */
+-            int queued = p2->nreq != 0 || p2->req_flags != 0;
+-            checks++;
+-            if (queued == knob) {
+-                printf("  FAIL remote range, HV_RANGE_DROP %d: %s\n", knob ? 1024 : 0, queued ? "queued for the other CPU" : "not queued");
+-                failures++;
+-            }
+-            if (!knob) hv_cpu_process_requests(&cpu2); /* what it does when it next runs */
+-            for (int k = 0; k < 6; k++) {
+-                uint64_t va = base + ((uint64_t)ks[k] << 14);
+-                int dropped = hv_tlb_ent(&cpu2, (va >> 14) & (HV_TLB_SIZE - 1), 0)->read_tag == HV_TLB_INVALID;
++        for (int pages = 64; pages <= 256; pages *= 2) {
++            const int32_t ks[6] = {0, 1, 32, pages - 1, pages, pages + 36};
++            for (int knob = 1; knob >= 0; knob--) {
++                hv_knob[HV_K_RANGEDROP] = knob ? 256 : 0;
++                hv_tlb_flush(&cpu2);
++                for (int k = 0; k < 6; k++) {
++                    uint64_t va = base + ((uint64_t)ks[k] << 14);
++                    HvTlbEntry *t = hv_tlb_ent(&cpu2, (va >> 14) & (HV_TLB_SIZE - 1), 0);
++                    t->read_tag = va - HV_TLB_ADJ;
++                    t->addend = 0;
++                }
++                /* a stashed (switched-out) address space of ASID 5: one page inside the range, one past it */
++                HvTlbStash *st = &p2->stash[0];
++                st->ttbr0 = 5ull << 48 | 0x4000;
++                st->n = 2;
++                st->ent[0] = (HvTlbEntry){.read_tag = base + (40ull << 14) - HV_TLB_ADJ, .write_tag = HV_TLB_INVALID, .exec_tag = HV_TLB_INVALID};
++                st->ent[1] = (HvTlbEntry){.read_tag = base + ((uint64_t)(pages + 1) << 14) - HV_TLB_ADJ, .write_tag = HV_TLB_INVALID, .exec_tag = HV_TLB_INVALID};
++                p2->nreq = 0, p2->req_flags = 0;
++                cpu.el = 1;
++                cpu.x[1] = 5ull << 48 | 2ull << 46 | 1ull << 44 | ((uint64_t)(pages / 64 - 1) << 39) | ((base >> 14) & 0x1fffffffffull); /* scale 1, in units of 64 pages */
++                hv_sysreg_sys(&cpu, 0xd5088221u, 0); /* tlbi rvae1is, x1 */
++                int queued = p2->nreq != 0 || p2->req_flags != 0;
+                 checks++;
+-                if (dropped != (ks[k] < 64)) {
+-                    printf("  FAIL remote range (knob %d), page %d: %s\n", knob, ks[k], dropped ? "dropped" : "kept");
++                if (queued == knob) {
++                    printf("  FAIL remote range, HV_RANGE_DROP %d: %s\n", knob ? 256 : 0, queued ? "queued for the other CPU" : "not queued");
+                     failures++;
+                 }
++                if (!knob) hv_cpu_process_requests(&cpu2); /* what it does when it next runs */
++                for (int k = 0; k < 6; k++) {
++                    uint64_t va = base + ((uint64_t)ks[k] << 14);
++                    int dropped = hv_tlb_ent(&cpu2, (va >> 14) & (HV_TLB_SIZE - 1), 0)->read_tag == HV_TLB_INVALID;
++                    checks++;
++                    if (dropped != (ks[k] < pages)) {
++                        printf("  FAIL remote range (knob %d), page %d: %s\n", knob, ks[k], dropped ? "dropped" : "kept");
++                        failures++;
++                    }
++                }
++                if (knob) { /* the stash is the dropping CPU's job only on this path; the target's own TLBI handles it otherwise */
++                    checks += 2;
++                    if (st->ent[0].read_tag != HV_TLB_INVALID) printf("  FAIL remote range kept a stashed page in the range\n"), failures++;
++                    if (st->ent[1].read_tag == HV_TLB_INVALID) printf("  FAIL remote range dropped a stashed page past the range\n"), failures++;
++                }
++                st->ttbr0 = 0, st->n = 0;
+             }
+-            if (knob) { /* the stash is the dropping CPU's job only on this path; the target's own TLBI handles it otherwise */
+-                checks += 2;
+-                if (st->ent[0].read_tag != HV_TLB_INVALID) printf("  FAIL remote range kept a stashed page in the range\n"), failures++;
+-                if (st->ent[1].read_tag == HV_TLB_INVALID) printf("  FAIL remote range dropped a stashed page past the range\n"), failures++;
+-            }
+-            st->ttbr0 = 0, st->n = 0;
+         }
+         hv_knob[HV_K_RANGEDROP] = 0;
+         /* A target in the middle of a page walk (of a page in the range): raced, so it is queued instead. */

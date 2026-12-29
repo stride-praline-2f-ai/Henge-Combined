@@ -1,0 +1,176 @@
+diff --git a/host/ipsw_validate.c b/host/ipsw_validate.c
+index 4718f0f..f2a3b8e 100644
+--- a/host/ipsw_validate.c
++++ b/host/ipsw_validate.c
+@@ -77,7 +77,21 @@ static int has_valid_manifest(zip_t *archive, plist_t manifest, const char *expe
+     return 1;
+ }
+ 
+-int hv_ipsw_validate(const char *path, const char *expected_build) {
++/* Keep untrusted control characters and unbounded strings out of the
++   picker. Read both values from the manifest we actually validated. */
++static const char *label_field(plist_t manifest, const char *key) {
++    uint64_t n = 0;
++    const char *s = plist_get_string_ptr(plist_dict_get_item(manifest, key), &n);
++    if (!s || !n || n > 48 || strlen(s) != n) return NULL;
++    for (uint64_t i = 0; i < n; i++) {
++        unsigned char c = s[i];
++        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') ||
++              (c >= 'A' && c <= 'Z') || c == '.' || c == '-')) return NULL;
++    }
++    return s;
++}
++
++static int inspect_image(const char *path, const char *expected_build, char *out, size_t capacity) {
+     struct stat file_stat;
+     if (!path || stat(path, &file_stat) != 0 || !S_ISREG(file_stat.st_mode) || file_stat.st_size < 32) {
+         fprintf(stderr, "[ipsw-validate] stat/size failed for %s (errno=%d)\n", path ? path : "(null)", errno);
+@@ -123,7 +137,17 @@ int hv_ipsw_validate(const char *path, const char *expected_build) {
+         plist_t manifest = NULL;
+         if (plist_from_memory(data, (uint32_t)st.size, &manifest, NULL) == PLIST_ERR_SUCCESS) {
+             if (has_valid_manifest(archive, manifest, expected_build)) {
+-                result = 0;
++                if (!out) {
++                    result = 0;
++                } else {
++                    const char *version = label_field(manifest, "ProductVersion");
++                    const char *build = label_field(manifest, "ProductBuildVersion");
++                    if (version && build) {
++                        int n = snprintf(out, capacity, "macOS %s (%s)", version, build);
++                        if (n > 0 && (size_t)n < capacity) result = 0;
++                        else out[0] = 0;
++                    }
++                }
+             } else {
+                 fprintf(stderr, "[ipsw-validate] has_valid_manifest rejected %s (expected_build=%s)\n",
+                         path, expected_build ? expected_build : "any");
+@@ -140,3 +164,13 @@ done:
+     zip_discard(archive);
+     return result;
+ }
++
++int hv_ipsw_validate(const char *path, const char *expected_build) {
++    return inspect_image(path, expected_build, NULL, 0);
++}
++
++int hv_ipsw_label(const char *path, char *out, size_t capacity) {
++    if (!out || !capacity) return -1;
++    out[0] = 0;
++    return inspect_image(path, NULL, out, capacity);
++}
+diff --git a/host/ipsw_validate.h b/host/ipsw_validate.h
+index cd7b3e2..474b700 100644
+--- a/host/ipsw_validate.h
++++ b/host/ipsw_validate.h
+@@ -1,8 +1,12 @@
+ #ifndef HENGEVM_IPSW_VALIDATE_H
+ #define HENGEVM_IPSW_VALIDATE_H
++#include <stddef.h>
+ 
+ /* Checks the ZIP directory and BuildManifest without reading large restore
+    payloads. expected_build may be NULL. Returns 0 for a valid Mac IPSW, -1 otherwise. */
+ int hv_ipsw_validate(const char *path, const char *expected_build);
+ 
++/* Validated display label. Failure leaves the output empty. */
++int hv_ipsw_label(const char *path, char *out, size_t capacity);
++
+ #endif
+diff --git a/ios/Henge/Installer.swift b/ios/Henge/Installer.swift
+index 1de40c5..4de3cd4 100644
+--- a/ios/Henge/Installer.swift
++++ b/ios/Henge/Installer.swift
+@@ -379,6 +379,9 @@ final class Installer: NSObject, ObservableObject {
+                 try await d.run()
+                 try Task.checkCancellation()
+                 guard RestoreImageValidation.shared.validatedSize(of: part, expectedBuild: r.id) != nil else {
++                    if r.id != "imported", let actual = validatedIPSWLabel(part) {
++                        throw RestoreDownloadError.wrongBuild(actual, r.id)
++                    }
+                     throw RestoreDownloadError.invalidImage
+                 }
+                 try Task.checkCancellation()
+@@ -599,11 +602,24 @@ final class Installer: NSObject, ObservableObject {
+     }
+ }
+ 
++private func validatedIPSWLabel(_ file: URL) -> String? {
++    var buffer = [CChar](repeating: 0, count: 128)
++    let result = buffer.withUnsafeMutableBufferPointer { bytes in
++        hv_ipsw_label(file.path, bytes.baseAddress, bytes.count)
++    }
++    guard result == 0 else { return nil }
++    return buffer.withUnsafeBufferPointer { String(cString: $0.baseAddress!) }
++}
++
+ private enum RestoreDownloadError: LocalizedError {
+     case invalidImage
++    case wrongBuild(String, String)
+ 
+     var errorDescription: String? {
+-        "The downloaded IPSW is incomplete, corrupted, or mismatched and will be re-downloaded; any pre-copied image will not be deleted."
++        if case let .wrongBuild(actual, expected) = self {
++            return "This restore image contains \(actual). The selected release requires build \(expected)."
++        }
++        return "The downloaded IPSW is incomplete, corrupted, or mismatched and will be re-downloaded; any pre-copied image will not be deleted."
+     }
+ }
+ 
+@@ -657,17 +673,22 @@ extension MacOSRelease {
+             try? fm.removeItem(at: part)
+             throw failure("That file is not a complete restore image: \(problem). Download it again, or let Henge download the version in Install.")
+         }
++        guard let label = validatedIPSWLabel(part) else {
++            try? fm.removeItem(at: part)
++            throw failure("This image needs a valid Mac restore manifest, version, build and complete payloads. The previous image was kept.")
++        }
+         do {
+-            // Only a file that passed the check replaces the last one: a pick that arrived in part
+-            // must not take a good image with it.
+-            try? fm.removeItem(at: dest)
+-            try fm.moveItem(at: part, to: dest)
++            if fm.fileExists(atPath: dest.path) {
++                _ = try fm.replaceItemAt(dest, withItemAt: part)
++            } else {
++                try fm.moveItem(at: part, to: dest)
++            }
+         } catch {
+             throw failure("The image could not be kept: \(error.localizedDescription).")
+         }
+         HengeLog.log("install", "imported \(url.lastPathComponent), \(copied) bytes")
+-        return MacOSRelease(id: "imported", name: url.deletingPathExtension().lastPathComponent,
+-                            url: url, bytes: Int64(copied),
++        return MacOSRelease(id: "imported", name: label,
++                            url: dest, bytes: Int64(copied),
+                             note: "Imported from a file on this device.")
+     }
+ 
+diff --git a/tests/test_ipsw_validation.c b/tests/test_ipsw_validation.c
+index 436ba97..6653029 100644
+--- a/tests/test_ipsw_validation.c
++++ b/tests/test_ipsw_validation.c
+@@ -109,6 +109,9 @@ int main(void) {
+     path(file, sizeof file, "valid.ipsw");
+     check(hv_ipsw_validate(file, "24G90") == 0, "complete XML-manifest ZIP accepted");
+     check(hv_ipsw_validate(file, NULL) == 0, "optional expected build");
++    char label[128];
++    check(!hv_ipsw_label(file, label, sizeof label) && !strcmp(label, "macOS 15.6.1 (24G90)"), "XML version and build");
++    check(hv_ipsw_label(file, label, 4) != 0 && !label[0], "short label buffer rejected");
+     check(hv_ipsw_validate(file, "23G93") != 0, "wrong build rejected");
+     check(hv_ipsw_validate(NULL, NULL) != 0, "NULL source rejected");
+ 
+@@ -123,6 +126,7 @@ int main(void) {
+     path(file, sizeof file, "binary.ipsw");
+     check(hv_ipsw_validate(file, "24G90") == 0, "binary manifest accepted");
+ 
++    check(!hv_ipsw_label(file, label, sizeof label) && !strcmp(label, "macOS 15.6.1 (24G90)"), "binary version and build");
+     plist_t types = plist_dict_get_item(parsed, "SupportedProductTypes");
+     plist_set_string_val(plist_array_get_item(types, 0), "iPhone14,5");
+     char *wrong_product = NULL;
+@@ -134,6 +138,7 @@ int main(void) {
+     plist_free(parsed);
+     path(file, sizeof file, "wrong-product.ipsw");
+     check(hv_ipsw_validate(file, "24G90") != 0, "non-Mac manifest rejected");
++    check(hv_ipsw_label(file, label, sizeof label) != 0 && !label[0], "no stale label on failed validation");
+ 
+     make_archive("missing.ipsw", NULL, 0, "OS.dmg");
+     path(file, sizeof file, "missing.ipsw");

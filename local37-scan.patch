@@ -1,0 +1,274 @@
+diff --git a/host/dt_fixup.c b/host/dt_fixup.c
+index 5d3254e..447362f 100644
+--- a/host/dt_fixup.c
++++ b/host/dt_fixup.c
+@@ -54,7 +54,8 @@ static pthread_mutex_t scanner_lock = PTHREAD_MUTEX_INITIALIZER;
+ static int scanner_started;
+ 
+ static int total_changed, diag, identity_logged;
+-static double started, last_pass;
++static double started, last_pass, paused_at;
++static _Atomic int report_stop;
+ static uint64_t tracked[8];
+ static int ntracked;
+ static uint64_t final_off, final_len; /* the tree boot_args names, once known */
+@@ -562,6 +563,8 @@ static void wait_thread_done(void);
+ int hv_dt_fixup_start(uint8_t *r, uint64_t size, uint64_t base, const char *product_name, const char *model_id) {
+     atomic_store(&active, 0);
+     wait_thread_done(); /* never re-point ram under a thread that still reads the old one */
++    paused_at = 0;
++    atomic_store(&report_stop, 0);
+     panel_enabled = panel_pending && model_id && !strcmp(model_id, "Mac17,13");
+     panel_pending = 0;
+     atomic_store(&panel_observed, 0);
+@@ -779,6 +782,7 @@ static void find_boot_args_tree(void) {
+         return;
+     }
+     for (uint64_t off = 0; off + 0x1000 <= ram_size; off += 0x1000) {
++        if ((off & 0xffff) == 0 && !atomic_load(&active)) return;
+         const uint64_t *q = (const uint64_t *)(ram + off);
+         const uint16_t *h = (const uint16_t *)(ram + off);
+         if (h[0] < 2 || h[0] > 3 || h[1] < 1 || h[1] > 3) continue; /* revision, version */
+@@ -916,6 +920,20 @@ static int patch_fdt_containing(uint64_t hoff) {
+     return 0;
+ }
+ 
++/* Search bounded slices. The overlap preserves anchors spanning two slices. */
++static const uint8_t *scan_anchor(uint64_t pos, const void *needle, size_t n) {
++    const size_t slice = 4u << 20;
++    if (!n || n > slice) return NULL;
++    while (pos <= ram_size && ram_size - pos >= n && atomic_load(&active)) {
++        size_t len = ram_size - pos < slice ? (size_t)(ram_size - pos) : slice;
++        const uint8_t *hit = memmem(ram + pos, len, needle, n);
++        if (!atomic_load(&active)) return NULL;
++        if (hit) return hit;
++        pos += len - n + 1;
++    }
++    return NULL;
++}
++
+ /* A tree is not always found by its product name: iBoot on a Sonoma guest builds one whose name
+    is already the chosen one, while its serial, board serial, model number and UUID are still the
+    firmware's. Every one of those trees has a serial-number property, so its name anchors the tree
+@@ -933,7 +951,7 @@ static void find_by_property(void) {
+        (Sonoma's garbled serial; macOS 27's VirtualMac2,1 model identifier). Copies
+        already tracked or held need no search, so their hits are skipped. */
+     while (pos + sizeof marker <= ram_size && hits < 64) {
+-        const uint8_t *hit = memmem(ram + pos, ram_size - pos, marker, sizeof marker);
++        const uint8_t *hit = scan_anchor(pos, marker, sizeof marker);
+         if (!hit) break;
+         uint64_t hoff = (uint64_t)(hit - ram);
+         pos = hoff + sizeof marker;
+@@ -961,7 +979,7 @@ static void find_by_string(void) {
+     uint64_t pos = 0;
+     int hits = 0;
+     while (pos + nlen <= ram_size) {
+-        const uint8_t *hit = memmem(ram + pos, ram_size - pos, STOCK_NAME, nlen);
++        const uint8_t *hit = scan_anchor(pos, STOCK_NAME, nlen);
+         if (!hit) break;
+         uint64_t hoff = (uint64_t)(hit - ram);
+         string_hits++;
+@@ -1023,6 +1041,7 @@ static void scan_pass(void) {
+     }
+     /* Page-aligned trees anywhere in RAM: iBoot may load the tree high. */
+     for (uint64_t off = 0; off + 40 <= ram_size; off += 0x1000) {
++        if ((off & 0xffff) == 0 && !atomic_load(&active)) return;
+         const uint8_t *b = ram + off;
+         if (b[0] != 0xd0 || b[1] != 0x0d || b[2] != 0xfe || b[3] != 0xed) continue;
+         magic_seen++;
+@@ -1040,11 +1059,12 @@ static void scan_pass(void) {
+     /* Finer: iBoot's heap allocations are 16-byte aligned, not always page-aligned. */
+     uint64_t limit = ram_size < SCAN_WINDOW ? ram_size : SCAN_WINDOW;
+     for (uint64_t off = 0; off + 40 <= limit; off += 16) {
++        if ((off & 0xffff) == 0 && !atomic_load(&active)) return;
+         const uint8_t *b = ram + off;
+         if (b[0] == 0xd0 && b[1] == 0x0d && b[2] == 0xfe && b[3] == 0xed) consider(off, limit - off);
+     }
+-    find_boot_args_tree();
+-    find_by_string();
++    if (atomic_load(&active)) find_boot_args_tree();
++    if (atomic_load(&active)) find_by_string();
+ }
+ 
+ void hv_dt_fixup_poll(void) {
+@@ -1069,13 +1089,23 @@ void hv_dt_fixup_poll(void) {
+     scan_pass();
+ }
+ 
++/* Only the worker or its joiner reads these counters. */
++static void report_if_requested(void) {
++    if (!atomic_exchange(&report_stop, 0)) return;
++    fprintf(stderr, "hengevm: device tree: scan stopped after %llu passes (%llu tree magic seen, %llu valid, %llu name strings); %d string%s rewritten%s\n",
++            (unsigned long long)passes, (unsigned long long)magic_seen, (unsigned long long)magic_valid,
++            (unsigned long long)string_hits, total_changed, total_changed == 1 ? "" : "s",
++            total_changed ? "" : ", the guest keeps its own name");
++}
++
+ static void *scan_thread(void *arg) {
+     (void)arg;
+     while (atomic_load(&active)) {
+         hv_dt_fixup_poll();
+-        usleep(1000);
++        if (atomic_load(&active)) usleep(1000);
+     }
+ 
++    report_if_requested();
+     return NULL;
+ }
+ 
+@@ -1091,17 +1121,36 @@ static void wait_thread_done(void) {
+ 
+ void hv_dt_fixup_run(void) {
+     pthread_mutex_lock(&scanner_lock);
++    if (!scanner_started && paused_at) {
++        started += now() - paused_at;
++        paused_at = 0;
++        last_pass = property_scan_at = 0;
++        atomic_store(&active, 1);
++    }
+     if (!scanner_started && atomic_load(&active))
+         scanner_started = pthread_create(&scanner, NULL, scan_thread, NULL) == 0;
+     pthread_mutex_unlock(&scanner_lock);
+ }
+ 
++/* First frame runs under the device lock. Never wait or log here. */
++void hv_dt_fixup_request_stop(void) {
++    if (atomic_load(&active)) {
++        atomic_store(&report_stop, 1);
++        atomic_store(&active, 0);
++    }
++}
++
++/* Lifecycle calls are serialized by the VM after all CPUs stop. */
++void hv_dt_fixup_pause(void) {
++    int resume = atomic_exchange(&active, 0);
++    wait_thread_done();
++    if (resume) paused_at = now();
++    report_if_requested();
++}
++
+ void hv_dt_fixup_stop(void) {
+-    int was_active = atomic_exchange(&active, 0);
++    hv_dt_fixup_request_stop();
+     wait_thread_done();
+-    if (!was_active) return;
+-    fprintf(stderr, "hengevm: device tree: scan stopped after %llu passes (%llu tree magic seen, %llu valid, %llu name strings); %d string%s rewritten%s\n",
+-            (unsigned long long)passes, (unsigned long long)magic_seen, (unsigned long long)magic_valid,
+-            (unsigned long long)string_hits, total_changed, total_changed == 1 ? "" : "s",
+-            total_changed ? "" : ", the guest keeps its own name");
++    paused_at = 0;
++    report_if_requested();
+ }
+diff --git a/host/dt_fixup.h b/host/dt_fixup.h
+index c5ae1c5..a59d05d 100644
+--- a/host/dt_fixup.h
++++ b/host/dt_fixup.h
+@@ -42,8 +42,12 @@ void hv_dt_fixup_poll(void);
+    iBoot hands the kernel. Re-patched every poll until hv_dt_fixup_stop.
+    Returns 1 if it took the address (a valid tree is there). */
+ int hv_dt_fixup_tree(uint64_t offset, uint64_t len);
+-/* The guest's GPU has drawn: the kernel has the tree in its registry now.
+-   Logs what became of the rewrite. */
++/* Request cancellation from the first-frame poll. RAM remains owned by
++   the scanner until hv_dt_fixup_stop returns. */
++void hv_dt_fixup_request_stop(void);
++/* Join before checkpointing. run() resumes only a still-pending scan. */
++void hv_dt_fixup_pause(void);
++/* Synchronous cancellation and join, including after request_stop. */
+ void hv_dt_fixup_stop(void);
+ /* Rewrites one blob in place; returns how many strings changed. (Also tests.) */
+ int hv_dt_fixup_blob(uint8_t *blob, uint64_t avail);
+diff --git a/host/vm.c b/host/vm.c
+index 503e04f..c6b0d79 100644
+--- a/host/vm.c
++++ b/host/vm.c
+@@ -303,7 +303,7 @@ static void board_poll(void) {
+         /* The identity scan runs on its own thread (dt_fixup.c). Once the guest's
+            GPU has drawn, the kernel has the tree in its registry: stop. */
+         if (hv_vm_gpu_frames() > 0) {
+-            hv_dt_fixup_stop();
++            hv_dt_fixup_request_stop();
+             dt_fixup_on = 0;
+         }
+     }
+@@ -504,7 +504,8 @@ int hv_vm_create(const HvVmConfig *c, char *err, size_t errlen) {
+     dt_fixup_on = !c->installer && hv_dt_fixup_start(board.ram, board.ram_size, VMAPPLE_MEM,
+                                                      c->product_name && *c->product_name ? c->product_name : id.product_name,
+                                                      c->model_id && *c->model_id ? c->model_id : id.model);
+-    if (dt_fixup_on) hv_dt_fixup_run();
++    /* Do not race the snapshot loader while it populates guest RAM. */
++    if (dt_fixup_on && !c->restoring) hv_dt_fixup_run();
+     if (board.net && !c->no_net) {
+         if (hv_net_attach(&m, board.net) != 0) fprintf(stderr, "hengevm: user-mode network unavailable\n");
+         else net_on = 1;
+@@ -547,10 +548,9 @@ void hv_vm_destroy(void) {
+     hv_net_detach();
+     net_on = 0;
+     hv_audio_detach();
+-    if (dt_fixup_on) {
+-        hv_dt_fixup_stop();
+-        dt_fixup_on = 0;
+-    }
++    /* A first frame clears dt_fixup_on before the thread exits. */
++    hv_dt_fixup_stop();
++    dt_fixup_on = 0;
+     hv_native_touch_set_usb(NULL);
+     cancel37(1);
+     hv_vmapple_destroy(&board);
+@@ -838,6 +838,7 @@ int hv_vm_finish_pause(void) {
+     kicker_started = 0;
+     memset(secondary_started, 0, sizeof secondary_started);
+     if (!all_saving()) return -1;
++    hv_dt_fixup_pause(); /* no scanner writes during a checkpoint */
+     paused_counter = hv_counter() - m.cntvoff;
+     struct timespec now;
+     clock_gettime(CLOCK_REALTIME, &now);
+@@ -1006,6 +1007,7 @@ static int start_cohort(int cpu0, void (*on_exit)(int, int), int continuing) {
+         if (!primary_started) goto failed;
+     }
+     pthread_attr_destroy(&attr);
++    if (dt_fixup_on && (continuing || m.restoring)) hv_dt_fixup_run();
+     if (continuing) restart_devices();
+     admitted = 1;
+     pthread_mutex_unlock(&cohort);
+diff --git a/tests/test_dt_fixup.c b/tests/test_dt_fixup.c
+index bad2d6b..4ca0ed4 100644
+--- a/tests/test_dt_fixup.c
++++ b/tests/test_dt_fixup.c
+@@ -539,7 +539,7 @@ static void build_tree_adt(void) {
+     a_u32(2);
+     a_u32(0);
+     a_prop("name", "arm-io\0", 7);
+-    a_prop("compatible", "arm-io,vmapple1\0", 18);
++    a_prop("compatible", "arm-io,vmapple1\0", sizeof("arm-io,vmapple1\0"));
+ }
+ 
+ /* The tree's model and product name are the ECID profile's real ones, not the stock strings: the
+@@ -689,7 +689,27 @@ static void test_panel_first_scan(void) {
+     hv_dt_fixup_stop();
+ }
+ 
++static void test_scan_lifecycle(void) {
++    const size_t size = (4u << 20) + 4096;
++    uint8_t *memory = calloc(1, size);
++    if (!memory) abort();
++    size_t at = (4u << 20) - 7;
++    memcpy(memory + at, "Apple Virtual Machine 1", sizeof "Apple Virtual Machine 1");
++    CHECK(hv_dt_fixup_start(memory, size, 0, "Test Mac", NULL) == 1);
++    hv_dt_fixup_poll();
++    CHECK(!strcmp((char *)memory + at, "Test Mac"));
++    hv_dt_fixup_run();
++    hv_dt_fixup_pause();
++    hv_dt_fixup_run();
++    hv_dt_fixup_request_stop();
++    hv_dt_fixup_pause();
++    hv_dt_fixup_run(); /* a completed scan must not restart */
++    hv_dt_fixup_stop();
++    free(memory);
++}
++
+ int main(void) {
++    test_scan_lifecycle();
+     test_panel_first_scan();
+     test_final_display();
+     test_identity_props();

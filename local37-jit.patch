@@ -1,0 +1,63 @@
+diff --git a/core/translate.c b/core/translate.c
+index 6fa6aaf..b7efb4c 100644
+--- a/core/translate.c
++++ b/core/translate.c
+@@ -323,6 +323,15 @@ static void put_ool(Emit *e, Ool o) {
+    the cache). A hit reloads guest x0 and x1, which the hash used as scratch,
+    and enters the block directly: no block has a prologue. Tags are VA ^ salt;
+    the salt changes when mappings or code do. */
++/* x15 holds the salted tag. Recompute the set only for a way-0 miss. */
++static void put_ijc_set(Emit *e) {
++    put(e, 0xca400000u | 15 << 16 | 16 << 10 | 15 << 5 | 7); /* eor x7, x15, x15, lsr #16 */
++    put(e, 0xca400000u | 15 << 16 | 46 << 10 | 7 << 5 | 7);  /* eor x7, x7, x15, lsr #46 */
++    put(e, UBFM_X(7, 7, 2, 2 + HV_IJC_BITS - 2));           /* ubfx x7, x7, #2, #bits - 1: the set */
++    put(e, LDR_X(6, 28, HV_CPU_IJC_TAB + 8 * (e->flags & (HV_IJC_TABLES - 1))));
++    put(e, ADD_LSL(6, 6, 7, 5));
++}
++
+ /* Jump to the guest VA in host x15 through the indirect-branch cache for this
+    block's flags. Guest x0/x1 stay in their registers on the hit path, and
+    nothing is stored: the target block just runs. A miss (or exit_req) saves
+@@ -348,24 +357,19 @@ static void put_ijc_jump(Emit *e, int check) {
+     uint32_t salt = HV_CPU_IJC_SALT + 8 * (e->flags & HV_BLOCK_EL1);
+     put(e, LDR_X(6, 28, salt));
+     put(e, 0xca000000u | 6 << 16 | 15 << 5 | 15);           /* eor x15, x15, x6: the tag */
+-    put(e, 0xca400000u | 15 << 16 | 16 << 10 | 15 << 5 | 7); /* eor x7, x15, x15, lsr #16 */
+-    put(e, 0xca400000u | 15 << 16 | 46 << 10 | 7 << 5 | 7);  /* eor x7, x7, x15, lsr #46 */
+-    put(e, UBFM_X(7, 7, 2, 2 + HV_IJC_BITS - 2));           /* ubfx x7, x7, #2, #bits - 1: the set */
+-    put(e, LDR_X(6, 28, HV_CPU_IJC_TAB + 8 * (e->flags & (HV_IJC_TABLES - 1))));
+-    put(e, ADD_LSL(6, 6, 7, 5));
+-    put(e, LDR_X(7, 6, 0));                                 /* way 0's tag */
++    put_ijc_set(e);
++    put(e, LDP_X(7, 6, 6, 0)); /* way 0 tag and target. Keep x15 salted on miss. */
+     put(e, 0xca000000u | 15 << 16 | 7 << 5 | 7);            /* eor x7, x7, x15 */
+     uint32_t to_way1 = e->n;
+     put(e, CBNZ_X(7));
+-    put(e, LDR_X(6, 6, 8));
+     put(e, BR_X(6));                                        /* hit: x0, x1 are the guest's */
+     if (!p0) cold_on(e);
+     link_here(e, to_way1, p0);
+-    put(e, LDR_X(7, 6, 16));                                /* way 1's */
++    put_ijc_set(e); /* way 0 consumed the set pointer */
++    put(e, LDP_X(7, 6, 6, 16));
+     put(e, 0xca000000u | 15 << 16 | 7 << 5 | 7);
+     uint32_t to_miss = e->n;
+     put(e, CBNZ_X(7));
+-    put(e, LDR_X(6, 6, 24));
+     put(e, BR_X(6));
+     patch_branch(&e->w[to_miss], (int64_t)e->n - to_miss);  /* miss: x15 is the tag, so the VA is x15 ^ salt */
+     if (compact(e)) {
+@@ -872,9 +876,10 @@ static void put_call(Emit *e, uint64_t ret) {
+ /* The other half: a return. A miss goes through the indirect-branch cache. */
+ static void put_return(Emit *e) {
+     uint32_t tab = HV_CPU_RET_TAB + (e->flags & (HV_IJC_TABLES - 1)) * HV_RET_TAB_BYTES;
+-    put(e, UBFM_X(7, 30, 2, 2 + HV_RET_BITS - 1));                        /* ubfx x7, x30, #2, #bits */
+-    put(e, ADD_LSL(7, 28, 7, 4));
+-    put(e, 0x91400000u | (tab >> 12) << 10 | 7 << 5 | 7);                 /* add x7, x7, #tab, lsl #12 */
++    /* Compute the table base and return index independently. */
++    put(e, 0x91400000u | (tab >> 12) << 10 | 28 << 5 | 7);
++    put(e, UBFM_X(6, 30, 2, 2 + HV_RET_BITS - 1));
++    put(e, ADD_LSL(7, 7, 6, 4));
+     put(e, 0xa9400000u | 6 << 10 | 7 << 5 | 15);                          /* ldp x15, x6, [x7] */
+     put(e, LDR_X(7, 28, HV_CPU_RET_SALT + 8 * (e->flags & HV_BLOCK_EL1)));
+     put(e, 0xca000000u | 30 << 16 | 7 << 5 | 7);                          /* eor x7, x7, x30 */
