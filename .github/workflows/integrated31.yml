@@ -199,7 +199,7 @@ jobs:
           git apply --whitespace=error ../overlay/freeze36.patch
           echo "5b3d46e2723656c6d02c538f88e0717cfe0447909f61e57be50550d8d5668b31  ../overlay/local37-scan.patch" | shasum -a 256 -c -
           git apply --whitespace=error ../overlay/local37-scan.patch
-          echo "95acccce6c4f81c26633de3f809a90ac514a2ec34ebcdeace5dc27132554cd1e  ../overlay/local37-io.patch" | shasum -a 256 -c -
+          echo "74df7d7a0d01236ef48cacfbf60493a397c2ebbb493520e715339e914a024902  ../overlay/local37-io.patch" | shasum -a 256 -c -
           git apply --whitespace=error ../overlay/local37-io.patch
           echo "491d910203c5b564024f6b2c0ba1420bde53e2287941e8307a81a4c81e5ee7d6  ../overlay/local37-jit.patch" | shasum -a 256 -c -
           git apply --whitespace=error ../overlay/local37-jit.patch
@@ -765,7 +765,7 @@ jobs:
           git apply --whitespace=error ../overlay/freeze36.patch
           echo "5b3d46e2723656c6d02c538f88e0717cfe0447909f61e57be50550d8d5668b31  ../overlay/local37-scan.patch" | shasum -a 256 -c -
           git apply --whitespace=error ../overlay/local37-scan.patch
-          echo "95acccce6c4f81c26633de3f809a90ac514a2ec34ebcdeace5dc27132554cd1e  ../overlay/local37-io.patch" | shasum -a 256 -c -
+          echo "74df7d7a0d01236ef48cacfbf60493a397c2ebbb493520e715339e914a024902  ../overlay/local37-io.patch" | shasum -a 256 -c -
           git apply --whitespace=error ../overlay/local37-io.patch
           echo "491d910203c5b564024f6b2c0ba1420bde53e2287941e8307a81a4c81e5ee7d6  ../overlay/local37-jit.patch" | shasum -a 256 -c -
           git apply --whitespace=error ../overlay/local37-jit.patch

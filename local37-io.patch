@@ -60,10 +60,31 @@ index e0cdd1f..f0e4717 100644
  
  void hv_virtio_blk_drain(HvVirtioBlk *b) {
 diff --git a/tests/test_mmu.c b/tests/test_mmu.c
-index 07bc8d3..62ec5b0 100644
+index 07bc8d3..84771e7 100644
 --- a/tests/test_mmu.c
 +++ b/tests/test_mmu.c
-@@ -472,48 +472,50 @@ int main(void) {
+@@ -5,6 +5,7 @@
+ #include <string.h>
+ 
+ #include "machine.h"
++#include "direct.h"
+ #include "mmu.h"
+ #include "sysreg.h"
+ 
+@@ -462,9 +463,9 @@ int main(void) {
+         }
+     }
+ 
+-    /* Another CPU's big range TLBI (64 user pages of ASID 5: over the 32 done from here by default). With HV_RANGE_DROP it is done from here in one pass:
+-       the second CPU's TLB slots and stashed entries in the range go, the rest stay, nothing is queued for it.
+-       Without, it is queued for that CPU to do (as before) and only happens when it does. */
++    /* Remote ASID 5 invalidations. An unused Hybrid window permits a 64-page
++       drop. With FastMem, larger ranges and direct-first alias mappings
++       always need the owner. Test that boundary separately from the knob. */
+     {
+         static HvCpu cpu2;
+         hv_cpu_reset_index(&cpu2, &m, 1);
+@@ -472,48 +473,52 @@ int main(void) {
          cpu2.ttbr0_el1 = 5ull << 48 | (cpu.ttbr0_el1 & 0x0000fffffffffffeull); /* running ASID 5: its live entries are that one's */
          HvPerCpu *p2 = cpu2.pc_state;
          const uint64_t base = 0x100000000ull;
@@ -99,8 +120,10 @@ index 07bc8d3..62ec5b0 100644
 -                int dropped = hv_tlb_ent(&cpu2, (va >> 14) & (HV_TLB_SIZE - 1), 0)->read_tag == HV_TLB_INVALID;
 +        for (int pages = 64; pages <= 256; pages *= 2) {
 +            const int32_t ks[6] = {0, 1, 32, pages - 1, pages, pages + 36};
-+            for (int knob = 1; knob >= 0; knob--) {
-+                hv_knob[HV_K_RANGEDROP] = knob ? 256 : 0;
++            for (int limit = 256; limit >= 0; limit -= 128) {
++                int owner = m.direct_enabled && (pages > 64 || (!m.direct_late && m.direct_policy == DM_ALIAS));
++                int expect_queue = owner || pages > limit;
++                hv_knob[HV_K_RANGEDROP] = limit;
 +                hv_tlb_flush(&cpu2);
 +                for (int k = 0; k < 6; k++) {
 +                    uint64_t va = base + ((uint64_t)ks[k] << 14);
@@ -122,21 +145,21 @@ index 07bc8d3..62ec5b0 100644
                  checks++;
 -                if (dropped != (ks[k] < 64)) {
 -                    printf("  FAIL remote range (knob %d), page %d: %s\n", knob, ks[k], dropped ? "dropped" : "kept");
-+                if (queued == knob) {
-+                    printf("  FAIL remote range, HV_RANGE_DROP %d: %s\n", knob ? 256 : 0, queued ? "queued for the other CPU" : "not queued");
++                if (queued != expect_queue) {
++                    printf("  FAIL remote %d pages, HV_RANGE_DROP %d, FastMem %d: %s\n", pages, limit, m.direct_enabled, queued ? "queued for the other CPU" : "not queued");
                      failures++;
                  }
-+                if (!knob) hv_cpu_process_requests(&cpu2); /* what it does when it next runs */
++                if (queued) hv_cpu_process_requests(&cpu2); /* what it does when it next runs */
 +                for (int k = 0; k < 6; k++) {
 +                    uint64_t va = base + ((uint64_t)ks[k] << 14);
 +                    int dropped = hv_tlb_ent(&cpu2, (va >> 14) & (HV_TLB_SIZE - 1), 0)->read_tag == HV_TLB_INVALID;
 +                    checks++;
 +                    if (dropped != (ks[k] < pages)) {
-+                        printf("  FAIL remote range (knob %d), page %d: %s\n", knob, ks[k], dropped ? "dropped" : "kept");
++                        printf("  FAIL remote %d pages (limit %d), page %d: %s\n", pages, limit, ks[k], dropped ? "dropped" : "kept");
 +                        failures++;
 +                    }
 +                }
-+                if (knob) { /* the stash is the dropping CPU's job only on this path; the target's own TLBI handles it otherwise */
++                if (!queued) { /* the stash is the dropping CPU's job only on this path; the target's own TLBI handles it otherwise */
 +                    checks += 2;
 +                    if (st->ent[0].read_tag != HV_TLB_INVALID) printf("  FAIL remote range kept a stashed page in the range\n"), failures++;
 +                    if (st->ent[1].read_tag == HV_TLB_INVALID) printf("  FAIL remote range dropped a stashed page past the range\n"), failures++;

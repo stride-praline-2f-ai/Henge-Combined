@@ -7,7 +7,7 @@ The integrated31 workflow applies these five independent patches after freeze36,
 | Patch | Upstream | Local behavior |
 | --- | --- | --- |
 | local37-scan | [271](https://github.com/Leviidev/Henge/pull/271) | Cancellable 4 MiB searches, asynchronous first-frame stop, scanner drain for pause and teardown, restart pending work on continue. |
-| local37-io | [268](https://github.com/Leviidev/Henge/pull/268) | Publish one bounded batch of block requests per notify. Try remote invalidation up to 256 pages. Set HV_RANGE_DROP=128 in henge-env.txt to restore the previous threshold. |
+| local37-io | [268](https://github.com/Leviidev/Henge/pull/268) | Publish one bounded batch of block requests per notify. Try remote invalidation up to 256 pages without FastMem. FastMem still hands ranges above 64 pages to the owning CPU. Set HV_RANGE_DROP=128 in henge-env.txt to restore the previous threshold. |
 | local37-jit | [267](https://github.com/Leviidev/Henge/pull/267) | Pair tag and target loads and overlap return address calculation. Preserve the x15 compact exit contract and existing front-cache policy. |
 | local37-dispatch | [269](https://github.com/Leviidev/Henge/pull/269) | Promptly service expired unmasked deadlines and unlink stale translations at publication. Storage remains alive until the global flush. |
 | local37-installer | [178](https://github.com/Leviidev/Henge/pull/178) | Show macOS version and build from the validated manifest for new imports and report mismatched downloads. Keep the previous file if validation fails. |
